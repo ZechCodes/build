@@ -69,7 +69,14 @@ pub(super) enum Reply {
 
 pub(super) struct ClaimReply {
     pub reply: Reply,
-    pub rtc_allowed: Option<bool>,
+    pub rtc_grant: Option<RtcGrant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RtcGrant {
+    Bootstrap,
+    Independent,
+    Denied,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +231,7 @@ fn sign_claim(
         json!({
             "mode": report.mode,
             "hosted_capable": report.hosted_capable,
+            "independent_rtc": true,
             "challenge_id": challenge.challenge_id,
             "nonce": challenge.nonce,
             "generation": challenge.generation,
@@ -268,12 +276,12 @@ impl ClaimClient {
         let proof =
             sign_claim(&self.signer, report, &challenge, now).map_err(|_| ClaimFailure::Refused)?;
         let response = self.post(&url, proof, StatusCode::OK).await?;
-        let rtc_allowed = rtc_permission_header(response.headers())?;
+        let rtc_grant = rtc_grant(response.headers())?;
         let reply = read_body::<Reply>(response)
             .await?
             .validate(report, generation)
             .map_err(|_| ClaimFailure::Refused)?;
-        Ok(ClaimReply { reply, rtc_allowed })
+        Ok(ClaimReply { reply, rtc_grant })
     }
 
     async fn post(
@@ -308,6 +316,19 @@ async fn read_body<T: serde::de::DeserializeOwned>(response: Response) -> Result
         } else {
             ClaimFailure::Refused
         }
+    })
+}
+
+fn rtc_grant(headers: &HeaderMap) -> Result<Option<RtcGrant>, ClaimFailure> {
+    let allowed = rtc_permission_header(headers)?;
+    let mut values = headers.get_all("x-build-rtc-independent").iter();
+    let independent = values.next().map(|value| value.as_bytes());
+    // An ambiguous extension must not authorize signaling or interrupt HTTPS.
+    Ok(match (allowed, independent, values.next()) {
+        (Some(true), Some(b"true"), None) => Some(RtcGrant::Independent),
+        (Some(true), None, None) => Some(RtcGrant::Bootstrap),
+        (None, None, None) => None,
+        _ => Some(RtcGrant::Denied),
     })
 }
 

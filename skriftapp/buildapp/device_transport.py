@@ -12,6 +12,8 @@ from buildapp.accounts import AccountPolicyValues, account_policy
 from buildapp.bridge_http_auth import endpoint_is_current, endpoint_matches_pairing
 from buildapp.bridge_http_models import BridgeHttpEndpoint, BridgeHttpOption
 from buildapp.bridge_http_options import descriptor, pairing_generation as pairing_generation
+from buildapp.hosted_tunnel_assignments import independent_rtc
+from buildapp.hosted_tunnel_models import HostedTunnelAssignment
 from buildapp.models import Device
 
 
@@ -49,8 +51,21 @@ async def rtc_allowed(
         return True
     if policy is None:
         policy = await account_policy(db_session, owner)
-    if not policy.tunnel_access:
+    if not policy.build_webrtc:
+        return False
+    if await independent_rtc(db_session, device):
         return True
+    return await _legacy_rtc(db_session, device, policy)
+
+
+async def _legacy_rtc(db_session, device, policy):
+    """Released apps must still see the original transport, including after a bridge upgrade."""
+    if not policy.build_webrtc:
+        return False
+    if not policy.tunnel_access or policy.build_tunnel is False:
+        # A downgraded bridge also latches a tunnel reserved under the
+        # invite default. It cannot dial again until that assignment ends.
+        return not device.hosted_ready_once or await hosted_tunnel_source.current_assignment(db_session, device) is None
     if device.hosted_ready_once or os.environ.get(RTC_BOOTSTRAP_ENV, "on") != "on":
         return False
     endpoint = await db_session.scalar(
@@ -66,8 +81,18 @@ async def rtc_allowed(
 async def require_rtc_mint(
     db_session: AsyncSession, user_id: UUID, target: str | None,
 ) -> None:
-    """Require a device eligible for RTC when the caller has tunnel access."""
-    if not (await account_policy(db_session, user_id)).tunnel_access:
+    """A bridge update alone cannot remove the last route of pre-device-ID clients."""
+    policy = await account_policy(db_session, user_id)
+    if not policy.build_webrtc:
+        raise PermissionDeniedException("RTC requires an eligible device")
+    if not policy.tunnel_access and not await db_session.scalar(
+        select(HostedTunnelAssignment.device_id).join(Device, Device.id == HostedTunnelAssignment.device_id).where(
+            HostedTunnelAssignment.owner_user_id == user_id, HostedTunnelAssignment.state != "removing",
+            Device.owner_user_id == user_id, Device.approved.is_(True),
+            HostedTunnelAssignment.authorization_epoch == Device.authorization_epoch,
+            HostedTunnelAssignment.pairing_created_at == Device.created_at,
+        ).limit(1)
+    ):
         return
     try:
         device_id = UUID(target or "")
@@ -115,11 +140,13 @@ async def transport_projection(
                 reason = hosted_tunnel_source.setup_reason(assignment)
     transport = {
         "source": source,
-        "rtc_allowed": await rtc_allowed(db_session, device, policy=policy),
+        "rtc_allowed": await _legacy_rtc(db_session, device, policy),
         "reason": reason,
         "origin": origin,
         "assignment_revision": revision,
     }
+    if await independent_rtc(db_session, device):
+        transport["build_webrtc"] = policy.build_webrtc
     if source == "webrtc" and (setup := await hosted_tunnel_setup.offer(db_session, device, policy)):
         transport["tunnel_setup"] = setup
     return transport

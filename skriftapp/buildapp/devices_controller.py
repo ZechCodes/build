@@ -239,7 +239,10 @@ class DevicesController(Controller):
         await db_session.commit()
         return Response({
             "ok": True,
-            "entitlement_revision": 2 * policy.promotion_revision + int(policy.tunnel_access),
+            # A change prompts a fresh signed claim, including on released bridges.
+            "entitlement_revision": 2 * (
+                policy.promotion_revision + policy.webrtc_revision + policy.tunnel_revision
+            ) + int(policy.tunnel_access),
         })
 
     @get("/api/devices/{device_id:uuid}/status")
@@ -430,7 +433,10 @@ class DevicesController(Controller):
         user_id = await ephemeral_tokens.holder_of(
             db_session, purpose=GATEWAY_TOKEN_PURPOSE, raw=token, now=utc_now()
         )
-        if user_id is None or not await is_alpha_member(db_session, user_id):
+        if (
+            user_id is None or not await is_alpha_member(db_session, user_id)
+            or not (await account_policy(db_session, user_id)).build_webrtc
+        ):
             raise NotFoundException()
         return Response({"user_id": str(user_id)})
 

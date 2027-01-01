@@ -536,10 +536,27 @@ late. See the [dev deployment guide](../../deploy/k8s/dev/README.md) for setup.
 ## Hosted account policy
 
 `account set` changes a Build role (`--type member` or `--type admin`),
-tunnel access, plan or individual allowances independently. It returns the old
+connection grants, plan or individual allowances independently. It returns the old
 and new policy and writes an audit row for each committed change. `--dry-run`
 returns the proposed policy without writing it. Dev uses an explicit `--context`
 or `DEV_CONTEXT` and the `build-dev` namespace.
+
+Use `--build-webrtc on|off` and `--build-tunnel on|off` for independent
+grants. Each has its own revision and changes only when the policy changes.
+An inherited (`null`) tunnel grant follows existing access or the invite
+default on a compatible pairing. On migration an existing false tunnel policy
+stays denied until reviewed. Granting a tunnel leaves legacy setup disabled
+where it was disabled. Withdrawing it also clears legacy access. A WebRTC
+withdrawal can cut off a device's only working route. Check for another
+route before withdrawing either grant.
+
+The legacy `--tunnel-access on` enables old provisioning and returns the
+tunnel grant to inheritance. Either tunnel flag set to `off` explicitly
+denies the grant, even for an account with no legacy access. Supply only
+one tunnel flag per command. Upgrade all issuer and worker instances before
+changing grants. Keep grant-aware versions during rollback once independent
+connections are active. Old versions can ignore denials, create tunnels
+automatically or retire assignments that depend on the new policy.
 
 The **Invite preview** plan includes 10 GB of TURN egress per UTC month
 and three hosted tunnel slots. These preview allowances are reported only.

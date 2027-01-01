@@ -306,3 +306,78 @@ def test_successful_renewal_commits_only_before_and_after_provider(account, prov
     monkeypatch.setattr(ice_servers, "ice_servers", mint)
     assert issue(account).status_code == 201
     assert transactions == ["account", "tag", "commit", "mint", "commit"]
+
+
+def test_rtc_denial_during_renewal_stops_all_mints_and_reconciles_active_logins(account, provider, monkeypatch):
+    from buildapp.models import AccountPolicy
+
+    session = issue(account).json()["rtc_session_id"]
+
+    async def withdraw(db):
+        await db.merge(AccountPolicy(id=account.user, build_webrtc=False))
+        await db.commit()
+
+    def mint(*args, **kwargs):
+        on_database(account.client, withdraw)
+        return servers("raced")
+
+    monkeypatch.setattr(ice_servers, "ice_servers", mint)
+    response = issue(account)
+    assert response.status_code == 403 and PASSWORD not in response.text
+    check(account, session, False)
+    monkeypatch.setattr(ice_servers, "ice_servers", lambda *a, **kw: pytest.fail("denied mint"))
+    for path in (ICE, "/api/gateway-token"):
+        for query in ({}, {"device_id": str(account.device)}):
+            assert account.client.post(path, params=query).status_code == 403
+    assert issue(account).status_code == 403
+    sweep(account)
+    assert len(provider) == 2 and "raced" in provider
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_hosted_bridge_after_upgrade_and_operator_withdrawal(account, provider, monkeypatch, desktop):
+    from contextlib import asynccontextmanager
+
+    from buildapp import account_policy
+    from buildapp.models import AccountPolicy
+    from buildapp.test_disabled_account_access import RELAY
+    from buildapp.test_hosted_tunnel_claim import HOSTED, submit
+
+    async def configure(db):
+        device = await db.get(Device, account.device)
+        device.hosted_ready_once = True
+        db.add(AccountPolicy(id=account.user, tunnel_access=True))
+        await db.commit()
+        await submit(db, device, account.identity, HOSTED | {"independent_rtc": True})
+
+    on_database(account.client, configure)
+    if desktop:
+        account.client.cookies.clear()
+    headers = account.desktop if desktop else {}
+    relay = f"/internal/devices/{account.device}"
+    assert account.client.get(relay, headers=RELAY).json()["rtc_allowed"]
+    transport = account.client.get("/api/devices", headers=headers).json()["devices"][0]["transport"]
+    assert not transport["rtc_allowed"] and transport["build_webrtc"]
+    gateway = account.client.post("/api/gateway-token", headers=headers, params={"device_id": str(account.device)})
+    assert gateway.status_code == 201
+    validate = f"/internal/gateway-token/{gateway.json()['token']}"
+    assert account.client.get(validate, headers=RELAY).status_code == 200
+    session = issue(account, headers=headers).json()["rtc_session_id"]
+
+    async def change(db):
+        @asynccontextmanager
+        async def local_session(*args):
+            yield db
+
+        monkeypatch.setattr(account_policy, "policy_session", local_session)
+        await account_policy.set_policy("fixture", account.user, "test", build_webrtc=False)
+        assert (await db.get(AccountPolicy, account.user)).tunnel_access
+
+    on_database(account.client, change)
+    assert not account.client.get(relay, headers=RELAY).json()["rtc_allowed"]
+    assert account.client.get(validate, headers=RELAY).status_code == 404
+    assert issue(account, headers=headers).status_code == 403
+    assert rows(account)[0].retry_at is not None
+    check(account, session, False)
+    sweep(account)
+    assert len(provider) == 1

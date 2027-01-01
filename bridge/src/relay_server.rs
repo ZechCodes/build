@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::transport;
 
@@ -334,7 +334,16 @@ impl ReplayGuard {
     }
 }
 
+/// All openings for this authenticated socket share one pending answer.
+/// Dropping the sender wakes every waiter after the registry is updated.
+pub struct SessionCheck {
+    pub conn_id: u64,
+    pub start: bool,
+    pub done: watch::Receiver<()>,
+}
+
 struct ConnectedDevice {
+    pending: Option<watch::Sender<()>>,
     owner_user_id: String,
     out: Outbound,
     /// Which physical connection registered this entry — so a stale socket's late
@@ -384,6 +393,7 @@ impl RelayState {
         self.devices.insert(
             device_id.to_string(),
             ConnectedDevice {
+                pending: None,
                 owner_user_id: owner_user_id.to_string(),
                 out,
                 conn_id,
@@ -442,6 +452,48 @@ impl RelayState {
     }
 
     // ----- routing -----------------------------------------------------------
+
+    /// Only authenticated clients targeting their own connected device can
+    /// trigger an issuer lookup. Never consult a device ID from the wire alone.
+    pub fn session_check(&mut self, client_id: u64, device_id: &str) -> Option<SessionCheck> {
+        let device = self.devices.get_mut(device_id)?;
+        if self.clients.get(&client_id)?.user_id != device.owner_user_id {
+            return None;
+        }
+        let start = device.pending.is_none();
+        let sender = device.pending.get_or_insert_with(|| watch::channel(()).0);
+        Some(SessionCheck {
+            conn_id: device.conn_id,
+            start,
+            done: sender.subscribe(),
+        })
+    }
+
+    pub fn finish_session_check(&mut self, device_id: &str, conn_id: u64, answer: Option<bool>) {
+        if answer == Some(false) {
+            self.remove_device(device_id, conn_id);
+        } else if let Some(device) = self
+            .devices
+            .get_mut(device_id)
+            .filter(|d| d.conn_id == conn_id)
+        {
+            device.pending = None;
+        }
+    }
+
+    /// A replacement socket must get its own check, even under the same owner.
+    pub fn open_checked_session(
+        &mut self,
+        session_id: &str,
+        client_id: u64,
+        device_id: &str,
+        conn_id: u64,
+    ) -> Option<Outbound> {
+        if self.devices.get(device_id)?.conn_id != conn_id {
+            return None;
+        }
+        self.open_session(session_id, client_id, device_id)
+    }
 
     /// Open a session from a client to a device, enforcing ownership. Returns the
     /// device's outbound to forward the `session_init` to, or `None` if the device is
@@ -720,6 +772,27 @@ mod tests {
         let (out, rx) = outbound_channel();
         drop(rx);
         assert_eq!(out.send("y".into()), Err(OutboundSendError::Closed));
+    }
+
+    #[test]
+    fn opening_checks_never_cross_owners_or_device_reconnections() {
+        let mut state = RelayState::new();
+        let client = state.add_client("owner", outbound_channel().0);
+        let foreign = state.add_client("other", outbound_channel().0);
+        state.add_device("device", "owner", outbound_channel().0);
+        assert!(state.session_check(foreign, "device").is_none());
+        let old = state.session_check(client, "device").unwrap();
+        assert!(old.start);
+        let new = state.add_device("device", "owner", outbound_channel().0);
+        assert!(state.session_check(client, "device").unwrap().start);
+        state.finish_session_check("device", old.conn_id, Some(false));
+        assert!(!state.session_check(client, "device").unwrap().start);
+        assert!(state
+            .open_checked_session("s", client, "device", old.conn_id)
+            .is_none());
+        assert!(state
+            .open_checked_session("s", client, "device", new)
+            .is_some());
     }
 
     #[test]

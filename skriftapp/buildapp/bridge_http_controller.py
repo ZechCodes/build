@@ -60,9 +60,11 @@ logger = logging.getLogger(__name__)
 
 
 def claim_response(result, status_code):
-    payload, rtc_allowed = result
+    payload, permission = result
     reply = response(payload, status_code)
-    reply.headers["X-Build-RTC-Allowed"] = "true" if rtc_allowed else "false"
+    reply.headers["X-Build-RTC-Allowed"] = "true" if permission.allowed else "false"
+    if permission.independent:
+        reply.headers["X-Build-RTC-Independent"] = "true"
     return reply
 
 

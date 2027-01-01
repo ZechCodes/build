@@ -70,7 +70,9 @@ export function mountConnectionAllowances(host, deviceId) {
     review = new AbortController();
     const confirmed = await confirmAction({
       title: "Set up Build HTTPS tunnel?",
-      intro: "This reserves one tunnel slot for this device. When the tunnel is ready, WebRTC may be disabled. Choose the tunnel separately to use it.",
+      intro: deviceFor(deviceId)?.transport?.build_webrtc === true
+        ? "This reserves one tunnel slot for this device. WebRTC stays available. Choose the tunnel separately to use it."
+        : "This reserves one tunnel slot for this device. When the tunnel is ready, WebRTC may be disabled. Choose the tunnel separately to use it.",
       warnings: ["Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic sent through the tunnel."],
       confirmLabel: "Set up tunnel",
       scrollable: true,

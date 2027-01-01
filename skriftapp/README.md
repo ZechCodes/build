@@ -123,9 +123,11 @@ secret is supplied as `WEBHOOK_ROTATION_SECRET_KEY`; it never replaces the key.
 deployment is imported unchanged when no key is stored yet. Rotating
 `SECRET_KEY` does not change the fingerprint key or revoke access to it.
 
-`BUILD_RTC_BOOTSTRAP` controls the WebRTC bootstrap exception for accounts with
-tunnel access. It defaults to `on` when unset. Every explicit value except the
-case-sensitive `on` disables the exception, including an empty value.
+`BUILD_RTC_BOOTSTRAP` controls the legacy WebRTC bootstrap exception for accounts with
+tunnel access. It defaults to `on` when unset. Every explicit value except
+the case-sensitive `on` disables the exception, including an empty value.
+On [compatible pairings](#independent-grants-rollout), the independent
+WebRTC grant replaces this exception for new clients.
 
 Optional: `GITHUB_RELEASES_TOKEN` — a fine-grained GitHub PAT with `Contents:
 read` on `ZechCodes/build`, the one repository everything ships from
@@ -177,9 +179,50 @@ capacity of 10 covers only three full allowances. Obtain approval for more
 capacity before inviting people with tunnels.
 
 To roll back, clear TURN controls to restore ordinary issuance. Already
-queued revocations still run. Disable tunnel setup on the issuer first.
-Keep the worker switch enabled to prevent automatic creation. Clearing
-it on the worker restores legacy automatic provisioning for eligible devices.
+queued revocations still run. To pause reservations, follow the steps below.
+Clearing `BUILD_TUNNEL_LIMITS` removes the allowance check and restores
+automatic provisioning only for eligible legacy pairings.
+
+### Independent grants rollout
+
+1. Apply migration `ce359d17a944` once. Leave the database expanded on
+   application rollback. The prior image can read and write its columns
+   with `BUILD_MIGRATE_ON_START=0`. Do not run an older migrator against
+   a newer head. The downgrade refuses unrepresentable policy, migrated
+   pairings and assignments that would be lost.
+2. Upgrade and drain old tunnel workers, then roll the issuer and SPA.
+   Keep `BUILD_INVITE_TUNNELS` unset. Existing bridges retain bootstrap
+   and their current tunnel behavior.
+3. Roll the relay before using independent withdrawals. Both versions check
+   the same permission at device admission and every minute. The previous
+   version allows two existing sockets to open sessions until that check.
+   The upgraded relay shares a check across concurrent openings to one
+   device connection. After 30 ms it uses the socket's last authorization.
+   A denial within the five-second lookup closes that connection and its
+   sessions. An outage leaves established sockets intact.
+4. Before upgrading bridges, drain old issuers and verify the issuer's
+   `HOSTED_TUNNEL_ZONE_NAME`, host prefix, account ID and wrapping key
+   match the worker. Only the worker needs the provider write token.
+   Upgrade a bridge to activate that pairing on its next signed claim.
+   Existing tunnels continue. For new ones, open **Devices & keys →
+   device → Connection → Set up Build HTTPS tunnel** and separately
+   choose the tunnel after reviewing its reader.
+5. Only after capacity and release approval, `BUILD_INVITE_TUNNELS=1`
+   on the issuer offers new reservations to active redeemed invites
+   without an override or prior withdrawal. Every other value leaves this
+   default off. Explicit grants and existing access continue. The worker
+   recognizes committed reservations independently of that switch.
+   Neither allowance enforcement switch changes.
+
+To stop invite expansion, unset `BUILD_INVITE_TUNNELS`. To pause *all*
+new explicit reservations, remove only the issuer's
+`HOSTED_TUNNEL_ZONE_NAME`. Keep its host prefix, account ID and wrapping
+key, and leave the worker running for existing slots, cleanup and revocation.
+Reverting a bridge restores the old WebRTC rule on its next signed report.
+Roll back only to a grant-aware issuer and worker once using independent
+denials or newly granted tunnels. Older binaries cannot enforce those
+denials or recognize new-only reservations. Before activation the prior
+image can be restored directly with the expanded schema.
 
 ### Hosted tunnel worker
 

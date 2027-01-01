@@ -131,6 +131,8 @@ def test_account_set_requires_context_and_valid_identity_before_exec(
 @pytest.mark.parametrize("options", [
     [],
     ["--tunnel-access", "maybe"],
+    ["--build-webrtc", "maybe"],
+    ["--build-tunnel", "off", "--tunnel-access", "on"],
     ["--user-id", "broken"],
     pytest.param(
         ["--context", "dev-operator", "--type", "admin", "--authorize-prod", *PROD_CONFIRM],
@@ -233,6 +235,8 @@ def test_prod_lookup_refuses_wrong_context(tmp_path, capsys):
 
 @pytest.mark.parametrize("options", [
     ["--type", "member"],
+    ["--build-webrtc", "off", "--build-tunnel", "on", "--dry-run"],
+    ["--build-tunnel", "off"],
     ["--plan", "invite_preview", "--turn-limit-bytes", "25000000000", "--tunnel-limit", "0"],
     ["--plan", "default", "--turn-limit-bytes", "default", "--tunnel-limit", "default", "--dry-run"],
 ])

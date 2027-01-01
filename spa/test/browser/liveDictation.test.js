@@ -112,6 +112,7 @@ it.each([320, 1280])("hears speech after the draft without submitting it at %i p
     expect(await field.evaluate(input => getComputedStyle(input, "::placeholder").color)).toBe(transparent);
     expect(await preview.locator("span").first().isVisible()).toBe(true);
     await field.focus();
+    await settledStyles(page);
     expect(await field.evaluate(input => getComputedStyle(input).color)).not.toBe(transparent);
     expect(await preview.locator("span").first().isVisible()).toBe(false);
     await field.evaluate((input) => input.setSelectionRange(7, 13));

@@ -370,3 +370,27 @@ def test_device_transport_readiness_resets_when_device_is_paired_again(
 
     with client.portal() as portal:
         portal.call(inspect)
+
+
+def test_capability_alone_does_not_break_legacy_webrtc_on_a_sibling(transport_client, monkeypatch):
+    from buildapp.models import HostedModeReport
+
+    monkeypatch.delenv(ice_servers.CF_TURN_KEY_ID_ENV, raising=False)
+    client = transport_client
+    owner = sign_in_member(client)
+
+    async def seed():
+        async with client.app.state.make_session() as db:
+            await store_device(db, owner)
+            device = await store_device(db, owner)
+            db.add(HostedModeReport(
+                device_id=device.id, owner_user_id=owner, pairing_created_at=device.created_at,
+                authorization_epoch=device.authorization_epoch, mode="off", hosted_capable=False,
+                independent_rtc=True, explicit_setup=True, revision=uuid4(),
+            ))
+            await db.commit()
+
+    with client.portal() as portal:
+        portal.call(seed)
+    assert client.post("/api/gateway-token").status_code == 201
+    assert client.post("/api/rtc/ice-servers").json() == {"iceServers": ice_servers.STUN_ONLY}

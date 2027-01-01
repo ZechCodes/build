@@ -8,12 +8,12 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp.accounts import account_policy
 from buildapp.bridge_http_proofs import canonical_origin
 from buildapp.cloudflare_tunnels import HOST_PREFIX, label_from_host_label
 from buildapp.hosted_tunnel_assignments import (
     HostedModeSource,
     PairingIdentity,
+    eligible_pairing,
     get_current_assignment,
 )
 from buildapp.hosted_tunnel_credentials import (
@@ -75,7 +75,8 @@ def setup_reason(row: HostedTunnelAssignment | None) -> str:
 
 
 async def has_tunnel_access(db, device):
-    return (await account_policy(db, device.owner_user_id)).tunnel_access
+    pairing = PairingIdentity.from_device(device)
+    return pairing is not None and await eligible_pairing(db, pairing)
 
 
 async def current_assignment(db, device) -> HostedTunnelAssignment | None:

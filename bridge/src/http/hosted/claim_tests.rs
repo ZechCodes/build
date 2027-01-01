@@ -19,6 +19,26 @@ fn rtc_permission_header_distinguishes_legacy_and_rejects_ambiguity() {
 }
 
 #[test]
+fn independent_rtc_requires_two_unambiguous_headers() {
+    use RtcGrant::*;
+    let mut headers = HeaderMap::new();
+    assert_eq!(rtc_grant(&headers), Ok(None));
+    headers.insert("x-build-rtc-allowed", "true".parse().unwrap());
+    assert_eq!(rtc_grant(&headers), Ok(Some(Bootstrap)));
+    headers.insert("x-build-rtc-independent", "true".parse().unwrap());
+    assert_eq!(rtc_grant(&headers), Ok(Some(Independent)));
+    headers.insert("x-build-rtc-allowed", "false".parse().unwrap());
+    assert_eq!(rtc_grant(&headers), Ok(Some(Denied)));
+    headers.remove("x-build-rtc-allowed");
+    assert_eq!(rtc_grant(&headers), Ok(Some(Denied)));
+    headers.insert("x-build-rtc-allowed", "true".parse().unwrap());
+    headers.append("x-build-rtc-independent", "true".parse().unwrap());
+    assert_eq!(rtc_grant(&headers), Ok(Some(Denied)));
+    headers.insert("x-build-rtc-independent", "unknown".parse().unwrap());
+    assert_eq!(rtc_grant(&headers), Ok(Some(Denied)));
+}
+
+#[test]
 fn hosted_claim_proofs_match_issuer_fixture() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let mut identity = crate::identity::generate("hosted test");
@@ -61,7 +81,11 @@ fn hosted_claim_proofs_match_issuer_fixture() {
             CHALLENGE_TYPE,
             &case["challenge_proof_claims"],
         );
-        assert_proof(&key, &claim, CLAIM_TYPE, expected);
+        // The released challenge stays byte-compatible across issuer versions.
+        // Advertise independent RTC only inside the one-use signed claim.
+        let mut upgraded = expected.clone();
+        upgraded["independent_rtc"] = json!(true);
+        assert_proof(&key, &claim, CLAIM_TYPE, &upgraded);
         let reply: Reply = serde_json::from_value(case["response"]["body"].clone()).unwrap();
         reply
             .validate(

@@ -20,7 +20,7 @@ from buildapp.bridge_http_models import BridgeHttpClient
 from buildapp.build_channel import provide_build_channel
 from buildapp.clock import utc_now
 from buildapp.device_transport import rtc_allowed
-from buildapp.models import Device
+from buildapp.models import AccountPolicy, Device
 from buildapp.token_hash import token_hash
 from buildapp.turn_models import RtcSession, TurnDesktopSession, TurnLogin
 from buildapp.webhook_queue_provider import app_session_maker
@@ -51,6 +51,7 @@ def lost_access(authority=TurnLogin):
     ).exists()
     return or_(
         authority.user_id.not_in(current_alpha_members()),
+        authority.user_id.in_(select(AccountPolicy.id).where(AccountPolicy.build_webrtc.is_(False))),
         authority.device_id.is_not(None) & ~pairing,
         authority.binding_hash.in_(logout),
         authority.desktop_jti.is_not(None) & authority.desktop_jti.in_(select(RevokedToken.jti)),

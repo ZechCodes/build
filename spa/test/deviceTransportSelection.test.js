@@ -227,3 +227,34 @@ describe("registered HTTPS addresses", () => {
     expect(rowFor(badPairing, homeId)?.state).not.toBe("ready");
   });
 });
+
+it("allows Automatic to fall back to WebRTC after hosted readiness without moving a tunnel pin", () => {
+  const record = device({ ...hostedRoute, build_webrtc: true });
+  const model = connectionOptions(record, null, true, automatic);
+  expect(model.selection.kind).toBe("webrtc");
+  expect(rowFor(model, "webrtc").state).toBe("ready");
+  const pin = choiceForOption(rowFor(model, "hosted"));
+  expect(selectDeviceTransport(record, null, true, pin)).toMatchObject({ kind: "http", origin: hosted });
+});
+
+it("keeps a WebRTC pin on denial or downgrade and never promotes an independent offer to HTTPS", () => {
+  const pin = { id: "webrtc" };
+  for (const transport of [hostedRoute, { ...hostedRoute, rtc_allowed: true, build_webrtc: false },
+    { ...hostedRoute, build_webrtc: "true" }]) {
+    expect(connectionOptions(device(transport), null, true, pin)).toMatchObject({
+      selectedId: "webrtc", selection: { kind: "blocked" },
+    });
+  }
+  const current = device({ ...hostedRoute, build_webrtc: true });
+  expect(connectionOptions(current, null, true)).toMatchObject({
+    selectedId: "automatic", selection: { kind: "webrtc" },
+  });
+});
+
+it("retains an explicit personal URL when upgrading a cached independent listing", () => {
+  const current = device({ ...personalRoute, rtc_allowed: false, build_webrtc: true });
+  expect(connectionOptions(current, manual, true)).toMatchObject({
+    selectedId: "personal", needsConsent: true, selection: { kind: "http", origin: personal },
+  });
+  expect(connectionOptions(current, null, true).selection.kind).toBe("webrtc");
+});

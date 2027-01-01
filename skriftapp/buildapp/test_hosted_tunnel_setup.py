@@ -200,3 +200,89 @@ async def test_administrator_without_invite_keeps_existing_grant(db):
     policy.tunnel_access = True
     await db.commit()
     assert await reserve(db, owner, device.id, revision) == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_independent_setup_is_explicit_and_reservations_survive_rollbacks(env, monkeypatch, legacy):
+    from buildapp.accounts import account_policy
+    from buildapp.hosted_tunnel_setup import offer
+
+    monkeypatch.delenv("BUILD_TUNNEL_LIMITS")
+    monkeypatch.delenv("BUILD_INVITE_TUNNELS", raising=False)
+    user = env.device.owner_user_id
+    async with env.db() as db:
+        policy = await db.get(AccountPolicy, user)
+        policy.tunnel_access = legacy
+        policy.tunnel_limit = 0
+        device = await db.get(Device, env.device.id)
+        revision = await report(db, device)
+        mode = await db.scalar(select(HostedModeReport))
+        mode.independent_rtc = mode.explicit_setup = True
+        await db.commit()
+        current = await account_policy(db, user)
+        if not legacy:
+            assert await offer(db, device, current) is None
+            with pytest.raises(PermissionDeniedException):
+                await reserve(db, user, device.id, revision)
+            await db.rollback()
+            await db.refresh(device)
+        monkeypatch.setenv("BUILD_INVITE_TUNNELS", "1")
+        assert await offer(db, device, current) == {"state": "available", "revision": revision}
+    worker = env.worker()
+    await worker.reconcile_once()
+    assert not await env.row() and not env.api.tunnels
+    async with env.db.begin() as db:
+        assert await reserve(db, user, device.id, revision) == "pending"
+    pending = await env.row()
+    monkeypatch.delenv("BUILD_INVITE_TUNNELS")
+    await worker.reconcile_once()
+    ready = await env.claimable()
+    assert (ready.hostname, ready.generation) == (pending.hostname, pending.generation)
+    async with env.db.begin() as db:
+        mode = await db.scalar(select(HostedModeReport))
+        mode.independent_rtc = False
+    await worker.reconcile_once()
+    assert (await env.claimable()).tunnel_id == ready.tunnel_id
+    async with env.db.begin() as db:
+        from buildapp.device_transport import rtc_allowed
+
+        assert not await rtc_allowed(db, device)
+        (await db.get(AccountPolicy, user)).build_tunnel = False
+    await worker.reconcile_once()
+    assert await env.claimable() is None
+    await worker.reconcile_once()
+    assert not await env.row() and not env.api.tunnels
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["invite", "denied", "withdrawn", "legacy", "administrator"])
+async def test_invite_rollout_only_offers_to_eligible_modern_pairings(db, monkeypatch, case):
+    from buildapp.accounts import account_policy
+    from buildapp.device_transport import transport_projection
+
+    monkeypatch.delenv("BUILD_TUNNEL_LIMITS")
+    monkeypatch.setenv("BUILD_INVITE_TUNNELS", "1")
+    email = "account@example.test"
+    user = await add_account(db, email, administrator=case == "administrator")
+    if case != "administrator":
+        await add_member(db, user, email)
+    if case == "denied":
+        db.add(AccountPolicy(id=user, build_tunnel=False))
+    if case == "withdrawn":
+        db.add(AccountPolicy(id=user, promotion_revision=2))
+    device = await store_device(db, user)
+    revision = await report(db, device)
+    mode = await db.scalar(select(HostedModeReport))
+    mode.independent_rtc = mode.explicit_setup = case != "legacy"
+    await db.commit()
+    policy = await account_policy(db, user)
+    listing = await transport_projection(db, device, None, policy=policy)
+    assert listing["rtc_allowed"] and not policy.tunnel_access
+    if case == "invite":
+        assert listing["tunnel_setup"] == {"state": "available", "revision": revision}
+        assert await reserve(db, user, device.id, revision) == "pending"
+    else:
+        assert "tunnel_setup" not in listing
+        with pytest.raises(PermissionDeniedException):
+            await reserve(db, user, device.id, revision)

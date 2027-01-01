@@ -206,6 +206,10 @@ def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settin
     assert_tunnel_mount(app, app_container, prefix=prefix, optional=True, keys={"wrapping-key"})
     assert_tunnel_mount(worker, worker_container, prefix=prefix, optional=False, keys={"wrapping-key", "api-token"})
     assert_worker_settings(worker_container)
+    issuer = {entry["name"]: entry for entry in app_container["env"]}
+    if channel == "dev":
+        assert issuer["HOSTED_TUNNEL_ZONE_NAME"]["value"] == "builduser.net"
+    assert "BUILD_INVITE_TUNNELS" not in issuer
 
 
 def test_production_tunnel_operator_config_has_only_placeholders_and_limit_defaults():

@@ -25,6 +25,10 @@ class AccountPolicyValues:
     plan_id: str | None = None
     turn_limit_bytes: int | None = None
     tunnel_limit: int | None = None
+    build_webrtc: bool = True
+    build_tunnel: bool | None = None  # Inherit existing access or the invite default.
+    webrtc_revision: int = 0
+    tunnel_revision: int = 0
 
 
 async def account_policy(db_session: AsyncSession, user_id: UUID) -> AccountPolicyValues:
@@ -33,6 +37,8 @@ async def account_policy(db_session: AsyncSession, user_id: UUID) -> AccountPoli
         select(
             AccountPolicy.account_type, AccountPolicy.tunnel_access, AccountPolicy.promotion_revision,
             AccountPolicy.plan_id, AccountPolicy.turn_limit_bytes, AccountPolicy.tunnel_limit,
+            AccountPolicy.build_webrtc, AccountPolicy.build_tunnel,
+            AccountPolicy.webrtc_revision, AccountPolicy.tunnel_revision,
         ).where(AccountPolicy.id == user_id)
     )
     row = result.one_or_none()

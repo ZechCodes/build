@@ -766,7 +766,11 @@ impl BranchSave {
         }
         let journal = format!("Build workspace suspension {transaction}");
         let log = repo.reflog(&refname).map_err(display)?;
-        if log.get(0).and_then(|entry| entry.message()).map(str::trim) != Some(journal.as_str()) {
+        if !log.get(0).is_some_and(|entry| {
+            entry
+                .message()
+                .is_some_and(|message| message.trim() == journal)
+        }) {
             return Err(format!("Source branch {branch} was updated by another operation. Build kept its current tip."));
         }
         require_unoccupied(source, branch, None)?;

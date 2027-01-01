@@ -1149,6 +1149,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: registry_root.join(".locks").join(&id).is_file(),
+            suspension: None,
         };
         if let Some(proof) = proof {
             workspace.directories[0].finished_head = proof

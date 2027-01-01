@@ -258,7 +258,10 @@ impl AppState {
             .get(id)
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?
             .clone();
-        self.refuse_archived_project(&row.project_id)?;
+        self.refuse_archived_project(&row.project_id)
+            .map_err(|error| {
+                crate::api::v1::reviews::errors::encode(error.code(), error.message(), Value::Null)
+            })?;
         if matches!(action, Action::Resume) {
             return self.workspace_resume(row);
         }
@@ -420,7 +423,10 @@ impl crate::app::transactions::AgentWrite<'_> {
         let Some(row) = self.suspended_workspace_at(&run.worktree.path).cloned() else {
             return Ok(());
         };
-        self.refuse_archived_project(&row.project_id)?;
+        self.refuse_archived_project(&row.project_id)
+            .map_err(|error| {
+                crate::api::v1::reviews::errors::encode(error.code(), error.message(), Value::Null)
+            })?;
         let reply = self.workspace_resume(row)?;
         let (_, work) = reply.into_parts();
         let Some(work) = work else { return Ok(()) };

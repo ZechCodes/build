@@ -167,3 +167,52 @@ describe("selection from the committed device record", () => {
     expect(rowFor(connectionOptions(device(), { ...manual, deviceId: "other" }, false), "manual")).toBeUndefined();
   });
 });
+
+describe("registered HTTPS addresses", () => {
+  const home = {
+    option_id: "dd2399c1-5494-46d5-893a-e8fb8af5d140", origin: "https://192.168.1.2:9443",
+    endpoint_epoch: "first", termination: "direct", enabled: true, assignment_revision: null,
+  };
+  const office = { ...home, option_id: "ab2399c1-5494-46d5-893a-e8fb8af5d141", origin: "https://studio.example" };
+  const listing = (http_endpoints, overrides) => ({
+    ...device(hostedRoute), transport_public_key_b64: "key", pairing_generation: "a".repeat(64), http_endpoints, ...overrides,
+  });
+  const model = (rows, selected = automatic) => connectionOptions(listing(rows), null, true, selected);
+  const homeId = "direct-" + home.option_id;
+  it("lists Direct addresses alongside the hosted tunnel and keeps the pin across a certificate renewal", () => {
+    const before = model([home, office]);
+    const pin = choiceForOption(rowFor(before, homeId));
+    expect(rowFor(before, "hosted")).toMatchObject({ origin: hosted });
+    expect(rowFor(before, "direct-" + office.option_id)).toMatchObject({ label: "Direct HTTPS", state: "ready" });
+    const first = model([home, office], pin);
+    expect(first.selection).toMatchObject({ source: "direct", origin: home.origin, endpointEpoch: "first",
+      optionId: home.option_id, pairingGeneration: "a".repeat(64) });
+    const second = model([{ ...home, endpoint_epoch: "second" }, office], pin);
+    expect(second.needsConsent).toBe(false);
+    expect(second.selection.key).not.toBe(first.selection.key);
+    expect(second.selection.endpointEpoch).toBe("second");
+    expect(model([office], pin)).toMatchObject({ selectedId: homeId, selection: { kind: "blocked" } });
+    expect(model([{ ...home, origin: "https://new.example" }], pin)).toMatchObject({
+      needsConsent: true, selection: { kind: "blocked" },
+    });
+    expect(model([{ ...home, termination: "unknown" }], pin).selection.kind).toBe("blocked");
+  });
+  it("does not promote legacy unknown termination or duplicate the legacy direct route", () => {
+    const legacy = { ...home, option_id: "legacy", origin: personal };
+    const select = (row) => connectionOptions(listing([row], { transport: personalRoute }), manual, true, automatic);
+    expect(select(legacy).options.map((o) => o.id)).toEqual(["webrtc", "direct-legacy"]);
+    expect(select({ ...legacy, termination: "unknown" }).options.map((o) => o.id)).toEqual(["webrtc", "personal"]);
+  });
+  it("refuses conflicting, disabled or malformed descriptors before dial", () => {
+    const cases = [
+      [home, { ...office, origin: home.origin }], [home, { ...office, option_id: home.option_id }],
+      [{ ...home, enabled: false }], [{ ...home, assignment_revision: 2 }], [{ ...home, origin: "https://127.1" }],
+      [{ ...home, endpoint_epoch: "" }], [{ ...home, option_id: "hosted" }], [null, { ...home, origin: hosted }],
+    ];
+    for (const rows of cases) {
+      expect(model(rows).options.some((o) => o.source === "direct" && o.state === "ready")).toBe(false);
+    }
+    const badPairing = connectionOptions(listing([home], { pairing_generation: null }), null, true, automatic);
+    expect(rowFor(badPairing, homeId)?.state).not.toBe("ready");
+  });
+});

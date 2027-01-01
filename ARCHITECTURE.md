@@ -11437,17 +11437,45 @@ Terminal ownership for HTTPS devices is negotiated separately below.
 list and Add by URL settings into the Connection picker. Actions, files,
 terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-still supplies the WebRTC decision and the one registered HTTPS endpoint.
+still supplies the WebRTC decision and the legacy personal or hosted endpoint.
+The device listing also includes per-address HTTPS registrations. Only an
+explicit direct termination declaration on a current registration can create
+a Direct HTTPS option. Unknown termination still requires tunnel consent.
+
+The picker shows Add and Manage only when the device’s cached greeting
+reports API 3.90.0 or later and advertises `connections.setup`. Reconnecting
+keeps the cached controls visible.
+The bridge’s profile list identifies which saved addresses reserve each bind,
+including disabled addresses and overlapping wildcard binds. When editing
+an address, only its own reservation can be reused.
+
+**Device → Connection → Add Direct HTTPS** asks the paired bridge for
+its certificate and listener profiles. The app tests a canonical origin and
+a selected profile before submitting an edit against the listed revision.
+Each request uses a fresh, sealed owner authorization. Profile IDs stay in
+the open dialog, and the app never asks for a file path. A failed network
+probe after local verification leaves an explicit **Save anyway** choice,
+since a public address may be unreachable from its own network. A different
+certificate on the same live bind produces `in_use` instead. The owner must
+switch to another connection and disable that address before testing it.
+Manage uses the same flow to edit or re-enable a route. Disable and remove
+ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try Build WebRTC when allowed. Every current HTTPS address requires a choice because no current registration attests where HTTPS ends. If WebRTC is disabled, explain why and offer the picker even on first launch. |
+| Automatic | Try Build WebRTC when allowed. Direct HTTPS is available in the picker. Tunnels always require a choice. If WebRTC is disabled, explain why and offer the picker even on first launch. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
-| Upgrade with a working HTTPS selection | Import the route from this client's previous cached listing and URL setting. Keep using the same route and request review of the disclosure. The promotion notice is independent of this choice. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available address never moves Automatic onto HTTPS. |
+| Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
+| First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
+| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto that tunnel. |
 
 `connectionChoices.js` saves a local choice under the authenticated account,
-device, fingerprint and pinned transport key. An empty choice record also
+device, pairing generation, fingerprint and pinned transport key. Recreating
+a pairing changes its generation even when both keys and IDs match.
+For named addresses the browser and desktop bind discovery to the option,
+origin, pairing generation and endpoint epoch. A new epoch retires an old
+grant without changing the choice for the same address and reader.
+An empty choice record also
 marks migration complete. The listing carries policy and device information
 in one cache commit. Choices supply no authority. The existing verified
 discovery and grant renewal paths still check access on use. A switched

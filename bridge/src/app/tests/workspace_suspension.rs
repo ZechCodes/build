@@ -447,3 +447,131 @@ fn suspension_refuses_hidden_tracked_changes_and_keeps_legacy_additions() {
         b"keep this plain addition"
     );
 }
+
+#[test]
+fn suspension_resume_refuses_a_moved_missing_or_occupied_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "branch-check");
+    let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    let branch = git_answer(&checkout, &["symbolic-ref", "HEAD"]);
+    let original = git_answer(&checkout, &["rev-parse", "HEAD"]);
+    git_in(
+        &checkout,
+        &["commit", "--allow-empty", "-m", "Local checkout tip"],
+    );
+    let head = git_answer(&checkout, &["rev-parse", "HEAD"]);
+    let params = json!({ "workspace_id": id });
+    let suspended = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+
+    git_in(&source, &["update-ref", &branch, &original, &head]);
+    let moved = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(moved["ok"], false, "{moved}");
+    assert!(moved.to_string().contains("moved"), "{moved}");
+    git_in(&source, &["update-ref", "-d", &branch, &original]);
+    let missing = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(missing["ok"], false, "{missing}");
+    assert!(missing.to_string().contains("missing"), "{missing}");
+
+    git_in(&source, &["update-ref", &branch, &head]);
+    let alias = tmp.path().join("occupies-branch");
+    git_in(
+        &source,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            alias.to_str().unwrap(),
+            &head,
+        ],
+    );
+    git_in(&alias, &["symbolic-ref", "HEAD", &branch]);
+    let used = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(used["ok"], false, "{used}");
+    assert!(used.to_string().contains("checked out"), "{used}");
+    assert!(!checkout.exists());
+    git_in(&source, &["worktree", "remove", alias.to_str().unwrap()]);
+    let resumed = app.handle(req("workspace.resume", params));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(git_answer(&checkout, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn suspension_never_moves_a_git_addition_shared_with_another_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let added_source = init_repo_named(tmp.path(), "additional-source");
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "keeps-shared");
+    let added = app.handle(req(
+        "workspace.add_directory",
+        json!({
+            "workspace_id": id, "path": added_source
+        }),
+    ));
+    assert_eq!(added["ok"], true, "{added}");
+    let row = app.workspaces.get(&id).unwrap().clone();
+    let original = &row.directories[0].path;
+    let shared = &row.directories[1];
+    let alias_id = workspace(&mut app, &project, "another-owner");
+    let mut alias = app.workspaces.get(&alias_id).unwrap().clone();
+    alias.directories.push(shared.clone());
+    app.workspaces
+        .install_shared_workspace(std::sync::Arc::new(alias));
+    let head = git_answer(&shared.path, &["rev-parse", "HEAD"]);
+
+    let params = json!({ "workspace_id": id });
+    let suspended = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert!(!original.exists());
+    assert_eq!(git_answer(&shared.path, &["rev-parse", "HEAD"]), head);
+    let resumed = app.handle(req("workspace.resume", params));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(git_answer(&shared.path, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn suspension_refuses_diverged_private_branch_without_saving_its_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "diverged-private");
+    let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    git_in(&source, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git_in(
+        &source,
+        &[
+            "clone",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    git_in(&checkout, &["checkout", "-b", "conflict"]);
+    git_in(
+        &checkout,
+        &["commit", "--allow-empty", "-m", "Workspace change"],
+    );
+    git_in(&checkout, &["branch", "another-local-branch"]);
+    git_in(&source, &["checkout", "-b", "conflict"]);
+    git_in(&source, &["commit", "--allow-empty", "-m", "Source change"]);
+    let head = git_answer(&source, &["rev-parse", "HEAD"]);
+    git_in(&source, &["checkout", "main"]);
+    let refused = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused.to_string().contains("diverged"), "{refused}");
+    assert_eq!(
+        git_answer(&source, &["rev-parse", "refs/heads/conflict"]),
+        head
+    );
+    assert!(git_answer(&source, &["branch", "--list", "another-local-branch"]).is_empty());
+    assert!(!crate::workspace::suspension::branch_protected(
+        &source,
+        "another-local-branch"
+    ));
+    assert!(checkout.exists());
+}

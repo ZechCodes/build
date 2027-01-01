@@ -29,7 +29,7 @@ struct Claim {
 
 struct Probe {
     claim: Arc<Claim>,
-    aliases: RemovalAliases,
+    aliases: Vec<RemovalAliases>,
     shared: HashSet<String>,
     rift_root: std::path::PathBuf,
     action: Action,
@@ -61,7 +61,12 @@ impl DeferredGitWork for Probe {
             &mut blockers,
             self.claim.stop.clone(),
         );
-        if !self.claim.row.locked && !self.aliases.reclaim_physically_current() {
+        if !self.claim.row.locked
+            && self
+                .aliases
+                .iter()
+                .any(|alias| !alias.reclaim_physically_current())
+        {
             blockers.push(Blocker::workspace(
                 "Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts.",
             ));
@@ -113,7 +118,11 @@ impl Probe {
     fn final_blockers(&self, app: &AppState) -> Vec<Blocker> {
         let mut blockers = app.suspension_blockers(&self.claim.row, true);
         if !self.claim.lease.live()
-            || (!self.claim.row.locked && !self.aliases.registry_current(app))
+            || (!self.claim.row.locked
+                && self
+                    .aliases
+                    .iter()
+                    .any(|alias| !alias.registry_current(app)))
             || app.workspaces.get(&self.claim.row.id) != Some(&self.claim.row)
         {
             blockers.push(Blocker::workspace(
@@ -272,8 +281,13 @@ impl AppState {
                 )],
             ));
         }
-        let aliases = RemovalAliases::capture(self, id, &row.root);
         let shared = self.shared_suspension_directories(&row);
+        let aliases = row
+            .directories
+            .iter()
+            .filter(|directory| directory.is_git && !shared.contains(&directory.id))
+            .map(|directory| RemovalAliases::capture(self, id, &directory.path))
+            .collect();
         let rift_root = self.project_worktrees_root(&row.project_id);
         let claim = self.claim_suspension(row)?;
         Ok(VerbReply::deferred(deferred(
@@ -365,18 +379,14 @@ impl AppState {
                     .iter()
                     .filter(|other| other.id != row.id)
                     .any(|other| {
-                        other.directories.iter().any(|candidate| {
-                            super::path_within(&candidate.path, &checkout)
-                                || super::path_within(&checkout, &candidate.path)
-                        })
+                        std::iter::once(&other.root)
+                            .chain(other.directories.iter().map(|candidate| &candidate.path))
+                            .any(|path| paths_overlap(path, &checkout))
                     })
                     || self.projects.iter().any(|project| {
                         std::iter::once(&project.repo_path)
                             .chain(project.sources.iter().map(|source| &source.path))
-                            .any(|source| {
-                                super::path_within(source, &checkout)
-                                    || super::path_within(&checkout, source)
-                            })
+                            .any(|source| paths_overlap(source, &checkout))
                     })
             })
             .map(|directory| directory.id.clone())
@@ -388,6 +398,10 @@ impl AppState {
             .iter()
             .find(|row| row.suspension.is_some() && path.starts_with(&row.root))
     }
+}
+
+fn paths_overlap(left: &Path, right: &Path) -> bool {
+    super::path_within(left, right) || super::path_within(right, left)
 }
 
 impl crate::app::transactions::AgentWrite<'_> {

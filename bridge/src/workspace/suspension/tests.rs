@@ -169,3 +169,78 @@ fn suspension_recovers_resume_before_and_after_publishing_checkout() {
         assert_eq!(fixture.read_after_restart().status, WorkspaceStatus::Ready);
     }
 }
+
+#[test]
+fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
+    let mut fixture = Fixture::new();
+    let source = init_repo_named(fixture._temp.path(), "second-source");
+    let mut registry = WorkspaceRegistry::load(&fixture.storage).unwrap();
+    let second = registry
+        .begin_directory(
+            &fixture.row.id,
+            &WorkspaceSource {
+                id: "source-2".into(),
+                name: "Second source".into(),
+                mount: "additional".into(),
+                path: source.clone(),
+                is_git: true,
+                base_branch: "main".into(),
+            },
+        )
+        .unwrap();
+    fixture.row = registry
+        .materialize_directory(&fixture.row.id, &second.id, |pending| {
+            git_in(
+                &source,
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    "also-crash",
+                    pending.path.to_str().unwrap(),
+                ],
+            );
+            Ok(crate::workspace::MaterializedDirectory {
+                branch: Some("also-crash".into()),
+                isolation: Isolation::Worktree,
+                source_path: None,
+                base_branch: None,
+            })
+        })
+        .unwrap();
+
+    let Prepared { record, .. } = fixture.prepare();
+    let boundary = fixture.boundary();
+    let guard = boundary.validate().unwrap();
+    let area = record.area().unwrap();
+    let mut row = fixture.row.clone();
+    row.status = WorkspaceStatus::RecoveryBlocked;
+    row.locked = true;
+    row.suspension = Some(record.clone());
+    publish(&guard, &row).unwrap();
+    guard.suspension_mkdir(&area).unwrap();
+    let first = &record.checkouts[0];
+    first.git.protect(&record.transaction).unwrap();
+    first
+        .git
+        .lock(&fixture.root.join(&first.mount), &record.lock_reason())
+        .unwrap();
+    let discard = slot(&area, "discard", 0);
+    guard.suspension_move(&first.mount, &discard).unwrap();
+    let saved = slot(&area, "saved", 0);
+    guard.suspension_mkdir(&saved).unwrap();
+    guard
+        .suspension_move(&discard.join(".env"), &saved.join(".env"))
+        .unwrap();
+    assert!(!fixture.root.join("source").exists());
+    assert!(second.path.join("README.md").is_file());
+
+    let recovered = fixture.read_after_restart();
+    assert_eq!(recovered.status, WorkspaceStatus::Ready);
+    assert_eq!(
+        fs::read(fixture.root.join("source/.env")).unwrap(),
+        b"protected"
+    );
+    assert!(second.path.join("README.md").is_file());
+    assert!(!fixture.root.join(area).exists());
+}

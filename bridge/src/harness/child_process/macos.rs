@@ -254,12 +254,44 @@ mod tests {
     const ROOT: &str = "BUILD_TEST_SUPERVISOR_DIR";
     const MODE: &str = "BUILD_TEST_SUPERVISOR_MODE";
 
+    fn fixture_command(root: &std::path::Path, mode: &str) -> Command {
+        let mut command = crate::core_dump::command(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                &format!("{}::fixture", module_path!().split_once("::").unwrap().1),
+            ])
+            .env(ROOT, root)
+            .env(MODE, mode);
+        command
+    }
+
+    fn announce(path: &std::path::Path, pid: u32) {
+        std::fs::write(path.join("tmp"), pid.to_string()).unwrap();
+        std::fs::rename(path.join("tmp"), path.join("ready")).unwrap();
+    }
+
     #[test]
     fn fixture() {
         let Some(root) = std::env::var_os(ROOT) else {
             return;
         };
         let mode = std::env::var(MODE).unwrap();
+        let path = std::path::Path::new(&root);
+        const PARENT: &str = "BUILD_TEST_SUPERVISOR_PARENT";
+        if mode == "bridge" {
+            let _ = fixture_command(path, "mcp")
+                .env(PARENT, std::process::id().to_string())
+                .status()
+                .unwrap();
+            return;
+        }
+        if mode == "mcp" {
+            bind_parent(PARENT).unwrap();
+            announce(path, std::process::id());
+            std::thread::sleep(Duration::from_secs(8));
+            return;
+        }
         let mut sleeper = crate::core_dump::command("/bin/sleep");
         sleeper.arg("8");
         if mode == "detached" {
@@ -267,9 +299,7 @@ mod tests {
         }
         // The supervisor owns cleanup even if this process exits first.
         let child = sleeper.spawn().unwrap();
-        let path = std::path::Path::new(&root);
-        std::fs::write(path.join("tmp"), child.id().to_string()).unwrap();
-        std::fs::rename(path.join("tmp"), path.join("ready")).unwrap();
+        announce(path, child.id());
         if mode == "killed" {
             rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::KILL)
                 .unwrap();
@@ -289,15 +319,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (lease, mut bridge) = io::pipe().unwrap();
         bridge.write_all(b"unread input").unwrap();
-        let mut agent = crate::core_dump::command(std::env::current_exe().unwrap());
-        agent
-            .args([
-                "--exact",
-                &format!("{}::fixture", module_path!().split_once("::").unwrap().1),
-            ])
-            .env(ROOT, root.path())
-            .env(MODE, mode)
-            .stdin(lease.try_clone().unwrap());
+        let mut agent = fixture_command(root.path(), mode);
+        agent.stdin(lease.try_clone().unwrap());
         let supervisor = std::thread::spawn(move || supervise(&mut agent, &lease, true));
         let ready = root.path().join("ready");
         until(|| ready.is_file());
@@ -334,6 +357,28 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none());
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn parent_watch_stops_blocked_mcp_after_bridge_kill() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bridge = fixture_command(root.path(), "bridge").spawn().unwrap();
+        let ready = root.path().join("ready");
+        until(|| ready.is_file());
+        let pid = std::fs::read_to_string(ready).unwrap().parse().unwrap();
+        assert!(crate::process_identity::start_time(pid).is_some());
+        bridge.kill().unwrap();
+        bridge.wait().unwrap();
+        until(|| crate::process_identity::start_time(pid).is_none());
+    }
+
+    #[test]
+    fn lease_closed_before_launch_never_starts_an_agent() {
+        let (reader, writer) = io::pipe().unwrap();
+        drop(writer);
+        let mut command = crate::core_dump::command("/bin/true");
+        let error = supervise(&mut command, &reader, true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 
     #[test]

@@ -21,6 +21,16 @@ describe("an Inbox row's actions", () => {
     expect(ids(chat())).toEqual(["notifications", "snooze", "done"]);
   });
 
+  it.each([chat(), task({ closed: true })])("offers Pin and Unpin for each supported row, including closed tasks", (row) => {
+    expect(option(row, "pin", { ...ALL, pin: false })).toMatchObject({ label: "Pin" });
+    expect(option(row, "unpin", { ...ALL, pin: true })).toMatchObject({ label: "Unpin" });
+    expect(ids(row, OLDER)).not.toContain("pin");
+  });
+
+  it("keeps both Unpin and Unsnooze on a snoozed pin", () => {
+    expect(ids(task({ snooze: LATER }), { ...ALL, pin: true })).toEqual(["notifications", "unpin", "unsnooze", "done", "close"]);
+  });
+
   it("lists the three levels under Notifications, whose bell is the level's own", () => {
     const entry = option(chat(), "notifications", { ...ALL, level: "alerts" });
     expect(choices(entry)).toEqual(["level:messages", "level:alerts", "level:muted"]);

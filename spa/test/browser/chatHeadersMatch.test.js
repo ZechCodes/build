@@ -23,7 +23,7 @@ const PLACES = [
   { preferred: "two", width: 1720, height: 900 },
 ];
 
-async function seedConversations({ deviceId, projectId, agentId, taskId, names, levels }) {
+async function seedConversations({ deviceId, projectId, agentId, taskId, names, levels, pins }) {
   const { app, cache, tracker, alerts } = window.__layoutModules;
   const now = new Date().toISOString();
   if (names.device) {
@@ -44,6 +44,7 @@ async function seedConversations({ deviceId, projectId, agentId, taskId, names, 
       body, created_at: now, delivery_status: "seen" } })),
     deliveredSequence: notes.length,
   });
+  if (pins) await cache.writeCached({ deviceId, entityId: "", kind: "device-method-support" }, { methods: ["inbox.pin"] });
   if (levels) await alerts.rememberAlertSupport(deviceId, { alerts: { v1: true } });
   const task = { id: taskId, project_id: projectId, number: 80, title: names.title, watched: true, level: "messages",
     state: "open", status: "in_progress", created_at: now, updated_at: now };
@@ -80,7 +81,7 @@ async function openTask(page, preferred) {
   return head;
 }
 
-async function openBoth(page, basePath, { preferred, names = SHORT, theme = "light", levels = true, onList, onAgent, onTask }) {
+async function openBoth(page, basePath, { preferred, names = SHORT, theme = "light", levels = true, pins = false, onList, onAgent, onTask }) {
   page.setDefaultTimeout(8000);
   await mountSidePanel(page, basePath, { preferred, motion: "reduce", modules });
   await page.evaluate((chosen) => {
@@ -88,7 +89,7 @@ async function openBoth(page, basePath, { preferred, names = SHORT, theme = "lig
     window.__layoutModules.layout.revealFace("list", { still: true });
   }, theme);
   await page.evaluate(seedConversations, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT,
-    agentId: SIDE_PANEL_AGENTS[0], taskId: TASK, names, levels });
+    agentId: SIDE_PANEL_AGENTS[0], taskId: TASK, names, levels, pins });
   const list = await onList?.(page.locator("#inbox-header"));
   const agent = await onAgent(await openAgent(page));
   const task = await onTask(await openTask(page, preferred));
@@ -300,7 +301,7 @@ const controls = (head, parts) => head.evaluate((node, parts) => {
 it.each([{ preferred: "workspace", width: 320, height: 700 }, ...PLACES])(
   "keeps every control and the task's number beside long names, $preferred at $width px", async ({ preferred, width, height }) => {
     await session.withPage(async ({ page, basePath }) => {
-      const { agent, task } = await openBoth(page, basePath, { preferred, names: LONG,
+      const { agent, task } = await openBoth(page, basePath, { preferred, names: LONG, pins: true,
         onAgent: async (head) => {
           await head.locator(".chat-head-device").waitFor();
           await captureLayout(page, `chat-headers-long-${preferred}-${width}-agent.png`);
@@ -313,9 +314,9 @@ it.each([{ preferred: "workspace", width: 320, height: 700 }, ...PLACES])(
       const end = width <= 520 ? ["Close chat"] : preferred === "two" ? [] : ["Inbox layout"];
       const back = preferred === "two" ? [] : [expect.stringMatching(/^Back to Inbox/)];
       expect(task.pressed.map(({ name }) => name)).toEqual([...back, `Go to project ${LONG.project}`,
-        expect.stringMatching(/^Notify me about/), "More task actions", "Open in project", ...end]);
-      expect(agent.pressed.map(({ name }) => name).slice(-2 - end.length)).toEqual([
-        expect.stringMatching(/^Notify me about/), "Conversation menu", ...end]);
+        "Pin to Inbox", expect.stringMatching(/^Notify me about/), "More task actions", "Open in project", ...end]);
+      expect(agent.pressed.map(({ name }) => name).slice(-3 - end.length)).toEqual([
+        "Pin to Inbox", expect.stringMatching(/^Notify me about/), "Conversation menu", ...end]);
       for (const head of [agent, task]) {
         expect(head).toMatchObject({ inside: true, sideways: false });
         expect(head.project).toBeGreaterThan(12);

@@ -152,8 +152,13 @@
 :is(.conversation-row, .conversation-snapshot) > button[aria-current] :is(.conversation-name, .conversation-icon) { color:var(--selected-text, var(--accent)); }
 .conversation-heading:focus-visible, :is(.conversation-row, .conversation-snapshot) > button:focus-visible { outline-offset:-2px; }
 .conversation-icon { display:grid; place-items:center; color:var(--dim); }
-/* The checkbox stroke begins two viewBox units inside the 15px icon. */
-.conversation-icon .lucide-square-check { translate:calc(-2 / 24 * 15px) 0; }
+/* Align the drawing, leaving the icon slot and title still. These insets
+   are fractions of each SVG's viewBox, up to the outside of its stroke. */
+.conversation-icon .lucide-square-check { translate:calc(-2 / 24 * 100%) 0; }
+.conversation-icon .lucide-bot { translate:calc(-1 / 24 * 100%) 0; }
+.conversation-icon [data-harness-icon=opencode] { translate:-10% 0; }
+.conversation-icon :is([data-harness-icon=pi], [data-harness-icon=pi_rpc]) { translate:calc(-165.29 / 800 * 100%) 0; }
+.conversation-icon :is([data-harness-icon=claude], [data-harness-icon=claude_adk]) { translate:calc(-1 / 28 * 100%) 0; }
 .conversation-icon .rail-harness-icon { color:inherit; }
 .conversation-icon, .conversation-icon .rail-harness-icon, :is(.conversation-row, .conversation-snapshot) .conversation-icon svg { width:15px; height:15px; }
 .conversation-name, .conversation-context { grid-column:2; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
@@ -182,6 +187,11 @@
 [data-actions-shown] > .row-actions { opacity:1; pointer-events:auto; }
 [data-actions-shown=hold] > .row-actions { --row-action:40px; }
 .conversation-row > .row-actions { position:absolute; inset:0 0 0 auto; padding-inline-end:15px; }
+/* On touch screens, keyboard focus still reveals the overlay at the end of
+   the row. Leave the inset focus outline visible through it. */
+@media (hover:none) {
+  .conversation-row > button:focus-visible ~ .row-actions { clip-path:inset(2px 2px 2px 0); }
+}
 .conversation-row > [aria-current] ~ .row-actions { --row-shade:var(--selected, var(--accent-soft)); }
 [data-inbox-project] > .row-actions { grid-area:1 / 1 / 2 / -1; place-self:stretch end; margin:2px 4px 2px 0; }
 [data-inbox-project][data-actions-shown]::before { background-color:var(--inbox-hover-shade, var(--hover)); }

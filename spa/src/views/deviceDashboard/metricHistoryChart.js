@@ -11,14 +11,15 @@ function element(tag, className, text) {
   return node;
 }
 
-const percentOf = (value, ceiling) => `${Math.min(100, (value / ceiling) * 100)}%`;
+const percentOf = (value, { floor, ceiling }) =>
+  `${Math.max(0, Math.min(100, ((value - floor) / (ceiling - floor)) * 100))}%`;
 
-function barNode(bar, ceiling) {
+function barNode(bar, chart) {
   const slot = element("span", bar.point ? "mh-slot" : "mh-slot mh-gap");
   if (!bar.point) return slot;
   for (const [className, value] of [["mh-highest", bar.point.maximum], ["mh-average", bar.point.average]]) {
     const mark = element("span", className);
-    mark.style.height = percentOf(value, ceiling);
+    mark.style.height = percentOf(value, chart);
     slot.append(mark);
   }
   return slot;
@@ -132,12 +133,13 @@ export function createMetricChart() {
     title.textContent = chart.label;
     stale.textContent = chart.stale;
     stale.hidden = !chart.stale;
-    ceiling.textContent = valueText(chart.unit, chart.ceiling);
+    const topText = valueText(chart.unit, chart.ceiling);
+    ceiling.textContent = chart.floor < 0 ? `${valueText(chart.unit, chart.floor)} to ${topText}` : topText;
     interval.textContent = chart.interval;
     plot.setAttribute("aria-label", `${chart.label} history, one bar at a time`);
     plot.setAttribute("aria-valuemax", String(chart.bars.length));
     tableBox.setAttribute("aria-label", `${chart.label} history table`);
-    plot.replaceChildren(...chart.bars.map((bar) => barNode(bar, chart.ceiling)));
+    plot.replaceChildren(...chart.bars.map((bar) => barNode(bar, chart)));
     const middle = chart.bars[Math.floor(chart.bars.length / 2)];
     axis.replaceChildren(...[chart.bars[0], middle, chart.bars.at(-1)]
       .map((bar) => element("span", "", timeText(chart.range, bar.start))));

@@ -1,4 +1,4 @@
-//! This machine's CPU, memory and drive readings: now (`device.metrics`) and
+//! This machine's CPU, memory, drive and processor readings: now (`device.metrics`) and
 //! over a past range (`device.metrics_history`).
 //!
 //! The handlers defer: a drive may not answer, so the readings are taken on

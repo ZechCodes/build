@@ -38,6 +38,15 @@
       ],
       "partial": false,
       "unavailable": null
+    },
+    "cpu_temperature": {
+      "celsius": 48.0,
+      "sampled_at": "2026-12-22T03:10:04Z"
+    },
+    "cpu_clock": {
+      "fastest_mhz": 4050.0,
+      "average_mhz": 2875.0,
+      "sampled_at": "2026-12-22T03:10:04Z"
     }
   },
   "errors": [

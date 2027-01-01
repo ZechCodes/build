@@ -186,6 +186,8 @@ struct Fake {
 #[derive(Default)]
 struct FakeState {
     cpu: Vec<Option<&'static str>>,
+    celsius: Option<f64>,
+    processor_reads: usize,
     mountinfo: String,
     missing: HashSet<PathBuf>,
     unreadable: HashSet<PathBuf>,
@@ -243,6 +245,20 @@ impl Machine for Fake {
     }
     fn memory(&self) -> Option<MemoryUse> {
         parse_memory(MEMINFO)
+    }
+    fn temperature(&self, _now: Instant) -> Option<Temperature> {
+        let mut state = self.state.lock().unwrap();
+        state.processor_reads += 1;
+        state.celsius.map(|celsius| Temperature {
+            celsius,
+            limit_celsius: None,
+        })
+    }
+    fn clock_speed(&self) -> Option<ClockSpeed> {
+        self.state.lock().unwrap().celsius.map(|_| ClockSpeed {
+            fastest_mhz: 4000.0,
+            average_mhz: 2750.0,
+        })
     }
     fn mounts(&self) -> Option<MountTable> {
         Some(MountTable::parse(
@@ -888,4 +904,39 @@ fn an_unsupported_machine_has_no_history_and_makes_no_file() {
         history::HistoryStatus::Unsupported
     );
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn processor_readings_reuse_samples_and_retain_the_last_good_values() {
+    let fake = Fake::new(MOUNTINFO);
+    let metrics = DeviceMetricsService::on(fake.clone());
+    let start = Instant::now();
+    let missing = serde_json::to_value(metrics.read_at(&[], start)).unwrap();
+    assert!(missing.get("cpu_temperature").is_none());
+    assert!(missing.get("cpu_clock").is_none());
+
+    fake.set(|state| state.celsius = Some(48.0));
+    let good = metrics.read_at(&[], start + PROCESSOR_SAMPLE_INTERVAL);
+    assert_eq!(good.cpu_temperature.as_ref().unwrap().celsius, 48.0);
+    let clock = good.cpu_clock.as_ref().unwrap();
+    assert_eq!((clock.fastest_mhz, clock.average_mhz), (4000.0, 2750.0));
+
+    fake.set(|state| state.celsius = None);
+    let reused = metrics.read_at(&[], start + Duration::from_secs(3));
+    assert_eq!(reused.cpu_temperature, good.cpu_temperature);
+    assert_eq!(reused.cpu_clock, good.cpu_clock);
+    assert_eq!(fake.state.lock().unwrap().processor_reads, 2);
+
+    let failed = metrics.read_at(&[], start + 2 * PROCESSOR_SAMPLE_INTERVAL);
+    let last_temperature = failed.cpu_temperature.unwrap();
+    let last_clock = failed.cpu_clock.unwrap();
+    assert_eq!(last_temperature.celsius, 48.0);
+    assert_eq!(
+        last_temperature.sampled_at,
+        good.cpu_temperature.unwrap().sampled_at
+    );
+    assert_eq!(last_temperature.unavailable, Some(Unavailable::ReadFailed));
+    assert_eq!(last_clock.average_mhz, 2750.0);
+    assert_eq!(last_clock.sampled_at, clock.sampled_at);
+    assert_eq!(last_clock.unavailable, Some(Unavailable::ReadFailed));
 }

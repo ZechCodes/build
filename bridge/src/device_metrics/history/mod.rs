@@ -1,4 +1,4 @@
-//! Past CPU, memory and drive readings for `device.metrics_history`.
+//! Past CPU, memory, drive and processor readings for `device.metrics_history`.
 //!
 //! Readings are gathered in memory by the second and written about
 //! once a minute to `metrics.db`, a file of its own so that losing it costs
@@ -12,7 +12,10 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use super::{CpuReading, DiskReadings, DriveReading, DriveStatus, MemoryReading};
+use super::{
+    ClockReading, CpuReading, DiskReadings, DriveReading, DriveStatus, MemoryReading,
+    TemperatureReading,
+};
 use bucket::Bucket;
 pub(super) use clock::Moment;
 use pending::Pending;
@@ -72,6 +75,9 @@ pub struct MetricHistoryReply {
     pub status: HistoryStatus,
     /// Every series still remembered, even with no points in this range.
     pub series: Vec<MetricSeries>,
+    /// Separate so older clients only plot the units they understand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processor_series: Vec<MetricSeries>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -85,7 +91,7 @@ pub enum HistoryStatus {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct MetricSeries {
-    /// `cpu`, `memory`, or a drive's id from `device.metrics`.
+    /// A fixed machine metric ID or a drive's ID from `device.metrics`.
     pub id: String,
     pub kind: SeriesKind,
     /// The last label seen, so a drive that is gone still has a name.
@@ -103,6 +109,8 @@ pub enum SeriesKind {
     Cpu,
     Memory,
     Drive,
+    CpuTemperature,
+    CpuClock,
 }
 
 impl SeriesKind {
@@ -110,7 +118,13 @@ impl SeriesKind {
         match self {
             Self::Cpu => MetricUnit::Percent,
             Self::Memory | Self::Drive => MetricUnit::Bytes,
+            Self::CpuTemperature => MetricUnit::Celsius,
+            Self::CpuClock => MetricUnit::Mhz,
         }
+    }
+
+    fn is_processor(self) -> bool {
+        matches!(self, Self::CpuTemperature | Self::CpuClock)
     }
 }
 
@@ -119,6 +133,8 @@ impl SeriesKind {
 pub enum MetricUnit {
     Percent,
     Bytes,
+    Celsius,
+    Mhz,
 }
 
 /// One bar. Only times with at least one reading have one.
@@ -130,7 +146,7 @@ pub struct MetricPoint {
     pub average: f64,
     pub maximum: f64,
     pub samples: u64,
-    /// Capacity at the newest reading; absent for CPU.
+    /// Capacity at the newest reading, when the series measures bytes.
     pub total_bytes: Option<u64>,
 }
 
@@ -147,6 +163,8 @@ struct Sample {
     series: SeriesInfo,
     at: i64,
     value: f64,
+    /// Clock records the fastest core here and the mean across cores in `value`.
+    peak: Option<f64>,
     total: Option<u64>,
 }
 
@@ -166,6 +184,16 @@ impl MetricHistory {
 
     pub fn record_load(&self, cpu: &CpuReading, memory: &MemoryReading) {
         self.record(cpu_sample(cpu).into_iter().chain(memory_sample(memory)));
+    }
+
+    pub fn record_processor(
+        &self,
+        temperature: Option<&TemperatureReading>,
+        clock: Option<&ClockReading>,
+    ) {
+        let temperature = temperature.and_then(temperature_sample);
+        let clock = clock.and_then(clock_sample);
+        self.record(temperature.into_iter().chain(clock));
     }
 
     pub fn record_drives(&self, disks: &DiskReadings) {
@@ -210,6 +238,9 @@ fn reply(
     status: HistoryStatus,
     series: Vec<MetricSeries>,
 ) -> MetricHistoryReply {
+    let (processor_series, series) = series
+        .into_iter()
+        .partition(|series| series.kind.is_processor());
     MetricHistoryReply {
         now: clock::rfc3339(now),
         range,
@@ -217,6 +248,7 @@ fn reply(
         to: clock::rfc3339(now),
         status,
         series,
+        processor_series,
     }
 }
 
@@ -228,6 +260,7 @@ fn cpu_sample(cpu: &CpuReading) -> Option<Sample> {
         series: series("cpu", SeriesKind::Cpu, "CPU"),
         at: clock::unix(cpu.sampled_at.as_deref()?)?,
         value: cpu.busy_percent?,
+        peak: None,
         total: None,
     })
 }
@@ -240,6 +273,7 @@ fn memory_sample(memory: &MemoryReading) -> Option<Sample> {
         series: series("memory", SeriesKind::Memory, "Memory"),
         at: clock::unix(memory.sampled_at.as_deref()?)?,
         value: memory.used_bytes? as f64,
+        peak: None,
         total: memory.total_bytes,
     })
 }
@@ -252,8 +286,47 @@ fn drive_sample(drive: &DriveReading) -> Option<Sample> {
         series: series(&drive.id, SeriesKind::Drive, &drive.label),
         at: clock::unix(drive.sampled_at.as_deref()?)?,
         value: drive.used_bytes? as f64,
+        peak: None,
         total: drive.total_bytes,
     })
+}
+
+fn temperature_sample(reading: &TemperatureReading) -> Option<Sample> {
+    if reading.unavailable.is_some() {
+        return None;
+    }
+    Some(Sample {
+        series: temperature_series(),
+        at: clock::unix(&reading.sampled_at)?,
+        value: reading.celsius,
+        peak: None,
+        total: None,
+    })
+}
+
+fn clock_sample(reading: &ClockReading) -> Option<Sample> {
+    if reading.unavailable.is_some() {
+        return None;
+    }
+    Some(Sample {
+        series: clock_series(),
+        at: clock::unix(&reading.sampled_at)?,
+        value: reading.average_mhz,
+        peak: Some(reading.fastest_mhz),
+        total: None,
+    })
+}
+
+fn temperature_series() -> SeriesInfo {
+    series(
+        "cpu_temperature",
+        SeriesKind::CpuTemperature,
+        "CPU temperature",
+    )
+}
+
+fn clock_series() -> SeriesInfo {
+    series("cpu_clock", SeriesKind::CpuClock, "CPU clock speed")
 }
 
 fn series(id: &str, kind: SeriesKind, label: &str) -> SeriesInfo {

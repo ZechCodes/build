@@ -1,14 +1,23 @@
 //! The running Linux machine, read from `/proc` and udev's links in `/dev`.
 
+mod processor;
+
 use super::mounts::{sources, DeviceNames, MountTable};
 use super::proc::{parse_cpu, parse_memory, CpuTimes, MemoryUse};
+use super::processor::{ClockSpeed, Temperature};
 use super::{Machine, Space};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(super) struct Linux;
+use std::sync::Mutex;
+use std::time::Instant;
+
+#[derive(Default)]
+pub(super) struct Linux {
+    cpu_sensors: Mutex<processor::SensorCache>,
+}
 
 impl Machine for Linux {
     fn cpu(&self) -> Option<CpuTimes> {
@@ -17,6 +26,14 @@ impl Machine for Linux {
 
     fn memory(&self) -> Option<MemoryUse> {
         parse_memory(&fs::read_to_string("/proc/meminfo").ok()?)
+    }
+
+    fn temperature(&self, now: Instant) -> Option<Temperature> {
+        self.cpu_sensors.lock().unwrap().temperature(now)
+    }
+
+    fn clock_speed(&self) -> Option<ClockSpeed> {
+        processor::clock_speed()
     }
 
     fn mounts(&self) -> Option<MountTable> {

@@ -71,6 +71,17 @@ const NUDGE_SETTLE: Duration = Duration::from_secs(5);
 /// Where the service's own deliveries are charged on the frame clock.
 const SWEEP_METHOD: &str = "workspace.reclaim_sweep";
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_IDLE_DIGEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn before_idle_digest_for_test(hook: impl FnOnce() + 'static) {
+    BEFORE_IDLE_DIGEST.with_borrow_mut(|slot| assert!(slot.replace(Box::new(hook)).is_none()));
+}
+
 /// Every task that links a workspace, by workspace id, or why the tasks
 /// could not be read.
 type LinkedTasks = Result<HashMap<String, Vec<LinkedTask>>, String>;
@@ -336,6 +347,10 @@ impl AppState {
         policy: &ReclaimPolicy,
     ) {
         let outcomes = Self::auto_suspend_quiet(state, now_ms, policy);
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_IDLE_DIGEST.with(std::cell::RefCell::take) {
+            hook();
+        }
         LoggedAppLock::lock_planned(state, "workspace.reclaim.digest", |app| {
             app.idle_digest_claims(now_ms, policy, &outcomes)
         })

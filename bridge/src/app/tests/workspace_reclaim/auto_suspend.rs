@@ -105,6 +105,21 @@ fn workspace_reclaim_auto_suspension_reports_a_failure_after_the_final_move() {
         std::fs::write(discard.join("late-edit"), b"preserve this write").unwrap();
     });
 
+    let (size_state, size_ws) = (state.clone(), ws.clone());
+    crate::app::workspaces::before_idle_digest_for_test(move || {
+        assert!(workspace_row(&size_state, &size_ws).suspension.is_none());
+        let queued = call(
+            &size_state,
+            "workspace.measure_sizes",
+            json!({ "workspace_ids": [size_ws] }),
+        );
+        assert_eq!(queued["result"]["queued"], json!([size_ws]), "{queued}");
+        assert!(AppState::measure_next_workspace_size(&size_state, due + 1));
+        let measured = lifecycle(&size_state, &size_ws);
+        assert_eq!(measured["size_measured_at_ms"], due + 1, "{measured}");
+        assert_eq!(measured["idle"], false, "{measured}");
+    });
+
     AppState::sweep_workspaces(&state, &automatic(), due);
 
     assert!(workspace_row(&state, &ws).suspension.is_none());
@@ -129,6 +144,54 @@ fn workspace_reclaim_auto_suspension_reports_a_failure_after_the_final_move() {
         .filter(|entry| entry["kind"] == "workspace_idle")
         .count();
     assert_eq!(notices_on_the_task, 1);
+}
+
+#[test]
+fn workspace_reclaim_reports_unfinished_suspension_recovery_despite_new_activity() {
+    let (_tmp, state, project, ws, _task) = linked_workspace();
+    let checkout = workspace_row(&state, &ws).directories[0].path.clone();
+    let due = quiet_day() + 9 * HOUR_MS;
+    let ensured = call(
+        &state,
+        "workspace.ensure_conversation",
+        json!({ "workspace_id": ws }),
+    );
+    let owner = ensured["result"]["run_id"].as_str().unwrap().to_owned();
+    let obstruction = checkout.clone();
+    crate::workspace::suspension::after_retained_move_for_test(move |discard| {
+        std::fs::write(discard.join("late-edit"), b"preserve this write").unwrap();
+        std::fs::create_dir(&obstruction).unwrap();
+        std::fs::write(obstruction.join("obstruction"), b"leave this in place").unwrap();
+    });
+    let activity_state = state.clone();
+    let activity_ws = ws.clone();
+    crate::app::workspaces::before_idle_digest_for_test(move || {
+        let row = workspace_row(&activity_state, &activity_ws);
+        assert!(row.suspension.is_some(), "failed rollback leaves a journal");
+        let mut app = activity_state.lock().unwrap();
+        assert_eq!(
+            app.workspace_conversation_owner(&row).as_deref(),
+            Some(owner.as_str())
+        );
+        app.session_summaries
+            .entry(owner)
+            .or_default()
+            .last_activity_ms = Some(due);
+    });
+
+    AppState::sweep_workspaces(&state, &automatic(), due);
+
+    assert!(workspace_row(&state, &ws).suspension.is_some());
+    assert_eq!(
+        std::fs::read(checkout.join("obstruction")).unwrap(),
+        b"leave this in place"
+    );
+    let notices = project_agent_notices(&state, &project);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].contains("Recovery needs attention"),
+        "{notices:?}"
+    );
 }
 
 #[test]

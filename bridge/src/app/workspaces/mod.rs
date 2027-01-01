@@ -33,7 +33,7 @@ mod ownership;
 mod projection_rendering;
 mod reclaim;
 #[cfg(test)]
-pub(in crate::app) use reclaim::before_auto_suspend_inspection;
+pub(in crate::app) use reclaim::{before_auto_suspend_inspection, before_idle_digest_for_test};
 pub(crate) mod suspension;
 pub(crate) use branch_delete::checkouts::held_elsewhere as suspension_branch_hold;
 mod removal_aliases;

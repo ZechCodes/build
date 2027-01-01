@@ -52,7 +52,7 @@ function projectHarness(offer, deviceId, stale) {
 
 const DISCOVERY_MESSAGES = {
   unavailable: {
-    pi_rpc: "Install the native Pi executable. Build cannot use the Node.js version of Pi.",
+    pi_rpc: "Check that Pi can run. If you installed Pi with npm, use Node.js 22.19.0 or newer.",
     opencode: "Check that the native OpenCode executable is installed and can run.",
   },
   unsupported_version: {

@@ -16,7 +16,7 @@ afterEach(() => catalog?.disposeModelCatalog());
 it.each([
   ["pi_rpc", "unsupported_version", "Update Pi to a stable 1.x release (1.4.0 or newer)."],
   ["opencode", "unsupported_version", "Update OpenCode to a stable 2.x release (2.6.7 or newer)."],
-  ["pi_rpc", "unavailable", "Install the native Pi executable. Build cannot use the Node.js version of Pi."],
+  ["pi_rpc", "unavailable", "Check that Pi can run. If you installed Pi with npm, use Node.js 22.19.0 or newer."],
   ["opencode", "unavailable", "Check that the native OpenCode executable is installed and can run."],
   ["pi_rpc", "unknown", "Model discovery failed."],
 ])("explains %s discovery error %s for defaults and saved models", (id, code, expected) => {

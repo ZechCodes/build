@@ -175,7 +175,7 @@ async function checkOutputStability(page) {
     const entries = [];
     const observer = new PerformanceObserver(list => entries.push(...list.getEntries()));
     observer.observe({ type: "layout-shift" });
-    for (const [start, end] of [[7.49, 8.08], [9.75, 10.82]]) {
+    for (const [start, end] of [[5.49, 6.08], [7.75, 8.82]]) {
       for (let p = start; p < end; p += .025) {
         scrollTo(0, top + (2.1 + p) * height);
         await new Promise(requestAnimationFrame);
@@ -194,8 +194,9 @@ async function checkJourney(page, width) {
   const height = viewport(width).height;
   for (const [at, name] of [
     [0, "dashboard"], [.64, "feedback"], [2.3, "alerts"], [3.15, "selected"], [3.54, "answered"],
-    [3.94, "resumed"], [5.9, "voice"], [7.1, "editor"], [8.1, "terminal"], [8.66, "why"],
-    [10.9, "review"], [11.5, "commented"], [12.3, "merged"], [3.15, "selected"],
+    [3.94, "resumed"], [5.1, "editor"], [6.1, "terminal"], [6.66, "why"],
+    [8.9, "review"], [9.5, "commented"], [10.3, "merged"],
+    [5.1, "editor"], [3.94, "resumed"], [3.15, "selected"],
   ]) {
     await visit(page, at);
     const link = page.locator(".stage .capture." + name);
@@ -207,6 +208,7 @@ async function checkJourney(page, width) {
       const heading = await page.locator(".overview h2").boundingBox();
       const controls = await page.locator(".tasks .steps").boundingBox();
       assert.ok(heading.y + heading.height <= controls.y, "task controls clear the heading");
+      assert.ok(heading.y > 0 && box.y + box.height + 9 <= height, "the longer introduction and task frame fit");
     }
     if (name === "dashboard" && width === 1440) {
       const bounds = await page.locator(".stage .dashboard img").boundingBox();
@@ -231,6 +233,23 @@ async function checkJourney(page, width) {
   await page.locator(".answer input:checked").press("ArrowLeft");
   await visit(page, 3.94);
   assert.ok(await page.locator(".answer input").first().isChecked(), "keep a manual selection");
+}
+
+async function checkVoice(page, width) {
+  const demo = page.locator(".experimental .voice-demo");
+  assert.equal(await page.locator(".dispatch .conversation").count(), 0);
+  await page.locator('a[href="#voice-example"]').click();
+  await page.waitForURL("**/#voice-example");
+  await showExample(demo);
+  const voice = demo.locator(".voice");
+  const box = await voice.boundingBox();
+  assert.ok(box.y > 0 && box.y + box.height < viewport(width).height);
+  assert.equal(await demo.locator(".exchange dd").count(), 4);
+  assert.equal(await demo.locator(".exchange dd[data-speaking]").count(), 1);
+  assert.ok(await demo.locator(".wave").isVisible());
+  if ([390, 1440].includes(width)) {
+    await page.screenshot({ path: path.join(output, `voice-${width}.png`) });
+  }
 }
 
 async function checkStory(page) {
@@ -274,10 +293,8 @@ async function checkFilm(width) {
     await page.screenshot({ path: path.join(output, `build-${width}.png`), fullPage: width !== 1920 });
   }
   if ([390, 1440].includes(width)) {
-    for (const [at, name] of [[6, "voice"], [11.5, "review"]]) {
-      await visit(page, at);
-      await page.screenshot({ path: path.join(output, `${name}-${width}.png`) });
-    }
+    await visit(page, 9.5);
+    await page.screenshot({ path: path.join(output, `review-${width}.png`) });
   }
   assert.ok(await video.evaluate(v => v.paused));
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -285,6 +302,7 @@ async function checkFilm(width) {
   await toggle.press("Enter");
   await page.getByRole("button", { name: "Pause film" }).waitFor();
   await checkJourney(page, width);
+  await checkVoice(page, width);
   await checkStory(page);
   await page.waitForFunction(() => document.querySelector("video").paused);
   assert.deepEqual(errors, []);
@@ -293,6 +311,8 @@ async function checkFilm(width) {
 
 async function checkPoster(mode) {
   const { page, errors, media } = await open(390, mode);
+  assert.ok(await page.locator(".experimental .voice").isVisible());
+  assert.equal(await page.locator(".voice-demo[data-motion]").count(), 0);
   if (mode !== "static") {
     await page.clock.install();
     await showExample(page.locator(".answer"));

@@ -118,8 +118,8 @@ def render_docs_body(public_base_url: str, *, build_channel: BuildChannel) -> st
     <p class="install-command"><code>{host_install_command}</code></p>
     <p>The optional desktop app runs on Apple silicon Macs and on Linux (x86-64 or ARM64).</p>
     <p class="install-command"><code>{desktop_install_command}</code></p>
-    <p>Installer downloads are public. You need invite preview access to pair and use a host. Sign in to the app, then pair the host using the code and fingerprint printed by the bridge.</p>
-    <a class="primary-action" href="/app/">Open preview setup</a>
+    <p>Installer downloads are public. You need invite-only alpha access to pair and use a host. Sign in to the app, then pair the host using the code and fingerprint printed by the bridge.</p>
+    <a class="primary-action" href="/app/">Open alpha setup</a>
   </section>
   <section id="architecture" aria-labelledby="architecture-title">
     <h2 id="architecture-title">Connection architecture</h2>

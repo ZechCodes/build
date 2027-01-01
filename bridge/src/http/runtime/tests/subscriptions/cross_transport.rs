@@ -110,3 +110,47 @@ async fn cross_transport_idle_revocation_within_one_authority_recheck() {
         "idle revocation exceeded one 25 ms AUTHORITY_RECHECK (family limit {MAX_FAMILY_STREAMS})"
     );
 }
+
+/// A relay restart drops the complete signaling carrier, including a session
+/// that has already migrated onto a channel. Both that channel and HTTPS
+/// share the same device execution service and must keep answering.
+#[tokio::test]
+async fn relay_restart_preserves_established_http_and_channel_traffic() {
+    use crate::carrier::{testing, CarrierHandle};
+    use crate::transport;
+    use fixture::{handler, json_response, Fixture, RtcClient};
+
+    let f = Fixture::new(handler());
+    let mut http = f.http_client("family").await;
+    let (relay, _receiver) = CarrierHandle::open();
+    let (carrier, outbound) = CarrierHandle::open_channel();
+    let id = "migrated".to_owned();
+    let key = transport::generate_session_key();
+    f.intake
+        .open(
+            &id,
+            &testing::session_init(&id, f.intake.transport_public_key(), &key),
+            &relay,
+        )
+        .unwrap();
+    let mut peer = RtcClient {
+        carrier,
+        outbound,
+        id,
+        key,
+    };
+    for request in 1..=2 {
+        peer.send(&f.intake, request).await.unwrap();
+        peer.reply(request).await;
+        let response = f.app.clone().oneshot(f.greeting(&http)).await.unwrap();
+        assert_eq!(json_response(response).await.0, StatusCode::OK);
+        assert_eq!(
+            next_event(&mut http.events).await.1["type"],
+            "probe.cross_transport"
+        );
+        if request == 1 {
+            f.intake.close_carrier(&relay);
+        }
+    }
+    f.intake.close_carrier(&peer.carrier);
+}

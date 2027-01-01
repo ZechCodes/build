@@ -6,7 +6,6 @@
 import { describe, expect, it } from "vitest";
 import indexHtml from "../index.html?raw";
 import { agentMenuEntries } from "../src/core/agentMenuView.js";
-import { agentModesPanelHtml } from "../src/core/agentModes.js";
 import { bubbleHtml, panelHeadHtml } from "../src/core/agentRail.js";
 import { projectAgentBubble, railBubbles } from "../src/core/agentRailModel.js";
 import { agentRolesPanelHtml } from "../src/core/agentRolesPanel.js";
@@ -133,7 +132,6 @@ describe("a surface", () => {
     ["a project page that names no icon", () => pageTabs({ pages: [{ id: "a", title: "A" }] })[0].icon, "app-window"],
     ["a review's status", () => taskReviewSummaryHtml({ status: "open" }), "git-pull-request"],
     ["New terminal", () => consoleNewTerminalHtml(), "terminal"],
-    ["Agent modes", () => agentModesPanelHtml(), "bot"],
     ["Models and roles", () => agentRolesPanelHtml(), "bot"],
     ["Fallback agent", () => defaultHarnessPanelHtml(), "bot"],
     ["Project agent", () => projectAgentPanelHtml(), "bot"],

@@ -112,7 +112,7 @@ describe("the App settings page", () => {
       result().click();
       const detail = () => find(".usage-insights")?.textContent;
       await vi.waitFor(() => expect(detail()).toContain("Team <test>"));
-      expect(detail()).not.toMatch(/invite preview|free/i);
+      expect(detail()).not.toMatch(/invite-only alpha|invite preview|free/i);
       expect(find(".usage-insights [role=note]")).toBeNull();
       expect(detail()).toContain("0 B of 20 GB");
       expect(detail()).toContain("2 of 1");

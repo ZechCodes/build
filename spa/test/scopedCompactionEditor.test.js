@@ -12,12 +12,12 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const providers = ["claude", "claude_adk", "codex", "codex_app_server", "pi"];
 const addresses = { device: () => deviceSettingsAddress("device"), project: () => projectSettingsAddress("device", "owner"), workspace: () => workspaceSettingsAddress("device", "owner") };
 const observation = (tokens, kind = "device") => ({ tokens, source: { kind } });
-const settings = (tokens = 150000) => ({ name: "Owner", project_id: "owner", workspace_id: "owner", compaction_thresholds: { codex: tokens }, compaction: {
+const settings = (tokens = 150000) => ({ name: "Owner", project_id: "owner", workspace_id: "owner", compaction_thresholds: { codex_app_server: tokens }, compaction: {
   inherited: Object.fromEntries(providers.map((provider) => [provider, observation(200000)])),
-  effective: Object.fromEntries(providers.map((provider) => [provider, observation(provider === "codex" ? tokens : 200000)])),
+  effective: Object.fromEntries(providers.map((provider) => [provider, observation(provider === "codex_app_server" ? tokens : 200000)])),
 } });
 let controller;
-const row = (provider = "codex") => document.querySelector(`[data-compaction-provider="${provider}"]`);
+const row = (provider = "codex_app_server") => document.querySelector(`[data-compaction-provider="${provider}"]`);
 const input = () => row().querySelector("input");
 const status = () => row().querySelector('[role="status"]');
 const draft = (value) => { input().value = value; input().dispatchEvent(new Event("input", { bubbles: true })); };
@@ -33,9 +33,9 @@ async function mount({ scope = "project", value = settings(), support = true, ca
 beforeEach(async () => { await wipeCache(); });
 afterEach(() => { controller?.dispose(); controller = null; document.body.innerHTML = ""; });
 
-it("paints all five harness rows from cache without asking the wire", async () => {
+it("paints only headless harnesses even when the cache includes terminal carriers", async () => {
   const call = await mount();
-  expect(document.querySelectorAll("[data-compaction-provider]")).toHaveLength(5);
+  expect([...document.querySelectorAll("[data-compaction-provider] h4")].map((node) => node.textContent)).toEqual(["Claude Code", "Codex"]);
   expect(input().value).toBe("150000");
   expect(row().textContent).toContain("Inherit — 200k tokens from device");
   expect(call).not.toHaveBeenCalled();
@@ -69,17 +69,17 @@ it.each(["device", "project", "workspace"])("saves %s thresholds through the sup
   draft("180000"); save();
   const method = { device: "settings.set", project: "project.set_compaction", workspace: "workspace.set_compaction" }[scope];
   const owner = scope === "device" ? {} : { [`${scope}_id`]: "owner" };
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith(method, { ...owner, compaction_thresholds: { codex: 180000 } }));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith(method, { ...owner, compaction_thresholds: { codex_app_server: 180000 } }));
   await vi.waitFor(() => expect(input().value).toBe("175000"));
-  expect((await readCached(addresses[scope]())).value.compaction_thresholds.codex).toBe(175000);
+  expect((await readCached(addresses[scope]())).value.compaction_thresholds.codex_app_server).toBe(175000);
 });
 
 it("sends null for inherit, without translating it to zero", async () => {
-  const answer = settings(); delete answer.compaction_thresholds.codex;
-  answer.compaction.effective.codex = answer.compaction.inherited.codex;
+  const answer = settings(); delete answer.compaction_thresholds.codex_app_server;
+  answer.compaction.effective.codex_app_server = answer.compaction.inherited.codex_app_server;
   const call = await mount({ callRpc: vi.fn(async () => answer) });
   row().querySelector('[data-compaction-action="inherit"]').click();
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("project.set_compaction", { project_id: "owner", compaction_thresholds: { codex: null } }));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("project.set_compaction", { project_id: "owner", compaction_thresholds: { codex_app_server: null } }));
   await vi.waitFor(() => expect(input().value).toBe(""));
   expect(row().querySelector("[data-compaction-effective]").textContent).toBe("Effective: 200k tokens");
   expect(row().querySelector("[data-compaction-inherit]").textContent).toBe("Inherit — 200k tokens from device");
@@ -101,8 +101,8 @@ it.each(["0", "-1", "1.5", "9007199254740992", "1e5", ""])("rejects unsafe token
 
 it("shows decimal-string observations exactly and never rounds them into an editable number", async () => {
   const value = settings();
-  value.compaction_thresholds.codex = { tokens_decimal: "18446744073709551615" };
-  value.compaction.effective.codex = { tokens_decimal: "18446744073709551615", source: { kind: "project" } };
+  value.compaction_thresholds.codex_app_server = { tokens_decimal: "18446744073709551615" };
+  value.compaction.effective.codex_app_server = { tokens_decimal: "18446744073709551615", source: { kind: "project" } };
   await mount({ value });
   expect(row().textContent.replaceAll(",", "")).toContain("18446744073709551615");
   expect(input().value).toBe("18446744073709551615");
@@ -118,7 +118,7 @@ it("retains a pending draft while a newer push wins over the late save answer", 
   await controller.read(); expect(input().value).toBe("180000");
   finish(settings(180000));
   await vi.waitFor(() => expect(input().value).toBe("250000"));
-  expect((await readCached(addresses.project())).value.compaction_thresholds.codex).toBe(250000);
+  expect((await readCached(addresses.project())).value.compaction_thresholds.codex_app_server).toBe(250000);
 });
 
 it("does not write an answer after invalidation even before the fresh read arrives", async () => {
@@ -127,7 +127,7 @@ it("does not write an answer after invalidation even before the fresh read arriv
   draft("180000"); save(); await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   notePush(addresses.project()); finish(settings(180000));
   await vi.waitFor(() => expect(status().textContent).toContain("Saved"));
-  expect((await readCached(addresses.project())).value.compaction_thresholds.codex).toBe(150000);
+  expect((await readCached(addresses.project())).value.compaction_thresholds.codex_app_server).toBe(150000);
 });
 
 it("keeps the authoritative cache and retryable draft after failure", async () => {
@@ -135,7 +135,7 @@ it("keeps the authoritative cache and retryable draft after failure", async () =
   draft("180000"); save();
   await vi.waitFor(() => expect(status().textContent).toContain("could not"));
   expect(input().value).toBe("180000");
-  expect((await readCached(addresses.project())).value.compaction_thresholds.codex).toBe(150000);
+  expect((await readCached(addresses.project())).value.compaction_thresholds.codex_app_server).toBe(150000);
 });
 
 it("retains an in-flight edit made after save started", async () => {
@@ -161,7 +161,7 @@ it("ignores a late response after the editor is disposed", async () => {
   draft("180000"); save(); await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   controller.dispose(); finish(settings(180000));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect((await readCached(addresses.project())).value.compaction_thresholds.codex).toBe(150000);
+  expect((await readCached(addresses.project())).value.compaction_thresholds.codex_app_server).toBe(150000);
 });
 
 it("preserves a focused clean input's caret when a new cached value arrives", async () => {
@@ -180,7 +180,7 @@ it("shows the adapter's current-greeting rejection even while cached support is 
   draft("180000"); save();
   await vi.waitFor(() => expect(status().textContent).toBe(message));
   expect(input().value).toBe("180000");
-  expect((await readCached(addresses.project())).value.compaction_thresholds.codex).toBe(150000);
+  expect((await readCached(addresses.project())).value.compaction_thresholds.codex_app_server).toBe(150000);
 });
 
 it("displays actionable adapter messages as text", async () => {
@@ -199,7 +199,7 @@ it("retires subscriptions and pending saves when its section is removed", async 
   const held = input(); section.remove();
   await Promise.resolve(); finish(settings(180000));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  expect((await readCached(addresses.project())).value.compaction_thresholds.codex).toBe(150000);
+  expect((await readCached(addresses.project())).value.compaction_thresholds.codex_app_server).toBe(150000);
   await writeCached(addresses.project(), settings(250000));
   await writeCached(compactionSupportAddress("device"), { harnessThresholds: false });
   await controller.read();
@@ -232,7 +232,7 @@ it("updates a pushed inheritance value and source without replacing the draft", 
   await mount();
   const held = input(); draft("175000");
   const changed = settings();
-  changed.compaction.inherited.codex = observation(225000, "project");
+  changed.compaction.inherited.codex_app_server = observation(225000, "project");
   await writeCached(addresses.project(), changed);
   await controller.read();
   expect(row().querySelector("[data-compaction-inherit]").textContent).toBe("Inherit — 225k tokens from project");
@@ -245,10 +245,10 @@ it("does not read or write localStorage while editing, saving, or inheriting", a
   const spies = ["getItem", "setItem", "removeItem", "clear"].map((method) => vi.spyOn(Storage.prototype, method));
   try {
     await mount({ callRpc: async (_method, { compaction_thresholds }) => {
-      const answer = settings(compaction_thresholds.codex);
-      if (compaction_thresholds.codex === null) {
-        delete answer.compaction_thresholds.codex;
-        answer.compaction.effective.codex = answer.compaction.inherited.codex;
+      const answer = settings(compaction_thresholds.codex_app_server);
+      if (compaction_thresholds.codex_app_server === null) {
+        delete answer.compaction_thresholds.codex_app_server;
+        answer.compaction.effective.codex_app_server = answer.compaction.inherited.codex_app_server;
       }
       return answer;
     } });
@@ -263,7 +263,7 @@ it("does not read or write localStorage while editing, saving, or inheriting", a
   }
 });
 
-const harnessButton = (provider = "codex") => row(provider).querySelector('[data-compaction-action="harness"]');
+const harnessButton = (provider = "codex_app_server") => row(provider).querySelector('[data-compaction-action="harness"]');
 async function mountWithHarnessDefault(options = {}) {
   const call = await mount(options);
   await writeCached(compactionSupportAddress("device"), { harnessThresholds: true, harnessDefault: true });
@@ -272,8 +272,8 @@ async function mountWithHarnessDefault(options = {}) {
 }
 const harnessDefaultSettings = () => {
   const answer = settings();
-  answer.compaction_thresholds.codex = "harness_default";
-  answer.compaction.effective.codex = { tokens: null, harness_default: true, source: { kind: "project", id: "owner" } };
+  answer.compaction_thresholds.codex_app_server = "harness_default";
+  answer.compaction.effective.codex_app_server = { tokens: null, harness_default: true, source: { kind: "project", id: "owner" } };
   return answer;
 };
 
@@ -284,7 +284,7 @@ it.each(["device", "project", "workspace"])("chooses the harness default at %s s
   harnessButton().click();
   const method = { device: "settings.set", project: "project.set_compaction", workspace: "workspace.set_compaction" }[scope];
   const owner = scope === "device" ? {} : { [`${scope}_id`]: "owner" };
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith(method, { ...owner, compaction_thresholds: { codex: "harness_default" } }));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith(method, { ...owner, compaction_thresholds: { codex_app_server: "harness_default" } }));
   await vi.waitFor(() => expect(harnessButton().getAttribute("aria-pressed")).toBe("true"));
   expect(input().value).toBe("");
   expect(row().textContent).toContain("Effective: Harness default");
@@ -293,11 +293,11 @@ it.each(["device", "project", "workspace"])("chooses the harness default at %s s
 
 it("switches from the harness default back to a number and to inheritance", async () => {
   await writeCached(addresses.project(), harnessDefaultSettings());
-  const call = vi.fn(async (_method, params) => settings(params.compaction_thresholds.codex ?? 150000));
+  const call = vi.fn(async (_method, params) => settings(params.compaction_thresholds.codex_app_server ?? 150000));
   await mountWithHarnessDefault({ value: harnessDefaultSettings(), callRpc: call });
   expect(harnessButton().getAttribute("aria-pressed")).toBe("true");
   draft("250000"); save();
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("project.set_compaction", { project_id: "owner", compaction_thresholds: { codex: 250000 } }));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("project.set_compaction", { project_id: "owner", compaction_thresholds: { codex_app_server: 250000 } }));
   await vi.waitFor(() => expect(input().value).toBe("250000"));
   expect(harnessButton().getAttribute("aria-pressed")).toBe("false");
 });

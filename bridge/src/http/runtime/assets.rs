@@ -33,14 +33,15 @@ async fn asset_response(state: &HttpState, request: Request<Body>) -> HttpResult
         return Err(error.into());
     }
     let bearer = bearer(headers).ok_or_else(invalid_credential)?;
+    let session_id = resource_session_id(headers)?;
     let authority = state
-        .verify_bearer(bearer, request.extensions())
+        .verify_bearer(bearer, session_id, request.extensions())
         .await
         .map_err(|error| admission::unverified(state, error))?;
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;
-    let opening = resource_opening(state, resource_session_id(headers)?, &authority)?;
+    let opening = resource_opening(state, session_id, &authority)?;
     let output = request
         .extensions()
         .get::<super::super::listener::OutputAuthority>()

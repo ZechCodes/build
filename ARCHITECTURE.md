@@ -91,7 +91,7 @@ reads `AccountPolicy.build_webrtc` (default true within those gates) and
 service. A null tunnel override inherits legacy `tunnel_access` or the
 [invite rollout](skriftapp/README.md#independent-grants-rollout). The
 migration leaves existing false policies denied for operator review. Neither
-the Build role nor the preview plan enables a service. Grant revisions are
+the Build role nor the alpha plan enables a service. Grant revisions are
 audited independently. The heartbeat combines revisions into a change hint
 that prompts another claim.
 
@@ -122,8 +122,8 @@ previous provisioning policy.
 
 ### Connection usage
 
-The issuer reports the **Invite preview** allowances of 10 GB of TURN egress
-per UTC month and three hosted tunnels. These preview limits may change.
+The issuer reports the **Invite-only alpha** allowances of 10 GB of TURN egress
+per UTC month and three hosted tunnels. These alpha limits may change.
 `skriftapp/buildapp/plans.py` resolves the plan and any per-account overrides
 from `AccountPolicy`. The Build role (member or admin), Skrift permissions,
 alpha membership, tunnel access and promotion revision are independent.
@@ -1996,11 +1996,25 @@ device bearer over HTTPS. The bridge verifies it with its approving issuer
 and uses the verified family and endpoint epochs to fence admission and
 output (`http/discovery.rs`, `http/auth.rs` under `bridge/src/`).
 
-`POST /v1/sessions` negotiates the wire version and returns an Opening,
-greeting and mounted operation IDs. `PATCH /v1/sessions/{session_id}`
-forces fresh verification of the bearer for the same binding, extends the
-live Opening when authorized and leaves its generation in place. An expired
-Opening stays ended. `DELETE` retires it. Explicit REST resources use
+`POST /v1/sessions` requires a successful issuer check, negotiates the wire
+version and returns an Opening, greeting and mounted operation IDs. Browser
+and desktop clients send `PATCH /v1/sessions/{session_id}` roughly every
+20 seconds with jitter. Each PATCH checks with the issuer, keeping the same
+Opening and generation. A new bearer replaces the previous one only after
+verification. An expired Opening stays ended. `DELETE` retires it.
+
+During an issuer outage (#963), a timely PATCH with the exact credential
+already verified for this live Opening can continue it for another 30 seconds.
+Both tunnel and Direct HTTPS keep serving requests and streams, even across
+bearer expiry. Only that Opening can use this authority. The client keeps
+trying to rotate the bearer, and every renewal still contacts the issuer.
+This trades prompt revocation during an outage for availability. A signed-out
+client, removed device or blocked account can retain an existing session
+until the issuer answers. An explicit refusal fences access immediately.
+Local shutdown, endpoint replacement and missed renewal deadlines still end
+access. Neither an outage nor a saved address authorizes a new session.
+
+Explicit REST resources use
 `X-Build-Session` and the shared reply frame, including for journaled writes.
 The catalogue and generated resource contract live under
 [`http/routes/`](bridge/src/http/routes/README.md).
@@ -2045,10 +2059,10 @@ The HTTP verifier caches bearer digests and short-lived hosted evidence. It
 reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
 issuer lookups for established credentials and live-Opening renewals. A
 previously verified digest can qualify while its exact verified binding has a
-live Opening. Expired evidence still requires fresh issuer verification.
-An Opening can have two renewal attempts in flight, including issuer work
-that outlives its request. Renewal requires fresh issuer evidence, read scope
-and the exact Opening binding before it extends authority.
+live Opening. An Opening can have two renewal attempts in flight, including
+issuer work that outlives its request. The outage exception above keeps
+the same binding, scopes and local revocation checks. It never extends the
+verifier's reusable cached evidence or authorizes a rotated bearer.
 
 A resource call refused with 429 `overloaded`, by its buffer admission or by
 the verifier's, writes one bridge log line
@@ -7827,8 +7841,13 @@ An explicit saved ID stays visible through discovery changes. Only a
 complete, ready, fresh list confirms a missing model. Optional
 `dropped_models` (zero when omitted) leaves a missing choice unconfirmed.
 Matched models still offer their own effort levels. Known sign-out,
-unavailability and catalog overflow have their own messages. The app displays
-`pi_rpc` as Pi and `pi` as Pi TUI.
+unavailability and catalog overflow have their own messages. The app calls both Pi carriers Pi. New work uses
+`claude_adk` for Claude Code and `codex_app_server` for Codex. Pi (`pi_rpc`)
+and OpenCode (`opencode`) follow the device's dynamic offer. The app resolves
+old choices when it reads them, keeping the stored settings intact. A saved
+Pi choice without a native offer and a Codex installation without a supported
+app server show as unavailable. Existing conversations keep their original
+carrier and open in chat, including panels once saved in terminal mode.
 
 | Client and bridge combination | Catalog and saved selections |
 | --- | --- |
@@ -8002,12 +8021,17 @@ native result. The RPC setters keep global defaults intact.
 
 #### Pi RPC sessions (#2067, #2141, #2070, #984)
 
-Build registers `pi_rpc` as Pi. The supervisor spawns the checked native
-file directly or invokes the checked Node executable with Pi's absolute
-entry file as its first argument. The same pair is used for version checks,
-catalog, auth and sessions. No shell sits between supervisor and Pi.
-For either launch, the proxy executable must match Build and the proxy's
-grandparent must be this session's supervisor.
+Build registers `pi_rpc` as Pi. Existing terminal sessions keep their
+original `pi` carrier. For a new agent, a saved `pi` preference selects
+`pi_rpc` only when the device offers it. Otherwise Pi appears unavailable
+with a reason. Build never falls back to a terminal for this choice.
+
+The supervisor spawns the checked native file directly or invokes the
+checked Node executable with Pi's absolute entry file as its first argument.
+The same pair is used for version checks, catalog, auth and sessions.
+No shell sits between supervisor and Pi. For either launch, the proxy
+executable must match Build and the proxy's grandparent must be this
+session's supervisor.
 
 The isolated Pi test route still requires the testing feature,
 `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute `BUILD_TEST_PI`
@@ -8502,7 +8526,9 @@ schemas cannot authorize a disabled harness or an effort for the wrong
 model or harness. Listed available models in a partial catalog are usable.
 An absent model stays unconfirmed until a complete catalog can settle it.
 The saved worker uses the admitted choice, and a newly created coordinator
-uses its own project setting. Pi TUI retains the static `pi` entry.
+uses its own project setting. The legacy catalog retains `pi`, `claude` and
+`codex` for compatibility. Creation tools and `list_harnesses` offer the
+native providers.
 
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the
@@ -11686,6 +11712,10 @@ on a relay path goes through normal reconnect, which can dial with STUN
 alone. Losing account access closes the peer. The independent bridge
 check covers an app that has gone offline.
 
+A relay restart leaves established HTTPS and WebRTC traffic alone. Presence
+can still say offline until a heartbeat reaches the recovered issuer. That
+hint does not retire a working peer. Removal from the account still does.
+
 After both a minute away and a minute without peer traffic, a visible
 WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh
 dial alongside it. An iframe taking focus inside the document counts as
@@ -11714,7 +11744,8 @@ terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [pairing decision](#independent-connection-grants)
 `transport.build_webrtc` takes precedence when present. If absent, the picker
 uses `transport.rtc_allowed`. A saved choice remains pinned. A new independent
-listing alone never imports a tunnel as the default.
+listing can make an already assigned Build HTTPS tunnel eligible for Automatic.
+It never pins that tunnel or reserves a slot.
 The device listing also includes per-address HTTPS registrations. Only an
 explicit direct termination declaration on a current registration can create
 a Direct HTTPS option. Unknown termination still requires tunnel consent.
@@ -11750,19 +11781,57 @@ ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try only registrations marked Direct and policy-allowed WebRTC. If neither is available, offer the picker. Tunnels, added URLs and unknown termination always require a choice. |
+| Automatic | Try ready Direct HTTPS addresses first, then an existing ready Build HTTPS tunnel, then policy-allowed WebRTC. Personal HTTPS, manually added URLs and unknown termination still require a specific choice. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
 | Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
 | First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto a tunnel. |
+| New client, new pairing or later tunnel assignment | Default to Automatic on a new pairing. A later assignment can join a future dial without replacing a live eligible winner. |
 
-Automatic remembers the last successful eligible option for each account, device
-and pairing generation. Otherwise the first Direct address goes first. After
-100 ms, start WebRTC if available, then stagger remaining Direct addresses by
-100 ms. Advance immediately after failure. Each attempt owns provisional
-resources until a supported, authenticated `session.hello` wins. Cancel the
-other dials before adoption. An origin excluded by the current document policy
-is skipped without navigation. Run the controlled first and repeat timing
+**Only use end-to-end encrypted connections** is off by default. The switch
+chooses restricted Automatic in one write, including from a pin. Its distinct
+stored ID `automatic-e2ee` makes the preceding reader block an unknown choice.
+The switch applies to this account and device pairing on this client. Explicit
+pins replace Automatic. While a choice read can still succeed, the app
+withholds new dials, including delayed candidates in an Automatic race.
+If IndexedDB is absent or the local UI store stops retrying for this page,
+the app uses encrypted-only Automatic in memory, without overwriting any
+saved choice. The same rule applies when a change notice arrives in another
+tab. An eligible live WebRTC session keeps serving the same pairing and
+the app closes a live HTTPS session. The picker reports failed saves.
+
+`automaticEligible` filters the authenticated offers before looking up
+history, scheduling attempts or probing a route. Turning on the switch
+retires an active session that no longer qualifies. Reconnect, wake and
+HTTP recovery use the same selection. An empty restricted plan blocks with a message in the picker.
+
+WebRTC qualifies even when TURN relays the traffic. The Cloudflare tunnel
+never qualifies. Today's Direct registrations declare termination but do not
+carry a separate owner assurance bound to the current address and key. The
+app treats them as unmarked, including Tailscale names. No URL, certificate
+name or local hint supplies that assurance.
+
+**Open before production (#968).** The dev picker and setup dialog explain
+that Cloudflare can read or change tunnel traffic. Older setup promised a
+separate choice and some account grants required no setup at all. Decide how
+existing users learn of the change before their first Automatic tunnel dial,
+including a losing race. A ready assignment and a promotion notice prove no
+consent. Add any required gate to `automaticEligible` before release.
+
+On a fresh dial, history can move a Direct address ahead of other Direct
+addresses only. A live WebRTC session can survive a new or withdrawn tunnel.
+A wake must not start a speculative WebRTC replacement ahead of a ready tunnel.
+On withdrawal the live HTTP endpoint must still match the current selection,
+even if a retry retained an earlier WebRTC dial key.
+
+`automaticRoutes.js` staggers starts by 100 ms and advances immediately on
+ordinary failure. WebRTC can authenticate in parallel with the tunnel. If
+WebRTC passes its greeting first, hold it until the tunnel succeeds, fails
+or reaches 1,500 ms from its own start. On failure or expiry, a ready WebRTC
+candidate can take over immediately. A slow tunnel can still win if no other
+candidate is ready. Recheck authority and link health before adoption.
+Cancel losing attempts before publishing the authenticated `session.hello`.
+An origin excluded by the current document policy is skipped without
+navigation. Run the controlled first and repeat timing
 fixture from `spa` with `BUILD_ROUTE_TIMINGS=1 ../scripts/heavy-build.sh --short-test test/connectionOffline.test.js`.
 
 `connectionChoices.js` saves a local choice under the authenticated account,
@@ -11929,7 +11998,10 @@ and clears its renderer storage on sign-out. An issuer-verified fingerprint
 fills an unpinned desktop setting only if its address and selection still
 match. Retiring a device frees its saved address slot.
 
-An expired bearer, closed stream, or old-opening 401 retires the exact opening.
+A missed Opening deadline, closed stream or old-opening 401 retires the
+exact opening. A temporary issuer failure during credential rotation leaves
+the last verified bearer available only to the live endpoint. The bridge's
+renewal response sets the next deadline.
 Recovery first resumes the saved grant family. If hosted refuses the family, or
 the bridge refuses a freshly minted bearer at opening, recovery uses Add by
 URL's one-use challenge, bound to the saved device before hosted can mint a

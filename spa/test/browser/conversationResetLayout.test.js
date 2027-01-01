@@ -47,13 +47,13 @@ it("changes harness and clears the old transcript in place from the real menu", 
     await page.locator(".rail-surface-menu .caret").click();
     await page.locator('[data-action="conversation:clear"]').click();
     await page.locator("[data-confirm-ok]").click();
-    await page.locator('[data-provider="codex"]').click();
+    await page.locator('[data-provider="codex_app_server"]').click();
     await page.locator("[data-clear-start]").click();
     await page.locator("[data-clear-start]").waitFor({ state: "detached", timeout: 5000 });
     await page.getByText(oldWords, { exact: true }).waitFor({ state: "detached", timeout: 5000 });
     const calls = await page.evaluate(() => window.__conversationResetCalls);
     expect(calls).toHaveLength(1);
-    expect(calls).toMatchObject([{ provider: "codex", expected_thread_id: "thread:conversation-menu-agent" }]);
+    expect(calls).toMatchObject([{ provider: "codex_app_server", expected_thread_id: "thread:conversation-menu-agent" }]);
     expect(await page.locator("#railinput").isVisible()).toBe(true);
     expect(await page.locator('#railinput').inputValue()).toBe("");
     expect(await page.getByText("120k", { exact: true }).count()).toBe(0);

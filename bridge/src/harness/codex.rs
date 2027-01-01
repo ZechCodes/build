@@ -105,6 +105,10 @@ impl Harness for CodexHarness {
     }
 
     fn label(&self) -> &'static str {
+        self.cli_name()
+    }
+
+    fn lineage_name(&self) -> &'static str {
         "Codex TUI"
     }
 

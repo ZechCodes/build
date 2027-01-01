@@ -5,14 +5,12 @@ import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs
 
 export const SELECT_SOURCES = {
   "core/agentChoice.js": "task controls / compose / sheets",
-  "core/agentModes.js": "device settings",
   "core/agentRail.js": "new conversation / clear conversation",
   "core/agentRolesPanel.js": "device settings",
   "core/captureDecision.js": "task controls",
   "core/composeView.js": "compose",
   "core/composerSettings.js": "dynamic model picker",
   "core/createProjectForm.js": "createProject.test.js / project name and environment",
-  "core/createWorkspaceFolders.js": "createProject.test.js / add folder or repository",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
   "core/createWorkspaceLegacy.js": "task controls",
@@ -52,7 +50,7 @@ export const SELECT_SOURCES = {
 export const SELECT_SURFACES = [
   { name: "project Terminal", selectors: ['[aria-label="Terminal source"]'] },
   { name: "local settings", selectors: ["#creationdev", "#defprovider", "[data-harness-model]", "[data-harness-effort]"] },
-  { name: "device settings", selectors: ["[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
+  { name: "device settings", selectors: ["#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
   { name: "transcription settings", selectors: ["#transcription-mode", "#transcription-device", "#transcription-transcriber"] },
   { name: "task controls", selectors: ["#task-status", "#task-priority", "[data-waiting-choice]", "#assign-assignee", "#assign-placement", "#assign-isolation", "#assign-choice-provider", "#assign-choice-model", "#assign-choice-effort", "#capture-project", "#create-work-isolation", ".diffsort-select", "select.mini"] },
   { name: "new environment", selectors: ["#create-environment-device", "#create-environment-isolation"] },
@@ -77,7 +75,7 @@ export const SELECT_SURFACES = [
 const catalog = {
   default_provider: "claude_adk", providers: [
     { id: "claude_adk", label: "Claude Code", models: [{ id: "claude-opus-4", label: "Claude Opus 4", supports_effort: true }], efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
-    { id: "codex", label: "Codex", models: [{ id: "gpt-6", label: "GPT-6", supports_effort: true }], efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+    { id: "codex_app_server", label: "Codex", models: [{ id: "gpt-6", label: "GPT-6", supports_effort: true }], efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
   ],
 };
 const device = { id: "select-device", name: "Laptop", status: "online", fingerprint: "fixture-key" };

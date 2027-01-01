@@ -96,15 +96,16 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
   assert.match(html, /Cloudflare can read your code, prompts and terminal traffic on this connection/);
 });
 
-it("answers the cost question and explains invite preview limits", () => {
+it("answers the cost question and explains invite-only alpha limits", () => {
   assert.doesNotMatch(html, /\bfree\b/i);
   assert.match(html, /<summary>What does it cost\?<\/summary>/);
   assert.ok(html.includes(
-    "Build is in an invite preview. Preview accounts have usage limits, which may change. " +
+    "Build is in an invite-only alpha. Usage limits may change. " +
     "You pay your model providers as you do now. Build is open source under AGPL-3.0, " +
     "so you can also host it yourself."
   ));
-  assert.ok(html.includes("Accounts are invite-only during the preview, with usage limits that may change."));
+  assert.match(html, /Join Build’s invite-only alpha\.<\/h2>\s*<p>Usage limits may change during the alpha\.<\/p>/);
+  assert.doesNotMatch(html, /invite preview|preview accounts/i);
 });
 
 it("ships the phone layouts and describes access on each platform", () => {
@@ -173,7 +174,22 @@ it("follows Trailhead through six chapters and separates alpha, experiments and 
   }
   assert.ok(html.includes('href="#privacy-summary"'));
   assert.match(html, /Project Builder/);
-  assert.match(html, /local transcription/i);
+  assert.ok(html.includes("Say you’re building Trailhead, a hiking app. Ask your Project Builder to make its maps work offline."));
+  assert.ok(html.includes("They fix it together. Your agents manage their own tasks. You see the progress without maintaining another issue tracker."));
+  assert.ok(html.includes("Build stores your working files on hardware you control. Model requests still go to your providers."));
+  assert.doesNotMatch(html, /Your project stays|keep the task board up to date/);
+});
+
+it("keeps the voice conversation together in the experimental group", () => {
+  const experiment = html.slice(html.indexOf('class="experimental"'), html.indexOf('class="planned"'));
+  assert.ok(experiment.includes("Dictate messages with local speech-to-text"));
+  assert.ok(experiment.includes("Talk to Build."));
+  assert.equal(experiment.match(/<dd>/g).length, 4);
+  assert.ok(experiment.includes("Yes. Claude Code tested it in airplane mode."));
+  assert.ok(experiment.includes("Voice is off by default. It uses a voice service you set up on one of your computers."));
+  assert.equal(html.match(/Talk to Build\./g).length, 1);
+  assert.equal(html.match(/Voice is off by default/g).length, 1);
+  assert.ok(html.indexOf('id="terms"') < html.indexOf('id="voice"'));
 });
 
 it("shows the working machine and both remote views, with explicit rollout stages", () => {
@@ -182,7 +198,7 @@ it("shows the working machine and both remote views, with explicit rollout stage
     assert.ok(machines.includes(`/${pane}.webp`), pane);
   }
   assert.ok(html.includes("#209</span> Test downloads in airplane mode"));
-  const roadmap = html.match(/<section[^>]*aria-labelledby="future"[^>]*>(.*?)<\/section>/s)[1];
+  const roadmap = html.slice(html.indexOf('aria-labelledby="future"'), html.indexOf('id="waitlist"'));
   assert.equal(roadmap.match(/<ul>/g).length, 3);
   for (const status of ["Available now", "Experimental", "Planned"]) assert.ok(roadmap.includes(status));
 });

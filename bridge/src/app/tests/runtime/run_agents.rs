@@ -793,7 +793,7 @@ async fn agent_choose_persists_the_model_without_touching_a_live_session() {
     assert_eq!(refused["ok"], false, "{refused:?}");
     let error = refused["error"].as_str().unwrap();
     assert!(
-        error.contains("locked to Claude Code TUI"),
+        error.contains("locked to Claude Code"),
         "the refusal names the harness the agent is locked to: {error}"
     );
     assert_eq!(
@@ -1059,7 +1059,8 @@ async fn agent_start_refuses_a_provider_switch_while_the_agent_is_live() {
     );
     assert_eq!(refused["ok"], false, "{refused:?}");
     let error = refused["error"].as_str().unwrap();
-    assert!(error.contains("locked to Claude Code TUI"), "{error}");
+    assert!(error.contains("locked to Claude Code"), "{error}");
+    assert!(!error.contains("TUI"), "{error}");
     assert!(
         !error.to_lowercase().contains("headless"),
         "the refusal prints provider labels, and no label names a provider \

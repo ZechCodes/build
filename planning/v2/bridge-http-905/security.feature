@@ -107,14 +107,14 @@ Feature: Account-owned optional HTTPS interface
     And a response arriving after that deadline cannot create a usable grant
     And every admission and reply checks the current grant and generation
 
-  Scenario: Hosted outage closes HTTP authority without affecting existing WebRTC
-    Given an HTTP stream holds a grant expiring at time 130
-    And proactive revalidation times out
-    When time reaches 130
-    Then no further HTTP request or queued event is admitted or emitted
-    And its opening and stream bindings close without waiting for network I/O
-    And an uncached HTTP token receives auth_unavailable without execution
-    And WebRTC retains the configured-relay authorization availability baseline
+  Scenario: Issuer outage preserves only the live HTTP Opening
+    Given a verified HTTP Opening with an active event stream
+    When timely PATCH requests with its exact bearer encounter issuer outages
+    Then requests and events continue on that Opening even past bearer expiry
+    And neither a new session nor a different bearer can use that authority
+    And missing the next deadline ends the Opening
+    And the first explicit refusal ends access immediately
+    And a verified rotation resumes normal renewal without replacing the Opening
 
   Scenario Outline: Revocation reaches all related HTTP targets
     Given an HTTP request and stream have a currently cached grant

@@ -207,8 +207,9 @@ def test_hosted_tunnel_workloads_isolate_mounted_credentials_and_operator_settin
     assert_tunnel_mount(worker, worker_container, prefix=prefix, optional=False, keys={"wrapping-key", "api-token"})
     assert_worker_settings(worker_container)
     issuer = {entry["name"]: entry for entry in app_container["env"]}
-    if channel == "dev":
-        assert issuer["HOSTED_TUNNEL_ZONE_NAME"]["value"] == "builduser.net"
+    assert issuer["HOSTED_TUNNEL_ZONE_NAME"]["value"] == "builduser.net"
+    assert issuer["BUILD_TUNNEL_LIMITS"]["value"] == "1"
+    assert issuer["TURN_PREVIEW_LIMITS"]["value"] == "1"
     assert "BUILD_INVITE_TUNNELS" not in issuer
 
 
@@ -263,6 +264,7 @@ def assert_config_map_setting(env, setting, *, optional=False):
 
 def assert_worker_settings(container):
     env = {entry["name"]: entry for entry in container["env"]}
+    assert env["BUILD_TUNNEL_LIMITS"]["value"] == "1"
     assert env["HOSTED_TUNNEL_API_BASE_URL"]["value"] == "https://api.cloudflare.com/client/v4"
     assert env["HOSTED_TUNNEL_ZONE_NAME"]["value"] == "builduser.net"
     assert env["HOSTED_TUNNEL_MODE_SOURCE"]["value"] == "buildapp.hosted_tunnel_source:hosted_mode_source"

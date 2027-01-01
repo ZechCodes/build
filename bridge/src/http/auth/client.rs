@@ -23,7 +23,7 @@ impl VerifierInner {
             self.request(token, digest, state, started, wall),
         )
         .await
-        .map_err(|_| AuthError::Unavailable)?;
+        .map_err(|_| AuthError::IssuerOutage)?;
         drop(permit);
         result
     }
@@ -48,10 +48,12 @@ impl VerifierInner {
             .json(&request)
             .send()
             .await
-            .map_err(|_| AuthError::Unavailable)?;
+            .map_err(|_| AuthError::IssuerOutage)?;
         match response.status().as_u16() {
             200 => (),
             401 | 403 => return Err(AuthError::InvalidCredential),
+            // Ingress can serve 404 while no app pod owns the route.
+            404 | 408 | 500..=599 => return Err(AuthError::IssuerOutage),
             _ => return Err(AuthError::Unavailable),
         }
         if response
@@ -61,7 +63,11 @@ impl VerifierInner {
             return Err(AuthError::Unavailable);
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| AuthError::IssuerOutage)?
+        {
             if body.len() + chunk.len() > RESPONSE_LIMIT {
                 return Err(AuthError::Unavailable);
             }
@@ -170,7 +176,7 @@ fn field(value: &Option<String>, limit: usize) -> Result<String, AuthError> {
     Ok(value.clone())
 }
 
-pub(super) fn token_digest(token: &str) -> Result<TokenDigest, AuthError> {
+pub(in crate::http) fn token_digest(token: &str) -> Result<TokenDigest, AuthError> {
     if token.is_empty() || token.len() > TOKEN_LIMIT || !token.bytes().all(|b| b.is_ascii_graphic())
     {
         return Err(AuthError::InvalidCredential);

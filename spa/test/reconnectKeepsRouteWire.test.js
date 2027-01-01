@@ -79,7 +79,7 @@ vi.mock("../src/core/rendezvous.js", () => ({
 
 vi.mock("../src/core/peerLink.js", () => ({
   openPeerLink: async () => ({
-    app: { onClose: () => {} },
+    app: { onClose: (close) => { wire.loseChannel = close; } },
     term: { onClose: () => {} },
     recovery: { snapshot: () => ({ epoch: 0, recovering: false }), subscribe: () => () => {} },
     onPathChanged: () => () => {},
@@ -250,13 +250,16 @@ async function connectedOnRoute() {
   await sessionReady();
 }
 
-/** The machine goes away and comes back as the account says so, and a new
- *  session to it lands. */
+/** Relay presence alone cannot break the route's working peer. Lose the
+ *  actual app channel before the next online listing brings a new session. */
 async function replaceSessionThroughPresence() {
   const { contexts, devices } = modules;
   const before = wire.sessions.length;
   wire.listed = [offline];
   await devices.readPresence();
+  expect(contexts.contextFor(DEVICE).session).toBe(wire.sessions.at(-1));
+  expect(wire.sessions.at(-1).closed).toBe(false);
+  wire.loseChannel();
   await announced(contexts.onDeviceStateChanged, () => contexts.liveContexts().length === 0);
   wire.listed = [online];
   await devices.readPresence();

@@ -1092,7 +1092,7 @@ it("replaces the chooser URL with the worker created by the form", async () => {
     await openFixture(page, basePath, { hash: linkedFiles, snapshots: [[scope(pin), [pinGrant]]] });
     await greetWithHeldInventory(page);
     await followNewAgentLink(page);
-    await page.locator('.rail-harness-picker [data-provider="codex"]').click();
+    await page.locator('.rail-harness-picker [data-provider="codex_app_server"]').click();
     await page.locator("[data-new-agent-name]").fill("Created worker");
     await page.locator(".thread-composer textarea").fill("Test the worker");
     await page.locator(".composer-send").click();
@@ -1153,7 +1153,7 @@ it("keeps the worker created inside Settings when returning to Files", async () 
     await openFixture(page, basePath, { hash: newAgentFiles });
     await greetWithHeldInventory(page);
     await enterSettings(page);
-    await page.locator('.rail-harness-picker [data-provider="codex"]').click();
+    await page.locator('.rail-harness-picker [data-provider="codex_app_server"]').click();
     await page.locator("[data-new-agent-name]").fill("Settings worker");
     await page.locator(".thread-composer textarea").fill("Test the worker");
     await page.locator(".composer-send").click();

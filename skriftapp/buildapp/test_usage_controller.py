@@ -66,7 +66,7 @@ def test_no_measurements_is_not_an_estimate_of_zero(client):
     assert "no-store" in response.headers["cache-control"]
     assert response.json() == {
         "plan": {
-            "id": "invite_preview", "name": "Invite preview", "invite_preview": True,
+            "id": "invite_preview", "name": "Invite-only alpha", "invite_preview": True,
             "turn_limit_bytes": 10_000_000_000, "tunnel_limit": 3,
         },
         "turn": {

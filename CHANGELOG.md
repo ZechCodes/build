@@ -6,18 +6,46 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
-## [Unreleased]
+## [0.2.18] - 2027-01-02
 
 Wire 3.92.0.
 
 ### Before you update
 
+- Back up your tasks with `build-bridge backup <new file>`. If you’re
+  upgrading from 0.2.15 or earlier, you’ll need that backup to go back.
+  Restoring it loses changes made after the backup. Coming from 0.2.13?
+  By default, each chat keeps the last seven days of conversation, with a
+  minimum of 50 turns where available and a maximum of 100. Older turns
+  can disappear on the first start. Tasks and comments stay.
+- If your bridge serves a single HTTPS address, keep its previous service
+  settings, certificate and key. Back up `connections.json` if present.
+  To roll back, restore those settings and files. An older single-address
+  bridge can’t read the new profiles or multiple addresses.
 - Deploy the Build app and issuer with support for multiple HTTPS addresses
   before rolling out this bridge in production. Each address created with
   `build-bridge connections add` now has its own registration ID. Older
   issuers refuse these named registrations, so new addresses will stay
   unavailable until the issuer is updated. Existing single-address
   registrations keep their original slot (#928).
+
+### Connections
+
+- When the app first receives the new pairing identifier, saved connection
+  choices reset to **Automatic** once. To pin a route again, open **Devices
+  & keys → your device → Connection** on each client.
+- Automatic tries Direct HTTPS, an existing Build HTTPS tunnel, then WebRTC.
+  Cloudflare can read or change code, prompts and terminal traffic sent
+  through a Build tunnel. Turn on **Only use end-to-end encrypted connections**
+  to exclude the tunnel.
+- A new device doesn’t get a tunnel automatically. If your account has
+  access, choose **Set up Build HTTPS tunnel** in Connection.
+
+### Agents
+
+- On Mac and Linux, Build offers Claude Code, Codex, Pi and OpenCode when
+  installed. The terminal versions of Claude Code, Codex and Pi are hidden
+  from the agent picker (#979, #984, #985).
 
 ### Added
 

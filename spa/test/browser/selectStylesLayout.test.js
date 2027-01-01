@@ -199,22 +199,22 @@ for (const theme of ["light", "dark"]) {
   }, 180_000);
 }
 
-it("keeps a real device mode selection keyboard operated and sends the same change", async () => {
+it("keeps a real device fallback selection keyboard operated and sends the same change", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountSelectSurface(page, basePath, "device settings", "dark");
-    const mode = page.locator('#agentmode-claude');
-    await mode.focus();
+    const fallback = page.locator('#defaultharness');
+    await fallback.focus();
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__selectCalls.some((call) => call.method === "settings.set"));
     await page.waitForFunction(() => {
-      const select = document.querySelector('#agentmode-claude');
-      return select?.value === "tui" && !select.disabled;
+      const select = document.querySelector('#defaultharness');
+      return select?.value === "codex_app_server" && !select.disabled;
     });
-    expect(await page.evaluate(() => window.__selectCalls.filter((call) => call.method === "settings.set"))).toEqual([{ method: "settings.set", params: { agent_modes: { claude: "tui" } } }]);
-    expect(await mode.inputValue()).toBe("tui");
-    expect(await mode.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.__selectCalls.filter((call) => call.method === "settings.set"))).toEqual([{ method: "settings.set", params: { default_harness: "codex_app_server" } }]);
+    expect(await fallback.inputValue()).toBe("codex_app_server");
+    expect(await fallback.isEnabled()).toBe(true);
   }, { width: 1280, height: 900 });
 }, 30_000);
 

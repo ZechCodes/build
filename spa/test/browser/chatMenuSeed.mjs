@@ -78,10 +78,12 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     { type: "message", data: { id: "m2", sequence: 2, role: "agent", body: "Reading the menu code now.", created_at: minute(2) } },
     ...extraItems,
   ] });
-  if (models.length) {
-    await writeCached({ deviceId, entityId: "", kind: "models" }, {
-      default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", efforts: ["low", "medium", "high"], models }],
-    });
+  const catalog = { default_provider: "claude_adk", providers: [
+    { id: "claude_adk", label: "Claude Code", efforts: ["low", "medium", "high"], models },
+    { id: "codex_app_server", label: "Codex", models: [], efforts: [] },
+  ] };
+  if (models.length || resetCapable) {
+    await writeCached({ deviceId, entityId: "", kind: "models" }, catalog);
     // The rail reads the list through the machine's context, which offers what
     // the cache holds while the machine is away.
     window.__layoutModules.contexts.knownDeviceContext(deviceId);
@@ -129,7 +131,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
       window.__menuSettingsAnswered.push(params);
       return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: effectiveTokens(params.max_context_tokens), ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
     }
-    if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models, efforts: ["low", "medium", "high"] }] };
+    if (method === "models.list") return catalog;
     if (method === "conversation.reset" && resetCapable) {
       window.__conversationResetCalls.push(params);
       const threadId = "thread:conversation-menu-agent:browser-reset";

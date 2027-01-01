@@ -1,7 +1,7 @@
 # Build
 
 > [!WARNING]
-> **Build is currently in an invite preview.** Build currently prioritizes validating
+> **Build is currently in an invite-only alpha.** Build currently prioritizes validating
 > features over code quality. Much of the codebase is AI generated and has received
 > minimal review.
 > Reviews and improvements are welcome; please read

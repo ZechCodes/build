@@ -653,6 +653,9 @@ async fn mounted_tls_on_ingress(runtime: HttpRuntime, ingress: MountedIngress) -
         .no_proxy()
         .http1_only()
         .default_headers(headers)
+        // A manual clock jump can expire an idle HTTP/1 socket before the
+        // client observes its FIN. The live SSE response remains connected.
+        .pool_max_idle_per_host(0)
         .add_root_certificate(reqwest::Certificate::from_pem(cert.pem().as_bytes()).unwrap())
         .build()
         .unwrap();

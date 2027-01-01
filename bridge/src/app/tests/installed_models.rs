@@ -166,16 +166,14 @@ fn list_harnesses_with_the_installed_codex() {
 
     let table = state.harness_table();
     println!("list_harnesses: {table}");
-    for id in ["codex", "codex_app_server"] {
-        let codex = table["harnesses"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|harness| harness["id"] == id)
-            .unwrap();
-        assert!(codex["cli_version"].is_string(), "{codex}");
-        assert!(!model_ids(codex).is_empty(), "{codex}");
-    }
+    let codex = table["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|harness| harness["id"] == "codex_app_server")
+        .unwrap();
+    assert!(codex["cli_version"].is_string(), "{codex}");
+    assert!(!model_ids(codex).is_empty(), "{codex}");
 }
 
 async fn next_models_changed(

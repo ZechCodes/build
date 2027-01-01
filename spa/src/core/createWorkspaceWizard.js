@@ -122,7 +122,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   let legacyScreen=null;
   let detached=false,submitting=false,readGeneration=0;
   let draft,stop=()=>{},askedCatalogDevice;
-  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',
+  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',fitKeyboard:true,
     isCovered:()=>wizardMenuOpen(modal.body),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
   modal.body.setAttribute('aria-labelledby','create-workspace-title');
   modal.body.dataset.createPage=String(state.page);
@@ -291,7 +291,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(options.deviceId !== askedCatalogDevice){
       askedCatalogDevice=options.deviceId;
       void deviceCatalog(options.deviceId).catch(()=>{});
-      if(state.projectOnly && !state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
+      if(!state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
         void loadProjectAgentSetting(options.deviceId,deviceCall(options.deviceId),modal.body).catch(()=>{});
       }
     }
@@ -378,9 +378,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       paint();focusPage();return;
     }
     if(!validSubmission())return;
-    state.projectAgent=selectedProjectAgent();
     submitting=true;state.busy=true;state.error='';paint();
     try {
+      state.projectAgent=selectedProjectAgent();
       await draft.write(draftOf(state));
       if(!targetSupportsDurableCreation(snapshot,state.target)) await submitLegacy();
       else await submitDurable();

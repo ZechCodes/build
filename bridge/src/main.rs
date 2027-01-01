@@ -716,7 +716,7 @@ fn start_http_service(
 ) -> Option<HttpService> {
     let selection = personal_http_settings(&runtime.config.state_root);
     let Some(stored) = stored.cloned() else {
-        if selection.direct.is_some() {
+        if !selection.direct.is_empty() {
             exit_startup(
                 "HTTP requires the file-backed paired identity; provisioned relay-only keys are insufficient".into(),
             );

@@ -85,8 +85,11 @@ export const workspaceRecoveryBlocked = (workspace) => workspace?.status === "re
 export const workspaceSuspending = (workspace) =>
   ["suspending", "suspended", "resuming"].includes(workspace?.status);
 
+export const workspaceCheckoutUnavailable = (workspace) =>
+  workspaceRecoveryBlocked(workspace) || workspaceSuspending(workspace);
+
 export const workspaceTakesAgents = (workspace) =>
-  workspace.status !== "finished" && !workspaceRecoveryBlocked(workspace) && !workspaceSuspending(workspace);
+  workspace.status !== "finished" && !workspaceCheckoutUnavailable(workspace);
 
 /** What a workspace's state says wherever it is listed — the rail's rows and
  * the toolbar's switcher. The bridge's own word for a state that is going

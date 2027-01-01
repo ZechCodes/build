@@ -420,7 +420,7 @@ fn method_name(method: Method) -> &'static str {
 // Decode each XOR-PEER-ADDRESS independently using the original transaction ID.
 // This is observation only: protocol state and permission refresh batching are unchanged.
 fn request_peers(msg: &Message, transaction: &TransactionType) -> Vec<Option<SocketAddr>> {
-    if let TransactionType::CreatePermissionRequest(_, _) = transaction {
+    if let TransactionType::CreatePermissionRequest(..) = transaction {
         let mut peers = Vec::new();
         for attr in &msg.attributes.0 {
             if attr.typ != stun::attributes::ATTR_XOR_PEER_ADDRESS {
@@ -441,7 +441,7 @@ fn request_peers(msg: &Message, transaction: &TransactionType) -> Vec<Option<Soc
         }
     }
     vec![match transaction {
-        TransactionType::CreatePermissionRequest(_, peer) => *peer,
+        TransactionType::CreatePermissionRequest(_, peer, _) => *peer,
         TransactionType::ChannelBindRequest(_, peer) => Some(*peer),
         _ => None,
     }]
@@ -500,7 +500,9 @@ fn reason(code: u16) -> &'static str {
 #[cfg(test)]
 mod local_mock_tests {
     use super::*;
-    use crate::client::{Client, ClientConfig, Event, relay::RelayState};
+    use crate::client::{
+        Client, ClientConfig, Event, relay::RelayState, transaction::NonceAttempt,
+    };
     use sansio::Protocol;
     use shared::TransportProtocol;
     use std::sync::{Mutex, Once};
@@ -767,7 +769,7 @@ mod local_mock_tests {
             assert_eq!(
                 request_peers(
                     &retried,
-                    &TransactionType::CreatePermissionRequest(relay, None)
+                    &TransactionType::CreatePermissionRequest(relay, None, NonceAttempt::First)
                 ),
                 vec![Some(peer)]
             );
@@ -1020,7 +1022,7 @@ mod local_mock_tests {
         let diag = client.diagnostics.as_mut().unwrap();
         diag.request(
             &request,
-            &TransactionType::CreatePermissionRequest(relay, None),
+            &TransactionType::CreatePermissionRequest(relay, None, NonceAttempt::First),
         );
         let mut error = Message::new();
         error
@@ -1040,7 +1042,7 @@ mod local_mock_tests {
         request.transaction_id = TransactionId::new();
         diag.request(
             &request,
-            &TransactionType::CreatePermissionRequest(relay, None),
+            &TransactionType::CreatePermissionRequest(relay, None, NonceAttempt::First),
         );
         diag.timeout(request.transaction_id);
         let logs = logs();

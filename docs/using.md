@@ -53,12 +53,15 @@ must satisfy the package's Node requirement.
 On Apple silicon, Build checks `/opt/homebrew/bin` first among the Homebrew
 fallbacks. On Intel it checks `/usr/local/bin` first. Build checks both even
 when the LaunchAgent starts with a short PATH. Native executables must
-include a slice for the architecture of the running bridge.
+include a slice for the architecture of the running bridge. For a native
+Pi release, keep the extracted files together and link to the executable.
+Copying just the binary can cause Pi to report version `0.0.0`.
 
 Build checks absolute directories on the bridge's PATH first, followed by
-the project installers and common fallback locations. It uses the first supported installation, so an old copy earlier
-on PATH does not hide a compatible release. If none qualifies, the reason
-refers to the newest version Build could identify within ten seconds.
+the project installers and common fallback locations. Build uses the first
+supported installation, so an old copy earlier on PATH does not hide a
+compatible release. If none qualifies, the reason refers to the newest
+version Build could identify within ten seconds.
 Build skips manager shims and never evaluates a shell launcher to
 find its target. If your CLI is elsewhere, set `BRIDGE_PI_BIN` or
 `BRIDGE_OPENCODE_BIN` to an absolute path. Choose the native executable or

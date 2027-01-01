@@ -165,11 +165,10 @@ impl PiBinary {
         let offer_private_pi_rpc = session.is_some()
             && super::pi_rpc_harness::PiRpcHarness::fixture_configured(context).is_some();
         let binding = mcp::Binding::for_spawn(context, options, offer_private_pi_rpc)?;
-        let root = tempfile::Builder::new()
-            .prefix("build-pi-rpc-")
-            .tempdir()
-            .map_err(|_| Error::Startup)?;
-        let listener = UnixListener::bind(root.path().join("mcp")).map_err(|_| Error::Mcp)?;
+        let (root, listener) = launch_socket()?;
+        #[cfg(target_os = "macos")]
+        let peer_files =
+            mcp::PeerFiles::pin(&listener, &context.bridge_exe, &self.path).ok_or(Error::Mcp)?;
         let extension = root.path().join("launch.ts");
         std::fs::write(&extension, LAUNCH_EXTENSION).map_err(|_| Error::Startup)?;
 
@@ -199,7 +198,7 @@ impl PiBinary {
             pid,
             context.bridge_exe.clone(),
             #[cfg(target_os = "macos")]
-            &self.path,
+            peer_files,
         ));
         rpc.root = Some(root);
         let probe = tokio::time::timeout(STARTUP_TIMEOUT, rpc.probe(&mut signals))
@@ -271,6 +270,31 @@ impl PiBinary {
         command.arg(supervisor::COMMAND).arg(&self.path);
         Ok(Command::from(command))
     }
+}
+
+fn launch_socket() -> Result<(tempfile::TempDir, UnixListener), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::Builder::new()
+        .prefix("build-pi-rpc-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|_| Error::Startup)?;
+    let path = root.path().join("mcp");
+    let listener = UnixListener::bind(&path).map_err(|_| Error::Mcp)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|_| Error::Mcp)?;
+    Ok((root, listener))
+}
+
+#[tokio::test]
+async fn launch_socket_is_private_and_unique_to_each_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _listener) = launch_socket().unwrap();
+    let (other, _other_listener) = launch_socket().unwrap();
+    assert_ne!(root.path(), other.path());
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(root.path()), 0o700);
+    assert_eq!(mode(&root.path().join("mcp")), 0o600);
 }
 
 fn spawn_placed(

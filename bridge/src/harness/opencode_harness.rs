@@ -121,11 +121,8 @@ fn picker_home(context: &HarnessContext) -> Option<PathBuf> {
     let home = std::fs::canonicalize(std::env::var_os("HOME")?).ok()?;
     let test_home = std::fs::canonicalize(std::env::var_os("OPENCODE_TEST_HOME")?).ok()?;
     let state = std::fs::canonicalize(&context.state_root).ok()?;
-    let temporary = [Path::new("/tmp"), Path::new("/var/tmp")];
     if home != test_home
-        || !temporary
-            .iter()
-            .any(|root| home != *root && home.starts_with(root))
+        || !super::child_process::temporary_home(&home)
         || !state.starts_with(&home)
         || !picker_paths_within(&home)
     {

@@ -78,9 +78,7 @@ impl PiRpcHarness {
         }
         let home = std::fs::canonicalize(std::env::var_os("HOME")?).ok()?;
         let state = crate::config::canonicalize_state_path(&context.state_root).ok()?;
-        if ![Path::new("/tmp"), Path::new("/var/tmp")]
-            .iter()
-            .any(|root| home != *root && home.starts_with(root))
+        if !super::child_process::temporary_home(&home)
             || !context.state_root.starts_with(&home)
             || !state.starts_with(&home)
             || !pi_paths_within(&home)

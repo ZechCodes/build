@@ -2,6 +2,8 @@
 
 use std::ffi::OsString;
 #[cfg(target_os = "macos")]
+pub(super) mod mac_identity;
+#[cfg(target_os = "macos")]
 mod macho;
 #[cfg(target_os = "macos")]
 pub(super) mod macos;
@@ -122,4 +124,13 @@ pub(super) fn check_native_binary(binary: &std::path::Path) -> Result<(), Native
         }
     }
     Ok(())
+}
+
+/// Isolated test harnesses may only use a home below a temporary root.
+/// Darwin canonicalizes /tmp and /var under /private.
+pub(super) fn temporary_home(home: &std::path::Path) -> bool {
+    ["/tmp", "/var/tmp"]
+        .iter()
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .any(|root| home != root && home.starts_with(root))
 }

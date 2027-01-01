@@ -346,9 +346,31 @@ it('a reopened failure can retry and still names what landed',async()=>{
  expect(row.draft.landed).toMatchObject({environment:{environment_id:'landed-env',name:'API'},project:{project_id:'landed-project',name:'Ship'},creationOperationId:resumed,environmentCreationOperationId:original});
 });
 
+const savedAgent = {provider:'codex_app_server',model:'gpt-6-sol',effort:'high'};
+const seedProjectCatalog = () => writeCached({deviceId:'d1',entityId:'',kind:'models'}, {
+ default_provider:'codex_app_server',providers:[{id:'codex_app_server',installed:true,
+ models:[{id:'gpt-6-sol',label:'GPT-6 Sol',supports_effort:true,efforts:['low','high']}]}],
+});
+
+it('fills a cold settings cache from the selected device and submits the shown default', async()=>{
+ await seedProjectCatalog();
+ mocks.legacy.mockResolvedValueOnce({project_agent:savedAgent});
+ await bind({createProject:true,projectOnly:true});
+ await open({projectOnly:true});
+ await vi.waitFor(()=>expect(query('.project-agent-picker-trigger').textContent).toContain('GPT-6 Sol · high'));
+ click('[data-create-go]');
+ await vi.waitFor(()=>expect(mocks.progress).toHaveBeenCalledOnce());
+ const {request}=await cache.get(mocks.progress.mock.calls[0][0].operationId);
+ expect(request.params.project_agent).toEqual(savedAgent);
+});
+
 async function openAgentRepair(projectOnly) {
  const flags = {create:true, createProject:true, projectOnly:true};
  const options = {deviceId:'d1', environmentId:'e1', projectOnly};
+ if(projectOnly){
+  await seedProjectCatalog();
+  await writeCached({deviceId:'d1',entityId:'',kind:'settings'},{project_agent:savedAgent});
+ }
  await bind(flags);
  await open(options);
  input('#create-work-input','Ship');
@@ -356,7 +378,7 @@ async function openAgentRepair(projectOnly) {
  await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalled());
  const operationId = mocks.progress.mock.calls.at(-1)[0].operationId;
  const {request} = await cache.get(operationId);
- expect(request.params.project_agent).toEqual({});
+ expect(request.params.project_agent).toEqual(projectOnly ? savedAgent : {});
  expect(request.params.workspace).toEqual(projectOnly ? undefined : {name:'Ship'});
  const project = {project_id:'landed', environment_id:'e1', name:'Ship'};
  await mocks.service.handleFrame({type:'writes.confirmed', bridge_epoch:'epoch', operation_id:operationId,
@@ -390,7 +412,7 @@ it.each([true, false])('repairs a missing agent on the saved project after reloa
   expect(raw.mock.calls.find(([method]) => method === 'workspace.create')[1]).toMatchObject({project_id:'landed', continues:operationId});
  }
  expect(mocks.legacy.mock.calls).toEqual([
-  ['project.ensure_conversation',{project_id:'landed'}],
+  ['project.ensure_conversation',{project_id:'landed',...(projectOnly ? savedAgent : {})}],
   ['agent.list',{entity_id:'owner', include_project_workers:true}],
  ]);
  expect(raw.mock.calls.some(([method]) => method.startsWith('environment.'))).toBe(false);

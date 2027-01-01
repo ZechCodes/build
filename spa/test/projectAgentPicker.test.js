@@ -169,3 +169,14 @@ it("names and selects the harness immediately in New project, resetting the mode
   expect(models()[0].getAttribute("aria-pressed")).toBe("true");
   expect(host.querySelector("select")).toBeNull();
 });
+
+it("shows the device's exact project harness even when its normal agent mode differs", () => {
+  const defaultChoice={provider:"codex",model:"sol",effort:"low"};
+  const both={...catalog, agent_modes:{codex:"headless"},providers:[...catalog.providers,
+    {id:"codex_app_server",installed:true,models:[{id:"astra",label:"Astra"}]}]};
+  mountProjectAgentPicker(host,{catalog:both,defaultChoice,projectOnly:true});
+  trigger().click();
+  expect(labels(harnesses())).toEqual(["Claude Code","Codex TUI","Codex"]);
+  expect(labels(models())).toEqual(["Default","Sol"]);
+  expect(document.activeElement.dataset.agentPickerProvider).toBe("codex");
+});

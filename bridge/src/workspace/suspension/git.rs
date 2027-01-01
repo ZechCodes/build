@@ -21,7 +21,11 @@ pub(super) struct Checkout {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Kind {
-    Linked { admin: PathBuf, admin_id: DiskId },
+    Linked {
+        admin: PathBuf,
+        admin_id: DiskId,
+        previous_lock: Option<String>,
+    },
     Private,
 }
 
@@ -66,12 +70,19 @@ pub(super) fn checkout(
     let source_admin = source_repo.commondir().canonicalize().map_err(display)?;
     let source_id = DiskId::read(&source_admin)?;
     let (kind, saves) = if local.is_worktree() {
-        let admin = linked_admin(local_path, local, &source_admin)?;
+        let (admin, previous_lock) = linked_admin(local_path, local, &source_admin)?;
         if tip(&source_repo, &branch)? != Some(head) {
             return Err("The source branch does not name this commit. Restore the branch tip before suspending.".into());
         }
         let admin_id = DiskId::read(&admin)?;
-        (Kind::Linked { admin, admin_id }, Vec::new())
+        (
+            Kind::Linked {
+                admin,
+                admin_id,
+                previous_lock,
+            },
+            Vec::new(),
+        )
     } else {
         independent(local_path, local)?;
         let saves = private_saves(local, &source, &source_repo, &branch, head, blockers)?;
@@ -122,7 +133,11 @@ fn independent(path: &Path, local: &Repository) -> Result<()> {
     Ok(())
 }
 
-fn linked_admin(path: &Path, local: &Repository, source: &Path) -> Result<PathBuf> {
+fn linked_admin(
+    path: &Path,
+    local: &Repository,
+    source: &Path,
+) -> Result<(PathBuf, Option<String>)> {
     let admin = local.path().canonicalize().map_err(display)?;
     if local.commondir().canonicalize().map_err(display)? != source
         || admin.parent() != Some(source.join("worktrees").as_path())
@@ -140,10 +155,17 @@ fn linked_admin(path: &Path, local: &Repository, source: &Path) -> Result<PathBu
                 .into(),
         );
     }
-    if admin.join("locked").symlink_metadata().is_ok() {
-        return Err("Git worktree is locked. Unlock it before suspending.".into());
-    }
-    Ok(admin)
+    let previous_lock = match read_lock(&admin)? {
+        Some(reason)
+            if crate::workspace::in_workspace_location(path)
+                && crate::isolation::location_lock::is_builds(&reason) =>
+        {
+            Some(reason)
+        }
+        Some(_) => return Err("Git worktree is locked. Unlock it before suspending.".into()),
+        None => None,
+    };
+    Ok((admin, previous_lock))
 }
 
 fn inspect_changes(path: &Path, local: &Repository, source: &Path, blockers: &mut Vec<String>) {
@@ -423,7 +445,6 @@ impl Checkout {
 
     pub(super) fn check_resume(&self, path: &Path, reason: &str) -> Result<()> {
         let source = self.source_repo()?;
-        self.verify_objects(&source)?;
         let branch = &self.branch;
         let head = tip(&source, branch)?;
         if head.is_none() {
@@ -435,12 +456,13 @@ impl Checkout {
         if head.map(|oid| oid.to_string()).as_ref() != Some(&self.head) {
             return Err(format!("Source branch {branch} moved. Restore it at {} or preserve its new tip on another branch first.", self.head));
         }
+        self.verify_objects(&source)?;
         match &self.kind {
-            Kind::Linked { admin, admin_id } => {
+            Kind::Linked {
+                admin, admin_id, ..
+            } => {
                 if DiskId::read(admin)? != *admin_id
-                    || fs::read_to_string(admin.join("locked"))
-                        .is_ok_and(|lock| lock.trim() == reason)
-                        == false
+                    || read_lock(admin)?.as_deref().map(str::trim) != Some(reason)
                 {
                     return Err(
                         "The linked worktree registration was changed. Restore it before resuming."
@@ -473,7 +495,20 @@ impl Checkout {
     }
 
     pub(super) fn lock(&self, original: &Path, reason: &str) -> Result<()> {
-        if let Kind::Linked { .. } = self.kind {
+        let Kind::Linked {
+            admin,
+            admin_id,
+            previous_lock,
+        } = &self.kind
+        else {
+            return Ok(());
+        };
+        if DiskId::read(admin)? != *admin_id || &read_lock(admin)? != previous_lock {
+            return Err("Git worktree lock changed. Restore its original lock and retry.".into());
+        }
+        if previous_lock.is_some() {
+            super::atomic_write(&admin.join("locked"), reason.as_bytes()).map_err(display)?;
+        } else {
             command_os(
                 &self.source,
                 &[
@@ -485,24 +520,39 @@ impl Checkout {
                     original.as_os_str(),
                 ],
             )?;
+            fs::File::open(admin.join("locked"))
+                .and_then(|file| file.sync_all())
+                .map_err(display)?;
         }
-        Ok(())
+        sync_directory(admin)
     }
 
     pub(super) fn unlock(&self, reason: &str) -> Result<()> {
-        let Kind::Linked { admin, admin_id } = &self.kind else {
+        let Kind::Linked {
+            admin,
+            admin_id,
+            previous_lock,
+        } = &self.kind
+        else {
             return Ok(());
         };
         if DiskId::read(admin)? != *admin_id {
             return Err("Git worktree registration changed. Restore it before retrying.".into());
         }
-        let lock = admin.join("locked");
-        match fs::read_to_string(&lock) {
-            Ok(contents) if contents.trim() == reason => fs::remove_file(lock).map_err(display),
-            Ok(_) => Err("Git worktree lock changed. Restore Build's lock before retrying.".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(display(error)),
+        let lock = read_lock(admin)?;
+        if &lock == previous_lock {
+            return Ok(());
         }
+        if lock.as_deref().map(str::trim) != Some(reason) {
+            return Err("Git worktree lock changed. Restore Build's lock before retrying.".into());
+        }
+        let path = admin.join("locked");
+        if let Some(previous) = previous_lock {
+            super::atomic_write(&path, previous.as_bytes()).map_err(display)?;
+        } else {
+            fs::remove_file(path).map_err(display)?;
+        }
+        sync_directory(admin)
     }
 
     pub(super) fn prepare_restore(&self, scratch: &Path) -> Result<()> {
@@ -707,12 +757,37 @@ impl BranchSave {
         }
         require_unoccupied(source, branch, None)?;
         if let Some(previous) = &self.previous {
-            command(source, &["update-ref", &refname, previous, &self.tip])?;
+            command(
+                source,
+                &["update-ref", "--no-deref", &refname, previous, &self.tip],
+            )?;
         } else {
-            command(source, &["update-ref", "-d", &refname, &self.tip])?;
+            command(
+                source,
+                &["update-ref", "--no-deref", "-d", &refname, &self.tip],
+            )?;
         }
         Ok(())
     }
+}
+
+fn read_lock(admin: &Path) -> Result<Option<String>> {
+    let lock = admin.join("locked");
+    match lock.symlink_metadata() {
+        Ok(kind) if kind.is_file() => fs::read_to_string(lock).map(Some).map_err(display),
+        Ok(_) => Err(
+            "Git worktree lock is not a regular file. Restore the registration before retrying."
+                .into(),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(display(error)),
+    }
+}
+
+fn sync_directory(path: &Path) -> Result<()> {
+    fs::File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(display)
 }
 
 fn guard_path(repo: &Repository, branch: &str) -> PathBuf {

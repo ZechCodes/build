@@ -265,7 +265,13 @@ impl Probe<'_> {
         &mut self,
         directory: &super::WorkspaceDirectory,
     ) -> Option<(Checkout, Inventory)> {
-        let added = directory.added == Some(true);
+        let added = directory.added.unwrap_or_else(|| {
+            directory
+                .path
+                .file_name()
+                .and_then(|mount| mount.to_str())
+                .is_some_and(|mount| directory.source_id == format!("dir-{mount}"))
+        });
         if added
             && (self.shared.contains(&directory.id)
                 || !directory.is_git
@@ -325,9 +331,17 @@ impl Probe<'_> {
             return Err("Checkout is on another volume or reached through a link. Restore its same-volume managed path.".into());
         }
         let local = git::open(&path)?;
-        let inventory = Inventory::read(&path, self.budget, true)?;
         let rift = crate::isolation::rift_marker_names(&path, &directory.source_path);
-        let git = git::checkout(&path, &directory.source_path, &local, reasons)?;
+        let git = git::checkout(&path, &directory.source_path, &local, reasons);
+        let inventory = Inventory::read(&path, self.budget, true);
+        let (git, inventory) = match (git, inventory) {
+            (Ok(git), Ok(inventory)) => (git, inventory),
+            (Err(git), Err(inventory)) => {
+                reasons.push(git);
+                return Err(inventory);
+            }
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        };
         let (mut retained, _) = inventory.retained(&local, rift.then(|| Path::new(".rift")))?;
         if git.private() {
             retained.extend(inventory.private_metadata(rift)?);
@@ -373,6 +387,15 @@ impl Prepared {
         // load its siblings and refuses destructive operations on this row.
         row.locked = true;
         row.status = WorkspaceStatus::RecoveryBlocked;
+        for checkout in &record.checkouts {
+            if let Some(directory) = row
+                .directories
+                .iter_mut()
+                .find(|directory| directory.path == row.root.join(&checkout.mount))
+            {
+                directory.branch = Some(checkout.git.branch.clone());
+            }
+        }
         row.suspension = Some(record.clone());
         publish(&guard, &row)?;
         let budget = budget(stop);
@@ -439,7 +462,12 @@ impl Suspension {
                     .map_err(display)?;
             }
         }
-        for checkout in &self.checkouts {
+        for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
+            let discard = guard.expected_root().join(slot(&area, "discard", index));
+            observed.verify_discard(
+                &Inventory::read(&discard, budget, true)?,
+                &checkout.retained,
+            )?;
             checkout.git.verify_saved_tip()?;
         }
         Ok(())

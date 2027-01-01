@@ -27,6 +27,12 @@ impl Inventory {
         let device = fs::metadata(root).map_err(display)?.dev();
         while let Some(relative) = pending.pop() {
             let directory = root.join(&relative);
+            if directory.canonicalize().map_err(display)? != directory {
+                return Err(format!(
+                    "{} was replaced by a link. Restore its original path before retrying.",
+                    directory.display()
+                ));
+            }
             for child in fs::read_dir(&directory).map_err(display)? {
                 budget.spend().map_err(|_| {
                     "File inspection exceeded its budget. Reduce the number of files and retry."
@@ -53,6 +59,27 @@ impl Inventory {
             }
         }
         Ok(Self(entries))
+    }
+
+    pub(super) fn verify_discard(&self, current: &Self, retained: &[RelativePath]) -> Result<()> {
+        let retained = retained
+            .iter()
+            .map(RelativePath::path)
+            .collect::<Result<BTreeSet<_>>>()?;
+        let expected = self
+            .0
+            .iter()
+            .filter(|(path, _)| !path.ancestors().any(|ancestor| retained.contains(ancestor)));
+        if !expected
+            .map(|(path, entry)| (path, entry.guard_values()))
+            .eq(current
+                .0
+                .iter()
+                .map(|(path, entry)| (path, entry.guard_values())))
+        {
+            return Err("A staged checkout changed after the final move. Stop processes writing to it and retry.".into());
+        }
+        Ok(())
     }
 
     pub(super) fn allocated(&self) -> u64 {
@@ -142,6 +169,14 @@ impl Inventory {
 }
 
 impl Entry {
+    fn guard_values(&self) -> (DiskId, u32, Option<(u64, (i64, i64))>) {
+        (
+            self.identity,
+            self.mode,
+            (!self.directory).then_some((self.len, self.modified)),
+        )
+    }
+
     fn bytes(&self) -> u64 {
         self.blocks.saturating_mul(512)
     }

@@ -353,3 +353,97 @@ fn suspension_saves_unique_private_branches_and_preserves_clone_config() {
     let again = app.handle(req("workspace.suspend", params));
     assert_eq!(again["ok"], true, "{again}");
 }
+
+#[test]
+fn suspension_assignment_resumes_the_existing_recipient_before_handoff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let mut app = rooted(tmp.path())
+        .with_task_store(tmp.path().join("store"))
+        .unwrap();
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "assignment");
+    let row = app.workspaces.get(&id).unwrap().clone();
+    let addressed = app.handle(req(
+        "workspace.ensure_conversation",
+        json!({ "workspace_id": id }),
+    ));
+    let owner = addressed["result"]["run_id"].as_str().unwrap();
+    let added = app.handle(req("agent.add", json!({ "entity_id": owner })));
+    assert_eq!(added["ok"], true, "{added}");
+    let agent = added["result"]["agent"]["id"].as_str().unwrap();
+    let address = app
+        .resolve_conversation_address(owner, Some(agent))
+        .unwrap();
+    let task = super::tracker::filed(&mut app, &project, "Ship suspension");
+    let suspended = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    let assigned = app.handle(req(
+        "tasks.assign",
+        json!({
+            "task_id": task["id"],
+            "assignee": { "kind": "agent", "agent_id": agent },
+        }),
+    ));
+    assert_eq!(assigned["ok"], true, "{assigned}");
+    assert!(row.directories[0].path.is_dir());
+    let mut delivery = app.take_pending_turns();
+    let (turn, marker) = delivery.next_turn().expect("assignment delivery");
+    assert_eq!(turn.conversation_id, address.conversation_id);
+    assert_eq!(turn.root, row.root);
+    assert_eq!(turn.agent_id, agent);
+    assert!(turn.said().cold.contains("Ship suspension"));
+    marker.settle(&mut app);
+}
+
+#[test]
+fn suspension_refuses_hidden_tracked_changes_and_keeps_legacy_additions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let local = tmp.path().join("local-assets");
+    std::fs::create_dir(&local).unwrap();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "legacy");
+    let added = app.handle(req(
+        "workspace.add_directory",
+        json!({ "workspace_id": id, "path": local }),
+    ));
+    assert_eq!(added["ok"], true, "{added}");
+    let mut row = app.workspaces.get(&id).unwrap().clone();
+    row.directories[1].added = None;
+    crate::workspace::persist_review_workspace(&row).unwrap();
+    app.workspaces
+        .install_shared_workspace(std::sync::Arc::new(row.clone()));
+    let checkout = &row.directories[0].path;
+    let kept = &row.directories[1].path;
+    std::fs::write(kept.join("asset"), "keep this plain addition").unwrap();
+    git_in(
+        checkout,
+        &["update-index", "--assume-unchanged", "README.md"],
+    );
+    std::fs::write(checkout.join("README.md"), "hidden local edit").unwrap();
+    let params = json!({ "workspace_id": id });
+    let refused = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused.to_string().contains("assume-unchanged"),
+        "{refused}"
+    );
+    assert_eq!(
+        std::fs::read(checkout.join("README.md")).unwrap(),
+        b"hidden local edit"
+    );
+
+    git_in(
+        checkout,
+        &["update-index", "--no-assume-unchanged", "README.md"],
+    );
+    git_in(checkout, &["restore", "README.md"]);
+    let suspended = app.handle(req("workspace.suspend", params));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert_eq!(
+        std::fs::read(kept.join("asset")).unwrap(),
+        b"keep this plain addition"
+    );
+}

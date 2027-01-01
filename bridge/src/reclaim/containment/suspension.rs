@@ -58,7 +58,10 @@ impl ValidatedBoundary {
         };
         match remove_entry(&parent, name, budget, 0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-            result => result,
+            result => {
+                sync_directory(&parent)?;
+                result
+            }
         }
     }
 
@@ -82,7 +85,20 @@ fn same_volume(parent: &OwnedFd, child: &OwnedFd) -> io::Result<()> {
     if file_id(parent.as_raw_fd())?.device != file_id(child.as_raw_fd())?.device {
         return Err(refused());
     }
+    #[cfg(target_os = "linux")]
+    if let (Some(parent), Some(child)) = (mount_id(parent), mount_id(child)) {
+        if parent != child {
+            return Err(refused());
+        }
+    }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn mount_id(fd: &OwnedFd) -> Option<u64> {
+    use rustix::fs::{statx, AtFlags, StatxFlags};
+    let stat = statx(fd, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID).ok()?;
+    (stat.stx_mask & StatxFlags::MNT_ID.bits() != 0).then_some(stat.stx_mnt_id)
 }
 
 fn remove_entry(parent: &OwnedFd, name: &OsStr, budget: &Budget, depth: usize) -> io::Result<u64> {
@@ -111,6 +127,5 @@ fn remove_entry(parent: &OwnedFd, name: &OsStr, budget: &Budget, depth: usize) -
         }
     }
     unlink_child(raw, name, directory)?;
-    sync_directory(parent)?;
     Ok(bytes)
 }

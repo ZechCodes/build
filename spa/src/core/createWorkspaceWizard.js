@@ -122,7 +122,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   let legacyScreen=null;
   let detached=false,submitting=false,readGeneration=0;
   let draft,stop=()=>{},askedCatalogDevice;
-  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',
+  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',fitKeyboard:true,
     isCovered:()=>wizardMenuOpen(modal.body),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
   modal.body.setAttribute('aria-labelledby','create-workspace-title');
   modal.body.dataset.createPage=String(state.page);

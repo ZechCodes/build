@@ -369,6 +369,12 @@ impl Probe<'_> {
         let local = git::open(&path)?;
         let rift = crate::isolation::rift_marker_names(&path, &directory.source_path);
         let git = git::checkout(&path, &directory.source_path, &local, reasons);
+        #[cfg(test)]
+        tests::GAP.with(|gap| {
+            if let Some(run) = gap.borrow_mut().take() {
+                run(&path)
+            }
+        });
         let inventory = Inventory::read(&path, self.budget, true);
         let (git, inventory) = match (git, inventory) {
             (Ok(git), Ok(inventory)) => (git, inventory),

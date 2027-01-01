@@ -394,3 +394,369 @@ fn suspension_recovers_when_resume_is_interrupted_between_destinations() {
     );
     assert!(!fixture.root.join(area).exists());
 }
+
+// ---- review 2205 proofs: each asserts the SAFE behaviour ----
+type Gap = Box<dyn FnOnce(&Path)>;
+thread_local! { pub(super) static GAP: std::cell::RefCell<Option<Gap>> = const { std::cell::RefCell::new(None) }; }
+
+fn try_suspend(fixture: &Fixture) -> Result<Workspace> {
+    let mut blocked = Vec::new();
+    let prepared = inspect(
+        &fixture.row,
+        &fixture.boundary(),
+        &HashSet::new(),
+        &fixture.root,
+        &mut blocked,
+        stop(),
+    )?;
+    if !blocked.is_empty() {
+        return Err(format!("{blocked:?}"));
+    }
+    prepared.suspend(&fixture.row, &fixture.boundary(), stop())
+}
+fn back(fixture: &Fixture, row: &Workspace) -> Result<Workspace> {
+    resume(row, &fixture.boundary(), stop(), None)
+}
+fn private(fixture: &Fixture) -> (PathBuf, PathBuf) {
+    let source = fixture.row.directories[0].source_path.clone();
+    let checkout = fixture.row.directories[0].path.clone();
+    git_in(
+        &source,
+        &["worktree", "remove", "--force", checkout.to_str().unwrap()],
+    );
+    git_in(
+        &source,
+        &[
+            "clone",
+            "--branch",
+            "crash",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    (source, checkout)
+}
+fn rev(path: &Path, what: &str) -> String {
+    git2::Repository::open(path)
+        .unwrap()
+        .revparse_single(what)
+        .unwrap()
+        .id()
+        .to_string()
+}
+fn has(path: &Path, oid: &str) -> bool {
+    git2::Repository::open(path)
+        .unwrap()
+        .find_object(git2::Oid::from_str(oid).unwrap(), None)
+        .is_ok()
+}
+
+#[test]
+fn r2205_a1_untracked_file_written_after_status() {
+    let f = Fixture::new();
+    GAP.with(|g| {
+        *g.borrow_mut() = Some(Box::new(|p| {
+            fs::write(p.join("notes.txt"), "work").unwrap()
+        }))
+    });
+    match try_suspend(&f) {
+        Err(e) => println!("refused: {e}"),
+        Ok(row) => {
+            back(&f, &row).unwrap();
+        }
+    }
+    assert!(
+        f.root.join("source/notes.txt").exists(),
+        "LOST untracked file"
+    );
+}
+#[test]
+fn r2205_a2_tracked_edit_after_status() {
+    let f = Fixture::new();
+    GAP.with(|g| {
+        *g.borrow_mut() = Some(Box::new(|p| {
+            fs::write(p.join(".gitignore"), ".env\n__pycache__/\nedited\n").unwrap()
+        }))
+    });
+    match try_suspend(&f) {
+        Err(e) => println!("refused: {e}"),
+        Ok(row) => {
+            back(&f, &row).unwrap();
+        }
+    }
+    assert!(
+        fs::read_to_string(f.root.join("source/.gitignore"))
+            .unwrap()
+            .contains("edited"),
+        "LOST tracked edit"
+    );
+}
+#[test]
+fn r2205_a3_private_commit_after_refs_read() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    GAP.with(|g| {
+        *g.borrow_mut() = Some(Box::new(|p| {
+            git_in(p, &["commit", "--allow-empty", "-m", "late"]);
+        }))
+    });
+    let result = try_suspend(&f);
+    println!("suspend: {:?}", result.as_ref().map(|_| ()));
+    if let Ok(row) = result {
+        let resumed = back(&f, &row);
+        println!("resume: {:?}", resumed.as_ref().map(|_| ()));
+        let area = f
+            .root
+            .join(row.suspension.as_ref().unwrap().area().unwrap());
+        let tip =
+            fs::read_to_string(area.join("saved-0/.git/refs/heads/crash")).unwrap_or_default();
+        println!(
+            "saved tip {tip} in source: {}",
+            !tip.is_empty() && has(&source, tip.trim())
+        );
+        resumed.expect("workspace cannot resume");
+    }
+    assert!(checkout.exists());
+}
+#[test]
+fn r2205_b_ignore_disagreement() {
+    let mut lost = Vec::new();
+    for (pattern, file) in [
+        ("secret\\ file", "secret file"),
+        ("[[:alpha:]]otes.txt", "notes.txt"),
+        ("a**b.txt", "axxb.txt"),
+        ("**/deep/**/x.txt", "deep/x.txt"),
+        ("no[!a]es.txt", "notes.txt"),
+        ("dir/*\n!dir/keep\n", "dir/other"),
+        ("\\!bang", "!bang"),
+        ("trail\\ ", "trail "),
+        ("N*.txt", "notes.txt"),
+        ("[a-\\]]z", "]z"),
+        ("foo/**", "foo/a/b"),
+        ("/*\n!/.gitignore\n!/README*\n", "top"),
+        ("*.[oa]", "x.o"),
+        ("a\\", "a\\"),
+    ] {
+        let f = Fixture::new();
+        let path = f.root.join("source");
+        fs::write(path.join(".gitignore"), format!("{pattern}\n")).unwrap();
+        git_in(&path, &["commit", "-am", "ignore"]);
+        let _ = fs::remove_file(path.join(".env"));
+        let _ = fs::remove_dir_all(path.join("__pycache__"));
+        fs::create_dir_all(path.join(file).parent().unwrap()).unwrap();
+        fs::write(path.join(file), "work").unwrap();
+        match try_suspend(&f) {
+            Err(e) => println!("{pattern:?}: refused {e}"),
+            Ok(row) => {
+                back(&f, &row).unwrap();
+                if !path.join(file).exists() {
+                    lost.push(pattern);
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "LOST under {lost:?}");
+}
+#[test]
+fn r2205_b2_conditional_excludes_file() {
+    let f = Fixture::new();
+    let (source, path) = (
+        f.row.directories[0].source_path.clone(),
+        f.root.join("source"),
+    );
+    fs::write(source.join(".git/extra-ignore"), "local.db\n").unwrap();
+    fs::write(
+        source.join(".git/extra-config"),
+        format!(
+            "[core]\n\texcludesFile = {}\n",
+            source.join(".git/extra-ignore").display()
+        ),
+    )
+    .unwrap();
+    git_in(
+        &source,
+        &["config", "remote.origin.url", "https://example.test/x"],
+    );
+    git_in(
+        &source,
+        &[
+            "config",
+            "includeIf.hasconfig:remote.*.url:https://example.test/**.path",
+            "extra-config",
+        ],
+    );
+    fs::write(path.join("local.db"), "work").unwrap();
+    match try_suspend(&f) {
+        Err(e) => println!("refused: {e}"),
+        Ok(row) => {
+            back(&f, &row).unwrap();
+        }
+    }
+    assert!(
+        path.join("local.db").exists(),
+        "LOST file ignored by git only"
+    );
+}
+#[test]
+fn r2205_c_private_reflog_only_commit() {
+    let f = Fixture::new();
+    let (_, checkout) = private(&f);
+    git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
+    let oid = rev(&checkout, "HEAD");
+    git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
+    match try_suspend(&f) {
+        Err(e) => println!("refused: {e}"),
+        Ok(row) => {
+            back(&f, &row).unwrap();
+        }
+    }
+    assert!(
+        has(&checkout, &oid),
+        "LOST commit reachable from reflog only"
+    );
+}
+#[test]
+fn r2205_d_source_branch_deleted_and_gced() {
+    let f = Fixture::new();
+    let source = f.row.directories[0].source_path.clone();
+    git_in(&source, &["checkout", "-b", "topic"]);
+    git_in(&source, &["commit", "--allow-empty", "-m", "topic"]);
+    git_in(&source, &["checkout", "main"]);
+    private(&f);
+    let row = try_suspend(&f).unwrap();
+    git_in(&source, &["branch", "-D", "topic"]);
+    git_in(&source, &["reflog", "expire", "--expire=now", "--all"]);
+    git_in(&source, &["gc", "--prune=now"]);
+    back(&f, &row).expect("covered remote-tracking ref blocks resume forever");
+}
+#[test]
+fn r2205_d2_plain_git_branch_delete_then_gc() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    git_in(&checkout, &["commit", "--allow-empty", "-m", "only here"]);
+    let oid = rev(&checkout, "HEAD");
+    let row = try_suspend(&f).unwrap();
+    git_in(&source, &["branch", "-D", "crash"]);
+    git_in(&source, &["reflog", "expire", "--expire=now", "--all"]);
+    git_in(&source, &["gc", "--prune=now"]);
+    println!("resume: {:?}", back(&f, &row).map(|_| ()));
+    assert!(has(&source, &oid), "LOST commits of the suspended branch");
+}
+fn bump_devices(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                if k == "device" {
+                    *v = serde_json::json!(v.as_u64().unwrap() + 1);
+                } else {
+                    bump_devices(v)
+                }
+            }
+        }
+        serde_json::Value::Array(all) => all.iter_mut().for_each(bump_devices),
+        _ => {}
+    }
+}
+#[test]
+fn r2205_e_device_number_changes_over_reboot() {
+    let f = Fixture::new();
+    try_suspend(&f).unwrap();
+    let manifest = f.root.join(MANIFEST_FILE);
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    bump_devices(&mut value["suspension"]);
+    fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+    let row = f.read_after_restart();
+    back(&f, &row).expect("cannot resume after device renumbering");
+}
+#[test]
+fn r2205_f_source_branch_moves_during_interrupted_suspend() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    git_in(
+        &checkout,
+        &["commit", "--allow-empty", "-m", "Private commit"],
+    );
+    let Prepared {
+        mut record,
+        inventories,
+    } = f.prepare();
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    let mut row = f.row.clone();
+    row.locked = true;
+    row.status = WorkspaceStatus::RecoveryBlocked;
+    record.create_area(&guard).unwrap();
+    row.suspension = Some(Box::new(record.clone()));
+    publish(&guard, &row).unwrap();
+    record
+        .apply_suspend(&guard, &inventories, &budget(stop()))
+        .unwrap();
+    let tree = rev(&source, "crash^{tree}");
+    let out = std::process::Command::new("git")
+        .current_dir(&source)
+        .args([
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@b",
+            "commit-tree",
+            &tree,
+            "-p",
+            "crash",
+            "-m",
+            "moved",
+        ])
+        .output()
+        .unwrap();
+    git_in(
+        &source,
+        &[
+            "update-ref",
+            "refs/heads/crash",
+            String::from_utf8(out.stdout).unwrap().trim(),
+        ],
+    );
+    let recovered = f.read_after_restart();
+    println!(
+        "phase {:?}; checkout present {}",
+        recovered.suspension.as_ref().map(|s| s.phase),
+        checkout.exists()
+    );
+    println!("retry: {:?}", back(&f, &recovered).map(|_| ()));
+    assert_eq!(f.read_after_restart().status, WorkspaceStatus::Ready);
+}
+#[test]
+fn r2205_g_tracked_file_mode_with_filemode_off() {
+    let f = Fixture::new();
+    use std::os::unix::fs::PermissionsExt;
+
+    let checkout = f.root.join("source");
+    fs::set_permissions(&checkout, fs::Permissions::from_mode(0o750)).unwrap();
+    let before = fs::metadata(&checkout).unwrap().mode();
+    let row = try_suspend(&f).unwrap();
+    back(&f, &row).unwrap();
+    assert_eq!(fs::metadata(&checkout).unwrap().mode(), before);
+}
+#[test]
+fn r2205_h_checkout_slower_than_git_deadline() {
+    let f = Fixture::new();
+    let (source, path) = (
+        f.row.directories[0].source_path.clone(),
+        f.root.join("source"),
+    );
+    fs::write(path.join(".gitattributes"), "big filter=slow\n").unwrap();
+    fs::write(path.join("big"), "content\n").unwrap();
+    git_in(&path, &["add", "."]);
+    git_in(&path, &["commit", "-m", "filtered"]);
+    git_in(&source, &["config", "filter.slow.clean", "cat"]);
+    git_in(&source, &["config", "filter.slow.smudge", "sleep 35; cat"]);
+    let row = try_suspend(&f).expect("suspend accepted");
+    for attempt in 0..2 {
+        match back(&f, &row) {
+            Ok(_) => return,
+            Err(e) => println!("attempt {attempt}: {e}"),
+        }
+    }
+    panic!("a checkout slower than 30 s can be suspended but never resumed");
+}

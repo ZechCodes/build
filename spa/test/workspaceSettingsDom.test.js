@@ -22,7 +22,7 @@ vi.mock("../src/core/notify.js", () => ({
 
 let settingsFeedListener;
 vi.mock("../src/core/taskFeed.js", () => ({
-  refreshFeed: async () => {},
+  refreshFeed: async () => [],
   subscribeFeed: (listener) => {
     settingsFeedListener = listener;
     return () => { settingsFeedListener = null; };

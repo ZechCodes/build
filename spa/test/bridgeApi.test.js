@@ -149,7 +149,7 @@ describe("adapter selection", () => {
       alerts: { v1: false, snooze: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
-      workspaces: { measureSizes: false, setLocked: false },
+      workspaces: { measureSizes: false, setLocked: false, suspends: false },
       webhooks: { v1: false },
       rift: { install: false },
     });

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::watch;
 
-use super::{Connections, Direct, OriginMode};
+use super::{tailscale, Connections, Direct, OriginMode};
 use crate::http::{
     hosted::Services,
     supervisor::{self, HttpSignals},
@@ -123,7 +123,23 @@ async fn reconcile(services: &Services, running: &mut Workers, desired: HashMap<
                 voice: services.voice.clone(),
             };
             let selected = route.clone();
-            let task = tokio::spawn(async move { endpoint.run(selected, signals).await });
+            let task = tokio::spawn(async move {
+                if !tailscale::managed(&endpoint.state_root, &selected) {
+                    return endpoint.run(selected, signals).await;
+                }
+                // The same worker owns issuance and serving. Disabling or
+                // replacing the route also cancels an in-flight renewal.
+                let mut stopped = signals.shutdown.clone();
+                let serving = endpoint.run(selected.clone(), signals);
+                tokio::pin!(serving);
+                tokio::select! {
+                    biased;
+                    result = &mut serving => return result,
+                    () = supervisor::wait_for_shutdown(&mut stopped) => {},
+                    () = tailscale::maintain(&endpoint.state_root, &selected) => unreachable!(),
+                }
+                serving.await
+            });
             Running {
                 route,
                 stop,

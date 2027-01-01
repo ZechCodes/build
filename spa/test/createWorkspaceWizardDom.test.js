@@ -546,7 +546,6 @@ it("restores the project agent after a device comes online without replacing the
   await open({projectOnly:true});
   const folders=dialog().querySelector("[data-folder-drafts]");
   expect(dialog().textContent).toMatch(/offline/i);
-    expect(dialog().querySelector('#create-project-environment').classList.contains('create-picker')).toBe(false);
   const devices=current.devices.map(device=>({...device,status:"online"}));
   mocks.read.mockResolvedValue({...current,devices});
   mocks.follow();

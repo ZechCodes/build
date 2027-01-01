@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from buildapp import hosted_tunnel_setup, hosted_tunnel_source
 from buildapp.accounts import AccountPolicyValues, account_policy
 from buildapp.bridge_http_auth import endpoint_is_current, endpoint_matches_pairing
-from buildapp.bridge_http_models import BridgeHttpEndpoint
+from buildapp.bridge_http_models import BridgeHttpEndpoint, BridgeHttpOption
+from buildapp.bridge_http_options import descriptor, pairing_generation as pairing_generation
 from buildapp.models import Device
 
 
@@ -78,6 +79,24 @@ async def require_rtc_mint(
         or not await rtc_allowed(db_session, device)
     ):
         raise PermissionDeniedException("RTC requires an eligible device")
+
+
+async def http_endpoints(db, device, legacy):
+    """The old transport projection stays singular, including on old clients."""
+    result = []
+    if await endpoint_is_current(db, legacy, device):
+        result.append(descriptor(device, legacy))
+    named = await db.scalars(
+        select(BridgeHttpOption).where(
+            BridgeHttpOption.device_id == device.id, BridgeHttpOption.enabled.is_(True),
+        ).order_by(BridgeHttpOption.created_at, BridgeHttpOption.option_id)
+    )
+    for option in named:
+        if legacy and legacy.enabled and legacy.origin == option.origin:
+            continue
+        if endpoint_matches_pairing(option, device) and not hosted_tunnel_source.is_hosted_origin(option.origin):
+            result.append(descriptor(device, option))
+    return result
 
 
 async def transport_projection(

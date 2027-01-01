@@ -35,7 +35,9 @@ from buildapp.alpha_membership import is_a_members_device, is_alpha_member
 from buildapp.bridge_http_models import BridgeHttpEndpoint
 from buildapp.clock import utc_now
 from buildapp.desktop_auth import build_auth_guard
-from buildapp.device_transport import require_rtc_mint, rtc_allowed, transport_projection
+from buildapp.device_transport import (
+    http_endpoints, pairing_generation, require_rtc_mint, rtc_allowed, transport_projection,
+)
 from buildapp.internal_auth import internal_auth_guard
 from buildapp.models import Device
 from buildapp.request_body import read_json_object
@@ -319,6 +321,8 @@ class DevicesController(Controller):
             {
                 **device_summary(device, now),
                 "transport": await transport_projection(db_session, device, endpoint, policy=policy),
+                "pairing_generation": pairing_generation(device),
+                "http_endpoints": await http_endpoints(db_session, device, endpoint),
             }
             for device, endpoint in rows
         ], "transport_policy": {

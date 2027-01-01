@@ -1,6 +1,7 @@
 use super::*;
-use crate::carrier::testing::{client_request, session_init};
+use crate::carrier::testing::{client_request, on_each_wire, session_init, Wire};
 use crate::carrier::FrameHandler;
+use crate::rtc::binding::ClearCodec;
 use crate::test_support::off_lock::OffLockGate;
 use crate::timing::FrameClock;
 use bytes::BytesMut;
@@ -295,9 +296,10 @@ async fn aborted_writer_releases_asset_budget() {
     assert!(!send.writing.load(Ordering::Acquire));
 }
 
-#[tokio::test]
-async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
-    let (sender, outbound, _) = SessionSender::observable("term");
+on_each_wire!([] async [stalled_terminal_writer_holds_unsent_bytes_through_abort]);
+
+async fn stalled_terminal_writer_holds_unsent_bytes_through_abort(open: fn(&str) -> Wire) {
+    let (sender, mut pushes, _) = open("term");
     let budget = Arc::new(crate::execution::terminal_queue::TerminalQueue::new(
         chunk::MAX_REASSEMBLED_BYTES,
     ));
@@ -307,6 +309,15 @@ async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
             &budget,
         )
         .unwrap();
+    let frame = pushes.try_recv().unwrap();
+    let text = match &frame {
+        OutboundEnvelope::Clear { binding_id, .. } => {
+            ChannelText::Clear(Some(ClearCodec::new(binding_id).unwrap()))
+        }
+        _ => ChannelText::Sealed,
+    };
+    let (out, outbound) = mpsc::unbounded_channel();
+    out.send(frame).unwrap();
     let remaining = budget.available();
     assert!(remaining < chunk::MAX_REASSEMBLED_BYTES);
     let channel = TestChannel::new();
@@ -320,6 +331,7 @@ async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
         "term".into(),
         "term",
         send.clone(),
+        text,
     ));
     tokio::time::timeout(Duration::from_secs(2), async {
         while !send.writing.load(Ordering::Acquire) {

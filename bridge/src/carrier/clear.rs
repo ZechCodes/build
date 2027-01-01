@@ -14,11 +14,12 @@ use tokio::sync::mpsc;
 
 use super::{
     exceeds_parameter_budget, CarrierBinding, CarrierError, CarrierHandle, CarrierKind,
-    FrameIntake, OpenSession, OutboundEnvelope, SessionRegistry, SessionSender,
+    FrameIntake, OpenSession, OutboundEnvelope, SessionRegistry, SessionSender, Unsent,
 };
-use crate::execution::session::Opening;
+use crate::execution::session::{DeliveryError, Opening};
 use crate::rtc::binding::{
-    fresh_token, BindProof, BindingError, ChannelRole, ClearCodec, ClearFrame, Transcript,
+    data_frame_bytes, fresh_token, BindProof, BindingError, ChannelRole, ClearCodec, ClearFrame,
+    Transcript,
 };
 use crate::timing::WaitTimer;
 use crate::transport::{self, Envelope, Frame};
@@ -105,22 +106,27 @@ impl SessionSender {
     ) -> Self {
         let session = session_id.to_owned();
         let output_opening = opening.clone();
-        Self::legacy(
-            session_id,
-            opening,
-            Arc::new(move |payload| {
-                output_opening
-                    .while_open(|| {
-                        out.send(OutboundEnvelope::Clear {
-                            session_id: session.clone(),
-                            binding_id: binding_id.clone(),
-                            payload,
-                        })
-                        .is_ok()
+        Self::queued(session_id, opening, move |payload, queue| {
+            output_opening
+                .while_open(|| {
+                    let unsent = match queue {
+                        Some(queue) => {
+                            let bytes = data_frame_bytes(&binding_id, &payload)
+                                .map_err(|_| DeliveryError::InvalidPayload)?;
+                            Unsent::reserve(queue, bytes)?
+                        }
+                        None => Unsent::default(),
+                    };
+                    out.send(OutboundEnvelope::Clear {
+                        session_id: session.clone(),
+                        binding_id: binding_id.clone(),
+                        payload,
+                        unsent,
                     })
-                    .unwrap_or(false)
-            }),
-        )
+                    .map_err(|_| DeliveryError::Closed)
+                })
+                .unwrap_or(Err(DeliveryError::Closed))
+        })
     }
 }
 
@@ -327,6 +333,18 @@ impl FrameIntake {
         let oversized = exceeds_parameter_budget(&frame, text.as_bytes());
         self.accept_admitted(frame, sender, oversized, carrier, arrived)
             .await
+    }
+}
+
+#[cfg(test)]
+impl SessionSender {
+    /// [`observable`](Self::observable) on a clear channel. What comes third is
+    /// its binding.
+    pub(crate) fn observable_clear(session_id: &str) -> super::testing::Wire {
+        let (out, pushes) = mpsc::unbounded_channel();
+        let binding_id = fresh_token();
+        let sender = Self::clear(session_id, binding_id.as_str().into(), out, Opening::new());
+        (sender, pushes, binding_id)
     }
 }
 

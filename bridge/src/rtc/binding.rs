@@ -401,6 +401,45 @@ pub struct ClearFrame {
     pub payload: Value,
 }
 
+/// The most bytes a data frame of `payload` takes as text. Its sequence is the
+/// writer's to give, so the widest one is counted.
+pub(crate) fn data_frame_bytes(binding_id: &str, payload: &Value) -> serde_json::Result<usize> {
+    #[derive(Serialize)]
+    struct Unnumbered<'a> {
+        protocol: &'a str,
+        binding_id: &'a str,
+        seq: u64,
+        frame_type: &'a str,
+        payload: &'a Value,
+    }
+    let mut written = ByteCount(0);
+    serde_json::to_writer(
+        &mut written,
+        &Unnumbered {
+            protocol: CLEAR_PROTOCOL,
+            binding_id,
+            seq: MAX_SEQUENCE,
+            frame_type: transport::DATA_FRAME_TYPE,
+            payload,
+        },
+    )?;
+    Ok(written.0)
+}
+
+/// Counts what is written to it and keeps none of it.
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Local ordered-channel fences, scoped to one already authorized binding.
 /// This codec has no session lookup and cannot construct caller authority.
 pub struct ClearCodec {

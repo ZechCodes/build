@@ -2,10 +2,11 @@
 //! and sessions that came from somewhere other than this peer's rendezvous.
 
 use super::backpressure_tests::TestChannel;
-use super::binding::{fresh_token, BindProof, ClearCodec, Transcript};
+use super::binding::{fresh_token, BindProof, ClearCodec, Transcript, MAX_SEQUENCE};
 use super::*;
 use crate::carrier::testing::{client_request, session_init};
 use crate::carrier::{CarrierError, FrameHandler};
+use crate::execution::terminal_queue::TerminalQueue;
 use crate::relay::testing::RelayWire;
 use crate::timing::FrameClock;
 use crate::transport;
@@ -277,6 +278,7 @@ async fn a_replacement_binding_takes_over_at_its_acknowledgment() {
         session_id: "term-session".into(),
         binding_id: first.binding_id().into(),
         payload: json!({}),
+        unsent: Default::default(),
     };
     assert!(term.text.write(stale).is_none());
 }
@@ -309,4 +311,23 @@ async fn a_restart_continues_only_the_same_client_and_only_forwards() {
 
     let changed = page.peer.answered(&restart(|_| {}), &sdp("AA"), &sdp("DD"));
     assert!(matches!(changed, Err(RtcError::Refused(_))));
+}
+
+#[test]
+fn a_terminal_budget_counts_the_whole_clear_frame() {
+    let budget = Arc::new(TerminalQueue::new(chunk::MAX_REASSEMBLED_BYTES));
+    let (sender, mut pushes, _) = SessionSender::observable_clear("term");
+    // Quotes, control characters and text past ASCII all grow when written.
+    let output = json!({ "type": "term.reset", "data": "\"\u{1b}[31m\u{1f642}\"".repeat(99) });
+    sender.push_terminal_output(output, &budget).unwrap();
+    let frame = pushes.try_recv().unwrap();
+    let counted = chunk::MAX_REASSEMBLED_BYTES - budget.available();
+    // The sequence is only known to the writer, so its widest is allowed for.
+    let widest = MAX_SEQUENCE.to_string().len() - 1;
+    assert_eq!(counted, frame.wire_bytes() + widest);
+    let written = frame.clone();
+    drop(frame);
+    assert!(budget.available() < chunk::MAX_REASSEMBLED_BYTES);
+    drop(written);
+    assert_eq!(budget.available(), chunk::MAX_REASSEMBLED_BYTES);
 }

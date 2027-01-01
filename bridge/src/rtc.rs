@@ -2473,6 +2473,9 @@ async fn write_envelopes(
         _ = carrier.retired() => None,
         frame = envelopes.recv() => frame,
     } {
+        // Held to the end of this pass: the frame is unsent until its last
+        // message is, and turning it into text consumes it.
+        let _unsent = outbound.unsent();
         let Some(json) = text.write(outbound) else {
             continue;
         };

@@ -82,6 +82,7 @@ pub enum OutboundEnvelope {
         session_id: String,
         binding_id: Arc<str>,
         payload: Value,
+        unsent: Unsent,
     },
     /// A challenge or acknowledgment for a clear channel. `binds` names the
     /// binding everything after an acknowledgment belongs to.
@@ -99,7 +100,24 @@ pub enum OutboundEnvelope {
 pub struct QueuedFrame {
     envelope: Envelope,
     #[serde(skip)]
-    _unsent: Option<Arc<QueueCharge>>,
+    unsent: Unsent,
+}
+
+/// What a frame still counts against its terminal's budget. Whoever writes the
+/// frame keeps this until the last of it is sent: the count ends when nothing
+/// holds it. Empty for everything that no budget limits.
+#[derive(Debug, Clone, Default)]
+pub struct Unsent {
+    _charge: Option<Arc<QueueCharge>>,
+}
+
+impl Unsent {
+    /// `bytes` of `queue`, or why they do not fit it.
+    fn reserve(queue: &Arc<TerminalQueue>, bytes: usize) -> Result<Self, DeliveryError> {
+        Ok(Self {
+            _charge: Some(Arc::new(queue.reserve(bytes)?)),
+        })
+    }
 }
 
 impl std::ops::Deref for QueuedFrame {
@@ -120,7 +138,7 @@ impl OutboundEnvelope {
         mut envelope: Envelope,
         queue: Option<&Arc<TerminalQueue>>,
     ) -> Result<Self, DeliveryError> {
-        let permit = if let Some(queue) = queue {
+        let unsent = if let Some(queue) = queue {
             // Base64 needs no JSON escaping. Measure only the small header
             // with serde, without copying or scanning the entire ciphertext.
             let ciphertext = std::mem::take(&mut envelope.ciphertext);
@@ -128,14 +146,21 @@ impl OutboundEnvelope {
                 serde_json::to_vec(&envelope).map_err(|_| DeliveryError::InvalidPayload)?;
             let bytes = header.len() + ciphertext.len();
             envelope.ciphertext = ciphertext;
-            Some(Arc::new(queue.reserve(bytes)?))
+            Unsent::reserve(queue, bytes)?
         } else {
-            None
+            Unsent::default()
         };
-        Ok(Self::Frame(QueuedFrame {
-            envelope,
-            _unsent: permit,
-        }))
+        Ok(Self::Frame(QueuedFrame { envelope, unsent }))
+    }
+
+    /// The writer's hold on what this counts for. Taken before the frame is
+    /// turned into text, and dropped after the last of that text is sent.
+    pub(crate) fn unsent(&self) -> Unsent {
+        match self {
+            Self::Frame(frame) => frame.unsent.clone(),
+            Self::Clear { unsent, .. } => unsent.clone(),
+            Self::SessionAccept { .. } | Self::Control { .. } => Unsent::default(),
+        }
     }
 
     pub fn session_id(&self) -> &str {
@@ -144,6 +169,22 @@ impl OutboundEnvelope {
             OutboundEnvelope::SessionAccept { session_id, .. }
             | OutboundEnvelope::Clear { session_id, .. }
             | OutboundEnvelope::Control { session_id, .. } => session_id,
+        }
+    }
+
+    /// How many bytes this takes on the wire, before it is split.
+    #[cfg(test)]
+    pub(crate) fn wire_bytes(&self) -> usize {
+        match self {
+            OutboundEnvelope::Clear {
+                binding_id,
+                payload,
+                ..
+            } => crate::rtc::binding::ClearCodec::new(binding_id)
+                .and_then(|mut codec| codec.encode_text("data", payload.clone()))
+                .expect("a clear frame is written")
+                .len(),
+            sealed => serde_json::to_vec(sealed.envelope()).unwrap().len(),
         }
     }
 
@@ -253,6 +294,9 @@ impl SessionSender {
 
     #[cfg(any(test, feature = "testing"))]
     pub fn decrypt_push(session_key: &str, outbound: &OutboundEnvelope) -> Value {
+        if let OutboundEnvelope::Clear { payload, .. } = outbound {
+            return payload.clone();
+        }
         transport::decrypt_envelope(session_key, outbound.envelope())
             .expect("push decrypts with the session key")
             .payload

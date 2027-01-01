@@ -200,9 +200,9 @@ waits until the peer has taken enough of what the channel already holds, and fai
 the channel is closing. The limit is per channel, so a terminal flood still cannot stall
 an RPC reply.
 
-Each terminal attachment can have at most 8 MiB of encrypted `term.output` and
-`term.reset` envelopes queued or in the writer, starting at attach. This allows
-one maximum-size reset. When the next frame would exceed the limit, the bridge
+Each terminal attachment can have at most 8 MiB of `term.output` and
+`term.reset` frames queued or in the writer, starting at attach. Sealed and clear
+frames both count at their size on the wire. This allows one maximum-size reset. When the next frame would exceed the limit, the bridge
 pauses that attachment and keeps updating the screen. It resumes with a fresh
 reset after the writer drains, even on an idle tick. A client that sends
 `term.ack` also has a 1 MiB window of unapplied PTY bytes and must acknowledge

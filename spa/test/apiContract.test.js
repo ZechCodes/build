@@ -681,7 +681,7 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(suspension.api_version).toBe("3.91.0");
     expect(suspension.capabilities).toEqual([...setup.capabilities, "workspace.resume", "workspace.suspend"].sort());
     expect(suspension.verbs).toEqual([...setup.verbs, "workspace.resume", "workspace.suspend"].sort());
-    expect(manifest.api_version).toBe("3.93.0");
+    expect(manifest.api_version).toBe("3.92.0");
     expect(manifest.capabilities).toEqual([...suspension.capabilities, "inbox.pin", "tasks.set_inbox_pin", "conversation.set_inbox_pin"].sort());
     expect(manifest.verbs).toEqual([...suspension.verbs, "tasks.set_inbox_pin", "conversation.set_inbox_pin"].sort());
     expect(hello.result.capabilities).toEqual([...manifest.capabilities, "workspace.set_auto_suspend"].sort());

@@ -12,7 +12,7 @@ const root = new URL("../", import.meta.url);
 const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
-const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
+const eventTypesFingerprint = ["ed065696", "5a0c7dbb", "78f08c47", "2d8f5432", "01984acf", "287f5ffa", "5088d320", "a93b26cc"].join("");
 // #929 adds the setup flag to this return statement. All 96 audited lookups retain their contexts.
 const baseCapabilitiesFingerprint = ["cb5ba86d", "b24a9735", "e71beab3", "fc3db75e", "fe911462", "49ead208", "fede8d05", "1b2e7ef5"].join("");
 
@@ -124,8 +124,9 @@ const metadataUses = {
     ["term.reset",", \"term.output\" , [\"term.reset\"] , \"term.closed\" ,",eventTypesFingerprint],
     ["term.closed",", \"term.reset\" , [\"term.closed\"] , \"rtc.ice\" ,",eventTypesFingerprint],
     ["rtc.diagnostics",", \"rtc.ice\" , [\"rtc.diagnostics\"] , \"bridge.update_status\" ,",eventTypesFingerprint],
-    ["models.changed",", \"bridge.update_status\" , [\"models.changed\"] , \"harnesses.changed\" ,",eventTypesFingerprint],
-    ["harnesses.changed",", \"models.changed\" , [\"harnesses.changed\"] , \"compaction.changed\" ,",eventTypesFingerprint],
+    ["models.changed",", \"bridge.update_status\" , [\"models.changed\"] , \"icons.changed\" ,",eventTypesFingerprint],
+    ["icons.changed",", \"models.changed\" , [\"icons.changed\"] , \"harnesses.changed\" ,",eventTypesFingerprint],
+    ["harnesses.changed",", \"icons.changed\" , [\"harnesses.changed\"] , \"compaction.changed\" ,",eventTypesFingerprint],
     ["compaction.changed",", \"harnesses.changed\" , [\"compaction.changed\"] , \"secrets.changed\" ,",eventTypesFingerprint],
     ["secrets.changed",", \"compaction.changed\" , [\"secrets.changed\"] , \"writes.confirmed\" ,",eventTypesFingerprint],
     ["writes.confirmed",", \"secrets.changed\" , [\"writes.confirmed\"] , \"writes.progress\" ,",eventTypesFingerprint],
@@ -156,6 +157,9 @@ const metadataUses = {
     ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
     // #179: one capability lookup; it offers the Rift install and produces no method.
     ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
+    // #950: the icon capability and invalidation gate the three mapped resources.
+    ["icons.v1","{ return [ [\"icons.v1\"] , \"icon.list\" ,",["ea873a54", "eaf507f8", "ce74bc6a", "7dfda71a", "aa8276d7", "1609f2ee", "da1bf21d", "b6de17dd"].join("")],
+    ["icons.changed",". includes ( [\"icons.changed\"] ) ; }",["ea873a54", "eaf507f8", "ce74bc6a", "7dfda71a", "aa8276d7", "1609f2ee", "da1bf21d", "b6de17dd"].join("")],
     // #748: the existing alert event gate also checks both single-alert verbs.
     ["alerts.v1",". has ( [\"alerts.v1\"] ) && eventsOf","bd6512dfda04026eaeb188f478486c5bc3830143bc5e726a00db18e1b20c4011"],
     ["alerts.changed",". includes ( [\"alerts.changed\"] ) ; return","bd6512dfda04026eaeb188f478486c5bc3830143bc5e726a00db18e1b20c4011"],
@@ -508,7 +512,7 @@ const sourceFingerprintParts = {
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
-  "sheets/projectGeneral.js": ["bfa8e7c9", "7a86f7fb", "fc8f197f", "bb5df30a", "a3add707", "2bfdd2af", "0467e223", "2035393c"],
+  "sheets/projectGeneral.js": ["87b45958", "1142f2ad", "7dd97fe0", "07005964", "3820e248", "1d9ce567", "c506d495", "621d39ce"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
@@ -594,7 +598,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["3796bb46", "c7ed5083", "c36d27f8", "b4bef09f", "05991ad1", "8e0a43b3", "6c97f948", "ba82e0ce"],
+  "core/bridgeApi/v1/index.js": ["30490e0c", "c946996b", "0384132a", "f43df87b", "edd8c3b8", "5b64b4dd", "acd22018", "54718437"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -630,7 +634,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["f30d3809", "9743c97f", "1744eb77", "42440c09", "43ca7720", "8af55ccf", "6dfb18b9", "7bcc9976"],
+  "core/changeEvents.js": ["4b289da9", "8da00b8d", "39a30a74", "da23cfec", "2b5c9b66", "2476bc15", "773ae3c4", "bec88b08"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -707,7 +711,7 @@ const sourceFingerprintParts = {
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
-  "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
+  "core/httpSession.js": ["c150d046", "12523c9d", "625e09d6", "7555196a", "3ad3607f", "85b85fe9", "2c788f7e", "56db273c"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
@@ -1113,7 +1117,7 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["e985ebdf", "e8b81801", "407d4eac", "4379b139", "94b8129e", "fdc0246e", "433f41b9", "eaa722e4"],
+  "sheets/projectSettings.js": ["57f06f6f", "9c42b56f", "1da9bb08", "bbc3e70d", "bd44c7ea", "ef6bfbf7", "000c9920", "4443ad70"],
   // #1316 moves the existing project.add_source and settings.get calls into shared source controls.
   "sheets/projectSourceControls.js": ["4d2dbaa0", "111b980b", "ef78d764", "451dd802", "b21c5647", "a9402cc4", "1bcdbdcb", "8596177c"],
   "sheets/projectSources.js": ["0d1c599e", "bcc3aeb3", "aab5709c", "5392f7a5", "e3dbf3b9", "d0854abf", "605e190c", "7cbdedce"],
@@ -2170,7 +2174,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /223 explicit resource routes; generated artifacts current/);
+  assert.match(output, /226 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2197,7 +2201,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 223);
+  assert.equal(manifest.operations.length, 226);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

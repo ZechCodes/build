@@ -1,12 +1,12 @@
 {
-  "sourceTask": 895,
-  "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+  "sourceTask": 950,
+  "sourceCommit": "09453f1e8d3f6ca5ebd5101270af525b4a66de89",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17",
+  "sha256": "18ae7f9438335e1a4c32a5c4d2b5e362d61fdbf15e8cd6fa7ee7d63afbcecb75",
   "predecessor": {
-    "sourceTask": 748,
-    "sourceCommit": "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
-    "sha256": "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436"
+    "sourceTask": 895,
+    "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+    "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17"
   },
-  "scope": "#895 adds optional owner-authorized Direct HTTPS setup."
+  "scope": "#950 adds optional icon metadata, versioned image reads and updates."
 }

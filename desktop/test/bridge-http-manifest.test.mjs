@@ -21,6 +21,7 @@ const inboxActions = ["conversation_complete", "conversation_snooze", "conversat
 // Since 3.68.0: published pages and assets.
 const libraryOperations = ["project_asset_read", "project_library", "project_page"];
 // Since 3.69.0; a bridge with alerts turned off withholds them (#424).
+const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level"];
 // Since 3.70.0: where the user's own messages are.
 const userMessagesOperation = "thread_user_messages";
@@ -33,7 +34,7 @@ const liveOperations = ["transcription_live_append", "transcription_live_cancel"
 const alertSnoozeOperations = ["alerts_snooze", "alerts_unsnooze"];
 const voiceServicesOperation = "voice_services_list";
 const expectedHash =
-  "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17";
+  "18ae7f9438335e1a4c32a5c4d2b5e362d61fdbf15e8cd6fa7ee7d63afbcecb75";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -49,20 +50,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 748,
-    sourceCommit: "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
-    sha256: "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436",
+    sourceTask: 895,
+    sourceCommit: "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+    sha256: "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17",
   });
-  assert.equal(provenance.sourceTask, 895);
-  assert.equal(provenance.sourceCommit, "bdbb14c8c2731e729317a8551388df3e6f3cd39b");
+  assert.equal(provenance.sourceTask, 950);
+  assert.equal(provenance.sourceCommit, "09453f1e8d3f6ca5ebd5101270af525b4a66de89");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 223 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 226 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 223);
+  assert.equal(m.operations.length, 226);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -117,7 +118,7 @@ test("all 223 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalOperations = ["connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+  const optionalOperations = [...iconOperations, "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
     "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations, ...alertSnoozeOperations, voiceServicesOperation];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
@@ -146,7 +147,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 51);
+  assert.equal(accepted.length, 54);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -175,10 +176,12 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 223);
+  assert.equal(current.transport.operation_ids.length, 226);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const beforeSetup = current.transport.operation_ids.filter(id => id !== "connections_setup");
+  const beforeIcons = current.transport.operation_ids.filter((id) => !iconOperations.includes(id));
+  assert.equal(beforeIcons.length, 223);
+  const beforeSetup = beforeIcons.filter(id => id !== "connections_setup");
   assert.equal(beforeSetup.length, 222);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforeSetup }));
   const withoutAlertSnooze = beforeSetup.filter((id) => !alertSnoozeOperations.includes(id));
@@ -292,4 +295,16 @@ test("live transcription takes audio in a request body and stays optional", () =
   assert.equal(operation_ids.length, current.transport.operation_ids.length - liveOperations.length);
   assert.ok(operation_ids.includes("project_delete_preview"));
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
+});
+
+test("icon resources are optional and keep owner and image selectors in JSON", () => {
+  const current = manifest();
+  const ops = iconOperations;
+  for (const id of ops) assert.ok(current.transport.operation_ids.includes(id), id);
+  const before = current.transport.operation_ids.filter((id) => !ops.includes(id));
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: before }));
+  const params = { project_id: "p", agent_id: "a", revision: "r" };
+  const read = buildRoute(current, "icon_read", params);
+  assert.equal(read.path, "/v1/icon-queries");
+  assert.deepEqual(JSON.parse(networkOptions(read).body), params);
 });

@@ -596,3 +596,15 @@ it("requires both API 3.90 or later and the named setup capability", () => {
   expect(supports(["connections.list"])).toBe(false);
   expect(supports([])).toBe(false);
 });
+
+it("requires icon reads, saves and invalidation before offering the editor", () => {
+  const capabilities = ["icons.v1", "icon.list", "icon.read", "icon.set"];
+  const events = ["icons.changed"];
+  const supports = (over = {}) => v1.capabilitiesOf(greetingV1({ api_version: "3.93.0", capabilities, events, ...over })).icons.v1;
+  expect(supports()).toBe(true);
+  expect(supports({ events: [] })).toBe(false);
+  for (const omitted of capabilities) {
+    expect(supports({ capabilities: capabilities.filter((name) => name !== omitted) })).toBe(false);
+  }
+  expect(v1.parseEvent({ type: "icons.changed" })).toEqual({ type: "icons.changed" });
+});

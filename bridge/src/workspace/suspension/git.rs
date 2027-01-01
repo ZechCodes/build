@@ -2,7 +2,9 @@ mod pins;
 mod remote_tracking;
 
 use super::DiskId;
-use crate::git_process::{git_failure, run_git_cancellable, run_git_with_deadline};
+use crate::git_process::{
+    git_failure, run_git_cancellable, run_git_cancellable_with_input, run_git_with_deadline,
+};
 use crate::reclaim::{containment::ValidatedBoundary, Budget};
 use git2::{ErrorCode, Oid, Repository};
 use serde::{Deserialize, Serialize};
@@ -1185,6 +1187,43 @@ fn command_os(dir: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
 }
 
 fn run(dir: &Path, args: &[&OsStr], budget: Option<&Budget>, limit: Duration) -> Result<Vec<u8>> {
+    let safe = safe_git_args(args);
+    let output = match budget {
+        Some(budget) => {
+            run_git_cancellable(dir, &safe, step_time(budget, limit)?, &|| budget.stopped())
+        }
+        None => run_git_with_deadline(dir, &safe),
+    }
+    .map_err(display)?;
+    git_output(args, output)
+}
+
+fn run_with_input(
+    dir: &Path,
+    args: &[&OsStr],
+    budget: &Budget,
+    limit: Duration,
+    input: &[u8],
+) -> Result<Vec<u8>> {
+    let safe = safe_git_args(args);
+    let output = run_git_cancellable_with_input(
+        dir,
+        &safe,
+        step_time(budget, limit)?,
+        &|| budget.stopped(),
+        input,
+    )
+    .map_err(display)?;
+    git_output(args, output)
+}
+
+fn step_time(budget: &Budget, limit: Duration) -> Result<Duration> {
+    budget.step_time(limit).map_err(|_| {
+        "Git operation cancelled or out of time. Retry when the bridge is ready.".into()
+    })
+}
+
+fn safe_git_args<'a>(args: &[&'a OsStr]) -> Vec<&'a OsStr> {
     let mut safe = vec![
         OsStr::new("-c"),
         OsStr::new("core.hooksPath=/dev/null"),
@@ -1204,16 +1243,10 @@ fn run(dir: &Path, args: &[&OsStr], budget: Option<&Budget>, limit: Duration) ->
         OsStr::new("protocol.file.allow=always"),
     ];
     safe.extend_from_slice(args);
-    let output = match budget {
-        Some(budget) => {
-            let duration = budget.step_time(limit).map_err(|_| {
-                "Git operation cancelled or out of time. Retry when the bridge is ready."
-            })?;
-            run_git_cancellable(dir, &safe, duration, &|| budget.stopped())
-        }
-        None => run_git_with_deadline(dir, &safe),
-    }
-    .map_err(display)?;
+    safe
+}
+
+fn git_output(args: &[&OsStr], output: std::process::Output) -> Result<Vec<u8>> {
     if output.status.success() {
         Ok(output.stdout)
     } else {

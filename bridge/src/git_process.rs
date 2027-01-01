@@ -6,7 +6,7 @@
 //! This module knows nothing of worktrees, isolations or runs.
 
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::process::{Child, ExitStatus, Output, Stdio};
 use std::thread::JoinHandle;
@@ -111,9 +111,35 @@ pub(crate) fn run_git_cancellable(
     deadline: Duration,
     stopped: &dyn Fn() -> bool,
 ) -> std::io::Result<Output> {
+    run_git_cancellable_with_stdin(dir, args, deadline, stopped, Stdio::null())
+}
+
+/// Run a bounded Git command with finite input. Spool it before starting the
+/// child so Git can read and write concurrently without a blocking pipe writer.
+pub(crate) fn run_git_cancellable_with_input(
+    dir: &Path,
+    args: &[&OsStr],
+    deadline: Duration,
+    stopped: &dyn Fn() -> bool,
+    input: &[u8],
+) -> std::io::Result<Output> {
+    check_cancelled(Some(stopped))?;
+    let mut file = tempfile::tempfile()?;
+    file.write_all(input)?;
+    file.rewind()?;
+    run_git_cancellable_with_stdin(dir, args, deadline, stopped, Stdio::from(file))
+}
+
+fn run_git_cancellable_with_stdin(
+    dir: &Path,
+    args: &[&OsStr],
+    deadline: Duration,
+    stopped: &dyn Fn() -> bool,
+    stdin: Stdio,
+) -> std::io::Result<Output> {
     check_cancelled(Some(stopped))?;
     let executable = OsStr::new("git");
-    let child = spawn_with_environment(executable, dir, args, UNATTENDED)?;
+    let child = spawn_with_environment(executable, dir, args, UNATTENDED, stdin)?;
     bounded_observed(
         child,
         executable,
@@ -150,7 +176,7 @@ pub(crate) fn run_git_unattended_observed(
     observer: &mut dyn FnMut(GitProcessEvent),
 ) -> std::io::Result<Output> {
     let executable = OsStr::new("git");
-    let child = spawn_with_environment(executable, dir, args, UNATTENDED)?;
+    let child = spawn_with_environment(executable, dir, args, UNATTENDED, Stdio::null())?;
     observer(GitProcessEvent::Started(child.id()));
     bounded_observed(child, executable, args, deadline, observer, None)
 }
@@ -162,7 +188,7 @@ fn run_with_environment(
     deadline: Duration,
     environment: &[(&str, &str)],
 ) -> std::io::Result<Output> {
-    let child = spawn_with_environment(executable, dir, args, environment)?;
+    let child = spawn_with_environment(executable, dir, args, environment, Stdio::null())?;
     bounded(child, executable, args, deadline)
 }
 
@@ -171,6 +197,7 @@ fn spawn_with_environment(
     dir: &Path,
     args: &[&OsStr],
     environment: &[(&str, &str)],
+    stdin: Stdio,
 ) -> std::io::Result<Child> {
     let mut command = crate::core_dump::command(executable);
     command.envs(environment.iter().copied());
@@ -183,7 +210,7 @@ fn spawn_with_environment(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .current_dir(dir)

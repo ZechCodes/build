@@ -1,5 +1,5 @@
 //! Rebuild a private checkout's fetched-ref cache from its local source.
-use super::{display, run, Budget, Result, SHORT_GIT};
+use super::{display, run, run_with_input, Budget, Result, SHORT_GIT};
 use git2::Repository;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -42,42 +42,39 @@ pub(super) fn restore(
     path: &Path,
     budget: &Budget,
 ) -> Result<()> {
+    let mut deletes = Vec::new();
     for reference in references(checkout)? {
-        run(
-            path,
-            &[
-                OsStr::new("update-ref"),
-                OsStr::new("--no-deref"),
-                OsStr::new("-d"),
-                OsStr::from_bytes(reference.name_bytes()),
-            ],
-            Some(budget),
-            SHORT_GIT,
-        )?;
+        budget
+            .spend()
+            .map_err(|_| "Tracking ref cleanup exceeded its budget.")?;
+        deletes.extend_from_slice(b"delete ");
+        deletes.extend_from_slice(reference.name_bytes());
+        deletes.extend_from_slice(b"\0\0");
     }
-
     let refs = references(source)?;
     let objects = checkout.odb().map_err(display)?;
     let mut restored = BTreeSet::new();
+    let mut creates = Vec::new();
     for reference in &refs {
+        budget
+            .spend()
+            .map_err(|_| "Tracking ref restoration exceeded its budget.")?;
         // A source that fetched after the local clone was made can have a
         // newer cache tip. Leave that entry for the workspace's next fetch.
         let Some(oid) = reference.target().filter(|oid| objects.exists(*oid)) else {
             continue;
         };
-        run(
-            path,
-            &[
-                OsStr::new("update-ref"),
-                OsStr::new("--no-deref"),
-                OsStr::from_bytes(reference.name_bytes()),
-                OsStr::new(&oid.to_string()),
-            ],
-            Some(budget),
-            SHORT_GIT,
-        )?;
+        creates.extend_from_slice(b"create ");
+        creates.extend_from_slice(reference.name_bytes());
+        creates.push(0);
+        creates.extend_from_slice(oid.to_string().as_bytes());
+        creates.push(0);
         restored.insert(reference.name_bytes());
     }
+    // Use one Git process and rewrite packed-refs only once. Git requires
+    // separate transactions when a packed parent ref becomes a loose subref
+    // or vice versa. The creation transaction only writes loose refs.
+    replace_refs(path, budget, &deletes, &creates)?;
     for reference in &refs {
         let Some(target) = reference
             .symbolic_target_bytes()
@@ -96,6 +93,28 @@ pub(super) fn restore(
             SHORT_GIT,
         )?;
     }
+    Ok(())
+}
+
+fn replace_refs(path: &Path, budget: &Budget, deletes: &[u8], creates: &[u8]) -> Result<()> {
+    let mut input = Vec::new();
+    for changes in [deletes, creates] {
+        if !changes.is_empty() {
+            input.extend_from_slice(b"start\0");
+            input.extend_from_slice(changes);
+            input.extend_from_slice(b"commit\0");
+        }
+    }
+    if input.is_empty() {
+        return Ok(());
+    }
+    run_with_input(
+        path,
+        &["update-ref", "--no-deref", "--stdin", "-z"].map(OsStr::new),
+        budget,
+        SHORT_GIT,
+        &input,
+    )?;
     Ok(())
 }
 

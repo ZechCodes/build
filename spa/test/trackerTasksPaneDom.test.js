@@ -534,8 +534,11 @@ describe("device-scoped waiting assignments from the pane", () => {
     assign.click();
     await flush();
     const select = document.querySelector("[data-assignee-select]");
-    select.value = "new_workspace";
+    select.value = [...select.options].find(one => one.label === "New agent…").value;
     select.dispatchEvent(new Event("change"));
+    const workspace = document.querySelector("[data-assignee-workspace]");
+    workspace.value = "new_workspace";
+    workspace.dispatchEvent(new Event("change"));
     const note = document.querySelector("#task-assign-note");
     note.value = "Assess the prerequisite";
     note.dispatchEvent(new Event("input"));
@@ -567,7 +570,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await flush();
     expect(listed("tasks.assign")).toEqual([]);
     expect(document.querySelector("#task-assign-note").value).toBe("Assess the prerequisite");
-    expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
+    expect(document.querySelector("[data-assignee-workspace]").value).toBe("new_workspace");
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
   it("keeps the result draft after a list-first reblock while detail is pending", async () => {
@@ -584,7 +587,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await flush();
     expect(listed("tasks.assign")).toEqual([]);
     expect(document.querySelector("#task-assign-note").value).toBe("Assess the prerequisite");
-    expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
+    expect(document.querySelector("[data-assignee-workspace]").value).toBe("new_workspace");
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 
@@ -604,7 +607,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await flush();
     expect(listed("tasks.assign")).toEqual([]);
     expect(document.querySelector("#task-assign-note").value).toBe("Assess the prerequisite");
-    expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
+    expect(document.querySelector("[data-assignee-workspace]").value).toBe("new_workspace");
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 
@@ -635,7 +638,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await flush();
     expect(listed("tasks.assign")).toEqual([]);
     expect(document.querySelector("#task-assign-note").value).toBe("Assess the prerequisite");
-    expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
+    expect(document.querySelector("[data-assignee-workspace]").value).toBe("new_workspace");
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 
@@ -667,7 +670,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await flush();
     expect(listed("tasks.assign")).toEqual([]);
     expect(document.querySelector("#task-assign-note").value).toBe("Assess the prerequisite");
-    expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
+    expect(document.querySelector("[data-assignee-workspace]").value).toBe("new_workspace");
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 

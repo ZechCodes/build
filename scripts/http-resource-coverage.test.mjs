@@ -707,7 +707,8 @@ const sourceFingerprintParts = {
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
-  "core/httpBrowserEndpoint.js": ["2dd71793", "5ffe02bb", "02e6104d", "0ab0ceb4", "8c2395a1", "71b84947", "64ad9ab2", "25fedc99"],
+  // #963 keeps the existing session PATCH and resource routes through issuer outages.
+  "core/httpBrowserEndpoint.js": ["f245380e", "2de5eb3a", "8b119c0f", "a4c4022b", "1b51f3bd", "4d973b8d", "34765a94", "c589968f"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.

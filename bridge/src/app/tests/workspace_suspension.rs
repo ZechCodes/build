@@ -303,21 +303,8 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
     let paths =
         ["clean", "dirty", "detached", "unborn"].map(|name| init_repo_named(tmp.path(), name));
     let mut app = rooted(tmp.path());
-    let project = app.handle(req(
-        "project.create",
-        open_folder(json!({
-            "name": "multiple blockers",
-            "sources": paths.iter().map(|path| json!({ "path": path })).collect::<Vec<_>>(),
-        })),
-    ));
-    assert_eq!(project["ok"], true, "{project}");
-    let id = workspace(
-        &mut app,
-        project["result"]["project_id"].as_str().unwrap(),
-        "blocked",
-    );
+    let id = multi_source_workspace(&mut app, &paths);
     let ws = app.workspaces.get(&id).unwrap().clone();
-    assert_eq!(ws.directories.len(), 4);
     let [clean, dirty, detached, unborn] = paths.each_ref().map(|source| {
         ws.directories
             .iter()
@@ -389,13 +376,7 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
             .map(|source| branch_and_checkout_state(source)),
         before_git
     );
-    for directory in &ws.directories {
-        assert!(directory.path.is_dir());
-        assert!(!crate::workspace::suspension::branch_protected(
-            &directory.source_path,
-            directory.branch.as_deref().unwrap(),
-        ));
-    }
+    assert_checkouts_kept_unprotected(&ws);
     assert_eq!(std::fs::read(&clean_file).unwrap(), clean_contents);
     assert_eq!(std::fs::read(&dirty_file).unwrap(), b"unstaged\n");
     assert_eq!(git_answer(&dirty.path, &["show", ":README.md"]), "staged");
@@ -410,6 +391,37 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
         "refs/heads/unborn-fixture"
     );
     assert_eq!(std::fs::read(&unborn_file).unwrap(), unborn_contents);
+}
+
+fn multi_source_workspace(app: &mut AppState, sources: &[PathBuf]) -> String {
+    let project = app.handle(req(
+        "project.create",
+        open_folder(json!({
+            "name": "multiple blockers",
+            "sources": sources.iter().map(|path| json!({ "path": path })).collect::<Vec<_>>(),
+        })),
+    ));
+    assert_eq!(project["ok"], true, "{project}");
+    let id = workspace(
+        app,
+        project["result"]["project_id"].as_str().unwrap(),
+        "blocked",
+    );
+    assert_eq!(
+        app.workspaces.get(&id).unwrap().directories.len(),
+        sources.len()
+    );
+    id
+}
+
+fn assert_checkouts_kept_unprotected(workspace: &crate::workspace::Workspace) {
+    for directory in &workspace.directories {
+        assert!(directory.path.is_dir());
+        assert!(!crate::workspace::suspension::branch_protected(
+            &directory.source_path,
+            directory.branch.as_deref().unwrap(),
+        ));
+    }
 }
 
 fn assert_source_blockers(

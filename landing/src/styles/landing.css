@@ -78,7 +78,7 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
   margin-left: max(7%, (var(--hero-width) - 1380px) / 2);
   position: relative;
   z-index: 1;
-  padding-block: 40px;
+  padding-block: clamp(12px, 100svh - 650px, 40px);
 }
 .hero p {
   font-size: clamp(17px, 1.44vw, 23px);
@@ -186,7 +186,8 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 .screens .capture { grid-area: 1 / 1; visibility: hidden; opacity: 0; min-width: 0; }
 .sequence:has(label:nth-child(1) :checked) .capture:nth-child(1),
 .sequence:has(label:nth-child(2) :checked) .capture:nth-child(2),
-.sequence:has(label:nth-child(3) :checked) .capture:nth-child(3) { visibility: visible; opacity: 1; }
+.sequence:has(label:nth-child(3) :checked) .capture:nth-child(3),
+.sequence:has(label:nth-child(4) :checked) .capture:nth-child(4) { visibility: visible; opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .screens .capture { transition: opacity .24s, visibility .24s; }
   .steps label { transition: background-color .2s, color .2s; }
@@ -204,6 +205,7 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 .choice { align-self: start; }
 .answer { grid-area: 1 / 2 / 3; width: 100%; max-width: 430px; margin: auto; }
 .answer .steps { justify-content: center; }
+.answer .steps label { padding-inline: min(2.3vw, 13px); font-size: clamp(12px, 3.5vw, 15px); }
 .answer .steps label:hover, .changes .steps label:hover { box-shadow: 0 0 0 2px var(--green); }
 .decision h3 { font-size: clamp(32px, 3.5vw, 58px); }
 
@@ -230,15 +232,14 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 .conversation .aside { font-size: 15px; text-align: center; margin: auto; max-width: 90%; }
 .bench {
   grid-template-columns: 32% minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-items: start;
+  align-items: center;
   border-top: 1px solid var(--line);
   padding-block: var(--chapter);
   row-gap: 42px;
 }
-.workspace { grid-row: span 2; align-self: center; }
+.workspace { align-self: center; }
 .devices { max-width: 318px; }
-.pair p { margin-top: 20px; font-size: 16px; }
+
 .review-intro { margin-bottom: 42px; }
 .review-intro > div { display: grid; grid-template-columns: 53% 1fr; align-items: center; }
 .review-intro small { grid-column: 1 / -1; }
@@ -295,7 +296,7 @@ footer .brand { font-size: 22px; }
   .brief h2, .trail-intro h2, .conversation h2 { font-size: min(11.5vw, 62px); }
   small { margin-bottom: 16px; }
   h2 + p, .decision p { margin-top: 16px; }
-  .tasks, .answer, .workspace, .pair, .changes { width: 100%; max-width: 430px; margin-inline: auto; }
+  .tasks, .answer, .workspace, .changes { width: 100%; max-width: 430px; margin-inline: auto; }
   .tasks .steps, .changes .steps { justify-content: center; }
   .steps { gap: 4px; margin-bottom: 16px; }
   .steps label { padding: 12px clamp(11px, 3.5vw, 18px); font-size: 14px; }
@@ -322,4 +323,56 @@ footer .brand { font-size: 22px; }
 @media (max-width: 370px) {
   nav { gap: 12px; }
   .signin { padding-inline: 9px; }
+}
+
+.machines, .groups, .clients { display: grid; gap: clamp(32px, 5vw, 80px); }
+.machines { grid-template-columns: 2fr 3fr; align-items: center; }
+.ownership p + p { margin-top: 1em; }
+.ownership a[href^="#"] { display: inline-block; margin-top: 1.4em; color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+.devices { margin-top: 36px; }
+.network { min-width: 0; text-align: center; }
+.network h3 { font-size: clamp(17px, 1.47vw, 24px); margin-bottom: 18px; letter-spacing: -.035em; }
+.network .capture { position: relative; outline: 1px solid #789a9138; }
+.network img { position: absolute; max-width: none; }
+.host { width: 84%; margin: auto; }
+/* Zoom into the two active jobs, the reply and the changed lines.
+   Each image still links to the full native capture. */
+.host .capture { aspect-ratio: 540 / 163; }
+.host img { width: calc(100% * 1290 / 540); left: -83.33%; top: -133%; }
+.connection { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--green); font-size: 15px; font-weight: 500; margin: 42px 0 12px; position: relative; }
+.connection::before, .clients::before { content: ""; position: absolute; bottom: calc(100% + 8px); height: 28px; }
+.connection::before { width: 1px; background: currentColor; left: 50%; }
+.clients { position: relative; grid-template-columns: 1fr 1fr; gap: 6%; margin-top: 52px; }
+.clients::before { left: 23.5%; right: 23.5%; bottom: calc(100% + 12px); border: solid var(--green); border-width: 1px 1px 0; border-radius: 12px 12px 0 0; }
+.clients .capture { aspect-ratio: 390 / 225; }
+.clients .resumed img { bottom: 0; }
+.clients .review img { width: calc(100% * 960 / 390); left: -69%; top: -55%; }
+.faq, .roadmap { border-top: 1px solid var(--line); }
+.groups { grid-template-columns: repeat(3, 1fr); margin-top: clamp(36px, 5vw, 76px); }
+.groups small { display: flex; align-items: center; gap: 10px; font: 500 13px var(--mono); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 16px; }
+.groups small::before { content: ""; border-radius: 50%; width: 10px; height: 10px; background: currentColor; }
+.experimental small { color: #935215; }
+.experimental small::before { border-radius: 2px; transform: rotate(45deg); }
+.planned small { color: var(--copy); }
+.planned small::before { background: none; border: 1.5px solid; }
+.groups ul { color: var(--copy); font-size: clamp(16px, 1.24vw, 19px); line-height: 1.45; letter-spacing: -.019em; padding-left: 1.1em; margin-top: 22px; }
+.groups li + li { margin-top: .65em; }
+.groups p { margin-top: 16px; font-size: 15px; }
+@media (max-width: 1050px) {
+  .machines { grid-template-columns: 1fr; }
+  .ownership { display: grid; grid-template-columns: 1fr 35%; column-gap: 6%; }
+  .ownership .devices { grid-area: 1 / 2 / span 4; align-self: center; }
+  .network { width: min(100%, 740px); margin: auto; }
+}
+@media (max-width: 760px) {
+  .groups { grid-template-columns: 1fr; }
+  .groups small { margin-bottom: 8px; }
+  .groups ul { margin-top: 12px; }
+  .ownership { display: block; }
+  .network { margin-top: 24px; max-width: 440px; }
+  .host { width: 100%; }
+  .host .capture { aspect-ratio: 390 / 160; }
+  .host img { width: 100%; left: 0; top: -134%; }
+  .clients { grid-template-columns: 1fr; gap: 32px; margin-top: 36px; }
+  .clients::before { left: 50%; right: auto; border: 0; background: var(--green); width: 1px; height: 18px; }
 }

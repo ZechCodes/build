@@ -12,10 +12,10 @@ import pi from "../../../spa/src/assets/harnesses/pi.svg?raw";
 import opencode from "../../../spa/src/assets/harnesses/opencode.svg?raw";
 
 const agents = [[claude, "Claude Code"], [codex, "Codex"], [pi, "Pi"], [opencode, "OpenCode"]];
-const title = "Build — Build software from anywhere";
-const description = "Run coding agents on your own machines. Assign tasks, answer questions and review code from your laptop or phone.";
-const socialImage = "https://getbuild.ing/landing/assets/build-anywhere.png";
-const socialAlt = "Build software from anywhere. A hand of light holds a phone showing the Build inbox on a woodland path.";
+const title = "Build — Your agents. Your machines. Your life.";
+const description = "Orchestrate coding agents on your own hardware. Keep your projects moving wherever life takes you.";
+const socialImage = "https://getbuild.ing/landing/assets/your-agents.png";
+const socialAlt = "Your agents. Your machines. Your life. Build running on a desktop.";
 const activity = "{{activity_section}}";
 const repository = "{{repository_url}}";
 const repositoryTitle = "Build’s source code on GitHub";
@@ -63,7 +63,7 @@ const repositoryTitle = "Build’s source code on GitHub";
     <main id="main">
       <section class="hero" aria-labelledby="headline">
         <div class="wrap">
-          <h1 id="headline">Build software<br />from anywhere.</h1>
+          <h1 id="headline">Your agents.<br />Your machines.<br />Your life.</h1>
           <p>{description}</p>
           <a class="cta" href="#waitlist">Join the waitlist <span aria-hidden="true">→</span></a>
           <ul class="tools" aria-label="Supported coding agents">
@@ -79,11 +79,11 @@ const repositoryTitle = "Build’s source code on GitHub";
         <div class="stage">
           <Morning />
           <section class="overview wrap" aria-labelledby="tasks">
-            <h2 id="tasks">See who’s doing what.</h2>
-            <p>Follow both agents in Tasks. Search or filter by status, assignee or label. When a change is ready for review, it turns up in your Inbox.</p>
-            <Sequence name="tasks" legend="Watch task 208 move to review" frames={[
-              { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving map tiles and Claude Code is testing without Wi-Fi." },
-              { name: "dashboard-review", label: "Ready for review", alt: "Save maps for offline use is now in review. The Needs you count has gone up by one." },
+            <h2 id="tasks">Let the agents work together.</h2>
+            <p>Codex writes the code. Claude Code tests it in a separate Git worktree and flags a network request. They fix it together and keep the task board up to date.</p>
+            <Sequence name="tasks" legend="Follow the agents’ work on offline maps" frames={[
+              { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving maps and Claude Code is testing in airplane mode." },
+              { name: "feedback", label: "Feedback", alt: "Claude Code catches a network request in airplane mode. Codex checks disk first. Claude Code retests and the map opens offline." },
             ]} />
           </section>
 
@@ -91,17 +91,18 @@ const repositoryTitle = "Build’s source code on GitHub";
           <section class="walk" aria-labelledby="away">
             <div class="trail-intro">
               <small>On the trail</small>
-              <h2 id="away">A question <br />on the way.</h2>
+              <h2 id="away">Get on with your day.</h2>
             </div>
             <div class="decision">
               <Sequence name="answer" legend="Step through a reply to Codex" frames={[
                 { name: "alerts", label: "Question", alt: "Codex asks how much of the map to save. The trail takes 8 MB and the whole area takes 85 MB." },
-                { name: "selected", label: "Just the trail", alt: "Just the trail is selected and Send answer is available." },
+                { name: "selected", label: "Choose", alt: "Just the trail is selected and Send answer is available." },
                 { name: "answered", label: "Sent", alt: "Your reply, Just the trail, is saved on task 208." },
+                { name: "resumed", label: "Resumed", alt: "Codex resumes work on task 208, saving just the trail for an 8 MB download." },
               ]} />
               <div class="choice">
                 <h3>8 MB or 85 MB?</h3>
-                <p>Codex needs a decision. Download the whole area or just the trail? The alert stays in your Inbox until you answer. Choose “Just the trail” on your phone.</p>
+                <p>Save the whole area or just the trail? Answer on your phone and Codex picks up where it left off. The other tasks keep moving.</p>
               </div>
             </div>
           </section>
@@ -122,32 +123,29 @@ const repositoryTitle = "Build’s source code on GitHub";
             </div>
             <div class="sound">
               <div class="wave" aria-hidden="true"></div>
-              <Capture name="voice" alt="Build’s voice controls with an open microphone, Hold and Push to talk" />
+              <Capture name="voice" alt="Build’s voice controls with Open mic, Push to talk and Hold to talk" />
             </div>
             <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers.</p>
           </section>
 
           <section class="bench wrap" aria-labelledby="workspace">
             <div class="work-intro">
-              <h2 id="workspace">Open the workspace.</h2>
-              <p>Give each agent its own Git worktree. Open the files, edit the code and check the commits. Run the tests in the built‑in terminal.</p>
+              <h2 id="workspace">Go as deep as you want.</h2>
+              <p>Open the editor on your laptop. Make a change, run the tests in the terminal or ask Codex why it loads the map from disk first.</p>
             </div>
             <Sequence name="workspace" legend="Explore the offline maps workspace" frames={[
               { name: "editor", label: "Files", alt: "The file tree and editor with the code for loading a saved map in src/maps.ts." },
               { name: "terminal", label: "Terminal", alt: "The console lists separate worktrees and recent commits. Both offline map tests pass." },
+              { name: "why", label: "Ask Codex", alt: "You ask why the map loads from disk first. Codex explains how a saved copy avoids a network request when there’s no signal." },
             ]} />
-            <div class="pair">
-              <Capture name="devices" alt="Studio Linux and MacBook Air with their processor, memory and disk usage" />
-              <p>Pair more than one machine. Check what’s connected and how much room is left on each one.</p>
-            </div>
           </section>
 
           <section class="code" aria-labelledby="review">
             <div class="review-intro">
               <div>
                 <small>Code review</small>
-                <h2 id="review">Read the diff.<br />Merge the change.</h2>
-                <p>Check that the saved map loads first. Comment on a line, request changes or approve the revision. Merge it into main when you’re ready.</p>
+                <h2 id="review">Ship with confidence.</h2>
+                <p>Check the offline fix, request changes or merge it into main. Your Project Builder remembers what shipped and coordinates the next task.</p>
               </div>
             </div>
             <Sequence name="changes" legend="Follow the map change through review" frames={[
@@ -159,6 +157,38 @@ const repositoryTitle = "Build’s source code on GitHub";
 
         </div>
       </div>
+
+      <section class="chapter wrap machines" aria-labelledby="terms">
+        <div class="ownership">
+          <h2 id="terms">All of it happens on your terms.</h2>
+          <p>Your agents use the files, tools and environment already on your desktop or server. You keep your native coding harnesses and the subscriptions you pay for.</p>
+          <p>Close your laptop and the tests keep running. Your project stays on hardware you control. Model requests still go to your providers.</p>
+          <a href="#privacy-summary">Who can read my connection?</a>
+          <Capture name="devices" alt="Studio Linux and MacBook Air connected over WebRTC, with processor, memory and disk usage" />
+        </div>
+        <div class="network">
+          <div class="host">
+            <h3>Run agents on your desktop or server</h3>
+            <Capture name="dashboard" alt="Codex saves maps while Claude Code tests in airplane mode." />
+          </div>
+          <div class="connection">
+            <svg aria-hidden="true" width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="2" y="7" width="12" height="10" rx="2" /><path d="M4 7V5a4 4 0 0 1 8 0v2M8 11v3" />
+            </svg>
+            Encrypted connections
+          </div>
+          <div class="clients">
+            <div>
+              <h3>Answer on your phone</h3>
+              <Capture name="resumed" alt="You choose just the trail and Codex resumes the 8 MB download." />
+            </div>
+            <div>
+              <h3>Review on your laptop</h3>
+              <Capture name="review" desktopOnly alt="The diff shows loadMap checking disk before making a network request." />
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section class="chapter wrap faq" aria-labelledby="setup">
         <h2 id="setup">Getting started</h2>
@@ -189,6 +219,40 @@ const repositoryTitle = "Build’s source code on GitHub";
 
       <Fragment set:html={activity} />
 
+      <section class="chapter wrap roadmap" aria-labelledby="future">
+        <h2 id="future">This is just the beginning.</h2>
+        <div class="groups">
+          <div class="available">
+            <small>Available now</small>
+            <h3>Try it in the alpha</h3>
+            <ul>
+              <li>Local orchestration with Project Builders</li>
+              <li>Isolated workspaces</li>
+              <li>Task tracking and code review</li>
+              <li>Remote access</li>
+            </ul>
+          </div>
+          <div class="experimental">
+            <small>Experimental</small>
+            <h3>Already experimental</h3>
+            <ul>
+              <li>Local transcription into the composer</li>
+              <li>A voice agent that gives updates, takes instructions and asks for decisions</li>
+            </ul>
+            <p>Voice is off by default.</p>
+          </div>
+          <div class="planned">
+            <small>Planned</small>
+            <h3>What’s coming</h3>
+            <ul>
+              <li>Deeper coordination across your machines</li>
+              <li>Native workflows for repository events</li>
+              <li>Reusable agent roles and templates</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
       <section class="signup" id="waitlist" aria-labelledby="signup-title">
         <div class="wrap" data-waitlist>
           <h2 id="signup-title">Join the Build invite preview.</h2>
@@ -203,6 +267,12 @@ const repositoryTitle = "Build’s source code on GitHub";
         </div>
       </section>
     </main>
+    <script>
+      const privacy = document.querySelector<HTMLDetailsElement>("#privacy-summary")!;
+      const revealPrivacy = () => { privacy.open = true; };
+      if (location.hash === "#privacy-summary") revealPrivacy();
+      document.querySelector('a[href="#privacy-summary"]')!.addEventListener("click", revealPrivacy);
+    </script>
     <footer class="bar wrap">
       <a class="brand" href="/"><img src="/landing/brand-mark.svg" width="20" height="24" alt="" />Build</a>
       <nav aria-label="Footer">

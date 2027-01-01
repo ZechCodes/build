@@ -41,12 +41,12 @@ export function journey(scene, signal, jump) {
 
   // Keep manual radio choices. Keyboard focus can always reach a pane that
   // isn't currently in view, including each capture's full-resolution link.
+  // Each stop has a visible animation interval and an absolute scroll destination.
   const stops = [
-    [find(".answer"), 1.2, 2.78, 1.32],
-    [find(".voice"), 3.5, 4.76, 4.55],
-    [find(".workspace"), 5.45, 6.8, 5.65],
-    [find(".devices"), 7, 7.35, 7.16],
-    [find(".changes"), 8.22, 10.97, 9.4],
+    [find(".answer"), 1.2, 2.78, 2.32],
+    [find(".voice"), 3.5, 4.76, 6.05],
+    [find(".workspace"), 5.45, 7.35, 7.15],
+    [find(".changes"), 8.22, 10.97, 10.9],
   ];
   const manual = new Set();
   function takeControl(event) {
@@ -85,7 +85,7 @@ export function journey(scene, signal, jump) {
     };
   }
 
-  function trail(p) {
+  function trail(p, resumed) {
     const lift = ease(p, .16, .95);
     const open = ease(p, .63, 1.2);
     const leave = ease(p, 2.77, 3.41);
@@ -101,11 +101,11 @@ export function journey(scene, signal, jump) {
     paint(answer, `translateY(${(1 - open) * 10}%) scale(${.72 + .28 * open - .55 * leave})`,
       ease(p, .78, 1.05));
     find(".answer .screens").style.clipPath = open === 1 ? "" : `inset(-6% -10% ${100 - 106 * open}% round 14px)`;
-    select(".answer", p < 1.75 ? 0 : p < 2.26 ? 1 : 2);
+    select(".answer", p < 1.75 ? 0 : p < 2.26 ? 1 : resumed ? 3 : 2);
     const send = p > 1.98;
     const tap = send ? ramp(p, 2.07, 2.36) : ramp(p, 1.57, 1.89);
     answer.style.setProperty("--tap-x", send ? "81%" : "20%");
-    answer.style.setProperty("--tap-y", send ? "93%" : "73%");
+    answer.style.setProperty("--tap-y", send ? "94%" : "73%");
     answer.style.setProperty("--tap", tap);
     answer.style.setProperty("--ring", Math.sin(tap * Math.PI));
     answer.style.setProperty("--sent", ease(p, 2.26, 2.48));
@@ -150,24 +150,22 @@ export function journey(scene, signal, jump) {
 
   function work(p) {
     const enter = ease(p, 4.8, 5.43);
-    const pair = ease(p, 6.75, 7.08);
+    const question = ease(p, 6.63, 6.92);
     const out = ease(p, 7.34, 8.04);
     paint(bench, `translateX(${-out * 100}%)`, ease(p, 5.05, 5.41));
-    const consoleZoom = ease(p, 5.7, 5.99) * (1 - pair);
+    const consoleZoom = ease(p, 5.7, 5.99) * (1 - question);
     if (phone) paint(find(".work-intro"), `translateY(${-110 * consoleZoom}%)`, 1 - consoleZoom);
     else find(".work-intro").removeAttribute("style");
-    paint(find(".workspace"), `translateY(${(1 - enter) * 65 - (phone ? 59 : 0) * pair}%)
-      scale(${.7 + enter * .3 + magnification * consoleZoom - (phone ? .42 : 0) * pair})`, phone ? 1 - pair : 1);
-    find(".pair").style.pointerEvents = pair > .5 ? "" : "none";
-    paint(find(".pair"), `translateY(${(1 - pair) * 48}%)`, pair);
-    select(".workspace", p < 5.83 ? 0 : 1);
+    paint(find(".workspace"), `translateY(${(1 - enter) * 65}%)
+      scale(${.7 + enter * .3 + magnification * consoleZoom})`);
+    select(".workspace", p < 5.83 ? 0 : p < 6.88 ? 1 : 2);
     const terminal = find(".terminal");
     const up = ease(p, 5.83, 6.01);
     styled.add(terminal);
     terminal.style.setProperty("--console", (1 - up) * 41 + "%");
     // Reveal through the baseline of each output row, leaving phone keys intact.
     const rows = Math.floor(14 * ramp(p, 6, 6.53));
-    terminal.style.setProperty("--printed", (phone ? 63.15 + rows * 1.9 : 63.27 + rows * 2.13) + "%");
+    terminal.style.setProperty("--printed", (phone ? 53.86 + rows * 1.894 : 63.38 + rows * 2.13) + "%");
   }
 
   function review(p) {
@@ -179,7 +177,7 @@ export function journey(scene, signal, jump) {
     paint(group, `translateY(${(1 - read) * 16}%) scale(${.83 + .17 * read})`);
     // Start at the deletion and reveal whole rows in the capture's native pixels.
     const lines = Math.floor(7 * ramp(p, 8.25, 9.3));
-    const edge = phone ? (451 + lines * 64) / 1140 : (262 + lines * 40) / 920;
+    const edge = phone ? (489 + lines * 64) / 1140 : (332 + lines * 48) / 920;
     group.style.setProperty("--diff", edge * 100 + "%");
     select(".changes", p < 9.71 ? 0 : p < 10.24 ? 1 : 2);
     group.style.setProperty("--comment", ease(p, 9.71, 9.91));
@@ -188,8 +186,13 @@ export function journey(scene, signal, jump) {
   }
 
   function draw(position) {
-    const p = Math.max(0, Math.min(11, position));
-    if (p === last) return;
+    // Hold the stage for a viewport of feedback and half a viewport for
+    // the reply from Codex. Keep the original transitions on either side.
+    const feedback = ramp(position, .1, 1.1);
+    const reply = .5 * ramp(position, 3.61, 4.11);
+    const p = Math.max(0, Math.min(11, position - feedback - reply));
+    if (p === last && p === 0) return;
+    select(".tasks", position > .32 && position < .98 ? 1 : 0);
     const reset = last > 0 && position === 0;
     last = p;
     const depart = ease(p, .22, .82);
@@ -199,7 +202,7 @@ export function journey(scene, signal, jump) {
       overview.style.pointerEvents = depart ? "none" : "auto";
       sky.style.transform = `scale(${1.48 - p * .036}) translateX(${-3 + Math.sin(p * .7) * 3}%)`;
     }
-    if (section(walk, p > .12 && p < 3.41)) trail(p);
+    if (section(walk, p > .12 && p < 3.41)) trail(p, position > 3.68);
     else row.style.opacity = 0;
     signalRings.hidden = p < 2.72 || p > 3.44;
     if (!signalRings.hidden) echo(p);

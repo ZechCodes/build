@@ -3,10 +3,13 @@ import { pinnedHttpsProblem } from "../src/core/httpsRecovery.js";
 
 const pin = (origin) => ({ selectedOption: { kind: "http", origin }, selection: { kind: "http", origin } });
 
-it("names the effective port during retries and only suggests Tailscale for its own domain", () => {
+it("keeps Tailscale as the label and shows the selected address separately", () => {
   const model = pin("https://desk.tail1234.ts.net");
-  const first = pinnedHttpsProblem(model, "http-network");
-  expect(first.title).toContain("desk.tail1234.ts.net:443");
+  const first = pinnedHttpsProblem(model, "http-network", "Goblin");
+  expect(first.title).toBe("Can’t reach Goblin over Tailscale");
+  expect(first.address).toBe("https://desk.tail1234.ts.net");
+  const port = pinnedHttpsProblem(pin("https://desk.tail1234.ts.net:9443"), "http-network", "Goblin");
+  expect(port.address).toBe("https://desk.tail1234.ts.net:9443");
   expect(first.message).toContain("Tailscale");
   const elsewhere = pinnedHttpsProblem(pin("https://desk.ts.net.example:8443"), "http-network");
   expect(elsewhere.title).toContain("desk.ts.net.example:8443");

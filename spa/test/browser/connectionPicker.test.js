@@ -463,8 +463,8 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       const direct = routeOption(page, "direct-" + endpoint.option_id);
       await direct.getByRole("button").click();
       const problem = reviewCard(page);
-      await problem.getByText(/desk\.tail1234\.ts\.net:443/).waitFor();
-      await problem.getByText(/Tailscale/).waitFor();
+      await problem.getByText(endpoint.origin, { exact: true }).waitFor();
+      await problem.getByText("Can’t reach Workstation over Tailscale", { exact: true }).waitFor();
       await page.evaluate(() => window.__layoutModules.contexts.retryDeviceConnection("workstation").changed);
       expect(await problem.isVisible()).toBe(true);
       await problem.scrollIntoViewIfNeeded();
@@ -474,8 +474,8 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       await direct.getByText("Selected").waitFor();
       await page.locator("#connection-status-button").click();
       const ring = page.locator(".connection-menu");
-      await ring.getByText(/desk\.tail1234\.ts\.net:443/).waitFor();
-      await ring.getByText(/Tailscale/).waitFor();
+      await ring.getByText(endpoint.origin, { exact: true }).waitFor();
+      await ring.getByText("Can’t reach Workstation over Tailscale", { exact: true }).waitFor();
       expect(await ring.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
       await captureLayout(page, `pin-ring-${width}-${theme}.png`);
       await ring.getByRole("button", { name: "Use Automatic" }).click();

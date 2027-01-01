@@ -740,7 +740,7 @@ const sourceFingerprintParts = {
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
   // #952: Picker rendering only. Creation still uses the selected device.
-  "core/inboxCreate.js": ["7759d38a", "066eb1a1", "c8e32a0d", "2b61a084", "c6f0c23d", "4d925bbf", "f084dd57", "2636b599"],
+  "core/inboxCreate.js": ["6510cd20", "b65d291c", "24c060de", "6ba27764", "5eea0dad", "945e2e43", "8e3bb520", "da1923ca"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.

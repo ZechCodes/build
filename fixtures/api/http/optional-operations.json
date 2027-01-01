@@ -1,5 +1,7 @@
 {
   "legacy_client_optional": [
+    "conversation_set_inbox_pin",
+    "tasks_set_inbox_pin",
     "connections_setup",
     "tasks_secretDetail",
     "secrets_inventory",

@@ -1328,3 +1328,48 @@ fn suspension_preserves_a_commit_referenced_only_by_orig_head() {
     back(&f, &row).unwrap();
     assert_eq!(rev(&checkout, "ORIG_HEAD"), recovery_tip);
 }
+
+#[test]
+fn suspension_resumes_a_private_clone_with_a_stale_packed_refs_lock() {
+    let f = Fixture::new();
+    let (source, checkout, _) = fetched_workspace(&f);
+    let head = rev(&checkout, "HEAD");
+    git_in(&checkout, &["pack-refs", "--all"]);
+    let lock = checkout.join(".git/packed-refs.lock");
+    fs::write(&lock, "stale fetch lock").unwrap();
+
+    let row = try_suspend(&f).unwrap();
+    let ready = back(&f, &row).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert!(!lock.exists());
+    assert_eq!(rev(&checkout, "HEAD"), head);
+    assert_eq!(rev(&checkout, "origin/main"), rev(&source, "origin/main"));
+}
+
+#[test]
+fn suspension_retries_committed_resume_with_a_stale_packed_refs_lock() {
+    let f = Fixture::new();
+    let (source, checkout, _) = fetched_workspace(&f);
+    let head = rev(&checkout, "HEAD");
+    git_in(&checkout, &["pack-refs", "--all"]);
+    let mut row = try_suspend(&f).unwrap();
+
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    set_phase(&mut row, Phase::Resuming);
+    publish(&guard, &row).unwrap();
+    apply_resume(&guard, &mut row, &budget(stop())).unwrap();
+    set_phase(&mut row, Phase::Resumed);
+    publish(&guard, &row).unwrap();
+
+    // Represent Git being interrupted while finalizing the committed resume.
+    let lock = checkout.join(".git/packed-refs.lock");
+    fs::write(&lock, "interrupted cache update").unwrap();
+
+    let ready = back(&f, &row).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert!(ready.suspension.is_none());
+    assert!(!lock.exists());
+    assert_eq!(rev(&checkout, "HEAD"), head);
+    assert_eq!(rev(&checkout, "origin/main"), rev(&source, "origin/main"));
+}

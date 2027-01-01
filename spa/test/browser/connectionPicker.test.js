@@ -85,6 +85,36 @@ const reviewCard = (page) => picker(page).locator("[data-connection-recovery]");
 const routeOption = (page, id) => picker(page).locator(`[data-connection-choice="${id}"]`);
 const savedOption = (page) => picker(page).locator('[data-connection-choice][data-selected]');
 
+it.each(["light", "dark"])("shares one Automatic card hover across both controls in %s", async (theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = { ...hostedDevice(true), transport: { source: "webrtc", rtc_allowed: true } };
+    await openApp(page, basePath, { theme, hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+    await routeOption(page, "webrtc").getByRole("button").click();
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
+
+    const card = routeOption(page, "automatic");
+    const paint = () => card.evaluate((row) => {
+      const style = getComputedStyle(row);
+      const controls = Array.from(row.children, (control) => {
+        const { backgroundColor, boxShadow } = getComputedStyle(control);
+        return { backgroundColor, boxShadow };
+      });
+      return { background: style.backgroundColor, border: style.border, controls };
+    });
+    const idle = await paint();
+    await card.getByRole("button").hover();
+    const choice = await paint();
+    await card.getByRole("switch").hover();
+    const toggle = await paint();
+    expect(toggle).toEqual(choice);
+    expect(choice.background).not.toBe(idle.background);
+    expect(choice.border).not.toBe(idle.border);
+    expect(choice.border).toMatch(/^1px solid /);
+    expect(choice.controls[0]).toEqual(choice.controls[1]);
+    expect(await card.getByRole("switch").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("1px");
+  }, { width: 1280, height: 960 });
+}, 30_000);
+
 it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
   "names Tailscale in the ring, overview and picker at %s px in %s", async (width, theme) => {
     await session.withPage(async ({ page, basePath }) => {

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, value::RawValue, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use crate::api::ApiError;
 use crate::timing::WaitTimer;
@@ -45,6 +45,7 @@ mod timing_tests;
 pub(crate) mod voice_codec;
 
 use crate::execution::dispatch::Dispatcher;
+use crate::execution::session::DeliveryError;
 #[cfg(test)]
 use crate::execution::sql;
 
@@ -62,7 +63,7 @@ use crate::execution::sql;
 pub enum OutboundEnvelope {
     /// An encrypted frame. The session it is bound for is the envelope's own —
     /// one fact, stamped once, by `encrypt_frame`.
-    Frame(Envelope),
+    Frame(QueuedFrame),
     /// The device's answer to a `session_init`, on the carrier the init arrived
     /// on. The session id rides beside the envelope because the wire shape
     /// names it (and a client reads it before it holds anything to decrypt
@@ -73,9 +74,57 @@ pub enum OutboundEnvelope {
     },
 }
 
+/// Local accounting travels with the encrypted frame, including while the
+/// writer awaits the last chunk. Only the envelope is serialized on the wire.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(transparent)]
+pub struct QueuedFrame {
+    envelope: Envelope,
+    #[serde(skip)]
+    _unsent: Option<Arc<OwnedSemaphorePermit>>,
+}
+
+impl std::ops::Deref for QueuedFrame {
+    type Target = Envelope;
+
+    fn deref(&self) -> &Envelope {
+        &self.envelope
+    }
+}
+
 impl OutboundEnvelope {
+    #[cfg(test)]
     pub(crate) fn new(envelope: Envelope) -> Self {
-        OutboundEnvelope::Frame(envelope)
+        Self::frame(envelope, None).unwrap()
+    }
+
+    fn frame(
+        mut envelope: Envelope,
+        queue: Option<&Arc<Semaphore>>,
+    ) -> Result<Self, DeliveryError> {
+        let permit = if let Some(queue) = queue {
+            // Base64 needs no JSON escaping. Measure only the small header
+            // with serde, without copying or scanning the entire ciphertext.
+            let ciphertext = std::mem::take(&mut envelope.ciphertext);
+            let header =
+                serde_json::to_vec(&envelope).map_err(|_| DeliveryError::InvalidPayload)?;
+            let bytes = header.len() + ciphertext.len();
+            envelope.ciphertext = ciphertext;
+            if bytes > crate::rtc::chunk::MAX_REASSEMBLED_BYTES {
+                return Err(DeliveryError::TooLarge);
+            }
+            let permit = queue
+                .clone()
+                .try_acquire_many_owned(bytes as u32)
+                .map_err(|_| DeliveryError::Full)?;
+            Some(Arc::new(permit))
+        } else {
+            None
+        };
+        Ok(Self::Frame(QueuedFrame {
+            envelope,
+            _unsent: permit,
+        }))
     }
 
     pub fn session_id(&self) -> &str {
@@ -147,33 +196,30 @@ impl SessionSender {
     ) -> Self {
         let session = session_id.to_owned();
         let output_opening = opening.clone();
-        Self::legacy(
-            session_id,
-            opening,
-            Arc::new(move |payload| {
-                output_opening
-                    .while_open(|| {
-                        transport::encrypt_frame(
-                            &session_key,
-                            &OuterFields {
-                                session_id: session.clone(),
-                                route_to: session_route(&session),
-                            },
-                            &transport::FrameFields {
-                                frame_type: transport::DATA_FRAME_TYPE.into(),
-                                sender: transport::SENDER_DEVICE.into(),
-                                payload,
-                                message_id: None,
-                                created_at: None,
-                            },
-                            None,
-                        )
-                        .ok()
-                        .is_some_and(|envelope| out.send(OutboundEnvelope::new(envelope)).is_ok())
-                    })
-                    .unwrap_or(false)
-            }),
-        )
+        Self::queued(session_id, opening, move |payload, queue| {
+            output_opening
+                .while_open(|| {
+                    let envelope = transport::encrypt_frame(
+                        &session_key,
+                        &OuterFields {
+                            session_id: session.clone(),
+                            route_to: session_route(&session),
+                        },
+                        &transport::FrameFields {
+                            frame_type: transport::DATA_FRAME_TYPE.into(),
+                            sender: transport::SENDER_DEVICE.into(),
+                            payload,
+                            message_id: None,
+                            created_at: None,
+                        },
+                        None,
+                    )
+                    .map_err(|_| DeliveryError::InvalidPayload)?;
+                    let frame = OutboundEnvelope::frame(envelope, queue)?;
+                    out.send(frame).map_err(|_| DeliveryError::Closed)
+                })
+                .unwrap_or(Err(DeliveryError::Closed))
+        })
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -1300,6 +1346,30 @@ mod sender_tests {
         assert_eq!(
             SessionSender::decrypt_push(&key, &outbound),
             json!({ "id": 7, "ok": true, "bridge_epoch": sender.bridge_epoch() })
+        );
+    }
+
+    #[test]
+    fn terminal_budget_accepts_one_exact_maximum_envelope_and_releases_on_drop() {
+        let limit = crate::rtc::chunk::MAX_REASSEMBLED_BYTES;
+        let budget = Arc::new(Semaphore::new(limit));
+        let mut envelope = Envelope {
+            version: 1,
+            session_id: "quoted\"session".into(),
+            route_to: "session:quoted\"session".into(),
+            nonce: String::new(),
+            ciphertext: String::new(),
+        };
+        let header = serde_json::to_vec(&envelope).unwrap().len();
+        envelope.ciphertext = "A".repeat(limit - header);
+        let queued = OutboundEnvelope::frame(envelope.clone(), Some(&budget)).unwrap();
+        assert_eq!(budget.available_permits(), 0);
+        drop(queued);
+        assert_eq!(budget.available_permits(), limit);
+        envelope.ciphertext.push('A');
+        assert_eq!(
+            OutboundEnvelope::frame(envelope, Some(&budget)).unwrap_err(),
+            DeliveryError::TooLarge
         );
     }
 

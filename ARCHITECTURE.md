@@ -1068,6 +1068,13 @@ events the bridge announces are `ANNOUNCED_EVENTS` in the same file
 (`term.output`, `term.reset`, `term.closed`) comes from `bridge/src/screen.rs`.
 Example pushes are in `fixtures/api/v1/events.json`.
 
+Each WebRTC terminal attachment has an 8 MiB budget for encrypted output and
+reset envelopes. The writer holds the bytes through the last chunk. If a
+frame would exceed the budget, that attachment pauses while the PTY keeps
+painting. The pump sends a fresh screen at the live cursor after the writer
+drains, even if output has stopped. Clients that send `term.ack` also have a
+1 MiB cursor window and must acknowledge their last sent cursor to resume.
+
 ### App state and its lock
 
 Each device shares its `AppState` as `Arc<AppMutex>` through

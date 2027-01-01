@@ -277,3 +277,40 @@ async fn aborted_writer_releases_asset_budget() {
     assert!(writer.await.unwrap_err().is_cancelled());
     assert!(!send.writing.load(Ordering::Acquire));
 }
+
+#[tokio::test]
+async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
+    let (sender, outbound, _) = SessionSender::observable("term");
+    let budget = Arc::new(tokio::sync::Semaphore::new(chunk::MAX_REASSEMBLED_BYTES));
+    sender
+        .push_terminal_output(
+            json!({"type":"term.output", "term_id":"busy", "cursor":1, "data":"eA=="}),
+            &budget,
+        )
+        .unwrap();
+    let remaining = budget.available_permits();
+    assert!(remaining < chunk::MAX_REASSEMBLED_BYTES);
+    let channel = TestChannel::new();
+    channel.block_writes.store(true, Ordering::SeqCst);
+    let send = Arc::new(ChannelSend::default());
+    let (carrier, _) = CarrierHandle::open_channel();
+    let writer = tokio::spawn(write_envelopes(
+        channel,
+        outbound,
+        carrier,
+        "term".into(),
+        "term",
+        send.clone(),
+    ));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !send.writing.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(budget.available_permits(), remaining);
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+    assert_eq!(budget.available_permits(), chunk::MAX_REASSEMBLED_BYTES);
+}

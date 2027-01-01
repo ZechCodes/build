@@ -18,11 +18,13 @@ use std::time::Duration;
 
 use portable_pty::PtySize;
 use serde_json::{json, Value};
+use tokio::sync::Semaphore;
 
 use crate::carrier::SessionSender;
 use crate::encoding::b64encode;
 use crate::execution::session::{
-    SnapshotBusy, SnapshotWaitError, TerminalSnapshotLane, TerminalSnapshotReservation,
+    DeliveryError, SnapshotBusy, SnapshotWaitError, TerminalSnapshotLane,
+    TerminalSnapshotReservation,
 };
 use crate::harness::{AgentSession, TerminalView};
 
@@ -71,8 +73,8 @@ struct TermScreen {
 ///
 /// The bridge cannot see the browser's receive queue, so the client tells it:
 /// every applied frame is acknowledged with the cursor it reached
-/// (`term.ack`), and the gap between that and the live cursor is the only
-/// measure of a client that is not draining.
+/// (`term.ack`), and the gap to the live cursor measures browser lag.
+/// The local writer's backlog is measurable even before the first ACK.
 struct AttachedClient {
     sender: SessionSender,
     /// The highest cursor this client has reported applying. Seeded at attach
@@ -82,13 +84,14 @@ struct AttachedClient {
     /// the live cursor runs ahead of this, and this — not the live cursor — is
     /// the most its acks can ever reach, so the resume is measured against it.
     sent_cursor: u64,
-    /// RTC reports whether it has ever sent any ACK, leaving legacy clients
-    /// exempt. WSS reports whether it applied the current snapshot baseline.
+    /// RTC applies the cursor window after the first ACK. WSS reports
+    /// whether it applied the current snapshot baseline.
     sent_ack: bool,
-    /// Set once the client fell past [`TERM_UNACKED_BUDGET_BYTES`]. It receives
-    /// nothing until it has acked everything it was sent (`sent_cursor`), and
-    /// comes back on a snapshot because the frames it missed left a hole in
-    /// its byte stream.
+    /// RTC encrypted bytes still available to this attachment's writer.
+    unsent: Arc<Semaphore>,
+    /// An RTC reset sets a new lag baseline but cannot ACK itself.
+    waiting_for_ack: bool,
+    /// A paused client missed frames and needs a snapshot before raw output.
     paused: bool,
     wss: Option<WssCredit>,
 }
@@ -116,24 +119,51 @@ impl AttachedClient {
         total.saturating_sub(self.acked_cursor)
     }
 
-    /// Whether this client is too far behind to keep feeding. Only a client
-    /// that acks at all can be judged this way.
-    fn falling_behind(&self, total: u64) -> bool {
-        self.sent_ack && self.lag(total) > TERM_UNACKED_BUDGET_BYTES
+    fn ready_for_rtc_reset(&self) -> bool {
+        self.wss.is_none()
+            && self.paused
+            && !self.waiting_for_ack
+            && self.unsent.available_permits() == TERM_UNSENT_BUDGET_BYTES
+    }
+
+    /// A full queue withholds the whole frame. Keep the last cursor the
+    /// reader can actually acknowledge, and keep painting the screen.
+    fn push_rtc(&mut self, term_id: &str, payload: Value, total: u64) -> bool {
+        match self.sender.push_terminal_output(payload, &self.unsent) {
+            Ok(()) => {
+                if self.paused {
+                    // The resync establishes a fresh baseline just like attach.
+                    self.acked_cursor = total;
+                    self.paused = false;
+                }
+                self.sent_cursor = total;
+                true
+            }
+            Err(DeliveryError::Full) => {
+                self.paused = true;
+                self.waiting_for_ack = self.sent_ack && self.acked_cursor < self.sent_cursor;
+                true
+            }
+            Err(DeliveryError::TooLarge) => {
+                // A single oversized reset can never fit the peer's reassembler.
+                self.sender
+                    .push(closed_payload(term_id, "snapshot_too_large"));
+                false
+            }
+            Err(_) => false,
+        }
     }
 }
+
+/// Allow one maximum-size encrypted reset, or as many smaller frames as fit.
+const TERM_UNSENT_BUDGET_BYTES: usize = crate::rtc::chunk::MAX_REASSEMBLED_BYTES;
 /// Flush coalesced terminal output at ~100 fps.
 pub(crate) const TERM_FLUSH_MS: u64 = 10;
 /// How many bytes one client may leave unacknowledged before the bridge stops
 /// feeding it.
 ///
-/// Every frame for a browser tab rides ONE FIFO (bridge channel → relay queue →
-/// browser demux), so a client that cannot drain as fast as a PTY floods does
-/// not just fall behind: it becomes an unbounded queue that everything else —
-/// the liveness ping, every keystroke — waits behind. A megabyte is far more
-/// than any screen and far less than a stall, and past it chasing the client
-/// with bytes it will never catch up on is worse than resyncing it with one
-/// snapshot the moment it drains.
+/// Measured in PTY bytes applied by the browser. This window also protects
+/// a slow renderer when the network writer itself is keeping up.
 const TERM_UNACKED_BUDGET_BYTES: u64 = 1024 * 1024;
 /// If a single flush exceeds this, send the current screen snapshot instead of
 /// the raw byte backlog — collapses a massive burst (scroll/flood) to one frame
@@ -249,8 +279,8 @@ impl TermScreen {
     ///
     /// The new client starts acknowledged up to the live cursor: the attach
     /// response carries that same cursor with the screen snapshot, so it owes
-    /// nothing for anything that came before. It starts unpaused and, until its
-    /// first ack, exempt from flow control.
+    /// nothing for anything that came before. Only the local writer budget
+    /// applies until the first ACK.
     ///
     /// A client that arrives after this screen closed is told so instead, in
     /// the same words its fellow clients heard, and is not added: a screen
@@ -263,10 +293,20 @@ impl TermScreen {
             sender.push(closed_payload(term_id, reason));
             return;
         }
-        self.attached
-            .retain(|client| client.sender.session_id() != sender.session_id());
+        // Reattaching on the same carrier must not mint fresh capacity
+        // while that writer still holds the previous attachment's frames.
+        let unsent = self
+            .index_of_session(sender.session_id())
+            .map(|index| self.attached.remove(index))
+            .filter(|old| old.sender.read_scope() == sender.read_scope())
+            .map_or_else(
+                || Arc::new(Semaphore::new(TERM_UNSENT_BUDGET_BYTES)),
+                |old| old.unsent,
+            );
         self.attached.push(AttachedClient {
             sender: sender.event_context(),
+            unsent,
+            waiting_for_ack: false,
             acked_cursor: self.total,
             sent_cursor: self.total,
             sent_ack: false,
@@ -282,8 +322,8 @@ impl TermScreen {
     /// contiguous with what it holds (the INVARIANT raw output rides on). It
     /// comes back on one snapshot at the live cursor — a full screen, so it
     /// replaces whatever the client was left holding — and resumes from there.
-    /// A client whose connection died while paused is dropped here, since a
-    /// paused client is not fed and a failed push is the only proof left.
+    /// The writer may still be finishing its send when the ACK arrives.
+    /// The pump retries the resync on its next tick in that case.
     fn ack(&mut self, term_id: &str, session_id: &str, cursor: u64) {
         let total = self.total;
         let Some(index) = self.index_of_session(session_id) else {
@@ -297,6 +337,7 @@ impl TermScreen {
             }
             return;
         }
+        let first_ack = !client.sent_ack;
         client.sent_ack = true;
         // A cursor past what the bridge has produced acknowledges nothing real;
         // clamping keeps a confused client measurable rather than exempt.
@@ -307,7 +348,14 @@ impl TermScreen {
         // forever, with no frame left that could unpause it. Its own last sent
         // frame is the most it can ack, and acking that means its queue is
         // empty: resync it now.
-        if !client.paused || client.acked_cursor < client.sent_cursor {
+        if !client.paused {
+            return;
+        }
+        // Only an actual ACK can confirm a reset. The lag baseline already
+        // includes the reset cursor, even when this is an older ACK.
+        client.waiting_for_ack =
+            (first_ack || client.waiting_for_ack) && cursor < client.sent_cursor;
+        if client.waiting_for_ack {
             return;
         }
         // PTY bytes arrive on their own channel, so an ack can land between a
@@ -318,23 +366,22 @@ impl TermScreen {
         // get those bytes now, the paused one is skipped as always — and
         // leaves the snapshot standing exactly at the live cursor.
         self.flush(term_id);
-        // The flush drops clients whose connection is gone, so the index has to
-        // be taken again; this client is paused, so it cannot be one of them.
-        let Some(index) = self.index_of_session(session_id) else {
+    }
+
+    /// Called after flushing pending bytes, including on idle pump ticks.
+    /// Older clients never ACK, so the writer draining is their only signal.
+    fn resume_rtc(&mut self, term_id: &str) {
+        if !self
+            .attached
+            .iter()
+            .any(AttachedClient::ready_for_rtc_reset)
+        {
             return;
-        };
-        let payload = json!({ "type": "term.reset", "term_id": term_id, "data": self.snapshot(), "cursor": self.total });
-        let client = &mut self.attached[index];
-        client.paused = false;
-        client.sent_cursor = self.total;
-        // The snapshot is a fresh baseline, exactly like the attach snapshot
-        // in `register`: the client owes nothing before it. Leaving the old
-        // acked cursor standing would count the whole paused gap as unacked
-        // debt and re-pause the client on the very next flush.
-        client.acked_cursor = self.total;
-        if !client.sender.push(payload) {
-            self.attached.remove(index);
         }
+        let payload = json!({ "type": "term.reset", "term_id": term_id, "data": self.snapshot(), "cursor": self.total });
+        self.attached.retain_mut(|client| {
+            !client.ready_for_rtc_reset() || client.push_rtc(term_id, payload.clone(), self.total)
+        });
     }
 
     fn index_of_session(&self, session_id: &str) -> Option<usize> {
@@ -347,24 +394,18 @@ impl TermScreen {
     /// unacked budget is paused and skipped (its own resync will catch it up),
     /// a client already paused stays skipped, and a client whose connection is
     /// gone is dropped.
-    fn push_to_keeping_up(&mut self, payload: Value) {
+    fn push_to_keeping_up(&mut self, term_id: &str, payload: Value) {
         let total = self.total;
         self.attached.retain_mut(|client| {
-            if client.wss.is_some() {
+            if client.wss.is_some() || client.paused {
                 return true;
             }
-            if client.falling_behind(total) {
+            if client.sent_ack && client.lag(total) > TERM_UNACKED_BUDGET_BYTES {
                 client.paused = true;
-            }
-            if client.paused {
+                client.waiting_for_ack = true;
                 return true;
             }
-            if !client.sender.push(payload.clone()) {
-                return false;
-            }
-            // Every frame this method carries stands at the live cursor.
-            client.sent_cursor = total;
-            true
+            client.push_rtc(term_id, payload.clone(), total)
         });
     }
 
@@ -410,9 +451,13 @@ impl TermScreen {
     }
 
     fn reset_rtc(&mut self, term_id: &str) {
-        if self.attached.iter().any(|client| client.wss.is_none()) {
+        if self
+            .attached
+            .iter()
+            .any(|client| client.wss.is_none() && !client.paused)
+        {
             let payload = json!({ "type": "term.reset", "term_id": term_id, "data": self.snapshot(), "cursor": self.total });
-            self.push_to_keeping_up(payload);
+            self.push_to_keeping_up(term_id, payload);
         }
     }
 
@@ -429,14 +474,23 @@ impl TermScreen {
     /// would land on a client whose stream now has a hole in it.
     fn flush(&mut self, term_id: &str) {
         self.flush_wss(term_id);
+        self.flush_pending_rtc(term_id);
+        self.resume_rtc(term_id);
+    }
+
+    fn flush_pending_rtc(&mut self, term_id: &str) {
         let collapsing = self.snapshot_due || self.pending.len() > TERM_SNAPSHOT_THRESHOLD;
         if !collapsing {
             if self.pending.is_empty() {
                 return;
             }
-            if self.attached.iter().any(|client| client.wss.is_none()) {
+            if self
+                .attached
+                .iter()
+                .any(|client| client.wss.is_none() && !client.paused)
+            {
                 let payload = json!({ "type": "term.output", "term_id": term_id, "data": b64encode(self.pending.make_contiguous()), "cursor": self.total });
-                self.push_to_keeping_up(payload);
+                self.push_to_keeping_up(term_id, payload);
             }
             self.pending.clear();
             return;
@@ -1764,7 +1818,11 @@ mod tests {
                 screen.process(&chunk);
                 screen.flush("term-1");
             }
-            eprintln!("batch {batch}: PTY={} queued={}", screen.total, pushes.len());
+            eprintln!(
+                "batch {batch}: PTY={} queued={}",
+                screen.total,
+                pushes.len()
+            );
         }
         screen.process(b"\r\nlatest prompt");
         screen.flush("term-1");
@@ -1791,24 +1849,131 @@ mod tests {
         assert_eq!(assert_stream_contiguous(&tail, baseline), screen.total);
     }
 
-    /// A client from before acks existed never sends one, and it must not be
-    /// starved for that: with no ack to measure by, there is no evidence it is
-    /// falling behind, so it keeps today's behaviour.
     #[test]
-    fn a_client_that_never_acks_is_never_paused() {
-        let (mut screen, (mut pushes, session_key), _) = two_client_screen();
+    fn stalled_terminal_resync_waits_for_the_writer_and_respects_the_first_ack() {
+        let (sender, mut pushes, key) = SessionSender::observable("shared");
+        let mut busy = TermScreen::new(80, 24);
+        busy.register("busy", &sender);
+        let budget = busy.attached[0].unsent.clone();
+        // Simulate other frames already occupying all but one small push.
+        let held = budget
+            .clone()
+            .try_acquire_many_owned((TERM_UNSENT_BUDGET_BYTES - 1024) as u32)
+            .unwrap();
+        busy.process(b"first");
+        busy.flush("busy");
+        let first = pushes.try_recv().unwrap();
+        let cursor = busy.total;
+        busy.process(&chunk_of(4096));
+        busy.flush("busy");
+        assert!(pushes.is_empty());
+        assert!(busy.attached[0].paused);
+        assert_eq!(busy.attached[0].sent_cursor, cursor);
 
-        for _ in 0..16 {
-            screen.process(&chunk_of(ACK_TEST_CHUNK));
-            screen.flush("term-1");
-        }
-
-        let seen = drain_pushes(&mut pushes, &session_key);
+        // A different screen on the same carrier still has its own budget.
+        let mut sibling = TermScreen::new(80, 24);
+        sibling.register("other", &sender);
+        sibling.process(b"hello");
+        sibling.flush("other");
         assert_eq!(
-            seen.len(),
-            16,
-            "an ack-less client is fed exactly as it always was: {seen:?}"
+            output_text(&drain_pushes(&mut pushes, &key), "other"),
+            "hello"
         );
+        drop(held);
+        busy.flush("busy");
+        assert!(pushes.is_empty(), "the writer still holds the first frame");
+
+        busy.ack("busy", "shared", cursor - 1);
+        drop(first);
+        busy.flush("busy");
+        assert!(pushes.is_empty(), "a partial ACK cannot resume the stream");
+        busy.process(b"mid-cycle");
+        busy.ack("busy", "shared", cursor);
+        busy.flush("busy");
+        let frames = drain_pushes(&mut pushes, &key);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["type"], "term.reset");
+        assert_eq!(frames[0]["cursor"], busy.total);
+        assert_eq!(frames[0]["data"], busy.snapshot());
+    }
+
+    #[test]
+    fn queued_resets_count_even_without_cursor_progress_and_reconnect_gets_the_live_screen() {
+        let (sender, mut pushes, key) = SessionSender::observable("viewer");
+        let screen = ScreenHandle::new("term-1", 80, 24);
+        screen.attach(&sender, None);
+        let budget = screen.screen.lock().unwrap().attached[0].unsent.clone();
+        screen.restart();
+        let reset = pushes.try_recv().unwrap();
+        let bytes = serde_json::to_vec(reset.envelope()).unwrap().len();
+        assert_eq!(budget.available_permits(), TERM_UNSENT_BUDGET_BYTES - bytes);
+        let _held = budget
+            .clone()
+            .try_acquire_many_owned(budget.available_permits() as u32)
+            .unwrap();
+        screen.attach(&sender, None);
+        screen.restart();
+        screen.feed(b"live screen");
+        screen.flush();
+        assert!(pushes.is_empty());
+        let (replacement, mut new_pushes, new_key) = SessionSender::observable("viewer");
+        let attached = screen.attach(&replacement, None);
+        assert_eq!(attached.cursor, 11);
+        assert_eq!(attached.snapshot, screen.snapshot().snapshot);
+        screen.feed(b"tail");
+        screen.flush();
+        assert_eq!(
+            output_text(&drain_pushes(&mut new_pushes, &new_key), "term-1"),
+            "tail"
+        );
+        assert!(drain_pushes(&mut pushes, &key).is_empty());
+    }
+
+    #[test]
+    fn draining_a_reset_does_not_ack_it_for_a_modern_client() {
+        let (mut screen, mut pushes, key) = flooded_screen();
+        screen.snapshot_min_interval = Duration::ZERO;
+        screen.process(b"start");
+        screen.flush("term-1");
+        drain_pushes(&mut pushes, &key);
+        screen.ack("term-1", "flood-client", screen.total);
+
+        let flood = chunk_of(TERM_UNACKED_BUDGET_BYTES as usize + 1);
+        screen.process(b"next");
+        screen.flush("term-1");
+        drain_pushes(&mut pushes, &key);
+        let last = screen.total;
+        screen.process(&flood);
+        screen.flush("term-1");
+        screen.ack("term-1", "flood-client", last);
+        let reset = drain_pushes(&mut pushes, &key);
+        assert_eq!(reset.len(), 1);
+        assert_eq!(reset[0]["type"], "term.reset");
+        let baseline = screen.total;
+
+        screen.process(&flood);
+        screen.flush("term-1");
+        screen.flush("term-1");
+        screen.ack("term-1", "flood-client", last);
+        assert!(pushes.is_empty(), "a stale ACK cannot pay for the reset");
+        screen.ack("term-1", "flood-client", baseline);
+        assert_eq!(drain_pushes(&mut pushes, &key).len(), 1);
+    }
+
+    #[test]
+    fn a_legacy_client_that_drains_without_acks_keeps_receiving_raw_output() {
+        let (mut screen, mut pushes, session_key) = flooded_screen();
+        let chunk = chunk_of(ACK_TEST_CHUNK);
+        let mut applied = 0;
+        for _ in 0..50 {
+            screen.process(&chunk);
+            screen.flush("term-1");
+            let seen = drain_pushes(&mut pushes, &session_key);
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0]["type"], "term.output");
+            applied = assert_stream_contiguous(&seen, applied);
+        }
+        assert_eq!(applied, screen.total);
     }
 }
 

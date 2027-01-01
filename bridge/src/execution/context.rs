@@ -1,16 +1,23 @@
 //! Application caller/output compatibility while producers migrate to events.
 //! No carrier framing, session key or transport codec enters this boundary.
 
-use super::session::{Opening, RequestContext, TerminalInterest, TerminalSnapshotReservation};
+use super::session::{
+    DeliveryError, Opening, RequestContext, TerminalInterest, TerminalSnapshotReservation,
+};
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     sync::{Arc, Mutex},
 };
+use tokio::sync::Semaphore;
 
 type Output = Arc<dyn Fn(Value) -> bool + Send + Sync>;
-type EventOutput =
-    Arc<dyn Fn(Value, Option<Arc<TerminalSnapshotReservation>>) -> bool + Send + Sync>;
+enum EventBudget<'a> {
+    Ordinary,
+    Snapshot(Arc<TerminalSnapshotReservation>),
+    Unsent(&'a Arc<Semaphore>),
+}
+type EventOutput = Arc<dyn Fn(Value, EventBudget<'_>) -> Result<(), DeliveryError> + Send + Sync>;
 type Liveness = Arc<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone)]
@@ -160,6 +167,20 @@ impl CallContext {
     }
 
     pub(crate) fn legacy(session_id: &str, opening: Opening, send: Output) -> Self {
+        Self::queued(session_id, opening, move |value, _| {
+            send(value).then_some(()).ok_or(DeliveryError::Closed)
+        })
+    }
+
+    pub(crate) fn queued(
+        session_id: &str,
+        opening: Opening,
+        send: impl Fn(Value, Option<&Arc<Semaphore>>) -> Result<(), DeliveryError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        let send = Arc::new(send);
         let event = send.clone();
         Self {
             session_id: session_id.into(),
@@ -167,8 +188,14 @@ impl CallContext {
             http_family: None,
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening,
-            events: Arc::new(move |payload, _| event(payload)),
-            reply: send,
+            events: Arc::new(move |payload, budget| {
+                let queue = match budget {
+                    EventBudget::Unsent(queue) => Some(queue),
+                    _ => None,
+                };
+                event(payload, queue)
+            }),
+            reply: Arc::new(move |payload| send(payload, None).is_ok()),
             session_live: Arc::new(|| true),
             reply_live: Arc::new(|| true),
             read_live: Arc::new(|| true),
@@ -205,12 +232,16 @@ impl CallContext {
             terminal_interest: interest.clone(),
             terminal_producer: false,
             request_order: request.request_order(),
-            events: Arc::new(move |payload, snapshot| {
-                events.as_ref().is_some_and(|events| {
-                    events
-                        .push_terminal(payload, interest.clone(), snapshot)
-                        .is_ok()
-                })
+            events: Arc::new(move |payload, budget| {
+                let snapshot = match budget {
+                    EventBudget::Snapshot(reservation) => Some(reservation),
+                    _ => None,
+                };
+                events.as_ref().ok_or(DeliveryError::Closed)?.push_terminal(
+                    payload,
+                    interest.clone(),
+                    snapshot,
+                )
             }),
             reply: Arc::new(move |payload| reply.send(payload).is_ok()),
             session_live: Arc::new(move || session.is_live()),
@@ -240,8 +271,10 @@ impl CallContext {
         payload: Value,
         reservation: Arc<TerminalSnapshotReservation>,
     ) -> bool {
-        self.seal(payload)
-            .is_some_and(|prepared| self.send_event(prepared, Some(reservation)))
+        self.seal(payload).is_some_and(|prepared| {
+            self.send_event(prepared, EventBudget::Snapshot(reservation))
+                .is_ok()
+        })
     }
 
     pub(crate) fn terminal_client_id(&self) -> &str {
@@ -289,19 +322,28 @@ impl CallContext {
         Some(PreparedOutput(payload))
     }
     pub(crate) fn send_sealed(&self, prepared: PreparedOutput) -> bool {
-        self.send_event(prepared, None)
+        self.send_event(prepared, EventBudget::Ordinary).is_ok()
+    }
+
+    pub(crate) fn push_terminal_output(
+        &self,
+        payload: Value,
+        unsent: &Arc<Semaphore>,
+    ) -> Result<(), DeliveryError> {
+        let prepared = self.seal(payload).ok_or(DeliveryError::InvalidPayload)?;
+        self.send_event(prepared, EventBudget::Unsent(unsent))
     }
 
     fn send_event(
         &self,
         prepared: PreparedOutput,
-        snapshot: Option<Arc<TerminalSnapshotReservation>>,
-    ) -> bool {
+        budget: EventBudget<'_>,
+    ) -> Result<(), DeliveryError> {
         let _gate = self.gate.lock().unwrap();
         if !self.session_is_open() || !(self.event_live)() {
-            return false;
+            return Err(DeliveryError::Closed);
         }
-        (self.events)(prepared.0, snapshot)
+        (self.events)(prepared.0, budget)
     }
     pub(crate) fn push_reply(&self, payload: Value) -> bool {
         let Some(prepared) = self.seal(payload) else {

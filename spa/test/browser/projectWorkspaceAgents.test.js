@@ -939,3 +939,60 @@ it("discovers a created worker in two independent caches during streaming, inclu
     }, { width: 390, height: 844 });
   }, { width: 1280, height: 900 });
 }, 60_000);
+
+// Runs in the page before the greeting: a task journal behind the two scopes
+// an open conversation follows (#2200). The cached whole list is the last
+// visit's, and no push ever names the tasks filed after it.
+async function seedTaskJournal() {
+  const { cache } = window.__layoutModules;
+  const project = "workers-project", answer = window.__workerCall, journal = [];
+  const row = (number, title, over) => ({ id: `task-${number}`, project_id: project, number, title, state: "open",
+    status: "in_progress", assignee: { kind: "agent", agent_id: "project-worker" }, trackers: ["project-worker"],
+    updated_at: `2027-01-01T01:4${number}:00Z`, ...over });
+  window.__fileTask = (...task) => { journal.push(row(...task)); };
+  window.__fileTask(1, "Older tracked task", { assignee: { kind: "user" } });
+  await cache.writeCached({ deviceId: "workers-device", entityId: project, kind: "tracker-tasks" }, { tasks: [...journal] });
+  const recordsAfter = (seq, { filters }) => journal.map((task, index) => ({ kind: "task", key: task.id, row: task,
+    revision: String(index + 1), seq: String(index + 1), operation: "upsert",
+    member: filters.tracker_agent_id ? task.trackers.includes(filters.tracker_agent_id)
+      : filters.assignees.every(({ agent_id }) => agent_id === task.assignee.agent_id),
+  })).filter((record) => Number(record.seq) > seq);
+  window.__workerCall = (method, params) => {
+    if (params.scope?.kind !== "project_tasks" || !["sync.snapshot", "sync.changes"].includes(method)) return answer(method, params);
+    window.__workerCalls.push({ method, params });
+    const head = String(journal.length);
+    const reply = { status: "ok", scope: params.scope, incarnation: "journal", bridge_epoch: "epoch", cursor: head };
+    return Promise.resolve(method === "sync.snapshot"
+      ? { ...reply, watermark: head, records: recordsAfter(0, params.scope).filter(({ member }) => member) }
+      : { ...reply, head, changes: recordsAfter(Number(params.cursor), params.scope) });
+  };
+}
+
+it("lists an agent's new task on a phone when its conversation opens and after a reconnect, with no push", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath, { scoped: true });
+    expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+    await page.evaluate(seedTaskJournal);
+    await page.evaluate(() => window.__greetWorkers());
+    await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "sync.changes"));
+    await page.evaluate(() => window.__fileTask(2, "Assigned before opening"));
+    await openChat(page, "project-worker");
+    await page.locator('[data-floating-panel="tasks"]').click();
+    const listed = (title) => page.locator(".surface-tasks").getByText(title, { exact: true });
+    await listed("#1 Older tracked task").waitFor();
+    await listed("#2 Assigned before opening").waitFor({ timeout: 2000 });
+
+    await page.evaluate(() => {
+      window.__fileTask(3, "Assigned while away");
+      return window.__greetWorkers();
+    });
+    await listed("#3 Assigned while away").waitFor({ timeout: 2000 });
+    await captureLayout(page, "2200-tasks-after-reconnect.png");
+    const asked = await page.evaluate(() => ({
+      whole: window.__workerCalls.filter(({ method }) => method === "tasks.list").length,
+      filters: [...new Set(window.__workerCalls.filter(({ params }) => params.scope?.kind === "project_tasks")
+        .map(({ params }) => Object.keys(params.scope.filters).join()))].sort(),
+    }));
+    expect(asked).toEqual({ whole: 0, filters: ["assignees", "tracker_agent_id"] });
+  }, { width: 390, height: 844 });
+});

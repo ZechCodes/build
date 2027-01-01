@@ -127,7 +127,7 @@ body:has(> #phone-bottom-bar:not([hidden])) > .modal-scrim > .create-workspace-s
 body:has(> #phone-bottom-bar:not([hidden])) :is(.task-compose, [data-settings-overlay] .modal-scrim.modal-scrim-local) {
   bottom:var(--phone-bottom-clearance);
 }
-body:has(> #phone-bottom-bar:not([hidden])) .task-compose {
+body:has(> #phone-bottom-bar:not([hidden])) .task-compose:not(.inbox-create *) {
   padding-bottom:14px; max-height:calc(100dvh - var(--phone-bottom-clearance) - 12px); overflow:auto;
 }
 body:has(> #phone-bottom-bar:not([hidden])) .task-review-sheet-open .task-review-navigation { bottom:calc(var(--phone-bottom-clearance) + 12px); }

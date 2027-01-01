@@ -3,6 +3,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 
 const modules = {
+  inbox: "src/core/inboxCreate.js",
   contexts: "src/core/deviceContexts.js", app: "src/appState.js", cache: "src/core/localCache.js", support: "src/core/environmentSupport.js",
   runtime: "src/core/writeOperationRuntime.js", wizard: "src/core/createWorkspaceWizard.js", theme: "src/core/theme.js",
 };
@@ -273,7 +274,7 @@ async function checkPinnedActions(page, shouldScroll) {
   const { bottom, limit, padding } = await page.getByRole("dialog").evaluate(dialog => ({
     bottom: dialog.getBoundingClientRect().bottom,
     limit: document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? innerHeight,
-    padding: parseFloat(getComputedStyle(dialog).paddingBottom),
+    padding: parseFloat(getComputedStyle(dialog).paddingRight),
   }));
   expect(bottom).toBeLessThanOrEqual(limit);
   await fields.evaluate(el => { el.scrollTop = 0; });
@@ -283,4 +284,85 @@ async function checkPinnedActions(page, shouldScroll) {
   await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
   expect(await fields.evaluate(el => el.scrollTop > 0)).toBe(shouldScroll);
   expect(await positions()).toEqual(before);
+}
+
+async function openCreateWindow(page, basePath, kind, phone) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (phone) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+  }
+  const bar = phone ? '<div id="phone-bottom-bar"></div>' : "";
+  await mountLayout(page, `<main id="root" style="flex:1"></main>${bar}`, { basePath });
+  await loadBrowserModules(page, modules, basePath);
+  if (kind === "project") await page.evaluate(startProject, "light");
+  else await page.evaluate(async kind => {
+    await window.__layoutModules.inbox.openInboxCreate(kind, {
+      projects: [{ id: "build", name: "Build", deviceId: "laptop", projectKey: "laptop/build" }],
+      projectKey: "laptop/build", devices: [{ id: "laptop", name: "Laptop" }], workspaces: [], items: [],
+    }).ready;
+  }, kind);
+  await page.locator(".inbox-create-row, .task-compose-row, .create-workspace-bottom .create-row").waitFor();
+}
+
+function measureFooter(dialog) {
+  const row = dialog.querySelector(".inbox-create-row, .task-compose-row, .create-workspace-bottom .create-row");
+  const box = dialog.getBoundingClientRect();
+  const [cancel, create] = [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect());
+  return {
+    below: [cancel, create].map(rect => Math.round(box.bottom - rect.bottom)),
+    side: Math.round(box.right - create.right),
+    top: box.top, bottom: box.bottom,
+    limit: document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? visualViewport.height,
+  };
+}
+
+async function showKeyboard(page, phone) {
+  if (phone) {
+    await page.evaluate(() => document.body.style.setProperty("--phone-keyboard-inset", "430px"));
+  } else {
+    // On a tablet the keyboard can leave the layout viewport unchanged.
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport, "height", { value: 390 });
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+  }
+  // Even reduced motion leaves a frame between the resize and the new inset.
+  await page.waitForFunction(() => {
+    const limit = document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? visualViewport.height;
+    return document.querySelector(".modal-scrim").getBoundingClientRect().bottom <= limit && limit <= 390;
+  });
+}
+
+for (const width of [1280, 1024, 768, 390, 320]) {
+  it(`aligns New agent, task and project footers at ${width}px`, async () => {
+    const phone = width <= 520;
+    const gaps = [];
+    for (const kind of ["agent", "task", "project"]) {
+      await layout.withPage(async ({ page, basePath }) => {
+        page.setDefaultTimeout(5000);
+        await openCreateWindow(page, basePath, kind, phone);
+        const dialog = page.getByRole("dialog");
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate(theme => window.__layoutModules.theme.applyTheme(theme), theme);
+          await captureLayout(page, `create-${kind}-${width}-${theme}.png`);
+        }
+        const gap = await dialog.evaluate(measureFooter);
+        if (phone) expect(gap.limit).toBe(844 - 45 - 34);
+        expect(gap.top).toBeGreaterThan(0);
+        expect(gap.bottom).toBeLessThan(gap.limit);
+        gaps.push([...gap.below, gap.side]);
+        if (width <= 1024) {
+          await showKeyboard(page, phone);
+          const raised = await dialog.evaluate(measureFooter);
+          expect(raised.top).toBeGreaterThanOrEqual(0);
+          expect(raised.bottom).toBeLessThanOrEqual(raised.limit);
+          expect(raised.below).toEqual(gap.below);
+          await captureLayout(page, `keyboard-${kind}-${width}.png`);
+        }
+      }, { width, height: 844, hasTouch: width <= 1024 });
+    }
+    const edge = phone ? 17 : 21; // Side padding plus the dialog border.
+    expect(gaps).toEqual(Array(3).fill([edge, edge, edge]));
+  }, 30000);
 }

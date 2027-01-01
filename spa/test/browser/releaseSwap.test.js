@@ -100,7 +100,9 @@ it("opens the editors, diagrams, terminal and PDF for the first time after a rel
 
     const warm = requests.slice(cold);
     const bytes = warm.reduce((sum, name) => sum + gzipSync(first.get(name)).length, 0);
-    expect(warm.join(" ")).toContain("inboxCreate-");
+    const editor = warm.find(name => name.startsWith("assets/inboxCreate-"));
+    expect(editor).toBeDefined();
+    expect(second.has(editor)).toBe(false);
     expect(bytes, warm.join(", ")).toBeLessThan(32 * 1024);
     expect(warm.join(" ")).not.toMatch(/ghostty|mermaid\.core|pdfLibrary|pdf\.worker/);
     swap();
@@ -141,6 +143,24 @@ it("opens the editors, diagrams, terminal and PDF for the first time after a rel
     expect(requests.slice(start).filter(name => !second.has(name))).toEqual([]);
     expect(await page.getByText(updated).count()).toBe(0);
   }, { width: 390 });
+});
+
+it("offers Reload after idle if the large PDF library also changed", async () => {
+  await session.withPage(async ({ page }) => {
+    const { swap } = await boot(page);
+    await page.evaluate(() => window.idle());
+    swap();
+    const attempts = [];
+    await page.route(/\/assets\/pdfLibrary-.*\.js/, route => {
+      attempts.push(route.request().url());
+      return route.fulfill({ status: 404, body: "" });
+    });
+    await openPdf(page);
+    await page.getByText(updated, { exact: true }).waitFor();
+    expect(new Set(attempts).size).toBe(2);
+    expect(attempts).toHaveLength(2);
+    expect(await page.locator("body").textContent()).not.toMatch(/dynamically imported|pdfLibrary-/);
+  });
 });
 
 it.each([404, 503])("retries a transient %i before idle", async status => {

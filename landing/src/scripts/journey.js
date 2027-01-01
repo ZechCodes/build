@@ -168,7 +168,7 @@ export function journey(scene, signal, jump) {
     terminal.style.setProperty("--console", (1 - up) * 41 + "%");
     // Reveal through the baseline of each output row, leaving phone keys intact.
     const rows = Math.floor(14 * ramp(p, 6, 6.53));
-    terminal.style.setProperty("--printed", (phone ? 63.15 + rows * 1.9 : 63.27 + rows * 2.13) + "%");
+    terminal.style.setProperty("--printed", (phone ? 53.86 + rows * 1.894 : 63.38 + rows * 2.13) + "%");
   }
 
   function review(p) {

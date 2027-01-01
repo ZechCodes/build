@@ -277,8 +277,8 @@
   [data-motion] .conversation .aside { padding: 0; }
   [data-motion] .workspace { width: min(88vw, 30svh); bottom: 4svh; }
   [data-motion] .workspace:not([data-manual]) .terminal { background-image: url("/landing/generated/app/editor-phone.webp"); }
-  [data-motion] .workspace:not([data-manual]) .terminal picture { clip-path: inset(59% 0 0); }
-  [data-motion] .workspace:not([data-manual]) .terminal::after { clip-path: inset(var(--printed) 0 6.8%); }
+  [data-motion] .workspace:not([data-manual]) .terminal picture { clip-path: inset(52.46% 0 0); }
+  [data-motion] .workspace:not([data-manual]) .terminal::after { clip-path: inset(var(--printed) 0 12.37%); }
   [data-motion] .pair { width: min(82vw, 46svh); left: 50%; translate: -50% 0; top: 37svh; }
   [data-motion] .pair p { font-size: min(4.2vw, 2.1svh); background: #ffffffe8; padding: 1em; border-radius: 14px; }
   [data-motion] .changes { width: min(88vw, 39.5svh); }

@@ -3,16 +3,17 @@
 //! Compare TLS channel bindings at both ends of the same handshake.
 use super::Direct;
 use crate::execution::session::Opening;
-use serde_json::{json, Value};
-mod browser;
 use crate::http::tls;
-pub(in crate::http) use browser::mount;
+use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+mod browser;
+pub(in crate::http) use browser::{mount, release};
 
 const LABEL: &[u8] = b"EXPORTER-Build-Direct-HTTPS-test-v1";
 type Binding = [u8; 32];
@@ -57,6 +58,7 @@ pub(in crate::http) async fn diagnose(
     if listener == Listener::InUse {
         return json!({"reason":"in_use"});
     }
+    release(&opening, Some(route.settings.bind)).await;
     match verify(route.clone(), listener == Listener::Running).await {
         Ok((socket, tls)) => match browser::start(&route, socket, tls, opening, web_origin) {
             Some(probe) => json!({"ok":true, "probe":probe}),

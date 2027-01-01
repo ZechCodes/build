@@ -299,6 +299,9 @@ async fn apply(root: PathBuf, opening: Opening, request: Value, web_origin: &str
         };
         return Ok(json!({"reason":reason}));
     }
+    if matches!(action, Some("add" | "edit")) {
+        probe::release(&opening, None).await;
+    }
     tokio::task::spawn_blocking(move || {
         if !opening.is_open() {
             return Err(());

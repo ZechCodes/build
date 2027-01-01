@@ -757,6 +757,12 @@ function loseEstablishedConnection(deviceId, lifetime, retryAfterMs = 0) {
   if (!connectionAttempts.isConnecting(deviceId)) closeRendezvous(deviceId);
   const { context, changed } = loseDeviceConnection(deviceId, lifetime);
   if (!changed) return false;
+  // The peer outlived an offline listing, then actually died. Recovery
+  // has already stood down, so leave it eligible for the next online poll.
+  if (context.accountSaysAway && !usesHttp(deviceId) && !connectionAttempts.isConnecting(deviceId)) {
+    deviceWentAway(deviceId);
+    return true;
+  }
   syncHome(context);
   // Before connectOnce hands the lifetime off, its own rejection is the failed
   // fresh attempt and owns the backoff. Starting recovery here would supersede
@@ -865,14 +871,10 @@ export function goOffline(deviceId) {
 }
 
 /**
- * The account no longer lists this machine as online (spec rule 6).
- *
- * Its bridge has gone, so it is plainly away rather than blocked: nothing here
- * failed to reach it, and there is nothing for a reader to retry until the api
- * says it is back. A machine that WAS blocked and has now gone is written over
- * for the same reason — and because a block is what keeps this layer from
- * asking for a machine again, so one that is only away is asked for the moment
- * the account calls it online.
+ * The account lists a disconnected machine as offline (spec rule 6).
+ * An offline listing alone cannot tell us whether a peer is still alive.
+ * Once that peer is gone, clear the block so the first online listing can
+ * start a fresh connection.
  */
 export function deviceWentAway(deviceId) {
   if (usesHttp(deviceId)) return; // relay presence does not describe this endpoint

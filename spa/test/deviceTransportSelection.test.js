@@ -179,6 +179,17 @@ describe("registered HTTPS addresses", () => {
   });
   const model = (rows, selected = automatic) => connectionOptions(listing(rows), null, true, selected);
   const homeId = "direct-" + home.option_id;
+  it("orders only ready Direct addresses and allowed WebRTC for Automatic", () => {
+    const unknown = { ...office, termination: "unknown" };
+    const record = listing([home, unknown], { transport: { ...hostedRoute, rtc_allowed: true } });
+    const auto = connectionOptions(record, manual, true, automatic).selection;
+    expect(auto).toMatchObject({ kind: "http", origin: home.origin });
+    expect(auto.automaticRoutes.map((route) => route.source ?? route.kind)).toEqual(["direct", "webrtc"]);
+    expect(model([home, office]).selection.automaticRoutes.map((route) => route.origin)).toEqual([home.origin, office.origin]);
+    expect(model([unknown]).selection.kind).toBe("blocked");
+    expect(model([home], { id: "webrtc" }).selection.kind).toBe("blocked");
+    expect(model([home], choiceForOption(rowFor(model([home]), homeId))).selection.automaticRoutes).toBeUndefined();
+  });
   it("lists Direct addresses alongside the hosted tunnel and keeps the pin across a certificate renewal", () => {
     const before = model([home, office]);
     const pin = choiceForOption(rowFor(before, homeId));

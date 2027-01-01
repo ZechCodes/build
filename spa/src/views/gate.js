@@ -46,7 +46,7 @@ import { signOutHtml } from "../core/signOut.js";
 import { pendingDeviceHtml } from "../core/deviceFingerprint.js";
 import { accountReadCadence, isPairingConnecting, notePairingApproved, onPairingChanged } from "../core/pendingPairing.js";
 import { restoreWriteOperations } from "../core/writeOperationRuntime.js";
-import { deviceTransportFor, usesHttp } from "../core/httpConnections.js";
+import { deviceTransportFor, canTryHttp } from "../core/httpConnections.js";
 import { transportReasonText } from "../core/deviceTransportSelection.js";
 import { mountHttpTransportControls } from "../core/httpTransportControls.js";
 import { modalDialogHtml, openModal } from "../core/modal.js";
@@ -311,7 +311,7 @@ function holdForDevices() {
   watchForOnline();
 }
 
-const allDevicesOffline = () => App.devices.length > 0 && App.devices.every((device) => device.status === "offline" && !usesHttp(device.id));
+const allDevicesOffline = () => App.devices.length > 0 && App.devices.every((device) => device.status === "offline" && !canTryHttp(device.id));
 
 /** Whether the screen this hold stands on is still on the page. A hold is only
  *  as good as what it put there: one whose screen has been taken down leaves a

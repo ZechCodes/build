@@ -528,7 +528,7 @@ const sourceFingerprintParts = {
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
-  "connection.js": ["b304ba8c", "26ac22e7", "8850d7a8", "8c75828e", "6fca8108", "afa6032f", "9d64e422", "0b60de17"],
+  "connection.js": ["bffd79d3", "256d6d9d", "e011a50a", "f892315e", "687f521b", "86ad45ef", "acbae643", "423319db"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -662,7 +662,7 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
-  "core/directHttpsEditor.js": ["8fc9ee33", "5b824796", "dfe68562", "b19fd1d6", "fcab364f", "b4418047", "999fb7cf", "b49faeed"],
+  "core/directHttpsEditor.js": ["6c736352", "9ee4471b", "50b69132", "523a35b3", "b03e2e3b", "ed3c1e2b", "82f5678f", "e5434cfc"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -709,7 +709,7 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
-  "core/httpTransportControls.js": ["0024b5fa", "a9fab4cc", "935d8473", "d940a4c9", "ed1b9448", "3659e23c", "76cb3656", "065ce63f"],
+  "core/httpTransportControls.js": ["3be8bc0b", "3a7fec63", "a69bf421", "18931197", "c57b38e0", "86db6068", "02cd0bbb", "338e4722"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.

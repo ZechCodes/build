@@ -44,9 +44,13 @@ async function refreshDocument(discovery, identity, devices, current) {
   throw httpFailure("scope_ended");
 }
 
-export async function openSavedBrowserGrant({ identity, accountId, devices, current }) {
-  const discovery = createBridgeDiscovery({ issuer: location.origin, accountId, isCurrent: current });
-  if (!documentAllows(identity.origin)) return refreshDocument(discovery, identity, devices, current);
+export async function openSavedBrowserGrant({ identity, accountId, devices, current, signal }) {
+  const discovery = createBridgeDiscovery({ issuer: location.origin, accountId, isCurrent: current, signal });
+  if (!documentAllows(identity.origin)) {
+    // A speculative route may never navigate away from another working route.
+    if (signal) throw httpFailure("network");
+    return refreshDocument(discovery, identity, devices, current);
+  }
   await checkHttpNetworkPermission(identity.origin);
   if (identity.familyId) {
     const grant = await discovery.resume(identity).catch((error) => {

@@ -283,3 +283,23 @@ it("captures the hostname from a legacy manual opening with a long endpoint URL"
     transport: "http", transportSource: "manual", transportHostname: "foobar.com",
   });
 });
+
+it("validates Automatic's hello without adopting a losing session or publishing terminal status", async () => {
+  const endpoint = serveOpening();
+  const owner = createDeviceConnectionAttempts().forDevice(deviceId);
+  const greet = vi.fn();
+  const candidate = {
+    prepare: vi.fn((session) => session.call("session.hello", {})),
+    commit: vi.fn(() => { throw new Error("Another route won"); }),
+    signal: new AbortController().signal,
+  };
+  const attempt = owner.connect((token) => openHttpDeviceConnection(deviceId, token, {
+    candidate, selection: connections.deviceTransportFor(deviceId), greet, onAdopt: vi.fn(),
+  }));
+  await expect(attempt).rejects.toThrow("Another route won");
+  expect(candidate.prepare).toHaveBeenCalledOnce();
+  expect(contextFor(deviceId)).toBeNull();
+  expect(greet).not.toHaveBeenCalled();
+  expect(await uiStore.readUiRecord(terminalAddress)).toBeUndefined();
+  expect(endpoint.close).toHaveBeenCalled();
+});

@@ -23,7 +23,7 @@
     "capabilities": ["agents.projectWorkerSurfaces"]
   },
   "result": {
-    "api_version": "3.91.0",
+    "api_version": "3.92.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -383,6 +383,7 @@
       "workspace.rename",
       "workspace.resume",
       "workspace.retry",
+      "workspace.set_auto_suspend",
       "workspace.set_compaction",
       "workspace.set_locked",
       "workspace.suspend",

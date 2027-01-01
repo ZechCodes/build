@@ -12,7 +12,7 @@
 use super::{link_workspace_tasks, notice, subject_from_workspace, tasks_of, Quiet};
 use crate::agent_message::MessageKind;
 use crate::app::AppState;
-use crate::reclaim::ReclaimPolicy;
+use crate::reclaim::{LifecycleRecord, ReclaimPolicy};
 use crate::tracker::TaskEventKind;
 use jiff::civil::Date;
 use serde_json::json;

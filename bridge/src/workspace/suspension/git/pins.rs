@@ -164,7 +164,7 @@ pub(super) struct Pins<'a> {
     pub(super) source: &'a Path,
     pub(super) transaction: &'a str,
     pub(super) objects: &'a [String],
-    pub(super) compact: Option<uuid::Uuid>,
+    pub(super) compact: Option<&'a str>,
 }
 
 impl Pins<'_> {
@@ -199,7 +199,7 @@ impl Pins<'_> {
         let mut direct = self.objects.iter().map(String::as_str).collect();
         if let Some(key) = self.compact {
             let (aggregate, other) = self.aggregate(Some(budget), true)?;
-            self.create(&self.aggregate_name(key), aggregate, budget)?;
+            self.create(&self.aggregate_name(key)?, aggregate, budget)?;
             direct = other;
         }
         for value in direct {
@@ -209,8 +209,14 @@ impl Pins<'_> {
         self.verify()
     }
 
-    fn aggregate_name(&self, key: uuid::Uuid) -> String {
-        format!("{REF_DIRECTORY}/{}/{PACKED_COMMITS}{key}", self.transaction)
+    fn aggregate_name(&self, key: &str) -> Result<String> {
+        if !canonical_uuid(key) {
+            return Err("Invalid saved Git pin identity.".into());
+        }
+        Ok(format!(
+            "{REF_DIRECTORY}/{}/{PACKED_COMMITS}{key}",
+            self.transaction
+        ))
     }
 
     /// Git traverses the parents when collecting garbage. Non-commit objects
@@ -276,7 +282,7 @@ impl Pins<'_> {
         let mut direct = self.objects.iter().map(String::as_str).collect();
         if let Some(key) = self.compact {
             let (aggregate, other) = self.aggregate(None, false)?;
-            self.verify_ref(&self.aggregate_name(key), aggregate)?;
+            self.verify_ref(&self.aggregate_name(key)?, aggregate)?;
             direct = other;
         }
         for value in direct {
@@ -297,7 +303,7 @@ impl Pins<'_> {
 
     pub(super) fn release(&self, budget: &Budget) -> Result<()> {
         if let Some(key) = self.compact {
-            let name = self.aggregate_name(key);
+            let name = self.aggregate_name(key)?;
             // The aggregate is installed first and released last. If it was
             // never installed, no direct refs could have been installed yet.
             if self.target(&name)?.is_none() {

@@ -326,6 +326,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     workspaces: {
       measureSizes: names.has("workspace.measure_sizes"),
       setLocked: names.has("workspace.set_locked"),
+      setAutoSuspend: names.has("workspace.set_auto_suspend"),
       suspends: names.has("workspace.suspend") && names.has("workspace.resume"),
     },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },

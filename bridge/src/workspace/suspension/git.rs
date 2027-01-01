@@ -28,7 +28,7 @@ pub(super) struct Checkout {
     #[serde(default)]
     pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) compact_pins: Option<uuid::Uuid>,
+    pub(super) compact_pins: Option<String>,
     pub(super) branch: String,
     head: String,
     kind: Kind,
@@ -188,7 +188,7 @@ pub(super) fn checkout(
         objects,
         refs,
         pinned: true,
-        compact_pins: matches!(kind, Kind::Private).then(uuid::Uuid::new_v4),
+        compact_pins: matches!(kind, Kind::Private).then(|| uuid::Uuid::new_v4().to_string()),
         branch,
         head: head.to_string(),
         kind,
@@ -1032,7 +1032,7 @@ impl Checkout {
             source: &self.source,
             transaction,
             objects: &self.objects,
-            compact: self.compact_pins,
+            compact: self.compact_pins.as_deref(),
         }
     }
 

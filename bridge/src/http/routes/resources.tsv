@@ -209,6 +209,7 @@ workspace.remove_directory	DELETE	/v1/workspaces/{workspace_id}/directories/{dir
 workspace.rename	PATCH	/v1/workspaces/{workspace_id}
 workspace.resume	POST	/v1/workspaces/{workspace_id}/resumptions
 workspace.retry	POST	/v1/workspaces/{workspace_id}/preparation-retries
+workspace.set_auto_suspend	PUT	/v1/workspaces/{workspace_id}/auto-suspension
 workspace.set_compaction	PUT	/v1/workspaces/{workspace_id}/compaction-policy
 workspace.set_locked	PUT	/v1/workspaces/{workspace_id}/lock
 workspace.suspend	POST	/v1/workspaces/{workspace_id}/suspensions

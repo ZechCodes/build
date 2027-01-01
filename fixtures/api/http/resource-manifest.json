@@ -234,6 +234,7 @@
       "workspace_rename",
       "workspace_resume",
       "workspace_retry",
+      "workspace_set_auto_suspend",
       "workspace_set_compaction",
       "workspace_set_locked",
       "workspace_suspend",
@@ -4519,6 +4520,26 @@
       "contract": {
         "source": "bridge/src/api/v1/workspace.rs",
         "params": "WorkspaceIdParams",
+        "result": "WorkspaceRow"
+      }
+    },
+    {
+      "method": "workspace.set_auto_suspend",
+      "operationId": "workspace_set_auto_suspend",
+      "verb": "PUT",
+      "path": "/v1/workspaces/{workspace_id}/auto-suspension",
+      "pathParams": [
+        "workspace_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/workspace.rs",
+        "params": "WorkspaceSetAutoSuspendParams",
         "result": "WorkspaceRow"
       }
     },

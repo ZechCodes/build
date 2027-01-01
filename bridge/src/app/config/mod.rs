@@ -127,7 +127,7 @@ impl SettingsPatch {
     /// Read in this order, so a client that sends both `claude_mode` and
     /// `default_harness` is read by the newer word: they name one setting, and
     /// the later row lands on top of the earlier.
-    const FIELDS: [(&'static str, SettingsFieldParse); 14] = [
+    const FIELDS: [(&'static str, SettingsFieldParse); 15] = [
         ("projects_dir", |patch, value, _| {
             let named = value
                 .as_str()

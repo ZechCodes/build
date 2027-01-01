@@ -14,7 +14,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
 // #929 adds the setup flag to this return statement. All 96 audited lookups retain their contexts.
-const baseCapabilitiesFingerprint = ["317f8a1f", "1025e7a2", "5991d46a", "e2af0cce", "24ba4ee2", "c95235e1", "94668a29", "c0610ab5"].join("");
+const baseCapabilitiesFingerprint = ["ea44d886", "8176a70a", "80230026", "01350eb7", "7e43d5ca", "c44c74f0", "3e10cf2e", "cc9def68"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -256,7 +256,8 @@ const metadataUses = {
     ["projects.deleteTasks",". has ( [\"projects.deleteTasks\"] ) , deletePreview",baseCapabilitiesFingerprint],
     ["projects.deletePreview",". has ( [\"projects.deletePreview\"] ) , }",baseCapabilitiesFingerprint],
     ["workspace.measure_sizes",". has ( [\"workspace.measure_sizes\"] ) , setLocked",baseCapabilitiesFingerprint],
-    ["workspace.set_locked",". has ( [\"workspace.set_locked\"] ) , suspends",baseCapabilitiesFingerprint],
+    ["workspace.set_locked",". has ( [\"workspace.set_locked\"] ) , setAutoSuspend",baseCapabilitiesFingerprint],
+    ["workspace.set_auto_suspend",". has ( [\"workspace.set_auto_suspend\"] ) , suspends",baseCapabilitiesFingerprint],
     // #2196: actions require both advertised operations. The requests are audited in workspaceSuspension.js.
     ["workspace.suspend",". has ( [\"workspace.suspend\"] ) && names",baseCapabilitiesFingerprint],
     ["workspace.resume",". has ( [\"workspace.resume\"] ) , }",baseCapabilitiesFingerprint],
@@ -597,7 +598,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["f32ed747", "5bd30de6", "94393ee4", "a667e02c", "0d69d1cd", "39cda7b8", "a9a8343e", "49b92ead"],
+  "core/bridgeApi/v1/index.js": ["f92d8bcf", "e222587a", "b1775b7a", "9d91f7b3", "f5e98173", "fe32db72", "623c499c", "f0757c21"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -633,7 +634,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["d4d892fd", "fc8e3a38", "0faddaa7", "308c1087", "4399d633", "73b01a58", "e5507668", "ddb8f3f1"],
+  "core/changeEvents.js": ["f9e05775", "0139c656", "2acdd471", "2ae6a950", "fc9e7799", "9045164f", "79719311", "7e9ec1d4"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -711,7 +712,7 @@ const sourceFingerprintParts = {
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
-  "core/httpSession.js": ["0b778425", "c7fcb12d", "411df110", "d8432cab", "49484381", "f07c680a", "8e96540a", "88bb8cb5"],
+  "core/httpSession.js": ["4ae1d57f", "078aa005", "a3a43dcf", "c88d1a22", "1a9a171a", "d83bfb50", "b6b7240d", "804e7031"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
@@ -1090,7 +1091,7 @@ const sourceFingerprintParts = {
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],
   "core/workspaceDefaults.js": ["26caf0ff", "77dcee98", "234785f1", "a7858438", "d1599850", "87f6f3f6", "90d71240", "2d106714"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
-  "core/workspaceLifecycleSetting.js": ["6c54b425", "3ca39bac", "30870c35", "c6e3b51b", "4921009a", "c4b129a5", "8e32f6b2", "5d49348c"],
+  "core/workspaceLifecycleSetting.js": ["4dae195f", "8793f0b8", "f0f0a5c1", "5a702039", "f20fbaa7", "b2b4a7d7", "341c324c", "e1828804"],
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
   "core/workspaceLock.js": ["d053ab98", "74f37928", "e5ed56c9", "f5fe2290", "7b426b04", "39ebac35", "69b318a2", "d968810f"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
@@ -1099,7 +1100,7 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
-  "core/workspaceSuspension.js": ["016c178d", "dff4a244", "b47f646f", "e3ed3e17", "93025962", "3476fbb3", "5f8379a6", "56f766c0"],
+  "core/workspaceSuspension.js": ["6e4372b4", "fe424e21", "afaabc33", "f45a26eb", "c67862f4", "df3c2a73", "62d4ba98", "ba551290"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],
@@ -1127,7 +1128,7 @@ const sourceFingerprintParts = {
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
   // #997 workspaceSettings.js:292: the existing project.list catalog loader delegates to owned device recovery.
-  "sheets/workspaceSettings.js": ["d71ad33a", "8bb218db", "0756c113", "2b1496fb", "48d43874", "e3d15b01", "6b5762b9", "3665b979"],
+  "sheets/workspaceSettings.js": ["9089f1b6", "2cbf5423", "f8f7c6dc", "51f55219", "3ea6ee9d", "84f9f188", "bfe222d5", "0f6ec864"],
   "terminal/manager.js": ["7a1131c9", "bcdc852d", "85b2e194", "bfafdea3", "f7860398", "5791771b", "7cd93d1f", "75544a65"],
   "terminal/paneSession.js": ["a94889d2", "8b930957", "1441340d", "a24769b2", "36bb050f", "cbfb2350", "76340436", "76442c39"],
   "terminal/session.js": ["9243910d", "807bb2d7", "f42ae6b3", "8d16a483", "056ccbea", "7717cf1b", "1211a1f7", "2a85b224"],
@@ -2179,7 +2180,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /225 explicit resource routes; generated artifacts current/);
+  assert.match(output, /226 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2206,7 +2207,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 225);
+  assert.equal(manifest.operations.length, 226);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

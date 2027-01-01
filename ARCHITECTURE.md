@@ -2966,7 +2966,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.91.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.92.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.92.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for
+  older HTTP openings. The workspace row and bridge settings expose their
+  respective suspension preferences as optional fields.
   3.91.0 adds workspace suspension and resume (#2196).
   3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
@@ -6214,28 +6217,36 @@ descriptors, so replacing a pathname cannot redirect deletion into another
 tree. Explicit reclaim carries the same boundary through its deferred removal.
 An invalid boundary leaves the workspace unmeasured and preserves its files.
 
-Each project agent gets one digest a day listing every quiet workspace in its
-project, including ones listed on earlier days (#958,
-`bridge/src/app/workspaces/reclaim/digest.rs`). Going quiet sends nothing by
-itself, and a day with nothing quiet sends nothing. Nor does a quiet
-workspace's task finishing: it shows as reclaimable in the next digest, not
-in a notice of its own. The digest goes out at the
-first sweep at or after the day's time: 09:00 device-local, or the device's
-`workspace_idle_digest_at` setting (`HH:MM`). The service wakes for that time
-as well as its sweep interval, and a bridge that was down then sends at its
-first sweep after, once; a day missed entirely is not made up the next morning
-before that day's time. The day each project was sent is kept in the store
-(`meta` row `idle_digest_sent`), so a restart never sends twice; a digest that
-failed to land is tried at the next sweep. It is queued as
-`MessageKind::IdleWorkspaces`, its wording in `bridge/templates/messages/`.
-Every digest tells the agent to message the user only if necessary and
-otherwise handle or leave the workspace without posting to the user.
-Locked workspaces are listed every day in their own group, each with whatever
-else holds it: the agent evaluates whether a reminder is needed, without
-reclaiming them or asking to unlock them. The linked tasks record
-`workspace_idle` once per quiet period, when the first digest listing the
-workspace lands (`noticed_at_ms` at or after its last activity), and
-`workspace_pruned`, as actor `build`, without waking their trackers.
+Each project agent gets one digest a day for its quiet workspaces (#958,
+`bridge/src/app/workspaces/reclaim/digest.rs`). The first sweep at or after
+09:00 device-local, or the time selected in Quiet workspaces settings, runs
+the check. A bridge that was down runs it at the next sweep after that day's
+time. The digest message and its day's receipt are saved in the same store
+transaction. Failed publication leaves the day owed.
+
+Before the digest, the bridge attempts to suspend every eligible quiet
+workspace in that project, one at a time, through the manual suspend
+operation with its app mutex released (#2213). It rechecks recent filesystem,
+Git and conversation activity and refuses to suspend automatically when an
+agent is working or a terminal is open. An open linked task and the user's
+removal lock permit suspension. The lock remains in effect across suspension
+and resume. A completed resume restarts the quiet period in the manifest.
+`BRIDGE_WORKSPACE_AUTO_SUSPEND` and `BRIDGE_WORKSPACE_IDLE_DIGEST_AT` can
+pin the machine's automatic switch and daily check time. Devices and managed
+workspaces both default to allowing auto-suspend. The Workspace settings
+switch and the project agent's `set_workspace_auto_suspend` tool set a
+workspace's opt-out. Manual suspension remains available.
+
+The suspension manifest records when automatic suspension was selected.
+The digest reports each successful suspension once, with the measured freed
+bytes, and lists failures with their blockers and workspaces that opted out.
+An agent can resume a workspace by messaging or assigning its agent, or
+explicitly resuming it. Task comments addressed to a holder or mentioning
+an agent are durable before asynchronous resume begins. Passive notices
+wait for resume. A failed resume leaves the comment and its notice queued.
+Linked task timelines record `workspace_idle` on the first listing in a
+quiet period and `workspace_pruned` after cleanup, without waking trackers.
+Suspended workspaces are skipped by regular Git and size observations.
 
 Dropping build output (tier 1) is off unless the device's `workspace_prune`
 setting turns it on, or `BRIDGE_WORKSPACE_PRUNE` is set, which overrides it.
@@ -6345,6 +6356,15 @@ refused as busy. An unsettled registry, an unknown workspace or an MCP caller
 falls back to exclusive Device. The settlement keeps the narrow grant as
 described for removals above, and leaves the device lifecycle for a Device
 settle.
+
+For private suspensions, one transaction-owned source ref per checkout
+pins a deterministic commit containing the saved commit tips as parents
+(#2214). Non-commit tips such as annotated tags have direct pins. Older
+journals still recognize their per-object refs. The reserved transaction
+refs copied into a private clone do not count as local work and are removed
+from new Rift checkouts and from restored private checkouts. The completed
+freed-space qualifier follows the deletion measurements. An uncertain
+preview or a retained file does not qualify the completed freed-byte total.
 
 Before explicit reclaim deletes the workspace, it moves the checkout tree
 aside, rechecks Git and the checkout identity, and then deletes immediately.

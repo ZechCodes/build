@@ -12,7 +12,8 @@ const inventoryOperation = "secrets_inventory";
 const editOperation = "secrets_edit";
 const managementOperations = [inventoryOperation, editOperation];
 const failedMessageDismissal = "thread_dismiss_failed";
-const suspensionOperations = ["workspace_resume", "workspace_suspend"];
+const preferenceOperation = "workspace_set_auto_suspend";
+const suspensionOperations = ["workspace_resume", "workspace_suspend", preferenceOperation];
 const riftInstallOperations = ["bridge_install_rift", "bridge_rift_install_status"];
 // Since 3.61.0: metric history, project activity and disk use.
 const detailOperations = ["device_metrics_history", "project_activity", "project_activity_commits", "project_disk", "project_measure_disk"];
@@ -206,7 +207,8 @@ describe("HTTP session adapter and fences", () => {
   it("accepts the current and older operation sets while enforcing baseline operations", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(225);
+    expect(all).toHaveLength(226);
+    const beforePreference = all.filter(id => id !== preferenceOperation);
     const beforeSuspension = all.filter((id) => !suspensionOperations.includes(id));
     expect(beforeSuspension).toHaveLength(223);
     const beforeSetup = beforeSuspension.filter((id) => id !== "connections_setup");
@@ -244,6 +246,7 @@ describe("HTTP session adapter and fences", () => {
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
     expect(() => validateHttpOpening(at(currentGreeting.result.api_version, all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.91.0", beforePreference), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.90.0", beforeSuspension), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.82.0", beforeSnooze), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.81.0", beforeSnooze), routes)).not.toThrow();
@@ -284,7 +287,7 @@ describe("HTTP session adapter and fences", () => {
     };
     const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
     expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
-    expect(accepted).toHaveLength(53);
+    expect(accepted).toHaveLength(54);
   });
 
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {

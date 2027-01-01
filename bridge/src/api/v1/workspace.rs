@@ -914,6 +914,11 @@ mod tests {
     }
 
     #[test]
+    fn the_workspace_set_auto_suspend_fixture_round_trips() {
+        round_trips("workspace.set_auto_suspend");
+    }
+
+    #[test]
     fn the_workspace_set_locked_fixture_round_trips() {
         round_trips("workspace.set_locked");
     }

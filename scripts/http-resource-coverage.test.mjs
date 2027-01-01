@@ -529,7 +529,7 @@ const sourceFingerprintParts = {
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
   // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
-  "connection.js": ["9e52dbee", "8b820a97", "f83ef5ad", "09328325", "486be8a9", "da8baa8c", "07ef945b", "c62aeb54"],
+  "connection.js": ["37252376", "47304486", "7efbac3c", "0747645e", "26f75edf", "dc0fbee0", "e92ece45", "9151460b"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -840,7 +840,7 @@ const sourceFingerprintParts = {
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   // #2176: the accepted hello configures the asset lane without extra RPC calls.
   // #897: Reattaching signaling checks the negotiated renewal flag. RPC dispatch and the ping probe are unchanged.
-  "core/session.js": ["689d9ed1", "d273d379", "50b79865", "fe622045", "5ccca200", "00e30a30", "df2e4c25", "0e736c77"],
+  "core/session.js": ["eecab95c", "19d94526", "f1849e04", "f96f711e", "35131e56", "547bc2de", "5ab25ac1", "61386189"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
   "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],

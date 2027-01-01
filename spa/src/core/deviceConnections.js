@@ -8,7 +8,7 @@ import { liveContexts, onDeviceStateChanged, openedContext } from "./deviceConte
 import { onHttpPreferencesChanged } from "./httpConnections.js";
 import { isPairingConnecting, onPairingChanged } from "./pendingPairing.js";
 
-const customHttpSources = new Set(["personal", "manual"]);
+const customHttpSources = new Set(["personal", "manual", "direct"]);
 
 function activePath(context) {
   const session = context?.session;

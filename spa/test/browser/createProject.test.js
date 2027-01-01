@@ -162,7 +162,12 @@ async function checkProjectForm(page, width, theme) {
   })).toBe(true);
   await captureLayout(page, `project-menu-${width}-${theme}.png`);
   await page.keyboard.press("Escape");
-  await page.locator("[data-project-add]").selectOption("path");
+  const add = page.locator("[data-project-add]");
+  await add.selectOption("path");
+  await page.locator(".wizard-folder-browser #bcancel").click();
+  await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
+  expect(await page.locator("[data-folder-remove]").count()).toBe(0);
+  await add.selectOption("path");
   await page.locator(".wizard-folder-browser .use").first().click();
   await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
   expect(await page.locator("[data-folder-name]").inputValue()).toBe("design-system");

@@ -411,6 +411,24 @@ describe("making an agent", () => {
     expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
   });
 
+  it.each(["ready", "suspended"])("uses the feed once a created workspace is listed as %s", async (status) => {
+    mocks.call.mockImplementation(async (method) => {
+      if (method === "agent.add") throw new Error("The device is busy.");
+      return answers[method];
+    });
+    await open("agent", { projectKey: "dev-1/proj-1", workspaces: [] });
+    choosePlacement("new_workspace");
+    type("[name=workspace-label]", "fresh");
+    field("form").requestSubmit();
+    await vi.waitFor(() => expect(field("[name=workspace]").value).toBe("workspace:ws-new"));
+    await opened.close();
+    await open("agent", { workspaces: [{ workspace_id: "ws-new", name: "Listed", projectKey: "dev-1/proj-1", status }] });
+    const select = field("[name=workspace]");
+    const listed = [...select.options].filter(option => option.value === "workspace:ws-new");
+    expect(listed.map(option => option.label)).toEqual(status === "ready" ? ["Listed"] : []);
+    expect(select.value).toBe(status === "ready" ? "workspace:ws-new" : "project");
+  });
+
   describe("the agent name's limits", () => {
     const name = () => field("[name=agent-label]");
     const note = () => name().getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent);

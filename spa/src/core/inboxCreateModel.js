@@ -64,12 +64,17 @@ export function initialProjectKey(choices, projectKey) {
 /** The chosen project's workspaces that take agents, in name order. */
 export function workspaceChoices(workspaces, projectKey) {
   if (!projectKey) return [];
-  return (workspaces || [])
-    .filter((workspace) => workspace?.projectKey === projectKey && workspaceTakesAgents(workspace))
-    .map((workspace) => ({
-      id: workspace.workspace_id || workspace.id,
-      label: workspace.label || workspaceDisplayName(workspace),
-    }))
+  // The feed comes first. A just-created workspace from a draft only fills
+  // a gap until the feed knows its name and whether it still takes agents.
+  const byId = new Map();
+  for (const workspace of workspaces || []) {
+    if (workspace?.projectKey !== projectKey) continue;
+    const id = workspace.workspace_id || workspace.id;
+    if (!byId.has(id)) byId.set(id, workspace);
+  }
+  return [...byId]
+    .filter(([, workspace]) => workspaceTakesAgents(workspace))
+    .map(([id, workspace]) => ({ id, label: workspace.label || workspaceDisplayName(workspace) }))
     .sort(byLabel);
 }
 

@@ -187,9 +187,9 @@ describe("registered HTTPS addresses", () => {
     expect(direct.reader).toContain("Build can’t check who else can read");
     const personal = connectionOptions(device({ ...personalRoute, origin }), null, true);
     const saved = connectionOptions(device(), { ...manual, origin }, false);
+    const ordinary = connectionOptions(device(personalRoute), { ...manual, origin: hosted }, true);
     for (const option of [rowFor(personal, "personal"), rowFor(saved, "manual")]) {
       expect(option).toMatchObject({ label: "Tailscale", origin, operator: "Unknown HTTPS provider" });
-      const ordinary = connectionOptions(device(personalRoute), { ...manual, origin: hosted }, true);
       expect(option.reader).toEqual(rowFor(ordinary, option.source).reader);
       expect(option.reader).not.toEqual(direct.reader);
     }

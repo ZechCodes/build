@@ -16,6 +16,7 @@ const connectionModules = {
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
   rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
+  motion: "src/core/motion.js",
   ...connectionModules,
 };
 const session = await useLayoutSession([], [Object.values(modules)]);
@@ -141,10 +142,13 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       await captureLayout(page, `tailscale-picker-${width}-${theme}.png`);
       await routeOption(page, "hosted").getByRole("button").click();
       const dialog = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
+      await page.evaluate(() => window.__layoutModules.motion.motionSettled());
       expect(await dialog.innerText()).toContain(tunnel);
+      const body = dialog.locator(".confirm-preview-body");
+      expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
       await expectNoSidewaysScroll(page);
       await captureLayout(page, `tailscale-confirm-${width}-${theme}.png`);
-    }, { width, height: 844, hasTouch: width === 390 });
+    }, { width, height: 960, hasTouch: width === 390 });
   }, 30_000);
 
 it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "light"]])(

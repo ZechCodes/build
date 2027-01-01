@@ -45,7 +45,7 @@ describe("build channel chrome", () => {
   it("initializes the Dev identity from main before the gate boots", async () => {
     vi.stubEnv("VITE_BUILD_CHANNEL", "dev");
     const { boot } = await import("../src/views/gate.js");
-    boot.mockImplementationOnce(() => {
+    boot.mockImplementationOnce(async () => {
       expect(document.querySelector("#build-channel")).toBeNull();
       expect(document.title).toBe("Build Dev — review is the product");
     });

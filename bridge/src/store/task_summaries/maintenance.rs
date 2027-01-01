@@ -172,7 +172,7 @@ fn compact_task(task: &Task) -> Value {
         "assignee":task.assignee,"created_by":task.created_by,"trackers":task.trackers,
         "links":{"parent_task_id":task.links.parent_task_id,"workspace_ids":task.links.workspace_ids},"later":task.later,
         "attachment_count":task.attachments.len(),"identities":identities,
-        "watched":task.watched,"level":task.level(),"read_through":task.read_through,"watch_started_after":task.watch_started_after,
+        "inbox_pinned_at":task.inbox_pinned_at,"watched":task.watched,"level":task.level(),"read_through":task.read_through,"watch_started_after":task.watch_started_after,
         "dismissed_through":task.dismissed_through,"activity_session":task.activity_session,
         "closed_at":task.closed_at,"done_at":task.done_at,"stalled":task.stalled,"snooze":task.snooze})
 }

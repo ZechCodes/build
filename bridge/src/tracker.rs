@@ -361,6 +361,9 @@ pub struct Task {
     /// unread records stand as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// The user's Inbox placement, independent of the notification level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     /// Non-essential: backlog kept for later rather than work the task (or
     /// its parent) needs before it is done (#1217). A Later task with no
     /// parent sits in the project's Later list, off the board.
@@ -608,6 +611,7 @@ impl Task {
             attachments: Vec::new(),
             watched: false,
             recorded_level: RecordedLevel::default(),
+            inbox_pinned_at: None,
             snooze: None,
             later: false,
             watch_started_after: None,

@@ -3,7 +3,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 
 const modules = {
-  app: "src/appState.js", cache: "src/core/localCache.js", support: "src/core/environmentSupport.js",
+  contexts: "src/core/deviceContexts.js", app: "src/appState.js", cache: "src/core/localCache.js", support: "src/core/environmentSupport.js",
   runtime: "src/core/writeOperationRuntime.js", wizard: "src/core/createWorkspaceWizard.js", theme: "src/core/theme.js",
 };
 const layout = await useLayoutSession([navigationAppShim], [Object.values(modules)]);
@@ -20,8 +20,11 @@ async function startProject(theme) {
   await support.rememberEnvironmentSupport(deviceId, {
     environments: { list: true, create: true, createProject: true, projectOnly: true, addedSources: true },
   });
-  await seed("environments", ["Web app", "Design system", "Mobile app"].map((name, index) => ({
-    name, last_activity_ms: Date.now() - index, environment_id: "env-" + index, sources: [{ path: "/code/" + name.toLowerCase().replace(" ", "-") }],
+  const names = ["Web app", "Design system", "Mobile app", "Build", "Docs", "Payments", "Storefront", "Analytics",
+    "Account", "Notifications", "Search", "Inventory", "Marketing", "Desktop", "Dev tools", "Support", "Settings"];
+  const now = Date.now();
+  await seed("environments", names.map((name, index) => ({
+    name, last_activity_ms: now - index, environment_id: "env-" + index, sources: [{ path: "/code/" + name.toLowerCase().replace(" ", "-") }],
     project_ids: index ? [] : ["release"],
   })));
   const provider = "codex_app_server";
@@ -45,10 +48,17 @@ async function startProject(theme) {
   };
   await service.bind({ session: { callRaw }, greeting, active: () => true });
   window.publishCreation = frame => service.handleFrame({ bridge_epoch: "epoch", operation_id: window.creationRequest.operation_id, ...frame });
+  window.__layoutModules.contexts.adoptDeviceSession({
+    deviceId, close() {}, peer() {}, onCarrier() {}, onPush() {},
+    async call(method) {
+      if (method !== "fs.list") throw new Error(method);
+      return { path: "/code", parent: "/", entries: [{ path: "/code/design-system", name: "design-system", is_git: true }] };
+    },
+  });
   await wizard.openCreateWorkspaceWizard({ projectOnly: true, navigate: route => { window.opened = route; } }).ready;
 }
 
-for (const width of [1280, 320]) for (const theme of ["light", "dark"]) {
+for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
   it(`creates and opens a project with a silent coordinator at ${width}px in ${theme}`, async () => {
     await layout.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);
@@ -57,6 +67,7 @@ for (const width of [1280, 320]) for (const theme of ["light", "dark"]) {
       await loadBrowserModules(page, modules, basePath);
       await page.evaluate(startProject, theme);
       expect(await page.locator("#create-project-environment").inputValue()).toBe("laptop/env-0");
+      await checkProjectForm(page, width, theme);
       await page.locator("#create-work-input").fill("Spring release");
       const trigger = page.locator("[data-project-agent-picker] [aria-expanded]");
       expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
@@ -95,7 +106,7 @@ for (const width of [1280, 320]) for (const theme of ["light", "dark"]) {
       await page.waitForFunction(() => window.opened);
       expect(await page.evaluate(() => window.opened)).toEqual({ name: "project", projectId: "spring", deviceId: "laptop", agent: "pin" });
       await page.evaluate(() => window.__layoutModules.runtime.resetWriteOperationRuntime());
-    }, { width, height: width === 320 ? 680 : 800, hasTouch: width === 320 });
+    }, { width, height: width === 320 ? 680 : 800, hasTouch: width <= 390 });
   }, 30000);
 }
 
@@ -126,4 +137,25 @@ async function checkLongList(page, trigger) {
   await page.locator("#create-work-input").click();
   expect(await trigger.getAttribute("aria-expanded")).toBe("false");
   expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
+}
+
+async function checkProjectForm(page, width, theme) {
+  const menu = page.locator("#create-project-environment");
+  await captureLayout(page, `project-open-${width}-${theme}.png`);
+  expect(await menu.locator("option").count()).toBe(18);
+  await menu.click();
+  const create = menu.locator('option[value="new"]');
+  expect(await create.evaluate(option => {
+    const rect = option.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight && getComputedStyle(option).position === "sticky";
+  })).toBe(true);
+  await captureLayout(page, `project-menu-${width}-${theme}.png`);
+  await page.keyboard.press("Escape");
+  await page.locator("[data-project-add]").selectOption("path");
+  await page.locator(".wizard-folder-browser .use").first().click();
+  await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
+  expect(await page.locator("[data-folder-name]").inputValue()).toBe("design-system");
+  expect(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await captureLayout(page, `project-folder-${width}-${theme}.png`);
+  await page.locator("[data-folder-remove]").click();
 }

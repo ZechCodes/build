@@ -55,7 +55,7 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     sha256: "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85",
   });
   assert.equal(provenance.sourceTask, 949);
-  assert.equal(provenance.sourceCommit, "b0d35865420b10c88caf46240c252ac1b165c23f");
+  assert.equal(provenance.sourceCommit, "78f707bd50c52162a5a67f0fbfbe7030395d19fc");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });

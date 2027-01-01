@@ -809,10 +809,7 @@ async fn slow_show() -> Json<Value> {
     )
 }
 
-async fn observe_turn(state: &ProviderState, input: &Value, last: Option<&Value>) {
-    if !last.is_some_and(|message| message["role"] == "user") {
-        return;
-    }
+async fn observe_turn(state: &ProviderState, input: &Value) {
     let observed = state.next_turn.lock().unwrap().take();
     if let Some((sender, hold)) = observed {
         sender.send(input.clone()).unwrap();
@@ -831,24 +828,25 @@ async fn chat(State(state): State<ProviderState>, Json(input): Json<Value>) -> R
     let last = input["messages"]
         .as_array()
         .and_then(|messages| messages.last());
-    observe_turn(&state, &input, last).await;
     let can_execute = input["tools"].as_array().is_some_and(|tools| {
         tools
             .iter()
             .any(|tool| tool["function"]["name"] == "execute")
     });
-    let script = last
-        .filter(|message| can_execute && message["role"] == "user")
-        .and_then(|message| {
-            let content = message["content"].to_string();
-            if content.contains(REVIEWER_PROMPT) {
-                Some(EXECUTE.to_owned())
-            } else if content.contains(mcp_creation::CREATE_PROMPT) {
-                state.creation_script.lock().unwrap().clone()
-            } else {
-                None
-            }
-        });
+    let prompt = last.filter(|message| can_execute && message["role"] == "user");
+    if prompt.is_some() {
+        observe_turn(&state, &input).await;
+    }
+    let script = prompt.and_then(|message| {
+        let content = message["content"].to_string();
+        if content.contains(REVIEWER_PROMPT) {
+            Some(EXECUTE.to_owned())
+        } else if content.contains(mcp_creation::CREATE_PROMPT) {
+            state.creation_script.lock().unwrap().clone()
+        } else {
+            None
+        }
+    });
     let (delta, finish) = if let Some(script) = script {
         let index = state.calls.fetch_add(1, Ordering::SeqCst);
         state.models.lock().unwrap().push((

@@ -1,7 +1,93 @@
-use std::fs::File;
+//! A bounded format check before invoking a discovered executable. The kernel
+//! still validates the load commands and the code signature on exec.
 
-pub(super) fn check(_file: &mut File) -> bool {
-    false
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::fs::FileExt;
+
+#[cfg(target_arch = "aarch64")]
+const CPU: u32 = 0x0100_000c;
+#[cfg(target_arch = "x86_64")]
+const CPU: u32 = 0x0100_0007;
+
+const MH_MAGIC_64: u32 = 0xfeed_facf;
+const MH_EXECUTE: u32 = 2;
+const FAT_MAGIC: u32 = 0xcafe_babe;
+const FAT_MAGIC_64: u32 = 0xcafe_babf;
+
+pub(super) fn check(file: &mut File) -> bool {
+    let mut header = [0; 32];
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    if file.read_exact(&mut header).is_err() {
+        return false;
+    }
+    // Universal containers are big-endian. Both supported native Mach-O
+    // formats are little-endian.
+    let width = match u32::from_be_bytes(header[..4].try_into().unwrap()) {
+        FAT_MAGIC => 20,
+        FAT_MAGIC_64 => 32,
+        _ => return executable(&header, metadata.len()),
+    };
+    let count = u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize;
+    if !(1..=32).contains(&count) {
+        return false;
+    }
+    let mut table = vec![0; count * width];
+    file.read_exact_at(&mut table, 8).is_ok()
+        && universal(file, metadata.len(), &table, width).unwrap_or(false)
+}
+
+fn executable(header: &[u8; 32], size: u64) -> bool {
+    let word = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
+    let commands = word(16);
+    let bytes = word(20);
+    word(0) == MH_MAGIC_64
+        && word(4) == CPU
+        && word(12) == MH_EXECUTE
+        && commands > 0
+        && commands <= bytes / 8
+        && 32 + u64::from(bytes) <= size
+}
+
+fn universal(file: &File, len: u64, table: &[u8], width: usize) -> Option<bool> {
+    let mut found = false;
+    let mut seen = Vec::new();
+    for entry in table.chunks_exact(width) {
+        let (offset, size) = if width == 20 {
+            (
+                u64::from(u32::from_be_bytes(entry[8..12].try_into().ok()?)),
+                u64::from(u32::from_be_bytes(entry[12..16].try_into().ok()?)),
+            )
+        } else {
+            (
+                u64::from_be_bytes(entry[8..16].try_into().ok()?),
+                u64::from_be_bytes(entry[16..24].try_into().ok()?),
+            )
+        };
+        let end = offset.checked_add(size)?;
+        if offset < 8 + table.len() as u64 || size < 32 || end > len {
+            return None;
+        }
+        let arch = &entry[..8];
+        if seen
+            .iter()
+            .any(|&(cpu, start, stop)| cpu == arch || (offset < stop && start < end))
+        {
+            return None;
+        }
+        seen.push((arch, offset, end));
+        if entry[..4] == CPU.to_be_bytes() {
+            let mut header = [0; 32];
+            file.read_exact_at(&mut header, offset).ok()?;
+            if !executable(&header, size) {
+                return None;
+            }
+            found = true;
+        }
+    }
+    Some(found)
 }
 
 #[cfg(test)]
@@ -91,6 +177,10 @@ mod tests {
         let mut bytes = universal(false);
         bytes[36..40].copy_from_slice(&4_u32.to_be_bytes());
         assert!(!accepts(&bytes));
+        let mut bytes = universal(false);
+        bytes[16..20].copy_from_slice(&512_u32.to_be_bytes()); // overlapping slices
+        assert!(!accepts(&bytes));
+        let mut bytes = universal(false);
         bytes[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
         assert!(!accepts(&bytes));
     }

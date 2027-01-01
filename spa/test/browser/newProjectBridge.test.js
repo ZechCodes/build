@@ -96,9 +96,11 @@ for (const fresh of [false, true]) for (const change of [false, true]) {
           await page.locator('[data-agent-picker-provider="codex_app_server"]').click();
           await page.locator('[data-agent-picker-model="gpt-6-sol"]').click();
           await page.locator(".project-agent-picker-effort select").selectOption("high");
-          await page.locator("#create-work-input").click();
+          await trigger.click();
+          expect(await trigger.getAttribute("aria-expanded")).toBe("false");
         }
         await page.locator("[data-create-go]").click();
+        await page.locator('[data-progress-step="agent"]').waitFor();
         await page.waitForFunction(() => window.request);
         const request = await page.evaluate(() => window.request);
         const choice = change ? override : initial;
@@ -110,6 +112,7 @@ for (const fresh of [false, true]) for (const change of [false, true]) {
         const { conversation, project } = outcome.result;
         expect(conversation.agents).toMatchObject([{ ...choice, id: conversation.pinned_agent_id, state: "idle" }]);
         await page.evaluate(result => window.confirmCreation(result), outcome);
+        await page.getByRole("button", { name: "Open project", exact: true }).click();
         await page.waitForFunction(() => window.opened);
         expect(await page.evaluate(() => window.opened)).toMatchObject({
           name: "project", projectId: project.project_id, agent: conversation.pinned_agent_id,

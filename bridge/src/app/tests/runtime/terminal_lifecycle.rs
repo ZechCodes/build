@@ -56,14 +56,19 @@ async fn paused_at_terminal_eof(ack_before_drain: bool) {
     assert!(pushes.is_empty(), "close overtook the final screen");
     drop(last);
     let seen = wait_for_push(&mut pushes, &secret, |p| p["type"] == "term.closed").await;
+    assert_final_reset_and_close(&seen, &final_screen);
+    screen.ack("paused", final_screen.cursor);
+    assert!(pushes.is_empty(), "no reset can revive the ended pane");
+    assert!(immediate.is_empty());
+}
+
+fn assert_final_reset_and_close(seen: &[Value], final_screen: &crate::screen::AttachSnapshot) {
     assert_eq!(seen.len(), 2, "one final reset before the close");
     assert_eq!(seen[0]["type"], "term.reset");
     assert_eq!(seen[0]["cursor"], final_screen.cursor);
     assert_eq!(seen[0]["data"], final_screen.snapshot);
     assert_eq!(seen[1]["reason"], "agent_session_ended");
-    screen.ack("paused", final_screen.cursor);
-    assert!(pushes.is_empty(), "no reset can revive the ended pane");
-    assert!(immediate.is_empty());
+    assert_eq!(seen[1]["type"], "term.closed");
 }
 
 fn install_eof_agent(

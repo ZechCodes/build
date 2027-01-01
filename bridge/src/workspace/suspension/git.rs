@@ -1,8 +1,11 @@
 mod pins;
+mod remote_tracking;
 
 use super::DiskId;
-use crate::git_process::{git_failure, run_git_cancellable, run_git_with_deadline};
-use crate::reclaim::Budget;
+use crate::git_process::{
+    git_failure, run_git_cancellable, run_git_cancellable_with_input, run_git_with_deadline,
+};
+use crate::reclaim::{containment::ValidatedBoundary, Budget};
 use git2::{ErrorCode, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +47,72 @@ pub(super) struct BranchSave {
     pub(super) branch: String,
     previous: Option<String>,
     tip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_anchor: Option<SourceRefAnchor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct SourceRefAnchor {
+    name: String,
+    target: String,
+}
+
+impl SourceRefAnchor {
+    fn for_previous_tip(repo: &Repository, branch: &str, previous: Oid) -> Result<Option<Self>> {
+        let branch_ref = format!("refs/heads/{branch}");
+        for reference in repo.references().map_err(display)? {
+            let reference = reference.map_err(display)?;
+            let (Some(name), Some(target)) = (reference.name(), reference.target()) else {
+                continue;
+            };
+            // Review cleanup can delete receiving branches in the source.
+            let durable = (name.starts_with("refs/heads/")
+                && !name.starts_with("refs/heads/review/"))
+                || name.starts_with("refs/tags/")
+                || remote_tracking::is_remote_tracking(name.as_bytes());
+            if name == branch_ref || !durable {
+                continue;
+            }
+            let Ok(commit) = reference.peel_to_commit() else {
+                continue;
+            };
+            if commit.id() == previous
+                || repo
+                    .graph_descendant_of(commit.id(), previous)
+                    .unwrap_or(false)
+            {
+                return Ok(Some(Self {
+                    name: name.to_owned(),
+                    target: target.to_string(),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn lock<'repo>(
+        &self,
+        repo: &'repo Repository,
+        branch: &str,
+    ) -> Result<git2::Transaction<'repo>> {
+        let mut lock = repo.transaction().map_err(display)?;
+        lock.lock_ref(&self.name).map_err(display)?;
+        let expected = Oid::from_str(&self.target).map_err(display)?;
+        // Hold the independent ref through the guarded branch update. Checking
+        // only its resolved OID could accept a new symbolic alias of the branch.
+        if repo
+            .find_reference(&self.name)
+            .ok()
+            .and_then(|reference| reference.target())
+            != Some(expected)
+        {
+            return Err(format!(
+                "Source ref {} no longer protects the previous tip of {branch}. Retry suspension.",
+                self.name
+            ));
+        }
+        Ok(lock)
+    }
 }
 
 pub(super) fn open(path: &Path) -> Result<Repository> {
@@ -137,6 +206,7 @@ fn independent(path: &Path, local: &Repository) -> Result<()> {
     {
         return Err("Git storage is shared or outside the checkout. Restore an independent Git directory first.".into());
     }
+    remote_tracking::validate_layout(local.path())?;
     let registrations = path.join(".git/worktrees");
     if registrations.symlink_metadata().is_ok()
         && (!registrations
@@ -373,6 +443,9 @@ fn private_saves(
     let current_ref = format!("refs/heads/{branch}");
     for reference in local.references().map_err(display)? {
         let reference = reference.map_err(display)?;
+        if remote_tracking::is_remote_tracking(reference.name_bytes()) {
+            continue;
+        }
         let Some(name) = reference.name() else {
             blockers.push(
                 "A Git ref has a non-UTF-8 name. Preserve or rename it before suspending.".into(),
@@ -380,6 +453,7 @@ fn private_saves(
             continue;
         };
         let Some(oid) = reference.target() else {
+            check_symbolic_local_ref(&reference, name, blockers);
             continue;
         };
         if name == "refs/stash" || name == current_ref {
@@ -408,6 +482,19 @@ fn private_saves(
         );
     }
     Ok(saves)
+}
+
+fn check_symbolic_local_ref(
+    reference: &git2::Reference<'_>,
+    name: &str,
+    blockers: &mut Vec<String>,
+) {
+    if reference
+        .symbolic_target_bytes()
+        .is_some_and(remote_tracking::is_remote_tracking)
+    {
+        blockers.push(format!("{name} points at a remote-tracking ref. Preserve its commit on a regular local ref before suspending."));
+    }
 }
 
 type RefSnapshot = Vec<(Vec<u8>, Vec<u8>)>;
@@ -499,16 +586,20 @@ fn prepare_save(
     if previous == Some(head) {
         return Ok(None);
     }
-    if let Some(old) = previous {
-        if !local.graph_descendant_of(head, old).unwrap_or(false) {
-            return Err(format!("Source branch {branch} has diverged or moved. Reconcile it without discarding work, or rename the clone branch."));
-        }
-    }
+    let previous_anchor = match previous {
+        Some(old) if !local.graph_descendant_of(head, old).unwrap_or(false) => Some(
+            SourceRefAnchor::for_previous_tip(repo, branch, old)?.ok_or_else(|| format!(
+                "Source branch {branch} has diverged or moved and its tip is not covered by another source ref. Reconcile it without discarding work, or rename the clone branch."
+            ))?,
+        ),
+        _ => None,
+    };
     require_unoccupied(source, branch, None)?;
     Ok(Some(BranchSave {
         branch: branch.to_owned(),
         previous: previous.map(|oid| oid.to_string()),
         tip: head.to_string(),
+        previous_anchor,
     }))
 }
 
@@ -810,6 +901,52 @@ impl Checkout {
         Ok(())
     }
 
+    pub(super) fn restore_remote_tracking(
+        &self,
+        guard: &ValidatedBoundary,
+        mount: &Path,
+        budget: &Budget,
+    ) -> Result<()> {
+        if !self.private() {
+            return Ok(());
+        }
+        let path = guard.expected_root().join(mount);
+        let checkout = self.staged_repo(&path)?;
+        let git_dir = mount.join(".git");
+        // The workspace is still locked. An interrupted fetch or an earlier
+        // finalization can leave a packed-refs lock behind, so discard it
+        // before updating refs. FETCH_HEAD only describes the old fetch.
+        for transient in ["packed-refs.lock", "FETCH_HEAD"] {
+            let entry = git_dir.join(transient);
+            if fs::symlink_metadata(guard.expected_root().join(&entry))
+                .is_ok_and(|info| info.is_file())
+            {
+                guard.suspension_remove(&entry, budget).map_err(display)?;
+            }
+        }
+        // refs/remotes itself can be a user ref. Leave that ref and its log
+        // alone if it occupies the name normally used for the cache.
+        if checkout
+            .find_reference(remote_tracking::REF_DIRECTORY)
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let caches = [
+            git_dir.join(remote_tracking::REF_DIRECTORY),
+            git_dir.join("logs").join(remote_tracking::REF_DIRECTORY),
+        ];
+        if caches.iter().any(|cache| {
+            fs::symlink_metadata(guard.expected_root().join(cache)).is_ok_and(|info| !info.is_dir())
+        }) {
+            return Ok(());
+        }
+        for cache in caches {
+            guard.suspension_remove(&cache, budget).map_err(display)?;
+        }
+        remote_tracking::restore(&self.source_repo()?, &checkout, &path, budget)
+    }
+
     fn verify_objects(&self, repo: &Repository) -> Result<()> {
         for expected in &self.objects {
             let oid = Oid::from_str(expected).map_err(display)?;
@@ -937,6 +1074,11 @@ impl BranchSave {
             ));
         }
         require_unoccupied(source, branch, None)?;
+        let _anchor_lock = self
+            .previous_anchor
+            .as_ref()
+            .map(|anchor| anchor.lock(repo, branch))
+            .transpose()?;
         let message = format!("Build workspace suspension {transaction}");
         let args = [
             "update-ref",
@@ -1049,6 +1191,43 @@ fn command_os(dir: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
 }
 
 fn run(dir: &Path, args: &[&OsStr], budget: Option<&Budget>, limit: Duration) -> Result<Vec<u8>> {
+    let safe = safe_git_args(args);
+    let output = match budget {
+        Some(budget) => {
+            run_git_cancellable(dir, &safe, step_time(budget, limit)?, &|| budget.stopped())
+        }
+        None => run_git_with_deadline(dir, &safe),
+    }
+    .map_err(display)?;
+    git_output(args, output)
+}
+
+fn run_with_input(
+    dir: &Path,
+    args: &[&OsStr],
+    budget: &Budget,
+    limit: Duration,
+    input: &[u8],
+) -> Result<Vec<u8>> {
+    let safe = safe_git_args(args);
+    let output = run_git_cancellable_with_input(
+        dir,
+        &safe,
+        step_time(budget, limit)?,
+        &|| budget.stopped(),
+        input,
+    )
+    .map_err(display)?;
+    git_output(args, output)
+}
+
+fn step_time(budget: &Budget, limit: Duration) -> Result<Duration> {
+    budget.step_time(limit).map_err(|_| {
+        "Git operation cancelled or out of time. Retry when the bridge is ready.".into()
+    })
+}
+
+fn safe_git_args<'a>(args: &[&'a OsStr]) -> Vec<&'a OsStr> {
     let mut safe = vec![
         OsStr::new("-c"),
         OsStr::new("core.hooksPath=/dev/null"),
@@ -1068,16 +1247,10 @@ fn run(dir: &Path, args: &[&OsStr], budget: Option<&Budget>, limit: Duration) ->
         OsStr::new("protocol.file.allow=always"),
     ];
     safe.extend_from_slice(args);
-    let output = match budget {
-        Some(budget) => {
-            let duration = budget.step_time(limit).map_err(|_| {
-                "Git operation cancelled or out of time. Retry when the bridge is ready."
-            })?;
-            run_git_cancellable(dir, &safe, duration, &|| budget.stopped())
-        }
-        None => run_git_with_deadline(dir, &safe),
-    }
-    .map_err(display)?;
+    safe
+}
+
+fn git_output(args: &[&OsStr], output: std::process::Output) -> Result<Vec<u8>> {
     if output.status.success() {
         Ok(output.stdout)
     } else {

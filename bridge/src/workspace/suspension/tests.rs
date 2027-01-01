@@ -592,6 +592,8 @@ fn r2205_c_private_reflog_only_commit() {
     git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
     let oid = rev(&checkout, "HEAD");
     git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
+    // Exercise the reflog alone, independently of the ORIG_HEAD recovery pin.
+    git_in(&checkout, &["update-ref", "-d", "ORIG_HEAD"]);
     let row = try_suspend(&f).expect("a recoverable reflog-only commit can be suspended");
     let transaction = &row.suspension.as_ref().unwrap().transaction;
     let pin = format!("refs/build/suspension/{transaction}/{oid}");
@@ -1081,6 +1083,8 @@ fn rr_p4_protocol_v0() {
     git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
     let dropped = rev(&checkout, "HEAD");
     git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
+    // Exercise the reflog alone, independently of the ORIG_HEAD recovery pin.
+    git_in(&checkout, &["update-ref", "-d", "ORIG_HEAD"]);
     assert!(!has(&source, &dropped));
     let row = try_suspend(&f).unwrap();
     assert!(has(&source, &dropped));
@@ -1136,4 +1140,476 @@ fn rr_p7_many_source_refs_manifest() {
     assert_eq!(git["head"], oid);
     assert!(git.get("refs").is_none());
     back(&f, &f.read_after_restart()).unwrap();
+}
+
+fn fetched_workspace(fixture: &Fixture) -> (PathBuf, PathBuf, String) {
+    let (source, checkout) = private(fixture);
+    let origin = fixture._temp.path().join("origin");
+    git_in(
+        &source,
+        &["clone", source.to_str().unwrap(), origin.to_str().unwrap()],
+    );
+    let url = origin.to_str().unwrap();
+    git_in(&source, &["remote", "add", "origin", url]);
+    git_in(&source, &["fetch", "origin", "main"]);
+    git_in(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    git_in(&checkout, &["remote", "set-url", "origin", url]);
+    fs::write(origin.join("upstream.txt"), "available on origin").unwrap();
+    git_in(&origin, &["add", "upstream.txt"]);
+    git_in(&origin, &["commit", "-m", "Advance origin"]);
+    git_in(&origin, &["branch", "fetched-only"]);
+    git_in(&checkout, &["fetch", "origin"]);
+    let fetched = rev(&checkout, "origin/fetched-only");
+    assert_ne!(rev(&source, "origin/main"), fetched);
+    assert!(
+        !has(&source, &fetched),
+        "the source never fetched the new commit"
+    );
+    (source, checkout, fetched)
+}
+
+#[test]
+fn suspension_reloads_remote_tracking_refs_from_source_without_pinning_fetched_work() {
+    let f = Fixture::new();
+    let (source, checkout, fetched) = fetched_workspace(&f);
+    let head = rev(&checkout, "HEAD");
+    let source_tip = rev(&source, "origin/main");
+    git_in(
+        &checkout,
+        &["branch", "--set-upstream-to=origin/fetched-only"],
+    );
+    git_in(&checkout, &["pack-refs", "--all"]);
+    assert!(fs::read_to_string(checkout.join(".git/packed-refs"))
+        .unwrap()
+        .contains("refs/remotes/origin/fetched-only"));
+    git_in(
+        &checkout,
+        &["update-ref", "refs/remotes/origin/loose", &fetched],
+    );
+
+    let row = try_suspend(&f).unwrap();
+    assert!(
+        !has(&source, &fetched),
+        "the cached tip must not be imported or pinned"
+    );
+    back(&f, &row).unwrap();
+    assert_restored_tracking_cache(&checkout, &head, &source_tip);
+    git_in(&checkout, &["fetch", "origin"]);
+    assert_eq!(rev(&checkout, "crash@{upstream}"), fetched);
+    assert_eq!(rev(&source, "origin/main"), source_tip);
+    assert!(!has(&source, &fetched));
+}
+
+fn assert_restored_tracking_cache(checkout: &Path, head: &str, source_tip: &str) {
+    let repo = git2::Repository::open(checkout).unwrap();
+    assert_eq!(rev(checkout, "HEAD"), head);
+    assert_eq!(rev(checkout, "origin/main"), source_tip);
+    assert_eq!(
+        repo.find_reference("refs/remotes/origin/HEAD")
+            .unwrap()
+            .symbolic_target(),
+        Some("refs/remotes/origin/main")
+    );
+    assert!(repo
+        .find_reference("refs/remotes/origin/fetched-only")
+        .is_err());
+    assert!(repo.find_reference("refs/remotes/origin/loose").is_err());
+    assert!(!checkout.join(".git/FETCH_HEAD").exists());
+    assert_eq!(
+        repo.config()
+            .unwrap()
+            .get_string("branch.crash.merge")
+            .unwrap(),
+        "refs/heads/fetched-only"
+    );
+    assert!(!checkout
+        .join(".git/logs/refs/remotes/origin/fetched-only")
+        .exists());
+
+    assert!(
+        crate::git_process::run_git(checkout, &["status", "--porcelain"])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn suspension_saves_a_local_branch_whose_commit_was_only_in_the_fetched_cache() {
+    let f = Fixture::new();
+    let (source, checkout, fetched) = fetched_workspace(&f);
+    git_in(&checkout, &["branch", "local-work", "origin/fetched-only"]);
+    git_in(&checkout, &["pack-refs", "--all"]);
+
+    let row = try_suspend(&f).unwrap();
+    assert_eq!(rev(&source, "refs/heads/local-work"), fetched);
+    let repo = git2::Repository::open(&source).unwrap();
+    assert!(repo
+        .find_reference("refs/remotes/origin/fetched-only")
+        .is_err());
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "refs/heads/local-work"), fetched);
+    assert!(git2::Repository::open(&checkout)
+        .unwrap()
+        .find_reference("refs/remotes/origin/fetched-only")
+        .is_err());
+}
+
+#[test]
+fn suspension_still_refuses_uncovered_tags_and_other_named_refs() {
+    let f = Fixture::new();
+    let (source, checkout, fetched) = fetched_workspace(&f);
+    git_in(&checkout, &["tag", "local-tag", &fetched]);
+    git_in(&checkout, &["update-ref", "refs/notes/local", &fetched]);
+    let error = try_suspend(&f).unwrap_err();
+    for name in ["refs/tags/local-tag", "refs/notes/local"] {
+        assert!(error.contains(name), "{error}");
+        assert_eq!(rev(&checkout, name), fetched);
+    }
+    assert!(!has(&source, &fetched));
+}
+
+#[test]
+fn suspension_rolls_back_when_the_remote_tracking_snapshot_changes_during_staging() {
+    let f = Fixture::new();
+    let (source, checkout, before) = fetched_workspace(&f);
+    let origin = f._temp.path().join("origin");
+    git_in(
+        &origin,
+        &["commit", "--allow-empty", "-m", "Fetch races inspection"],
+    );
+    GAP.with(|gap| {
+        *gap.borrow_mut() = Some(Box::new(|path| git_in(path, &["fetch", "origin"])));
+    });
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(
+        error.contains("Git refs changed during suspension"),
+        "{error}"
+    );
+    let after = rev(&origin, "main");
+    assert_ne!(after, before);
+    assert_eq!(rev(&checkout, "origin/main"), after);
+    assert!(!has(&source, &after));
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_preserves_a_commit_referenced_only_by_orig_head() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let recovery_tip = {
+        let repo = git2::Repository::open(&checkout).unwrap();
+        let original = repo.head().unwrap().peel_to_commit().unwrap();
+        let tree = original.tree().unwrap();
+        let author = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        repo.commit(
+            None,
+            &author,
+            &author,
+            "Local recovery",
+            &tree,
+            &[&original],
+        )
+        .unwrap()
+        .to_string()
+    };
+    git_in(&checkout, &["update-ref", "ORIG_HEAD", &recovery_tip]);
+    assert!(!has(&source, &recovery_tip));
+
+    let row = try_suspend(&f).unwrap();
+    assert!(has(&source, &recovery_tip));
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "ORIG_HEAD"), recovery_tip);
+}
+
+#[test]
+fn suspension_resumes_a_private_clone_with_a_stale_packed_refs_lock() {
+    let f = Fixture::new();
+    let (source, checkout, _) = fetched_workspace(&f);
+    let head = rev(&checkout, "HEAD");
+    git_in(&checkout, &["pack-refs", "--all"]);
+    let lock = checkout.join(".git/packed-refs.lock");
+    fs::write(&lock, "stale fetch lock").unwrap();
+
+    let row = try_suspend(&f).unwrap();
+    let ready = back(&f, &row).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert!(!lock.exists());
+    assert_eq!(rev(&checkout, "HEAD"), head);
+    assert_eq!(rev(&checkout, "origin/main"), rev(&source, "origin/main"));
+}
+
+#[test]
+fn suspension_retries_committed_resume_with_a_stale_packed_refs_lock() {
+    let f = Fixture::new();
+    let (source, checkout, _) = fetched_workspace(&f);
+    let head = rev(&checkout, "HEAD");
+    git_in(&checkout, &["pack-refs", "--all"]);
+    let mut row = try_suspend(&f).unwrap();
+
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    set_phase(&mut row, Phase::Resuming);
+    publish(&guard, &row).unwrap();
+    apply_resume(&guard, &mut row, &budget(stop())).unwrap();
+    set_phase(&mut row, Phase::Resumed);
+    publish(&guard, &row).unwrap();
+
+    // Represent Git being interrupted while finalizing the committed resume.
+    let lock = checkout.join(".git/packed-refs.lock");
+    fs::write(&lock, "interrupted cache update").unwrap();
+
+    let ready = back(&f, &row).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert!(ready.suspension.is_none());
+    assert!(!lock.exists());
+    assert_eq!(rev(&checkout, "HEAD"), head);
+    assert_eq!(rev(&checkout, "origin/main"), rev(&source, "origin/main"));
+}
+
+fn restarted_workspace(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
+    let (source, checkout, _) = fetched_workspace(fixture);
+    let origin = fixture._temp.path().join("origin");
+    let before = rev(&source, "crash");
+    git_in(&origin, &["checkout", "-b", "dev", "HEAD~2"]);
+    git_in(&origin, &["checkout", "main", "--", ".gitignore"]);
+    git_in(&origin, &["commit", "-m", "Fresh dev branch"]);
+    git_in(&checkout, &["fetch", "origin"]);
+    git_in(&checkout, &["reset", "--hard", "origin/dev"]);
+    let after = rev(&checkout, "HEAD");
+    let repo = git2::Repository::open(&checkout).unwrap();
+    assert!(!repo
+        .graph_descendant_of(after.parse().unwrap(), before.parse().unwrap())
+        .unwrap());
+    assert!(!has(&source, &after));
+    (source, checkout, before, after)
+}
+
+#[test]
+fn suspension_saves_a_restarted_branch_with_a_covered_source_tip() {
+    let f = Fixture::new();
+    let (source, checkout, before, after) = restarted_workspace(&f);
+    git_in(&source, &["config", "fetch.unpackLimit", "100"]);
+    // Local clones hard-link loose objects. The fetched commit uses the same
+    // tracked blob, which Git must not freshen in the source during staging.
+    let blob = rev(&source, "main:.gitignore");
+    let loose = source
+        .join(".git/objects")
+        .join(&blob[..2])
+        .join(&blob[2..]);
+    let old_time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::open(&loose)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(old_time))
+        .unwrap();
+
+    let row = try_suspend(&f).unwrap();
+    assert_eq!(fs::metadata(loose).unwrap().modified().unwrap(), old_time);
+    assert_eq!(
+        git::open(&source)
+            .unwrap()
+            .config()
+            .unwrap()
+            .get_i64("fetch.unpackLimit")
+            .unwrap(),
+        100
+    );
+    assert_eq!(rev(&source, "refs/heads/crash"), after);
+    assert_eq!(rev(&source, "refs/heads/main"), before);
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), after);
+}
+
+#[test]
+fn suspension_refuses_to_replace_a_source_tip_with_its_own_unmerged_commit() {
+    let f = Fixture::new();
+    let (source, checkout, _, after) = restarted_workspace(&f);
+    git_in(&source, &["checkout", "crash"]);
+    git_in(
+        &source,
+        &["commit", "--allow-empty", "-m", "Unmerged source work"],
+    );
+    git_in(&source, &["checkout", "main"]);
+    let unmerged = rev(&source, "crash");
+    // Build's temporary pins are not independent recovery refs.
+    git_in(
+        &source,
+        &["update-ref", "refs/build/suspension/fixture/pin", &unmerged],
+    );
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("diverged"), "{error}");
+    assert_eq!(rev(&source, "crash"), unmerged);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(!has(&source, &after));
+}
+
+fn assert_refuses_with_only_temporary_cover(temporary_ref: &str) {
+    let f = Fixture::new();
+    let (source, checkout, _, after) = restarted_workspace(&f);
+    git_in(&source, &["checkout", "crash"]);
+    git_in(&source, &["commit", "--allow-empty", "-m", "Only on crash"]);
+    let unmerged = rev(&source, "crash");
+    if temporary_ref == "refs/stash" {
+        fs::write(source.join("stash-me"), "local scratch").unwrap();
+        git_in(&source, &["stash", "push", "--include-untracked"]);
+        assert_eq!(rev(&source, "refs/stash^1"), unmerged);
+    } else {
+        git_in(&source, &["update-ref", temporary_ref, &unmerged]);
+    }
+    git_in(&source, &["checkout", "main"]);
+    let cover = rev(&source, temporary_ref);
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("its tip is not covered"), "{error}");
+    assert_eq!(rev(&source, "crash"), unmerged);
+    assert_eq!(rev(&source, temporary_ref), cover);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(!has(&source, &after));
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_refuses_when_only_a_stash_covers_the_source_tip() {
+    assert_refuses_with_only_temporary_cover("refs/stash");
+}
+
+#[test]
+fn suspension_refuses_when_only_review_refs_cover_the_source_tip() {
+    for reference in ["refs/build/reviews/fixture", "refs/heads/review/fixture"] {
+        assert_refuses_with_only_temporary_cover(reference);
+    }
+}
+
+#[test]
+fn suspension_refuses_a_restarted_branch_if_the_source_branch_moves_after_inspection() {
+    let f = Fixture::new();
+    let (source, checkout, _, after) = restarted_workspace(&f);
+    let moved = rev(&source, "main~1");
+    GAP.with(|gap| {
+        let source = source.clone();
+        let moved = moved.clone();
+        *gap.borrow_mut() = Some(Box::new(move |_| {
+            git_in(&source, &["update-ref", "refs/heads/crash", &moved]);
+        }));
+    });
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("moved during suspension"), "{error}");
+    assert_eq!(rev(&source, "crash"), moved);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_restores_a_replaced_source_tip_after_a_later_failure() {
+    let f = Fixture::new();
+    let (source, checkout, before, after) = restarted_workspace(&f);
+    let Prepared {
+        mut record,
+        inventories,
+    } = f.prepare();
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    record.create_area(&guard).unwrap();
+    let area = record.area().unwrap();
+    guard.suspension_mkdir(&slot(&area, "saved", 0)).unwrap();
+
+    // An occupied saved slot stops the operation after saving the branch.
+    let mut row = f.row.clone();
+    row.status = WorkspaceStatus::RecoveryBlocked;
+    row.locked = true;
+    row.suspension = Some(Box::new(record.clone()));
+    publish(&guard, &row).unwrap();
+    let error = record
+        .apply_suspend(&guard, &inventories, &budget(stop()))
+        .unwrap_err();
+    assert_eq!(rev(&source, "crash"), after);
+
+    let result = recover_failure(&guard, row, error.clone()).unwrap_err();
+    assert_eq!(result, error);
+    assert_eq!(rev(&source, "crash"), before);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_refuses_to_replace_a_source_tip_when_its_covering_refs_move() {
+    let f = Fixture::new();
+    let (source, checkout, before, after) = restarted_workspace(&f);
+    GAP.with(|gap| {
+        let source = source.clone();
+        *gap.borrow_mut() = Some(Box::new(move |_| {
+            git_in(&source, &["update-ref", "refs/heads/main", "main~1"]);
+            git_in(&source, &["update-ref", "refs/remotes/origin/main", "main"]);
+        }));
+    });
+
+    assert!(try_suspend(&f).is_err());
+    assert_eq!(rev(&source, "crash"), before);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+fn pack_tracking_fixture(path: &Path, first_ref: &str) {
+    crate::git_fixture::configure_repo(path);
+    let repo = git2::Repository::open(path).unwrap();
+    let oid = repo.head().unwrap().target().unwrap();
+    repo.reference(first_ref, oid, false, "fixture tracking cache")
+        .unwrap();
+    for index in 1..872 {
+        let name = format!("refs/remotes/bulk/branch-{index:04}");
+        repo.reference(&name, oid, false, "fixture tracking cache")
+            .unwrap();
+    }
+    git_in(path, &["pack-refs", "--all"]);
+}
+
+#[test]
+fn suspension_rebuilds_872_packed_tracking_refs_and_handles_a_changed_namespace() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let old_name = "refs/remotes/bulk/branch-0000/child";
+    let new_name = "refs/remotes/bulk/branch-0000";
+    pack_tracking_fixture(&checkout, old_name);
+    pack_tracking_fixture(&source, new_name);
+    let mut row = try_suspend(&f).unwrap();
+
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    set_phase(&mut row, Phase::Resuming);
+    publish(&guard, &row).unwrap();
+    apply_resume(&guard, &mut row, &budget(stop())).unwrap();
+    set_phase(&mut row, Phase::Resumed);
+    publish(&guard, &row).unwrap();
+
+    let record = row.suspension.as_ref().unwrap();
+    let resumed = &record.checkouts[0];
+    let started = std::time::Instant::now();
+    resumed
+        .git
+        .restore_remote_tracking(&guard, &resumed.mount, &budget(stop()))
+        .unwrap();
+    eprintln!(
+        "Rebuilt 872 packed tracking refs in {:?}",
+        started.elapsed()
+    );
+
+    // A retry after committed resume sees the new cache and is idempotent.
+    let ready = back(&f, &row).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    let repo = git2::Repository::open(&checkout).unwrap();
+    assert_eq!(
+        repo.references_glob("refs/remotes/bulk/*").unwrap().count(),
+        872
+    );
+    assert!(repo.find_reference(old_name).is_err());
+    assert_eq!(rev(&checkout, new_name), rev(&source, new_name));
 }

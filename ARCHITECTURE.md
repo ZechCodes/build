@@ -6376,14 +6376,23 @@ files, private stashes, ongoing Git operations and unsafe paths with actions
 to fix them. Linked worktrees retain their source administration and shared
 stash and receive a suspension lock. For private clones, the source's
 reachable commits determine which
-named branches need saving. A guarded create or fast-forward verifies the old
-tip, refuses occupied branches and records ownership of the change in the
-reflog. Build branch deletion checks the source guard before and after removal.
+named branches need saving. A guarded branch update verifies the old tip,
+refuses occupied branches and records ownership of the change in the reflog.
+A diverged source copy can move only when another source branch, tag or
+remote-tracking ref reaches its old tip. Build excludes review receiving
+branches and holds the qualifying ref through the update. Build branch
+deletion checks the source guard before and after removal.
 The saved clone metadata includes origin, branches, index, reflogs and local
-Git config. The journal pins the linked checkout's expected commit and each
-recoverable private ref and reflog tip under transaction-owned source refs.
-Those refs survive ordinary branch deletion and Git garbage collection. Build
-releases them after rollback or completed resume.
+Git config. The journal pins the linked checkout's expected commit and the
+private clone's local refs, local reflogs, and recoverable `ORIG_HEAD` under
+transaction-owned source refs. Pin fetches keep incoming objects packed
+so loose objects hard-linked to the staged clone keep their timestamps.
+Those refs survive ordinary branch deletion
+and Git garbage collection. Build releases them after rollback or completed
+resume. Remote-tracking refs and their reflogs are caches. After committing a
+private restore, Build rebuilds these refs from the source's local copies and
+clears `FETCH_HEAD`. The original upstream configuration survives, and the
+workspace's next fetch fills any missing or newer tracking refs.
 A Rift checkout also keeps the registration needed to reattach its original
 marker after Rift garbage collection.
 

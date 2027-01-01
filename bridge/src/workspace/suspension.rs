@@ -831,6 +831,11 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
             .ok_or("Resumed checkout identity is missing from the journal.")?;
         let path = guard.expected_root().join(&checkout.mount);
         require_id(&path, expected)?;
+        // The restore is committed. Leave the saved Git metadata intact
+        // through staging so an interrupted resume can still roll it back.
+        checkout
+            .git
+            .restore_remote_tracking(guard, &checkout.mount, budget)?;
         if let Some(rift) = &checkout.rift {
             rift.restore(&checkout.git.source, &path).map_err(display)?;
         }

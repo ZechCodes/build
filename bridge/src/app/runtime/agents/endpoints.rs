@@ -1296,8 +1296,7 @@ impl AppState {
                 .map(str::to_string);
             if let Some(name) = name {
                 if agent.created_by.is_some() {
-                    agent.name = Some(name);
-                    agent.name_asked = true;
+                    agent.set_automatic_name(Some(name));
                 } else {
                     agent.set_user_name(name);
                 }

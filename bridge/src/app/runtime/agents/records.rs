@@ -812,13 +812,12 @@ impl AgentWrite<'_> {
         name: &str,
     ) -> Result<serde_json::Value, String> {
         let agents = self.entity_agents(owner)?;
-        if agents.resolve(Some(agent_id))?.name_override.is_some() {
+        if agents.resolve(Some(agent_id))?.has_user_name() {
             return Err("The user chose your name. Only the user can change or clear it.".into());
         }
         self.check_agent_name(agents, Some(agent_id), name)?;
         self.edit_agent_record_checked(owner, agent_id, |agent| {
-            agent.name = Some(name.to_string());
-            agent.name_asked = true;
+            agent.set_automatic_name(Some(name.to_string()));
         })?;
         Ok(serde_json::json!({ "name": name }))
     }
@@ -897,12 +896,15 @@ impl AppState {
                 .map_err(ApiError::classify)?;
         } else {
             let agent = agents.resolve(Some(agent_id)).map_err(ApiError::classify)?;
-            let Some(saved) = &agent.name_override else {
+            if !agent.has_user_name() {
                 return Ok(self.displayed_agent_name(agent));
-            };
+            }
             // A sibling may own the old automatic name now. In that case
             // return to the ordinary unnamed state and allow a new prompt.
-            let restored = saved.automatic.clone().filter(|old| available(old).is_ok());
+            let restored = agent
+                .automatic_name()
+                .filter(|old| available(old).is_ok())
+                .map(str::to_string);
             if let Some(default) = self
                 .coordinator_default(owner, agent_id)
                 .filter(|_| restored.is_none())
@@ -910,9 +912,7 @@ impl AppState {
                 available(&default).map_err(|message| ApiError::conflict(message, None))?;
             }
             self.edit_agent_record_checked(owner, agent_id, |agent| {
-                agent.name_override = None;
-                agent.name = restored;
-                agent.name_asked = agent.name.is_some();
+                agent.set_automatic_name(restored);
             })
             .map_err(ApiError::classify)?;
         }

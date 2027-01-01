@@ -233,7 +233,7 @@ pub struct Agent {
     pub name: Option<String>,
     /// Absent on legacy records and until the user explicitly chooses a name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) name_override: Option<NameOverride>,
+    name_override: Option<NameOverride>,
     /// The agent whose Build MCP call made this one (#216): an
     /// `add_workspace_agent`, or an `assign_task` to a new agent or a new
     /// workspace. `None` for an agent the user made, and for every agent made
@@ -313,8 +313,8 @@ pub struct Agent {
 /// The presence of this record protects it, including when the user named
 /// an agent that previously had only its ordinal or derived project name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct NameOverride {
-    pub(crate) automatic: Option<String>,
+struct NameOverride {
+    automatic: Option<String>,
 }
 
 /// Conversations are watched unless somebody says otherwise — see
@@ -366,6 +366,23 @@ pub fn same_agent_name(one: &str, other: &str) -> bool {
 }
 
 impl Agent {
+    pub(crate) fn has_user_name(&self) -> bool {
+        self.name_override.is_some()
+    }
+
+    pub(crate) fn automatic_name(&self) -> Option<&str> {
+        match &self.name_override {
+            Some(saved) => saved.automatic.as_deref(),
+            None => self.name.as_deref(),
+        }
+    }
+
+    pub(crate) fn set_automatic_name(&mut self, name: Option<String>) {
+        self.name_override = None;
+        self.name_asked = name.is_some();
+        self.name = name;
+    }
+
     pub(crate) fn set_user_name(&mut self, name: String) {
         if self.name_override.is_none() {
             self.name_override = Some(NameOverride {

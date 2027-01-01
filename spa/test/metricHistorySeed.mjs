@@ -21,7 +21,19 @@ function points(from, valueAt, skipped, total) {
   return all;
 }
 
-export function historyReply({ range = "24h", status = "recording", down = [6, 9] } = {}) {
+function processorSeries(from, last, isDown) {
+  const temperature = points(from, (hour) => 48 + 6 * Math.sin(hour), isDown);
+  const clock = points(from, (hour) => 975 + 2300 * Math.abs(Math.sin(hour / 4)), isDown)
+    .map((point, index) => ({ ...point, maximum: 4210 - 800 * Math.abs(Math.sin(index / 7)) }));
+  return [
+    { id: "cpu_temperature", kind: "cpu_temperature", label: "CPU temperature", unit: "celsius", bucket_seconds: 900,
+      last_sampled_at: last, points: temperature },
+    { id: "cpu_clock", kind: "cpu_clock", label: "CPU clock speed", unit: "mhz", bucket_seconds: 900,
+      last_sampled_at: last, points: clock },
+  ];
+}
+
+export function historyReply({ range = "24h", status = "recording", down = [6, 9], processor = false } = {}) {
   const from = NOW - 24 * HOUR;
   const isDown = (start) => start >= from + down[0] * HOUR && start < from + down[1] * HOUR;
   const last = iso(NOW - 5000);
@@ -34,5 +46,6 @@ export function historyReply({ range = "24h", status = "recording", down = [6, 9
       last_sampled_at: iso(NOW - 3 * HOUR),
       points: points(from, () => TOTAL * 0.7, (start) => (start - from) % (5 * HOUR) > 0 || isDown(start), TOTAL) },
   ];
-  return { now: iso(NOW), range, from: iso(from), to: iso(NOW), status, series };
+  const reply = { now: iso(NOW), range, from: iso(from), to: iso(NOW), status, series };
+  return processor ? { ...reply, processor_series: processorSeries(from, last, isDown) } : reply;
 }

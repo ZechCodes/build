@@ -18,6 +18,28 @@ describe("a machine reading in words", () => {
     expect(reading.drivesNote).toBe("Some storage couldn’t be matched to a drive");
   });
 
+  it("says the temperature, its sensor limit and both clock speeds", () => {
+    const reading = said({
+      ...partial,
+      cpu_temperature: { celsius: 48, limit_celsius: 85, sampled_at: partial.now },
+      cpu_clock: { fastest_mhz: 4210, average_mhz: 875, sampled_at: partial.now },
+    }, 7000);
+    expect(reading.temperature).toMatchObject({ text: "48 °C", detail: "Sensor limit 85 °C", note: "" });
+    expect(reading.clock).toMatchObject({ text: "4.21 GHz", detail: "Fastest core · 875 MHz average", note: "" });
+    expect(reading.updated).toBe("Updated 7s ago");
+  });
+
+  it("only shows processor readings with values and keeps the reason a reading went stale", () => {
+    expect(said(partial)).toMatchObject({ temperature: null, clock: null });
+    const reading = said({
+      ...partial,
+      cpu_temperature: { celsius: 45.6, sampled_at: "2026-12-22T03:07:04Z", unavailable: "read_failed" },
+      cpu_clock: { fastest_mhz: null, average_mhz: null },
+    });
+    expect(reading.temperature).toMatchObject({ text: "45.6 °C", detail: "", note: "Couldn’t be read · Last measured 3 min ago" });
+    expect(reading.clock).toBeNull();
+  });
+
   const drive = (label, used, available, status = "ok") => ({
     id: label, label, status, used_bytes: used, available_bytes: available, sampled_at: used === null ? null : partial.now,
   });

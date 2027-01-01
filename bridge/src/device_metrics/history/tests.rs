@@ -533,3 +533,78 @@ fn every_range_fits_a_phone_chart() {
         }
     }
 }
+
+#[test]
+fn processor_history_adds_average_and_peak_to_an_existing_store() {
+    let mut device = Device::new();
+    device.cpu(10.0);
+    assert_eq!(device.points(HistoryRange::Hour)[0].average, 10.0);
+    device.restart();
+
+    for (celsius, average_mhz, fastest_mhz) in [(48.0, 2500.0, 3850.0), (64.0, 3000.0, 4100.0)] {
+        device.pass(2);
+        let sampled_at = clock::rfc3339(device.now.wall);
+        let temperature = TemperatureReading {
+            celsius,
+            limit_celsius: None,
+            sampled_at: sampled_at.clone(),
+            unavailable: None,
+        };
+        let clock = ClockReading {
+            average_mhz,
+            fastest_mhz,
+            sampled_at,
+            unavailable: None,
+        };
+        device
+            .history
+            .record_processor(Some(&temperature), Some(&clock));
+        device
+            .history
+            .record_processor(Some(&temperature), Some(&clock));
+    }
+
+    device.pass(2);
+    let unavailable = Some(crate::device_metrics::Unavailable::ReadFailed);
+    device.history.record_processor(
+        Some(&TemperatureReading {
+            celsius: 64.0,
+            limit_celsius: None,
+            sampled_at: clock::rfc3339(device.now.wall - 2),
+            unavailable,
+        }),
+        Some(&ClockReading {
+            average_mhz: 3000.0,
+            fastest_mhz: 4100.0,
+            sampled_at: clock::rfc3339(device.now.wall - 2),
+            unavailable,
+        }),
+    );
+
+    device.read(HistoryRange::Hour);
+    device.restart();
+    for range in [HistoryRange::Hour, HistoryRange::Month] {
+        let reply = device.read(range);
+        assert_eq!(reply.status, HistoryStatus::Recording);
+        assert_eq!(reply.series.len(), 1);
+        assert_eq!(reply.series[0].points[0].average, 10.0);
+        let series = reply.processor_series;
+        assert_eq!(series.len(), 2);
+        let temp = &series[0].points[0];
+        let clock = &series[1].points[0];
+        assert_eq!(series[0].unit, MetricUnit::Celsius);
+        assert_eq!(series[1].unit, MetricUnit::Mhz);
+        assert_eq!((temp.average, temp.maximum, temp.samples), (56.0, 64.0, 2));
+        assert_eq!(
+            (clock.average, clock.maximum, clock.samples),
+            (2750.0, 4100.0, 2)
+        );
+    }
+    let connection = rusqlite::Connection::open(device.path()).unwrap();
+    let kinds: String = connection
+        .query_row("SELECT group_concat(kind) FROM series", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(kinds, "cpu");
+}

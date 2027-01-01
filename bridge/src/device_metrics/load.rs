@@ -12,9 +12,9 @@ pub(super) struct Load {
     memory: Latest<MemoryUse>,
 }
 
-struct Latest<T> {
-    value: Option<(T, String)>,
-    unavailable: Option<Unavailable>,
+pub(super) struct Latest<T> {
+    pub(super) value: Option<(T, String)>,
+    pub(super) unavailable: Option<Unavailable>,
 }
 
 impl<T> Default for Latest<T> {
@@ -27,7 +27,7 @@ impl<T> Default for Latest<T> {
 }
 
 impl<T> Latest<T> {
-    fn record(&mut self, outcome: Result<T, Unavailable>, at: &str) {
+    pub(super) fn record(&mut self, outcome: Result<T, Unavailable>, at: &str) {
         self.unavailable = outcome.as_ref().err().copied();
         if let Ok(value) = outcome {
             self.value = Some((value, at.to_string()));

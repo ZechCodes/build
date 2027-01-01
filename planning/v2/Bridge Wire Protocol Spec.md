@@ -1136,13 +1136,21 @@ exactly that long — which is also what an older client does with it.
 A name is not a topic. A topic is a subject line that moves with the work; a
 name is who the agent is, and it is unique among the agents of one conversation.
 
-**Set three ways.** `agent.add` and `add_workspace_agent` take an optional
+**Creation and self-naming.** `agent.add` and `add_workspace_agent` take an optional
 `name`. `tasks.assign` with `{kind:"new_agent"}` or `{kind:"new_workspace"}`
 takes an optional **`agent_name`** — spelled differently because `name` on
 `new_workspace` is already the workspace's, and one key meaning two things is
-how a caller names the wrong one. And the agent names itself with the
-**`set_name`** MCP tool, which the project agent is not offered: it is named by
-its project.
+how a caller names the wrong one. An agent with the **`set_name`** MCP tool
+can choose its own name until the user chooses one.
+
+**User choice (3.92.0).** Devices advertising `agent.rename` accept
+`{entity_id, agent_id, name}` for any member of that roster, including the
+project coordinator and ended agents. The reply gives `{agent_id, name}`
+with the effective name or `null` for an unnamed agent. A blank name
+releases the user's choice and restores the previous automatic name if
+available. The coordinator defaults to its project’s bot name. An agent
+cannot change a user choice through MCP. The choice belongs to the agent
+across conversation resets and provider changes.
 
 **Validation**, in the same words wherever it is refused, because an agent reads
 the refusal and repeats it to the user: 2 to 24 characters (Unicode scalar
@@ -1154,7 +1162,7 @@ a clash.
 
 **The ask.** The first message the USER sends to an agent that has no name
 carries one instruction with it: name yourself with `set_name` before answering.
-Once per agent and never again — an agent that was asked and did not do it has
+Once per agent unless the user clears its name. An agent that was asked and did not do it has
 decided, and asking on every message would be nagging in the user's own voice. An
 agent woken by another agent's hand-off is not asked: it is being given work, not
 greeted, and a name the user will read should be chosen while the user is there.

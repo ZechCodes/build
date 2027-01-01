@@ -23,7 +23,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use self::claim::{Assignment, ClaimClient, ClaimFailure, Reply, Report, SetupReason};
+use self::claim::{Assignment, ClaimClient, ClaimFailure, Reply, Report, RtcGrant, SetupReason};
 use super::discovery::CanonicalOrigin;
 use super::endpoint_state::EndpointRecord;
 use super::settings::OriginMode;
@@ -71,23 +71,33 @@ pub struct LocalTransport {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RtcPermission {
-    AwaitingIssuer,
-    Allowed,
-    HostedReady,
-    IssuerDenied,
+pub struct RtcPermission {
+    // Keep the local latch even when the issuer allows both routes. A
+    // downgraded issuer can restore bootstrap policy on its next claim.
+    hosted_ready: bool,
+    grant: Option<RtcGrant>,
 }
 
 impl RtcPermission {
     fn allows_dial(self) -> bool {
-        self == Self::Allowed
+        match self.grant {
+            Some(RtcGrant::Independent) => true,
+            Some(RtcGrant::Bootstrap) => !self.hosted_ready,
+            Some(RtcGrant::Denied) | None => false,
+        }
     }
 }
 
 impl LocalTransport {
     pub fn new() -> Self {
         Self {
-            rtc_allowed: Arc::new(watch::channel(RtcPermission::Allowed).0),
+            rtc_allowed: Arc::new(
+                watch::channel(RtcPermission {
+                    hosted_ready: false,
+                    grant: Some(RtcGrant::Bootstrap),
+                })
+                .0,
+            ),
             revision: Arc::new(watch::channel(None).0),
             mode: Arc::new(watch::channel(DeploymentMode::Checking).0),
             invocation: std::env::var("INVOCATION_ID")
@@ -98,37 +108,41 @@ impl LocalTransport {
 
     pub(crate) fn hosted_endpoint_acknowledged(&self) {
         self.rtc_allowed.send_if_modified(|permission| {
-            if matches!(
-                *permission,
-                RtcPermission::IssuerDenied | RtcPermission::HostedReady
-            ) {
-                return false;
-            }
-            *permission = RtcPermission::HostedReady;
-            true
+            let changed = !permission.hosted_ready;
+            permission.hosted_ready = true;
+            changed
         });
     }
 
     pub fn begin_rtc_policy_check(&self) {
-        self.rtc_allowed.send_replace(RtcPermission::AwaitingIssuer);
+        self.rtc_allowed.send_replace(RtcPermission {
+            hosted_ready: false,
+            grant: None,
+        });
     }
 
-    /// Use legacy RTC if the first policy never arrived. Preserve any denial.
+    /// Use legacy RTC if the first policy never arrived. An outage does
+    /// not replace the last issuer decision.
     pub fn finish_initial_rtc_policy_check(&self) {
-        self.apply_claim_permission(None, false);
+        self.rtc_allowed.send_if_modified(|permission| {
+            let waiting = permission.grant.is_none();
+            permission.grant.get_or_insert(RtcGrant::Bootstrap);
+            waiting
+        });
     }
 
-    fn apply_claim_permission(&self, allowed: Option<bool>, claim_off: bool) {
-        use RtcPermission::*;
+    fn apply_claim_permission(&self, grant: Option<RtcGrant>, claim_off: bool) {
         self.rtc_allowed.send_if_modified(|permission| {
-            let next = match (allowed, *permission) {
-                (Some(false), _) => IssuerDenied,
-                // An assignment reply can overlap the connector's registration
-                // acknowledgment. That acknowledgment ends the bootstrap.
-                (Some(true), HostedReady) if !claim_off => HostedReady,
-                (Some(true), _) | (None, AwaitingIssuer) => Allowed,
-                (None, HostedReady) if claim_off => Allowed,
-                (None, current) => current,
+            // Only an authoritative allow can reverse a denial. A successful
+            // legacy reply without headers otherwise restores bootstrap.
+            let grant = match (grant, permission.grant) {
+                (None, Some(RtcGrant::Denied)) => RtcGrant::Denied,
+                (None, _) => RtcGrant::Bootstrap,
+                (Some(grant), _) => grant,
+            };
+            let next = RtcPermission {
+                hosted_ready: permission.hosted_ready && !claim_off,
+                grant: Some(grant),
             };
             let changed = *permission != next;
             *permission = next;
@@ -137,10 +151,8 @@ impl LocalTransport {
     }
 
     pub fn uses_https_heartbeat(&self) -> bool {
-        matches!(
-            *self.rtc_allowed.borrow(),
-            RtcPermission::HostedReady | RtcPermission::IssuerDenied
-        )
+        let permission = self.rtc_allowed.borrow();
+        permission.hosted_ready || permission.grant == Some(RtcGrant::Denied)
     }
 
     pub fn rtc_permission(&self) -> watch::Receiver<RtcPermission> {
@@ -304,10 +316,15 @@ impl Services {
                 break;
             };
 
-            let (permission, off) = result.as_ref().map_or((None, false), |claim| {
-                (claim.rtc_allowed, matches!(&claim.reply, Reply::Off))
-            });
-            self.transport.apply_claim_permission(permission, off);
+            match &result {
+                Ok(claim) => self
+                    .transport
+                    .apply_claim_permission(claim.rtc_grant, matches!(&claim.reply, Reply::Off)),
+                Err(ClaimFailure::LegacyIssuer) => {
+                    self.transport.apply_claim_permission(None, false)
+                }
+                Err(_) => self.transport.finish_initial_rtc_policy_check(),
+            }
             let result = result.map(|claim| claim.reply);
             let delay = schedule.delay(&result);
             if matches!(&result, Ok(Reply::Assigned(_))) {
@@ -620,6 +637,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn independent_rtc_survives_hosted_acknowledgement_in_either_order() {
+        for ready_first in [true, false] {
+            let transport = LocalTransport::new();
+            transport.begin_rtc_policy_check();
+            if ready_first {
+                transport.hosted_endpoint_acknowledged();
+            }
+            transport.apply_claim_permission(Some(RtcGrant::Independent), false);
+            transport.hosted_endpoint_acknowledged();
+            transport.finish_initial_rtc_policy_check();
+            assert!(transport.uses_https_heartbeat());
+            let mut gate = transport.rtc_permission();
+            assert!(gate.borrow().allows_dial());
+            assert_eq!(allowed_rtc_dial(&mut gate, async { 1 }).await, Some(1));
+            transport.apply_claim_permission(Some(RtcGrant::Denied), false);
+            assert!(!gate.borrow().allows_dial());
+            transport.apply_claim_permission(None, true);
+            assert!(!gate.borrow().allows_dial());
+        }
+    }
+
+    #[test]
+    fn issuer_downgrade_restores_the_hosted_bootstrap_fence() {
+        for legacy in [Some(RtcGrant::Bootstrap), None] {
+            let transport = LocalTransport::new();
+            transport.hosted_endpoint_acknowledged();
+            let gate = transport.rtc_permission();
+            transport.apply_claim_permission(Some(RtcGrant::Independent), false);
+            assert!(gate.borrow().allows_dial());
+            transport.apply_claim_permission(legacy, false);
+            assert!(!gate.borrow().allows_dial());
+            assert!(transport.uses_https_heartbeat());
+            transport.apply_claim_permission(legacy, true);
+            assert!(gate.borrow().allows_dial());
+            assert!(!transport.uses_https_heartbeat());
+        }
+    }
+
+    #[tokio::test]
     async fn hosted_rtc_bootstraps_until_ready_and_stops_redialling() {
         let transport = LocalTransport::new();
         let calls = AtomicUsize::new(0);
@@ -634,7 +690,7 @@ mod tests {
         .await
         .is_err());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        transport.apply_claim_permission(Some(true), true);
+        transport.apply_claim_permission(Some(RtcGrant::Bootstrap), true);
         assert_eq!(allowed_rtc_dial(&mut gate, dial()).await, Some(1));
     }
 
@@ -648,12 +704,12 @@ mod tests {
         let wait = Duration::from_secs(30);
         blocked(tokio::time::timeout(wait, allowed_rtc_dial(&mut gate, dial())).await);
 
-        transport.apply_claim_permission(Some(false), true);
+        transport.apply_claim_permission(Some(RtcGrant::Denied), true);
         assert!(transport.uses_https_heartbeat());
         transport.apply_claim_permission(None, true);
         blocked(tokio::time::timeout(wait, allowed_rtc_dial(&mut gate, dial())).await);
 
-        transport.apply_claim_permission(Some(true), false);
+        transport.apply_claim_permission(Some(RtcGrant::Bootstrap), false);
         assert_eq!(allowed_rtc_dial(&mut gate, dial()).await, Some(true));
     }
 
@@ -672,7 +728,7 @@ mod tests {
             .await
         });
         signal.await.unwrap();
-        transport.apply_claim_permission(Some(false), false);
+        transport.apply_claim_permission(Some(RtcGrant::Denied), false);
         assert_eq!(active.await.unwrap(), None);
     }
 
@@ -680,7 +736,7 @@ mod tests {
     fn hosted_acknowledgment_outweighs_an_in_flight_bootstrap_reply() {
         let transport = LocalTransport::new();
         transport.hosted_endpoint_acknowledged();
-        transport.apply_claim_permission(Some(true), false);
+        transport.apply_claim_permission(Some(RtcGrant::Bootstrap), false);
         assert!(!transport.rtc_permission().borrow().allows_dial());
     }
 

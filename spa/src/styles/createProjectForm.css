@@ -1,0 +1,90 @@
+/* Only the first page of New project sizes itself to its contents. */
+.modal.create-workspace-wizard.create-project[data-create-page="1"] {
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  max-width: min(560px, calc(100vw - 24px));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  align-self: center;
+}
+
+.create-project[data-create-page="1"] .create-workspace-page {
+  height: auto;
+  max-height: calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.create-project[data-create-page="1"] .create-workspace-scroll {
+  flex: 1 1 auto;
+  scrollbar-gutter: auto;
+  padding: 4px;
+  margin: -4px;
+}
+
+.create-project[data-create-page="1"] .create-workspace-bottom { flex: none; }
+.create-project[data-create-page="1"] .create-row { margin-top: 0; }
+
+.create-project-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.create-project-form .project-field,
+.project-folder-add { display: grid; gap: 4px; min-width: 0; }
+.create-project-form p { margin: 0; overflow-wrap: anywhere; }
+.create-project-form [data-folder-drafts]:empty { display: none; }
+.create-project-form .field { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; }
+.create-project-form .field + .field { margin-top: 8px; }
+.create-project-form .field legend { font-size: 13px; color: var(--secondary); }
+.project-environment-menu { display: flex; gap: 8px; }
+.project-environment-menu select { min-width: 0; }
+
+.create-project-form .project-agent-picker { margin: 0; }
+.create-project-form .project-agent-picker .create-label { color: inherit; font-size: inherit; }
+
+/* The menu is in the top layer, outside the form's scrolling clip. */
+.create-project-form .project-agent-picker-popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--text);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.create-project-form .project-agent-picker-columns {
+  grid-template-columns: minmax(108px, 37%) minmax(0, 1fr);
+}
+
+.create-project-form .project-agent-picker-harnesses {
+  align-items: stretch;
+  max-height: min(38dvh, 246px);
+  overflow-y: auto;
+}
+
+.create-project-form .project-agent-picker-harnesses button {
+  width: auto;
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 6px;
+  padding-inline: 6px;
+  text-align: left;
+}
+
+.create-project-form .project-agent-picker-harness-name {
+  font-size: inherit;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.create-project-form .project-agent-picker-models { min-width: 0; }
+.create-project-form .project-agent-picker button[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 3px 0 var(--accent);
+}

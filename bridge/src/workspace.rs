@@ -46,6 +46,7 @@ mod topology;
 pub(crate) use topology::{TopologyRegistration, TopologyRevision};
 
 pub const LOCKED_REFUSAL: &str = "Workspace is locked. Unlock it to delete it.";
+pub(crate) const SUSPENDED_REMOVAL_REFUSAL: &str = "Resume the workspace before deleting it.";
 
 pub const MANIFEST_FILE: &str = ".build-workspace.json";
 pub(crate) const PENDING_MARKER_FILE: &str = ".build-workspace.pending";

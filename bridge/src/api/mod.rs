@@ -666,7 +666,10 @@ impl ApiError {
         {
             return ApiError::TaskTerminal { message };
         }
-        if sentence == crate::workspace::LOCKED_REFUSAL {
+        if matches!(
+            sentence,
+            crate::workspace::LOCKED_REFUSAL | crate::workspace::SUSPENDED_REMOVAL_REFUSAL
+        ) {
             return ApiError::locked(message);
         }
         if let Some(error) = review_refusal(sentence) {

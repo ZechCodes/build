@@ -54,6 +54,10 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
         owner["result"]["run_id"]
     );
 
+    let deletion = app.handle(req("workspace.delete", params.clone()));
+    assert_eq!(deletion["error"]["code"], "locked", "{deletion}");
+    assert_eq!(deletion["error"]["message"], "Resume the workspace before deleting it.");
+
     let resumed = app.handle(req("workspace.resume", params.clone()));
     assert_eq!(resumed["ok"], true, "{resumed}");
     assert!(app.worktree_roots().values().any(|root| root == checkout));

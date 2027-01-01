@@ -639,6 +639,9 @@ impl AppState {
             .get(&workspace_id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {workspace_id}"))?;
+        if workspace.suspension.is_some() {
+            return Err(crate::workspace::SUSPENDED_REMOVAL_REFUSAL.into());
+        }
         if workspace.locked {
             return Err(crate::workspace::LOCKED_REFUSAL.to_string());
         }

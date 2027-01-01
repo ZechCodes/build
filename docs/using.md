@@ -50,7 +50,10 @@ must satisfy the package's Node requirement.
 | Local binaries | `~/.local/bin/pi` or a link to the native release | `~/.local/bin/opencode` or a link to the native release |
 
 Build checks absolute directories on the bridge's PATH and common service
-locations. It skips manager shims and never evaluates a shell launcher to
+locations. It uses the first supported installation, so an old copy earlier
+on PATH does not hide a compatible release. If none qualifies, the reason
+refers to the newest version Build could identify within ten seconds.
+Build skips manager shims and never evaluates a shell launcher to
 find its target. If your CLI is elsewhere, set `BRIDGE_PI_BIN` or
 `BRIDGE_OPENCODE_BIN` to an absolute path. Choose the native executable or
 Pi's installed package link. An invalid explicit selection disables launch

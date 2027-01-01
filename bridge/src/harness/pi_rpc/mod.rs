@@ -381,16 +381,6 @@ fn validate(binary: &Program) -> Result<(), Error> {
     binary.valid().then_some(()).ok_or(Error::Unavailable)
 }
 
-pub(super) fn qualify(binary: Program) -> Result<Program, Error> {
-    validate(&binary)?;
-    let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
-    let version = super::installed::probe::pi_rpc_version(&binary, home.path());
-    version
-        .filter(|v| supports_version(v) && binary.matches_version(v))
-        .ok_or(Error::Unsupported)?;
-    Ok(binary)
-}
-
 async fn probe_output(
     mut command: Command,
     supervised: bool,

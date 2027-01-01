@@ -7865,7 +7865,10 @@ version, MCP configuration and model API. Pi accepts native releases or a
 verified npm entry with its own absolute Node runtime. Build checks the
 package identity, declared bin, version, Node requirement and file identities.
 The startup probes use separate temporary homes, a cleared environment and
-a three-second limit each. Each carrier retains the resolved launch target
+a three-second limit each. Each search has ten seconds in total, including
+Node checks. Automatic discovery probes distinct launch targets in order
+until one qualifies. Otherwise the newest identified release determines
+the failure. An explicit path gets one attempt. Each carrier retains the resolved launch target
 until restart. The bridge never asks an installer or shim to resolve it.
 
 #### Private OpenCode transport (#2061)

@@ -45,7 +45,7 @@ pub(crate) fn readings_for_context(context: &HarnessContext) -> Arc<Readings> {
     if owner.opencode.get().is_none() {
         let context = context.clone();
         schedule(&owner, "discover-opencode", move || {
-            let harness = OpenCodeHarness::configured(&context, &home, oc.as_deref());
+            let harness = OpenCodeHarness::configured(&home, oc.as_deref());
             move |owner: &Arc<Readings>| publish_opencode(owner, harness, context.bridge_exe)
         });
     }

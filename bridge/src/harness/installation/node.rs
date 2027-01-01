@@ -87,6 +87,11 @@ pub(super) fn resolve_with(
     pi.validate().then_some(pi)
 }
 
+pub(super) fn declared_version(candidate: &Path, home: &Path) -> Option<Version> {
+    let entry = entry_for(candidate, home)?;
+    Version::parse(&package_info(package_root(&entry)?, &entry)?.version).ok()
+}
+
 fn entry_for(candidate: &Path, home: &Path) -> Option<PathBuf> {
     if !candidate.is_absolute() {
         return None;

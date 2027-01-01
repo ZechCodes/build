@@ -345,26 +345,6 @@ pub(super) fn inline_configured() -> bool {
     std::env::var_os("OPENCODE_CONFIG_CONTENT").is_some_and(|content| !content.is_empty())
 }
 
-pub(super) fn qualify_native(binary: PathBuf, state_root: &Path) -> Result<PathBuf, Error> {
-    native_executable(&binary)?;
-    let executable = binary.to_str().ok_or(Error::Unavailable)?;
-    // OpenCode initializes a log directory even for --version. Keep this
-    // inspection separate from the user's provider and configuration files.
-    let home = state_root.join(format!("opencode-version-{}", uuid::Uuid::new_v4()));
-    crate::private_dir::create_all(&home).map_err(|_| Error::Startup)?;
-    let version = super::installed::probe::opencode_version(executable, &home);
-    let _ = std::fs::remove_dir_all(home);
-    let version = version.ok_or(Error::Unsupported)?;
-    if binary.ends_with(super::installation::NPM_EXECUTABLE)
-        && super::installation::opencode_package(&binary).as_ref() != Some(&version)
-    {
-        return Err(Error::InvalidNativeSelection);
-    }
-    supports_version(&version)
-        .then_some(binary)
-        .ok_or(Error::Unsupported)
-}
-
 pub(super) fn supports_version(version: &semver::Version) -> bool {
     version.major == 2 && *version >= semver::Version::new(2, 6, 7) && version.pre.is_empty()
 }

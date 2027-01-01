@@ -56,36 +56,31 @@ impl OpenCodeHarness {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn configured(
-        context: &HarnessContext,
-        home: &Path,
-        setting: Option<&std::ffi::OsStr>,
-    ) -> Option<Self> {
+    pub(super) fn configured(home: &Path, setting: Option<&std::ffi::OsStr>) -> Option<Self> {
         use super::installation::{select, Program};
-        use super::opencode::{inline_configured, qualify_native, Error};
+        use super::opencode::{inline_configured, Error};
 
-        let qualified = match select(home, DynamicHarness::OpenCode, setting) {
+        let failure = match select(home, DynamicHarness::OpenCode, setting) {
             Ok(None) => return None,
-            Ok(Some(_)) if inline_configured() => Err(Error::InlineConfig),
-            Ok(Some(Program::Native(binary))) => qualify_native(binary, &context.state_root),
-            _ => Err(Error::InvalidNativeSelection),
+            Ok(Some(_)) if inline_configured() => {
+                (DiscoveryError::Unavailable, Error::InlineConfig.to_string())
+            }
+            Ok(Some(Program::Native(binary))) => {
+                return Some(Self {
+                    binary: Some(binary),
+                    picker_home: Some(home.into()),
+                    ..Self::DISABLED
+                })
+            }
+            Ok(Some(Program::Node(_))) => (
+                DiscoveryError::Unavailable,
+                Error::InvalidNativeSelection.to_string(),
+            ),
+            Err(error) => error.reason(DynamicHarness::OpenCode),
         };
-        Some(match qualified {
-            Ok(binary) => Self {
-                binary: Some(binary),
-                picker_home: Some(home.into()),
-                ..Self::DISABLED
-            },
-            Err(error) => Self {
-                failure: Some((
-                    match error {
-                        Error::Unsupported => DiscoveryError::UnsupportedVersion,
-                        _ => DiscoveryError::Unavailable,
-                    },
-                    error.to_string(),
-                )),
-                ..Self::DISABLED
-            },
+        Some(Self {
+            failure: Some(failure),
+            ..Self::DISABLED
         })
     }
 

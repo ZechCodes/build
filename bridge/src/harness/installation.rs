@@ -2,10 +2,14 @@
 //! package manager invocation. Keep the chosen target for this bridge lifetime.
 use super::child_process::check_native_binary;
 use super::dynamic_catalog::DynamicHarness::{self, OpenCode, PiRpc};
+use super::installed::probe;
+use semver::Version;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 mod node;
 #[path = "installation/linux.rs"]
@@ -55,9 +59,63 @@ impl Program {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Invalid;
+pub(super) enum Failure {
+    Invalid(Option<Version>),
+    Unsupported(Version),
+    TimedOut,
+}
 
-type Selection = Result<Option<Program>, Invalid>;
+impl Failure {
+    fn version(&self) -> Option<&Version> {
+        match self {
+            Self::Invalid(v) => v.as_ref(),
+            Self::Unsupported(v) => Some(v),
+            Self::TimedOut => None,
+        }
+    }
+
+    pub(super) fn reason(
+        &self,
+        id: DynamicHarness,
+    ) -> (super::dynamic_catalog::DiscoveryError, String) {
+        use super::dynamic_catalog::DiscoveryError;
+        use super::opencode::Error as Oc;
+        use super::pi_rpc::Error as Pi;
+        let (code, reason) = match (self, id) {
+            (Self::Unsupported(_), PiRpc) => (
+                DiscoveryError::UnsupportedVersion,
+                Pi::Unsupported.to_string(),
+            ),
+            (Self::Unsupported(_), OpenCode) => (
+                DiscoveryError::UnsupportedVersion,
+                Oc::Unsupported.to_string(),
+            ),
+            (Self::TimedOut, _) => (
+                DiscoveryError::TimedOut,
+                "The installation check timed out.".to_owned(),
+            ),
+            (_, PiRpc) => (DiscoveryError::Unavailable, Pi::Unavailable.to_string()),
+            (_, OpenCode) => (
+                DiscoveryError::Unavailable,
+                Oc::InvalidNativeSelection.to_string(),
+            ),
+        };
+        // Do not echo arbitrary output from the program into an admission error.
+        match self.version() {
+            Some(v) => (
+                code,
+                format!(
+                    "Found version {}.{}.{}. {reason}",
+                    v.major, v.minor, v.patch
+                ),
+            ),
+            None => (code, reason),
+        }
+    }
+}
+
+type Selection = Result<Option<Program>, Failure>;
+const SEARCH_LIMIT: Duration = Duration::from_secs(10);
 
 pub(super) fn select(home: &Path, id: DynamicHarness, setting: Option<&OsStr>) -> Selection {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -79,7 +137,6 @@ struct Search {
     bins: Vec<PathBuf>,
     path_len: usize,
     mise: PathBuf,
-    node_version: std::cell::OnceCell<(PathBuf, Option<semver::Version>)>,
 }
 
 impl Search {
@@ -118,62 +175,123 @@ impl Search {
             bins,
             path_len,
             mise,
-            node_version: Default::default(),
         }
     }
 
     fn select(&self, id: DynamicHarness, setting: Option<&OsStr>) -> Selection {
-        match setting {
-            Some(value) if value == "off" => Ok(None),
-            Some(value) if value != "auto" => self
-                .resolve(id, Path::new(value), true)
-                .map(Some)
-                .ok_or(Invalid),
-            _ => self.find(id),
-        }
+        self.select_with(
+            id,
+            setting,
+            Instant::now() + SEARCH_LIMIT,
+            |program, deadline| {
+                // OpenCode initializes logs even for --version. Each attempt gets
+                // its own empty home and no provider or bridge environment.
+                let home = tempfile::tempdir().ok()?;
+                match id {
+                    PiRpc => probe::pi_rpc_version(program, home.path(), deadline),
+                    OpenCode => {
+                        probe::opencode_version(program.path().to_str()?, home.path(), deadline)
+                    }
+                }
+            },
+        )
     }
 
-    fn find(&self, id: DynamicHarness) -> Selection {
-        let mut result = Ok(None);
-        let mut checked = std::collections::HashSet::new();
-        for file in self.candidates(id) {
-            if !checked.insert(file.clone()) || !file.is_file() {
+    fn select_with(
+        &self,
+        id: DynamicHarness,
+        setting: Option<&OsStr>,
+        deadline: Instant,
+        mut version: impl FnMut(&Program, Instant) -> Option<Version>,
+    ) -> Selection {
+        let (files, explicit) = match setting {
+            Some(value) if value == "off" => return Ok(None),
+            Some(value) if value != "auto" => (vec![PathBuf::from(value)], true),
+            _ => (self.candidates(id), false),
+        };
+        let mut newest: Option<Failure> = None;
+        let mut checked = HashSet::new();
+        let mut nodes = HashMap::new();
+        for file in files {
+            if Instant::now() >= deadline {
+                return Err(newest
+                    .filter(|e| e.version().is_some())
+                    .unwrap_or(Failure::TimedOut));
+            }
+            if !explicit && !file.is_file() {
                 continue;
             }
-            result = Err(Invalid);
-            if let Some(program) = self.resolve(id, &file, false) {
-                return Ok(Some(program));
+            let attempt = self
+                .resolve(id, &file, explicit, |node| {
+                    nodes
+                        .entry(node.to_owned())
+                        .or_insert_with(|| probe::node_version(node, deadline))
+                        .clone()
+                })
+                .and_then(|program| {
+                    if !checked.insert((
+                        program.path().to_owned(),
+                        program.entry().map(Path::to_owned),
+                    )) {
+                        return Ok(None);
+                    }
+                    let reported = version(&program, deadline);
+                    qualify(id, &program, reported)?;
+                    Ok(Some(program))
+                });
+            match attempt {
+                Ok(Some(program)) => return Ok(Some(program)),
+                Ok(None) => continue,
+                Err(why)
+                    if newest
+                        .as_ref()
+                        .is_none_or(|prev| why.version() > prev.version()) =>
+                {
+                    newest = Some(why)
+                }
+                Err(_) => (),
             }
         }
-        result
+        newest.map_or(Ok(None), Err)
     }
 
-    fn resolve(&self, id: DynamicHarness, file: &Path, explicit: bool) -> Option<Program> {
+    fn resolve(
+        &self,
+        id: DynamicHarness,
+        file: &Path,
+        explicit: bool,
+        node_version: impl FnOnce(&Path) -> Option<Version>,
+    ) -> Result<Program, Failure> {
         if !file.is_absolute() {
-            return None;
+            return Err(Failure::Invalid(None));
         }
         if let Some(binary) = resolve_native(file, &self.bins) {
             if binary.ends_with("node")
-                || !explicit && !native_name(id, binary.file_name()?.to_str()?)
+                || !explicit
+                    && !binary
+                        .file_name()
+                        .and_then(OsStr::to_str)
+                        .is_some_and(|name| native_name(id, name))
             {
-                return None;
+                return Err(Failure::Invalid(None));
             }
             if id == OpenCode && binary.ends_with(NPM_EXECUTABLE) {
-                opencode_package(&binary)?;
+                let declared = opencode_package(&binary).ok_or(Failure::Invalid(None))?;
+                if !super::opencode::supports_version(&declared) {
+                    return Err(Failure::Unsupported(declared));
+                }
             }
-            return Some(Program::Native(binary));
+            return Ok(Program::Native(binary));
         }
         if id == PiRpc {
-            return node::resolve_with(file, &self.home, &self.bins, |node| {
-                // A bad Node must not cost another timeout for every npm alias.
-                let (probed, version) = self
-                    .node_version
-                    .get_or_init(|| (node.into(), super::installed::probe::node_version(node)));
-                (probed == node).then(|| version.clone()).flatten()
-            })
-            .map(Program::Node);
+            return node::resolve_with(file, &self.home, &self.bins, node_version)
+                .map(Program::Node)
+                .ok_or_else(|| match node::declared_version(file, &self.home) {
+                    Some(v) if !super::pi_rpc::supports_version(&v) => Failure::Unsupported(v),
+                    version => Failure::Invalid(version),
+                });
         }
-        None
+        Err(Failure::Invalid(None))
     }
 
     fn candidates(&self, id: DynamicHarness) -> Vec<PathBuf> {
@@ -212,12 +330,38 @@ impl Search {
     }
 }
 
+fn qualify(
+    id: DynamicHarness,
+    program: &Program,
+    reported: Option<Version>,
+) -> Result<(), Failure> {
+    let expected = match program {
+        Program::Node(pi) => Some(pi.version.clone()),
+        Program::Native(path) if id == OpenCode && path.ends_with(NPM_EXECUTABLE) => {
+            Some(opencode_package(path).ok_or(Failure::Invalid(None))?)
+        }
+        _ => None,
+    };
+    let Some(version) = reported else {
+        return Err(Failure::Invalid(expected));
+    };
+    let supported = match id {
+        PiRpc => super::pi_rpc::supports_version(&version),
+        OpenCode => super::opencode::supports_version(&version),
+    };
+    if !supported {
+        return Err(Failure::Unsupported(version));
+    }
+    if !program.valid() || expected.is_some_and(|v| v != version) {
+        return Err(Failure::Invalid(Some(version)));
+    }
+    Ok(())
+}
+
 // Prefer mise's own selection. Some backends leave only versioned directories.
 fn mise_releases(dir: &Path) -> Vec<PathBuf> {
     let latest = dir.join("latest");
-    if latest.is_dir() {
-        return vec![latest];
-    }
+
     let mut versions: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -231,7 +375,9 @@ fn mise_releases(dir: &Path) -> Vec<PathBuf> {
         })
         .collect();
     versions.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-    versions.into_iter().take(4).map(|(_, path)| path).collect()
+    std::iter::once(latest)
+        .chain(versions.into_iter().map(|(_, path)| path))
+        .collect()
 }
 
 fn native_name(id: DynamicHarness, name: &str) -> bool {
@@ -314,7 +460,6 @@ pub(super) fn opencode_package(entry: &Path) -> Option<semver::Version> {
     let version = semver::Version::parse(manifest["version"].as_str()?).ok()?;
     let bin = manifest["bin"]["opencode"].as_str()?;
     (manifest["name"] == "@opencode/cli"
-        && matches!(bin, "bin/opencode.exe" | "./bin/opencode.exe")
-        && super::opencode::supports_version(&version))
+        && matches!(bin, "bin/opencode.exe" | "./bin/opencode.exe"))
     .then_some(version)
 }

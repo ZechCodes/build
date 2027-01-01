@@ -77,11 +77,12 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
       await trigger.click();
       const rows = page.locator("[data-agent-picker-model], [data-agent-picker-provider]");
       await rows.first().waitFor();
-      expect(await rows.evaluateAll(buttons => buttons.every(button => {
-        const r = button.getBoundingClientRect();
-        return r.height >= 44 && r.width >= 44 && r.left >= 0 && r.right <= innerWidth;
-      }))).toBe(true);
       await captureLayout(page, `project-picker-${width}-${theme}.png`);
+      expect(await rows.evaluateAll(buttons => buttons.flatMap(button => {
+        const r = button.getBoundingClientRect();
+        return r.height >= 44 && r.width >= 44 && r.left >= 0 && r.right <= innerWidth
+          ? [] : [{ name: button.textContent, width: r.width, height: r.height, left: r.left, right: r.right }];
+      }))).toEqual([]);
       await page.keyboard.press("Escape");
       expect(await trigger.getAttribute("aria-expanded")).toBe("false");
       await checkLongList(page, trigger);

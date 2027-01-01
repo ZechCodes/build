@@ -25,6 +25,7 @@ struct ReclaimReservation {
     root: PathBuf,
     paths: Vec<PathBuf>,
     sources: Vec<PathBuf>,
+    suspension: bool,
     deadline: Instant,
     registration: TopologyRegistration,
 }
@@ -101,11 +102,13 @@ impl WorkspaceLifecycleClaims {
         root: PathBuf,
         paths: Vec<PathBuf>,
         sources: Vec<PathBuf>,
+        suspension: bool,
     ) -> ReclaimLease {
         let reservation = ReclaimReservation {
             root,
             paths,
             sources,
+            suspension,
             deadline: Instant::now() + RESERVATION_LIMIT,
             registration: TopologyRegistration::default(),
         };
@@ -157,6 +160,12 @@ impl WorkspaceLifecycleClaims {
 
     pub(in crate::app) fn reclaim_contains(&self, root: &Path) -> bool {
         self.any_reclaim(|row| row.paths.iter().any(|path| root.starts_with(path)))
+    }
+
+    pub(in crate::app) fn suspension_contains(&self, path: &Path) -> bool {
+        self.any_reclaim(|row| {
+            row.suspension && row.paths.iter().any(|root| path.starts_with(root))
+        })
     }
 
     pub(super) fn reclaim_overlaps(&self, paths: &[PathBuf]) -> bool {

@@ -383,52 +383,6 @@ impl AppState {
         Ok(removed)
     }
 
-    /// `message_workspace_agent` — say something to an agent on one of this
-    /// project's workspaces, addressed by the workspace rather than by the
-    /// agent's id.
-    ///
-    /// A thin alias for `message_agent`: it resolves the workspace to a
-    /// conversation and an agent on it, then goes through the one send path
-    /// every agent-originated message goes through — the same role, the same
-    /// sender stamp, the same requester on the operation, the same refusals.
-    /// Naming no agent is the workspace's existing primary one. An empty
-    /// roster needs a named `add_workspace_agent` call before it can be sent
-    /// anything.
-    pub(in crate::app) fn project_agent_message_workspace_agent(
-        &mut self,
-        owner_id: &str,
-        sender_id: &str,
-        target: WorkspaceAgentAddress<'_>,
-        body: &str,
-    ) -> Result<Value, String> {
-        let workspace = self.project_agent_workspace(owner_id, target.workspace_id)?;
-        let entity_id = self
-            .workspace_conversation_owner(&workspace)
-            .ok_or_else(|| format!("workspace {} has no agents", target.workspace_id))?;
-        let target_agent_id = match target.agent_id {
-            Some(agent_id) => self
-                .entity_agents(&entity_id)?
-                .resolve(Some(agent_id))?
-                .id
-                .clone(),
-            None => self
-                .entity_agents(&entity_id)?
-                .primary()
-                .map(|agent| agent.id.clone())
-                .ok_or_else(|| {
-                    "This workspace has no agent. Call add_workspace_agent with a name before messaging it."
-                        .to_string()
-                })?,
-        };
-        let sender = crate::app::AgentSender {
-            entity_id: owner_id,
-            agent_id: sender_id,
-        };
-        let mut sent = self.post_from_agent_to_agent(sender, &entity_id, &target_agent_id, body)?;
-        sent["workspace_id"] = json!(target.workspace_id);
-        Ok(sent)
-    }
-
     /// The checkout the asking agent is standing in, when it stands in one.
     ///
     /// `None` for a project agent: its owner is a project's conversation, which
@@ -516,5 +470,59 @@ impl AppState {
             ));
         }
         Ok(workspace)
+    }
+}
+
+impl crate::app::transactions::AgentWrite<'_> {
+    /// `message_workspace_agent` — say something to an agent on one of this
+    /// project's workspaces, addressed by the workspace rather than by the
+    /// agent's id.
+    ///
+    /// A thin alias for `message_agent`: it resolves the workspace to a
+    /// conversation and an agent on it, then goes through the one send path
+    /// every agent-originated message goes through — the same role, the same
+    /// sender stamp, the same requester on the operation, the same refusals.
+    /// Naming no agent is the workspace's existing primary one. An empty
+    /// roster needs a named `add_workspace_agent` call before it can be sent
+    /// anything.
+    pub(in crate::app) fn project_agent_message_workspace_agent(
+        &mut self,
+        owner_id: &str,
+        sender_id: &str,
+        target: WorkspaceAgentAddress<'_>,
+        body: &str,
+    ) -> Result<Value, String> {
+        let workspace = self.project_agent_workspace(owner_id, target.workspace_id)?;
+        let entity_id = self
+            .workspace_conversation_owner(&workspace)
+            .ok_or_else(|| format!("workspace {} has no agents", target.workspace_id))?;
+        let target_agent_id = match target.agent_id {
+            Some(agent_id) => self
+                .entity_agents(&entity_id)?
+                .resolve(Some(agent_id))?
+                .id
+                .clone(),
+            None => self
+                .entity_agents(&entity_id)?
+                .primary()
+                .map(|agent| agent.id.clone())
+                .ok_or_else(|| {
+                    "This workspace has no agent. Call add_workspace_agent with a name before messaging it."
+                        .to_string()
+                })?,
+        };
+        let sender = crate::app::AgentSender {
+            entity_id: owner_id,
+            agent_id: sender_id,
+        };
+        let mut sent = self.post_from_agent_to_agent_with_files(
+            sender,
+            &entity_id,
+            &target_agent_id,
+            body,
+            &Default::default(),
+        )?;
+        sent["workspace_id"] = json!(target.workspace_id);
+        Ok(sent)
     }
 }

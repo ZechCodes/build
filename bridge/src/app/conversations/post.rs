@@ -58,17 +58,22 @@ impl AppState {
         params: &Value,
         context: &crate::execution::CallContext,
     ) -> Result<Value, String> {
+        let origin = self.authenticated_post_origin(params, context)?;
+        self.post_to_thread(params, origin)
+    }
+
+    fn authenticated_post_origin(
+        &self,
+        params: &Value,
+        context: &crate::execution::CallContext,
+    ) -> Result<PostOrigin, String> {
         if super::secrets::secret_ids(params)?.is_empty() {
-            return self.thread_post(params);
+            return Ok(PostOrigin::default());
         }
-        let authenticated_user = self.secret_user_context(context)?;
-        self.post_to_thread(
-            params,
-            PostOrigin {
-                authenticated_user: Some(authenticated_user),
-                ..PostOrigin::default()
-            },
-        )
+        Ok(PostOrigin {
+            authenticated_user: Some(self.secret_user_context(context)?),
+            ..PostOrigin::default()
+        })
     }
 
     #[cfg(test)]
@@ -217,9 +222,6 @@ impl AgentWrite<'_> {
                 ));
             }
         }
-        if wake_workspace {
-            self.resume_workspace_for(&entity_id)?;
-        }
         let mut origin = origin;
         if let Some((claim, metadata)) = self.prepare_post_secrets(params, &address, &origin)? {
             origin.secret_claim = Some(claim);
@@ -236,7 +238,14 @@ impl AgentWrite<'_> {
                 .map(Posted::Answer);
         }
         if self.runs.contains_key(&entity_id) {
-            return self.thread_post_run(params, address, origin, choice, interrupt);
+            return self.thread_post_run(
+                params,
+                address,
+                origin,
+                choice,
+                interrupt,
+                wake_workspace,
+            );
         }
         Err("unknown conversation owner".to_string())
     }
@@ -508,6 +517,7 @@ impl AgentWrite<'_> {
         origin: PostOrigin,
         choice: Option<crate::thread::OptionChoice>,
         interrupt: bool,
+        wake_workspace: bool,
     ) -> Result<Posted, String> {
         let entity_id = address.entity_id.clone();
         let active = self.runs.get(&entity_id).ok_or("unknown run_id")?;
@@ -543,6 +553,9 @@ impl AgentWrite<'_> {
             return self
                 .refuse_local_command(params, address, origin, messages, attachments, error)
                 .map(Posted::Answer);
+        }
+        if wake_workspace {
+            self.resume_workspace_for(&entity_id)?;
         }
         let is_the_user = origin.is_the_user();
         let resumes_startup =
@@ -1065,20 +1078,24 @@ impl AppState {
 }
 
 /// Use the same v1 parser, error refinement and reply check as the ordinary
-/// handler. Only plain, already-addressed run posts can enter this route.
+/// handler, including authenticated posts to suspended workspaces.
 /// Nothing is enqueued by preparation. The queue and attention scopes belong
 /// entirely to the final hold, including any replay or parked-run reply.
 impl AgentWrite<'_> {
     pub(in crate::app) fn post_reserved(
         &mut self,
         params: &Value,
+        context: &crate::execution::CallContext,
     ) -> Result<Value, crate::api::ApiError> {
         use crate::api::v1::{
             self,
             thread::{refine, PostReceipt, ThreadPostParams},
         };
         let wire = v1::normalize_as::<ThreadPostParams>(params)?;
-        let prepared = self.prepare_post(&wire, PostOrigin::default(), true);
+        let origin = self
+            .authenticated_post_origin(&wire, context)
+            .map_err(|error| refine(crate::api::ApiError::classify(error)))?;
+        let prepared = self.prepare_post(&wire, origin, true);
         self.with_rpc_post_attention(THREAD_POST_METHOD, |app| {
             let mark = app.delivery_queue.checkpoint();
             app.device_lifecycle_holds += 1;

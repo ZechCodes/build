@@ -703,7 +703,15 @@ impl AppState {
 
     /// Reserve a workspace that is still here. Callers have read its holds
     /// under the same guard.
-    pub(super) fn reserve_workspace(&mut self, workspace_id: &str) -> ReclaimLease {
+    fn reserve_workspace(&mut self, workspace_id: &str) -> ReclaimLease {
+        self.reserve_checkout_lifecycle(workspace_id, false)
+    }
+
+    pub(super) fn reserve_checkout_lifecycle(
+        &mut self,
+        workspace_id: &str,
+        suspension: bool,
+    ) -> ReclaimLease {
         let workspace = self
             .workspaces
             .get(workspace_id)
@@ -715,9 +723,9 @@ impl AppState {
         }
         let sources = self.filesystem_paths(git_source_paths(workspace));
         self.writer_revisions.reserve_paths(&paths);
-        let lease = self
-            .workspace_claims
-            .reserve_reclaim(workspace_id, root, paths, sources);
+        let lease =
+            self.workspace_claims
+                .reserve_reclaim(workspace_id, root, paths, sources, suspension);
         self.mark_observation_reservation_changed(workspace_id);
         self.publish_snapshot_projection();
         lease

@@ -184,6 +184,7 @@ impl AppState {
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
     match method {
         crate::operation::THREAD_POST_METHOD => Some(post),
+        "run.message" => Some(legacy_post),
         RESET => Some(reset),
         CHOOSE => Some(choose),
         _ => None,
@@ -260,9 +261,47 @@ fn post<'a>(
     Result<Value, crate::api::ApiError>,
     Option<crate::app::DeferredJob>,
 ) {
-    if spawn::device(&app) || app.store.is_none() {
+    let suspended = params["entity_id"]
+        .as_str()
+        .and_then(|owner| app.runs.get(owner))
+        .is_some_and(|run| app.suspended_workspace_at(&run.worktree.path).is_some());
+    if !suspended && (spawn::device(&app) || app.store.is_none()) {
         return app.dispatch_deferring_with_context(method, params, Some(context));
     }
     let mut writer = crate::app::transactions::AgentWrite::reserved(state, timer, app);
-    (writer.post_reserved(params), None)
+    (writer.post_reserved(params, context), None)
+}
+
+fn legacy_post<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    mut app: LockedFor<'a, AppState>,
+    method: &str,
+    params: &Value,
+    context: &crate::execution::CallContext,
+) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>) {
+    use crate::api::v1::lifecycle::{RunMessageParams, RunView};
+    let suspended = params["run_id"]
+        .as_str()
+        .and_then(|owner| app.runs.get(owner))
+        .is_some_and(|run| app.suspended_workspace_at(&run.worktree.path).is_some());
+    if !suspended {
+        return app.dispatch_deferring_with_context(method, params, Some(context));
+    }
+    let wire = match v1::normalize_as::<RunMessageParams>(params) {
+        Ok(wire) => wire,
+        Err(error) => return (Err(error), None),
+    };
+    let mut writer = AgentWrite::reserved(state, timer, app);
+    let owner = wire["run_id"].as_str().expect("typed run id");
+    let result = writer
+        .resume_workspace_for(owner)
+        .and_then(|_| writer.run_message(&wire));
+    let result = v1::answer::<RunView>(result)
+        .and_then(V1Reply::into_reply)
+        .map(|reply| reply.into_parts().0);
+    if result.is_ok() {
+        writer.stamp_interaction_for(method, params);
+    }
+    (result, None)
 }

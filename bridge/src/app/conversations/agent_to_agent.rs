@@ -49,7 +49,7 @@ impl AgentWrite<'_> {
         )
     }
 
-    fn post_from_agent_to_agent_with_files(
+    pub(in crate::app) fn post_from_agent_to_agent_with_files(
         &mut self,
         sender: AgentSender<'_>,
         target_entity_id: &str,
@@ -123,26 +123,6 @@ impl AgentWrite<'_> {
 }
 
 impl AppState {
-    /// The same send, for a caller that has already resolved the target's
-    /// conversation owner — `message_workspace_agent`, which addresses an agent
-    /// by the workspace it is on. The scope still holds: a workspace of this
-    /// project has an owner bound to this project.
-    pub(in crate::app) fn post_from_agent_to_agent(
-        &mut self,
-        sender: AgentSender<'_>,
-        target_entity_id: &str,
-        target_agent_id: &str,
-        body: &str,
-    ) -> Result<Value, String> {
-        AgentWrite::inline(self).post_from_agent_to_agent_with_files(
-            sender,
-            target_entity_id,
-            target_agent_id,
-            body,
-            &Default::default(),
-        )
-    }
-
     /// The conversation owner of the agent this send names, or why it is not
     /// this sender's to write to.
     ///

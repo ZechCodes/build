@@ -270,6 +270,7 @@ impl AppState {
         let message = require_str(params, "message")?;
         let viewing_context = parse_viewing_context(params.get("viewing_context"))?;
         let project_id = self.project_of(&run_id)?;
+        crate::app::transactions::AgentWrite::inline(self).resume_workspace_for(&run_id)?;
         let plan_docs = {
             let active = self.runs.get(&run_id).ok_or("unknown run_id")?;
             self.owning_plan_stage_docs(active)

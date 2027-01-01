@@ -329,7 +329,7 @@ impl AppState {
 
     fn claim_suspension(&mut self, row: Workspace) -> Result<Arc<Claim>, String> {
         let boundary = suspension::boundary(&row, self.workspaces.storage_anchor_for(&row.root))?;
-        let lease = self.reserve_workspace(&row.id);
+        let lease = self.reserve_checkout_lifecycle(&row.id, true);
         Ok(Arc::new(Claim {
             row,
             boundary,
@@ -408,12 +408,16 @@ impl crate::app::transactions::AgentWrite<'_> {
     /// Only explicit posts and assignment delivery call this. Notice
     /// publication still records its wake in the existing durable thread.
     pub(in crate::app) fn resume_workspace_for(&mut self, owner: &str) -> Result<(), String> {
-        let Some(row) = self
-            .runs
-            .get(owner)
-            .and_then(|run| self.suspended_workspace_at(&run.worktree.path))
-            .cloned()
-        else {
+        let Some(run) = self.runs.get(owner) else {
+            return Ok(());
+        };
+        if self
+            .workspace_claims
+            .suspension_contains(&run.worktree.path)
+        {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        let Some(row) = self.suspended_workspace_at(&run.worktree.path).cloned() else {
             return Ok(());
         };
         self.refuse_archived_project(&row.project_id)?;

@@ -210,6 +210,7 @@ export function createBridgeHttp({
       deviceId: mint.device_id,
       origin: mint.origin,
       endpointEpoch: mint.endpoint_epoch,
+      ...(mint.option_id && { optionId: mint.option_id }),
       familyId: mint.family_id,
       ...(mint.fingerprint && { fingerprint: mint.fingerprint }),
     };
@@ -232,17 +233,23 @@ export function createBridgeHttp({
     handle.expiry.unref?.();
     return metadata(handle);
   }
-  async function discover(owner, input, expected = {}) {
+  async function discover(owner, input, expected = {}, selection = {}) {
     const binding = capture(owner);
     // One token throughout: the server ties the answer to the challenge's.
     const { accessToken } = getAuth();
     const origin = canonicalOrigin(input);
     const challenge = await hosted(
       expected.device_id ? `/api/devices/${segment(expected.device_id)}/http-discovery` : "/api/bridge-discovery/challenges",
-      { origin },
+      { origin, ...selection },
       binding,
       { accessToken },
     );
+    if (selection.option_id) {
+      if (challenge.origin !== origin) fail("binding_mismatch");
+      for (const [key, value] of Object.entries(selection)) {
+        if (challenge[key] !== value) fail("binding_mismatch");
+      }
+    }
     identifier(challenge.challenge_id, "invalid_response");
     if (expected.device_id && challenge.device_id !== expected.device_id) fail("wrong_bridge");
     if (
@@ -281,19 +288,28 @@ export function createBridgeHttp({
     return adopt(binding, verifiedMint(result, { origin, ...expected }, hostedOrigin));
   }
   function discoverSaved(owner, origin, identity) {
-    exact(identity, ["deviceId", "fingerprint"]);
+    exact(identity, ["deviceId", "fingerprint", "optionId", "endpointEpoch", "pairingGeneration"]);
     const expected = { device_id: identifier(identity.deviceId) };
     if (identity.fingerprint !== undefined) expected.fingerprint = identifier(identity.fingerprint);
-    return discover(owner, origin, expected);
+    if (identity.optionId === undefined) return discover(owner, origin, expected);
+    const selection = {
+      option_id: identifier(identity.optionId),
+      endpoint_epoch: identifier(identity.endpointEpoch),
+      pairing_generation: identifier(identity.pairingGeneration),
+    };
+    expected.endpoint_epoch = selection.endpoint_epoch;
+    if (selection.option_id !== "legacy") expected.option_id = selection.option_id;
+    return discover(owner, origin, expected, selection);
   }
   async function resume(owner, hint) {
-    exact(hint, ["deviceId", "origin", "endpointEpoch", "familyId", "fingerprint"]);
+    exact(hint, ["deviceId", "origin", "endpointEpoch", "familyId", "fingerprint", "optionId"]);
     const binding = capture(owner);
     const expected = {
       device_id: identifier(hint.deviceId),
       family_id: identifier(hint.familyId),
       endpoint_epoch: identifier(hint.endpointEpoch),
     };
+    if (hint.optionId !== undefined && hint.optionId !== "legacy") expected.option_id = identifier(hint.optionId);
     if (hint.origin !== undefined)
       expected.origin = canonicalOrigin(hint.origin);
     if (hint.fingerprint !== undefined)

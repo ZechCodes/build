@@ -907,3 +907,28 @@ test("native model catalog opt-in is gated by the Opening and sends only a fixed
     }
   }
 });
+
+test("native discovery pins the option and pairing before probing and checks the minted option", async (t) => {
+  const binding = { option_id: "home", endpoint_epoch: "epoch", pairing_generation: "pair" };
+  const hint = { deviceId: "device", optionId: "home", endpointEpoch: "epoch", pairingGeneration: "pair" };
+  const origin = "https://bridge.test";
+  const create = (change, option_id) => harness(t, {
+    mint: { option_id },
+    fetch: (url) => url.endsWith("/http-discovery") ? json({
+      ...binding, ...change, origin, device_id: "device", challenge_id: "id",
+      nonce: "x".repeat(32), issuer: "https://getbuild.ing", expires_at: Date.now() / 1000 + 60,
+    }) : null,
+  });
+  const good = create({}, "home");
+  const id = await good.bridge.discoverSaved(good.owner, origin, hint);
+  assert.equal(id.optionId, "home");
+  assert.deepEqual(JSON.parse(good.requests[0].opts.body), { origin, ...binding });
+  for (const change of [{ pairing_generation: "old" }, { option_id: "other" }, { endpoint_epoch: "old" }]) {
+    const stale = create(change, "home");
+    await assert.rejects(stale.bridge.discoverSaved(stale.owner, origin, hint));
+    assert.equal(stale.requests.length, 1);
+  }
+  const wrong = create({}, "other");
+  await assert.rejects(wrong.bridge.discoverSaved(wrong.owner, origin, hint));
+  await assert.rejects(wrong.bridge.resume(wrong.owner, { deviceId: "device", origin, optionId: "home", endpointEpoch: "epoch", familyId: "family" }));
+});

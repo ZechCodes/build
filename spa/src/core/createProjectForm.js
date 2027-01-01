@@ -12,8 +12,17 @@ function environmentOption(target, devices) {
   return { value: target.key, label };
 }
 
+function environmentChoices(state, targets) {
+  const options = targets.map(target => environmentOption(target, state.folderReferences.devices));
+  if (state.missingEnvironment) {
+    const { value, label } = environmentOption(state.target, state.folderReferences.devices);
+    options.unshift({ value, label: `${label} (unavailable)`, disabled: true });
+  }
+  return options;
+}
+
 function environmentField(state, targets) {
-  const [first, ...choices] = targets.map(target => environmentOption(target, state.folderReferences.devices));
+  const [first, ...choices] = environmentChoices(state, targets);
   const canCreate = state.newEnvironmentDevices.length > 0;
   const entries = createPickerOptions({
     first: first || { value: "", label: "Choose an environment", disabled: true },
@@ -37,7 +46,7 @@ function projectAgentField(state) {
         ${isolationOptionsHtml(state.isolation, null, { inheritLabel: "Inherit environment's setting" })}</select></label>`;
   }
   if (state.agentOffline) return '<div class="project-field">Project agent<span class="sub">This device is offline. Reconnect to choose a project agent.</span></div>';
-  return `<div data-project-agent-picker></div>${state.agentIssue ? `<p class="warn" role="alert">${esc(state.agentIssue)}</p>` : ""}`;
+  return `<div class="project-agent-field" data-project-agent-picker></div>${state.agentIssue ? `<p class="warn" role="alert">${esc(state.agentIssue)}</p>` : ""}`;
 }
 
 export function createProjectFormHtml(state, targets) {

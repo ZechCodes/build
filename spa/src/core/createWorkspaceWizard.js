@@ -212,9 +212,15 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     state.withoutWorkspace=state.projectOnly && (!target || state.createProjectAgent);
     if(state.agentSelection?.deviceId !== target?.deviceId)state.agentSelection=null;
   }
+  function missingEnvironment() {
+    const target=state.target;
+    return state.projectOnly && target?.kind==='environment' && !state.operationId && !state.busy
+      && !state.sections.some(section=>section.targets.some(row=>row.key===target.key));
+  }
   function updateAdvanced() {
     syncEnvironmentTarget();
     updateCreationMode();
+    state.missingEnvironment=missingEnvironment();
     state.agentIssue=state.projectOnly && state.createProjectAgent ? agentPickerOptions().issue : "";
     state.showAdvanced=state.target?.kind !== 'project' && snapshot.features?.[state.target?.deviceId]?.addedSources === true;
   }
@@ -286,7 +292,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       askedCatalogDevice=options.deviceId;
       void deviceCatalog(options.deviceId).catch(()=>{});
       if(state.projectOnly && !state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
-        void loadProjectAgentSetting(options.deviceId,deviceCall(options.deviceId),host).catch(()=>{});
+        void loadProjectAgentSetting(options.deviceId,deviceCall(options.deviceId),modal.body).catch(()=>{});
       }
     }
     mountProjectAgentPicker(host,{...options,disabled:state.busy || !!state.operationId,onChange:choice=>{
@@ -367,9 +373,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   }
   async function submit() {
     if(submitting || state.operationId) return;
-    if(!state.target){
+    if(!state.target || state.missingEnvironment){
       state.error=state.projectOnly ? 'Choose an environment.' : 'Choose a project or environment.';
-      paint();modal.body.querySelector('#create-workspace-search')?.focus();return;
+      paint();focusPage();return;
     }
     if(!validSubmission())return;
     state.projectAgent=selectedProjectAgent();
@@ -387,7 +393,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await deleteDraft(address);dispose();await modal.close();(options.navigate || go)(route);
   }
   async function submitDurable(continues=state.continues) {
-    const attempt=submitCreateWorkspace({...draftOf(state),projectName:optionalProjectName(state,snapshot),continues,draft:draftOf(state)});
+    const submitted=draftOf(state);
+    if(state.projectOnly && !state.showAdvanced)submitted.addedSources=[];
+    const attempt=submitCreateWorkspace({...submitted,projectName:optionalProjectName(state,snapshot),continues,draft:submitted});
     await attempt.ready;
     state.operationId=attempt.operationId;state.busy=false;
     await draft.write(draftOf(state));

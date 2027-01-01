@@ -316,7 +316,7 @@ export function createBridgeHttp({
       expected.fingerprint = identifier(hint.fingerprint);
     const result = await hosted(
       `/api/devices/${segment(hint.deviceId)}/http-credentials`,
-      { family_id: hint.familyId, endpoint_epoch: hint.endpointEpoch },
+      { family_id: hint.familyId, endpoint_epoch: hint.endpointEpoch, ...(expected.option_id && { option_id: expected.option_id }) },
       binding,
       { accessToken: getAuth().accessToken },
     );

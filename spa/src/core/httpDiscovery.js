@@ -50,11 +50,14 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, is
 
   const renew = async (identity) => verifyMint(await hosted(`/api/devices/${encodeURIComponent(identity.deviceId)}/http-credentials`, {
     family_id: identity.familyId, endpoint_epoch: identity.endpointEpoch,
+    ...(identity.optionId && { option_id: identity.optionId }),
   }), identity.origin, identity);
 
   const verifySaved = (pending, identity) => {
     verifyPending(pending, identity.origin);
     if (pending.device_id !== identity.deviceId) throw httpFailure("wrong_bridge");
+    if (identity.optionId && (pending.option_id !== identity.optionId || pending.endpoint_epoch !== identity.endpointEpoch
+      || pending.pairing_generation !== identity.pairingGeneration)) throw httpFailure("binding_mismatch");
     return pending;
   };
 
@@ -90,6 +93,7 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, is
     let closed = false;
     let renewing = null;
     const identity = Object.freeze({
+      ...(mint.option_id && { optionId: mint.option_id }),
       deviceId: mint.device_id, origin: mint.origin, endpointEpoch: mint.endpoint_epoch, familyId: mint.family_id,
       name: typeof mint.name === "string" ? mint.name : "", fingerprint: typeof mint.fingerprint === "string" ? mint.fingerprint : "",
     });
@@ -126,7 +130,10 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, is
       const origin = canonicalBridgeOrigin(identity.origin);
       if (!nonempty(identity.deviceId)) throw httpFailure("protocol");
       const path = `/api/devices/${encodeURIComponent(identity.deviceId)}/http-discovery`;
-      const pending = await hosted(path, { origin }).catch((error) => {
+      const binding = identity.optionId ? {
+        option_id: identity.optionId, endpoint_epoch: identity.endpointEpoch, pairing_generation: identity.pairingGeneration,
+      } : {};
+      const pending = await hosted(path, { origin, ...binding }).catch((error) => {
         if ([401, 403].includes(error.status)) throw httpFailure("sign_in");
         throw error;
       });
@@ -147,5 +154,6 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, is
 }
 
 function matchesSavedDevice(mint, identity) {
+  if (identity.optionId && ((mint.option_id ?? "legacy") !== identity.optionId || mint.endpoint_epoch !== identity.endpointEpoch)) return false;
   return mint.device_id === identity.deviceId && (!identity.fingerprint || mint.fingerprint === identity.fingerprint);
 }

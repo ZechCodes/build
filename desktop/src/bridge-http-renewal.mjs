@@ -21,6 +21,7 @@ export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, h
       credentialsPath(mint),
       {
         family_id: mint.family_id,
+        ...(mint.option_id && { option_id: mint.option_id }),
         endpoint_epoch: mint.endpoint_epoch,
         ...(previousToken && { previous_token: previousToken }),
       },

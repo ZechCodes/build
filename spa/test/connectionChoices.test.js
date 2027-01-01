@@ -276,3 +276,14 @@ it("refuses Keep after reassignment at the same address or a switch to Automatic
   await expect(keepConnection(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
   expect(read().selectedId).toBe("automatic");
 });
+
+it("retires choices and rendered picks when the same device and keys are paired again", async () => {
+  App.devices = [{ ...personal, pairing_generation: "a".repeat(64) }];
+  await restoreHttpConnections();
+  const previous = offer("personal");
+  await selectConnectionOption(id, previous);
+  App.devices = [{ ...personal, pairing_generation: "b".repeat(64) }];
+  await reload();
+  expect(read().selectedId).toBe("automatic");
+  await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
+});

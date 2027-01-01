@@ -932,3 +932,9 @@ test("native discovery pins the option and pairing before probing and checks the
   await assert.rejects(wrong.bridge.discoverSaved(wrong.owner, origin, hint));
   await assert.rejects(wrong.bridge.resume(wrong.owner, { deviceId: "device", origin, optionId: "home", endpointEpoch: "epoch", familyId: "family" }));
 });
+
+test("native resume sends the option with the family and epoch", async (t) => {
+  const h = harness(t, { mint: { option_id: "home" } });
+  await h.bridge.resume(h.owner, { deviceId: "device", origin: "https://bridge.test", optionId: "home", endpointEpoch: "epoch", familyId: "family" });
+  assert.deepEqual(JSON.parse(h.requests[0].opts.body), { family_id: "family", endpoint_epoch: "epoch", option_id: "home" });
+});

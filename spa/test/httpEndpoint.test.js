@@ -12,7 +12,7 @@ describe("bridge endpoint authority", () => {
   });
 
   it.each([
-    "http://localhost", "https://user:pass@bridge.example", "https://bridge.example/path",
+    "https://bridge.example:", "https://[::1]:", "http://localhost", "https://user:pass@bridge.example", "https://bridge.example/path",
     "https://bridge.example/?secret=x", "https://bridge.example/#x", "https://bridge.example.",
     "https://127.1", "https://0x7f000001", "https://0177.0.0.1", "https://2130706433",
     "https://[fe80::1%25eth0]", "https://bridge.example\\evil", "https://bridge.example/../",

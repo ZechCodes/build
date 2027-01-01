@@ -1143,7 +1143,7 @@ takes an optional **`agent_name`** — spelled differently because `name` on
 how a caller names the wrong one. An agent with the **`set_name`** MCP tool
 can choose its own name until the user chooses one.
 
-**User choice (3.93.0).** Devices advertising `agent.rename` accept
+**User choice (3.94.0).** Devices advertising `agent.rename` accept
 `{entity_id, agent_id, name}` for any member of that roster, including the
 project coordinator and ended agents. The reply gives `{agent_id, name}`
 with the effective name or `null` for an unnamed agent. A blank name

@@ -28,12 +28,14 @@ function key(key, target = document.activeElement) {
   return target.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true }));
 }
 
-it("starts on the device's project agent and offers only the cached startable harnesses", () => {
+it("uses the device's Project Builder settings and offers only the cached startable harnesses", () => {
   const defaultChoice = { provider: "codex", model: "sol", effort: "low" };
   const onChange = vi.fn();
   mountProjectAgentPicker(host, { catalog, defaultChoice, onChange });
   expect(trigger().textContent).toContain("Sol · low");
   expect(trigger().previousElementSibling.classList.contains("create-label")).toBe(true);
+  expect(trigger().previousElementSibling.textContent).toBe("Project Builder");
+  expect(host.querySelector(".project-agent-picker-popup").getAttribute("aria-label")).toBe("Project Builder choices");
   expect(trigger().querySelector('[data-harness-icon="codex_app_server"]')).not.toBeNull();
   trigger().click();
   expect(harnesses().map(button => button.getAttribute("aria-label"))).toEqual(["Default", "Claude Code", "Codex"]);

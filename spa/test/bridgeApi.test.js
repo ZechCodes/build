@@ -149,7 +149,7 @@ describe("adapter selection", () => {
       alerts: { v1: false, snooze: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
-      workspaces: { measureSizes: false, setLocked: false, suspends: false },
+      workspaces: { measureSizes: false, setLocked: false, setAutoSuspend: false, suspends: false },
       webhooks: { v1: false },
       rift: { install: false },
     });
@@ -597,11 +597,11 @@ it("requires both API 3.90 or later and the named setup capability", () => {
   expect(supports([])).toBe(false);
 });
 
-it("offers Rename only with the 3.93 agent.rename capability", () => {
+it("offers Rename only with the 3.94 agent.rename capability", () => {
   const supports = (api_version, capabilities) => v1.capabilitiesOf({ api_version, capabilities }).agents.rename;
-  expect(supports("3.92.0", ["agent.rename"])).toBe(false);
-  expect(supports("3.93.0", [])).toBe(false);
-  expect(supports("3.93.0", ["agent.rename"])).toBe(true);
+  expect(supports("3.93.0", ["agent.rename"])).toBe(false);
+  expect(supports("3.94.0", [])).toBe(false);
+  expect(supports("3.94.0", ["agent.rename"])).toBe(true);
 });
 
 it("requires both 3.92 and inbox.pin", () => {

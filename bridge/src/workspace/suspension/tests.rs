@@ -398,6 +398,7 @@ fn suspension_recovers_when_resume_is_interrupted_between_destinations() {
 // ---- review 2205 proofs: each asserts the SAFE behaviour ----
 type Gap = Box<dyn FnOnce(&Path)>;
 thread_local! { pub(super) static GAP: std::cell::RefCell<Option<Gap>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { pub(super) static RETAINED_MOVED: std::cell::RefCell<Option<Gap>> = const { std::cell::RefCell::new(None) }; }
 
 fn try_suspend(fixture: &Fixture) -> Result<Workspace> {
     let mut blocked = Vec::new();
@@ -510,12 +511,7 @@ fn suspension_space_counts_a_hardlinked_file_as_kept_if_any_link_stays() {
     let output = checkout.join("__pycache__");
     fs::create_dir(&output).unwrap();
     let baseline = f.prepare().space();
-    // Move the retained directory as a unit. Moving the hard-linked file
-    // itself would change the discarded alias's ctime and trigger the
-    // staged-inventory guard.
-    let retained = checkout.join(".env");
-    fs::create_dir(&retained).unwrap();
-    let local = retained.join("data");
+    let local = checkout.join(".env");
     fs::write(&local, vec![42; 2 << 20]).unwrap();
     fs::hard_link(&local, output.join("alias")).unwrap();
 
@@ -529,6 +525,33 @@ fn suspension_space_counts_a_hardlinked_file_as_kept_if_any_link_stays() {
     back(&f, &suspended).unwrap();
     assert_eq!(fs::metadata(local).unwrap().len(), 2 << 20);
     assert!(!output.exists());
+}
+
+#[test]
+fn suspension_refuses_a_hardlink_edit_after_its_retained_name_moves() {
+    let f = Fixture::new();
+    let (_, checkout) = private(&f);
+    let output = checkout.join("__pycache__");
+    fs::create_dir(&output).unwrap();
+    let local = checkout.join(".env");
+    fs::write(&local, b"original").unwrap();
+    fs::hard_link(&local, output.join("alias")).unwrap();
+    RETAINED_MOVED.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|discard| {
+            let alias = discard.join("__pycache__/alias");
+            let last_modified = fs::metadata(&alias).unwrap().modified().unwrap();
+            fs::write(&alias, b"new data").unwrap();
+            fs::File::open(alias)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(last_modified))
+                .unwrap();
+        }));
+    });
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("changed after the final move"), "{error}");
+    assert_eq!(fs::read(local).unwrap(), b"new data");
+    assert_eq!(fs::read(output.join("alias")).unwrap(), b"new data");
+    assert!(f.read_after_restart().suspension.is_none());
 }
 
 fn private(fixture: &Fixture) -> (PathBuf, PathBuf) {
@@ -710,8 +733,18 @@ fn r2205_c_private_reflog_only_commit() {
     git_in(&checkout, &["update-ref", "-d", "ORIG_HEAD"]);
     let row = try_suspend(&f).expect("a recoverable reflog-only commit can be suspended");
     let transaction = &row.suspension.as_ref().unwrap().transaction;
-    let pin = format!("refs/build/suspension/{transaction}/{oid}");
-    assert_eq!(rev(&source, &pin), oid);
+    let pins = transaction_refs(&source, transaction);
+    assert_eq!(pins.len(), 1);
+    assert_eq!(
+        rev(&source, &format!("{}^{{commit}}", pins[0])),
+        rev(&source, &pins[0])
+    );
+    assert!(git2::Repository::open(&source)
+        .unwrap()
+        .find_commit(git2::Oid::from_str(&rev(&source, &pins[0])).unwrap())
+        .unwrap()
+        .parent_ids()
+        .any(|parent| parent.to_string() == oid));
     let foreign = "refs/build/suspension/other-transaction/retained";
     git_in(&source, &["update-ref", foreign, "main"]);
     back(&f, &row).unwrap();
@@ -1726,4 +1759,181 @@ fn suspension_rebuilds_872_packed_tracking_refs_and_handles_a_changed_namespace(
     );
     assert!(repo.find_reference(old_name).is_err());
     assert_eq!(rev(&checkout, new_name), rev(&source, new_name));
+}
+
+#[test]
+fn suspension_ignores_copied_transaction_refs_after_the_source_releases_them() {
+    let first = Fixture::new();
+    let (source, first_checkout) = private(&first);
+    git_in(
+        &first_checkout,
+        &["commit", "--allow-empty", "-m", "Another workspace's work"],
+    );
+    let recovery_tip = rev(&first_checkout, "HEAD");
+    git_in(&first_checkout, &["reset", "--hard", "HEAD~1"]);
+    let suspended_first = try_suspend(&first).unwrap();
+    let transaction = &suspended_first.suspension.as_ref().unwrap().transaction;
+    let foreign = transaction_refs(&source, transaction).pop().unwrap();
+
+    let (second, checkout) = clone_during_suspension(&source);
+    // Fetch the source refs Rift would have copied with the Git directory.
+    git_in(
+        &checkout,
+        &[
+            "fetch",
+            source.to_str().unwrap(),
+            "+refs/build/suspension/*:refs/build/suspension/*",
+        ],
+    );
+    git_in(&checkout, &["pack-refs", "--all"]);
+    assert_eq!(rev(&checkout, &foreign), rev(&source, &foreign));
+    back(&first, &suspended_first).unwrap();
+    git_in(&source, &["gc", "--prune=now"]);
+    assert!(transaction_refs(&source, transaction).is_empty());
+    assert!(!has(&source, &recovery_tip));
+    assert!(has(&checkout, &recovery_tip));
+
+    let head = rev(&checkout, "HEAD");
+    fs::write(checkout.join(".env"), "local secret").unwrap();
+    let suspended_second = try_suspend(&second).unwrap();
+    assert!(
+        !serde_json::to_string(suspended_second.suspension.as_ref().unwrap())
+            .unwrap()
+            .contains(&recovery_tip)
+    );
+    back(&second, &suspended_second).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), head);
+    assert_eq!(
+        fs::read_to_string(checkout.join(".env")).unwrap(),
+        "local secret"
+    );
+    assert!(git2::Repository::open(&checkout)
+        .unwrap()
+        .find_reference(&foreign)
+        .is_err());
+}
+
+fn clone_during_suspension(source: &Path) -> (Fixture, PathBuf) {
+    let mut second = Fixture::new();
+    let directory = &mut second.row.directories[0];
+    let checkout = directory.path.clone();
+    git_in(
+        &directory.source_path,
+        &["worktree", "remove", "--force", checkout.to_str().unwrap()],
+    );
+    git_in(source, &["branch", "second", "main"]);
+    git_in(
+        source,
+        &[
+            "clone",
+            "--branch",
+            "second",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    directory.branch = Some("second".into());
+    directory.source_path = source.to_path_buf();
+    crate::workspace::persist_review_workspace(&second.row).unwrap();
+    (second, checkout)
+}
+
+#[test]
+fn suspension_compacts_a_thousand_distinct_branch_tips() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let mut tips = Vec::new();
+    {
+        let source = git2::Repository::open(&source).unwrap();
+        let checkout = git2::Repository::open(&checkout).unwrap();
+        let parent = source.head().unwrap().peel_to_commit().unwrap();
+        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        for index in 0..1000 {
+            let name = format!("refs/heads/tip-{index}");
+            let oid = source
+                .commit(
+                    Some(&name),
+                    &signature,
+                    &signature,
+                    &name,
+                    &parent.tree().unwrap(),
+                    &[&parent],
+                )
+                .unwrap();
+            let data = source.odb().unwrap();
+            let data = data.read(oid).unwrap();
+            assert_eq!(
+                checkout
+                    .odb()
+                    .unwrap()
+                    .write(git2::ObjectType::Commit, data.data())
+                    .unwrap(),
+                oid
+            );
+            checkout.reference(&name, oid, false, "fixture").unwrap();
+            tips.push(oid);
+        }
+    }
+
+    let row = try_suspend(&f).unwrap();
+    let transaction = &row.suspension.as_ref().unwrap().transaction;
+    let refs = transaction_refs(&source, transaction);
+    assert_eq!(refs.len(), 1);
+    let pinned = git2::Repository::open(&source).unwrap();
+    let pinned = pinned
+        .find_reference(&refs[0])
+        .unwrap()
+        .peel_to_commit()
+        .unwrap();
+    let parents: std::collections::HashSet<_> = pinned.parent_ids().collect();
+    assert!(tips.iter().all(|oid| parents.contains(oid)));
+    back(&f, &row).unwrap();
+    assert!(transaction_refs(&source, transaction).is_empty());
+    assert_eq!(rev(&checkout, "tip-999"), tips[999].to_string());
+}
+
+#[test]
+fn suspension_resumes_legacy_per_object_pins() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    git_in(
+        &checkout,
+        &["commit", "--allow-empty", "-m", "local object"],
+    );
+    let tip = rev(&checkout, "HEAD");
+    let mut prepared = f.prepare();
+    prepared.record.checkouts[0].git.compact_pins = None;
+    let row = prepared.suspend(&f.row, &f.boundary(), stop()).unwrap();
+    let saved = row.suspension.as_ref().unwrap();
+    let pin = format!("refs/build/suspension/{}/{tip}", saved.transaction);
+    assert_eq!(rev(&source, &pin), tip);
+    let restored = f.read_after_restart();
+    back(&f, &restored).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), tip);
+    assert!(transaction_refs(&source, &saved.transaction).is_empty());
+}
+
+#[test]
+fn suspension_completed_space_flag_depends_only_on_removed_entries() {
+    let mut measurement = Space {
+        before_bytes: 24_576,
+        retained_bytes: 4096,
+        freed_bytes: 0,
+        upper_limit: true,
+    };
+    measurement.completed();
+    assert_eq!(measurement.before_bytes, measurement.retained_bytes);
+    assert!(!measurement.upper_limit);
+    measurement.account_removed(DiskSpace {
+        bytes: 16_384,
+        upper_limit: false,
+    });
+    assert_eq!(measurement.freed_bytes, 16_384);
+    assert!(!measurement.upper_limit);
+    measurement.account_removed(DiskSpace {
+        bytes: 4096,
+        upper_limit: true,
+    });
+    assert_eq!(measurement.freed_bytes, 20_480);
+    assert!(measurement.upper_limit);
 }

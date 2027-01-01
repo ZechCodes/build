@@ -227,9 +227,9 @@ it("names the coordinator from the cached project and preserves a chosen name on
   const pin = { id: "project-1" };
   const feed = { projects: [project], items: [conversation("p", [pin])] };
   const label = () => assigneeOptions(assignableAgents(feed, PROJECT_KEY)).find(row => row.kind === "project_agent").label;
-  expect(label()).toBe("Build Bot");
+  expect(label()).toBe("Build Builder");
   project.name = "North Bot";
-  expect(label()).toBe("North Bot");
+  expect(label()).toBe("North Bot Builder");
   pin.name = "Scout";
   expect(label()).toBe("Scout");
   expect(agentLabels(assignableAgents(feed, PROJECT_KEY))[pin.id]).toBe("Scout");

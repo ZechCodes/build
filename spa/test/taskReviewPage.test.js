@@ -320,7 +320,7 @@ it("updates reviewer and author names from the feed while preserving saved ident
   await mount({ ...pr, pull_request: { ...pr.pull_request, author: pin.id } }, { ...support, pullRequests: true, author: true },
     { task: () => task, projectKey, feed });
   const people = () => document.querySelector("[data-review-people]").textContent;
-  expect(people()).toContain("by @Build Bot · Deciding reviewer: @Scout");
+  expect(people()).toContain("by @Build Builder · Deciding reviewer: @Scout");
   pin.name = "Guide";
   delete agent.name;
   page.feedMoved();

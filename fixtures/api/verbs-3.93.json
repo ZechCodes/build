@@ -1,6 +1,6 @@
 {
-  "api_version": "3.92.0",
-  "commit": "6ec5b196",
+  "api_version": "3.93.0",
+  "commit": "d4f81d00",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -223,6 +223,7 @@
     "workspace.rename",
     "workspace.resume",
     "workspace.retry",
+    "workspace.set_auto_suspend",
     "workspace.set_compaction",
     "workspace.set_locked",
     "workspace.suspend",
@@ -587,6 +588,7 @@
     "workspace.rename",
     "workspace.resume",
     "workspace.retry",
+    "workspace.set_auto_suspend",
     "workspace.set_compaction",
     "workspace.set_locked",
     "workspace.suspend",

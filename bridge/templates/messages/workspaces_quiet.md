@@ -1,4 +1,4 @@
-{quiet} had no activity for {hours} hours or more. This is Build's daily list of every quiet workspace, including ones it listed on earlier days. This message is from Build, not from the user.
+{quiet} had no activity for {hours} hours or more. This is Build's daily report for the Project Builder. Each automatic suspension appears once. Other quiet workspaces can appear again on later days. This message is from Build, not from the user.
 
 {workspaces}
 

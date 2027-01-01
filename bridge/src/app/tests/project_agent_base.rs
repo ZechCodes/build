@@ -784,7 +784,7 @@ fn a_workspace_agents_native_post_is_not_given_the_project_prompt() {
         said.cold
     );
     assert!(
-        !said.cold.contains("agent for the project"),
+        !said.cold.contains("You are the Project Builder"),
         "{}",
         said.cold
     );

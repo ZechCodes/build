@@ -283,15 +283,15 @@ describe("project agent creation progress", () => {
     const steps = [["project", "done"], ["agent", "done"]];
     if (!withoutWorkspace) steps.push(["workspace", "done"]);
     expect(model.steps.map(({ step, state }) => [step, state])).toEqual(steps);
-    expect(model.steps[1].label).toBe("Creating project agent");
+    expect(model.steps[1].label).toBe("Creating Project Builder");
   });
 
   it.each([true, false])("offers agent recovery when the project landed and its agent failed (project-only: %s)", withoutWorkspace => {
     const model = createWorkspaceProgressModel(agentFailure(withoutWorkspace));
     expect(model.steps[1]).toMatchObject({ step: "agent", state: "failed" });
     if (!withoutWorkspace) expect(model.steps[2]).toMatchObject({ step: "workspace", state: "waiting" });
-    expect(model.message).toBe("Project Payments was created. Its project agent could not be created. harness unavailable");
-    expect(model.actions).toEqual([["retryAgent", "Try project agent again"], ["keep", "Keep it"], ["discard", "Discard this project"]]);
+    expect(model.message).toBe("Project Payments was created. Its Project Builder could not be created. harness unavailable");
+    expect(model.actions).toEqual([["retryAgent", "Try Project Builder again"], ["keep", "Keep it"], ["discard", "Discard this project"]]);
   });
 
   it("retains the agent as done when the later workspace step fails", () => {

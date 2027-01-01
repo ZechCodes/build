@@ -5,7 +5,7 @@
 import { appIconCount, paintAppIcon } from "./appIconBadge.js";
 import { visibleProjectRows } from "./archivedProjectModel.js";
 import { alertsAt, alertsAtPlaces, alertsOnDevices, hasSnoozedAlertAt } from "./attentionBubble.js";
-import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
+import { publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { inboxStatusGroups } from "./inboxFolds.js";
 import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
@@ -171,16 +171,14 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
       : { result: status, options, headingAlerts: foldedAlerts(status.groups, options.expanded) };
     const { result, metadata, headingAlerts } = projection;
     const deviceIds = devices.map((device) => device.id);
-    const everyAlert = alertsOnDevices(deviceIds);
     paintAppIcon(appIconCount({ rows, deviceIds, totalUnread: result.totalUnread }));
-    publishInboxAttentionCount(result.totalUnread, everyAlert);
     publishUnreadConversations(result.unreadConversations, alertsAtPlaces(result.unreadRows.map(alertPlace)));
     header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
       menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;
     const openRows = new Map(Object.values(result.groups).flat().map(row => [row.key, row]));
     const deadline = drawGroups(list, { ...projection.options, headingAlerts }, result, metadata, openRows);
-    syncDiagnostics.inbox(result.totalUnread, everyAlert);
+    syncDiagnostics.inbox(result.totalUnread, alertsOnDevices(deviceIds));
     return deadline;
   }
 

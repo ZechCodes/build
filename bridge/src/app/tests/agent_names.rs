@@ -709,7 +709,7 @@ fn user_rename_on_project_agents_checks_both_chosen_and_derived_names() {
     );
     assert_eq!(
         rename(&mut state, &owner, &pin, "")["result"]["name"],
-        "Example Bot"
+        "Example Builder"
     );
     let cleared = rename(&mut state, &owner, &worker, "");
     assert_eq!(cleared["result"], json!({"agent_id":worker, "name":null}));

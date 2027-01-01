@@ -49,6 +49,6 @@ export function harnessIconHtml(providerId) {
  */
 export function agentIconHtml({ provider = "", isProjectAgent = false, projectBadge = null } = {}) {
   if (!isProjectAgent || !projectBadge) return harnessIconHtml(provider);
-  const title = provider ? ` title="Project agent · ${esc(providerLabel(provider))}"` : "";
+  const title = provider ? ` title="Project Builder · ${esc(providerLabel(provider))}"` : "";
   return `<span class="rail-harness-icon" data-harness-icon="project"${title} aria-hidden="true">${identityBadgeHtml(projectBadge)}</span>`;
 }

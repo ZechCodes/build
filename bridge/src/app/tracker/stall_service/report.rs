@@ -132,9 +132,7 @@ fn report_line(
         Some(id) => agents.get(id).map_or((id, "unavailable"), |agent| {
             (agent.name.as_deref().unwrap_or(id), agent.state)
         }),
-        None if fact.assignee == Some(Assignee::ProjectAgent) => {
-            ("project coordinator", "unavailable")
-        }
+        None if fact.assignee == Some(Assignee::ProjectAgent) => ("Project Builder", "unavailable"),
         None => ("unassigned", "no agent"),
     };
     let assignee = assignee.split_whitespace().collect::<Vec<_>>().join(" ");

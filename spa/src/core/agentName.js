@@ -41,8 +41,8 @@ export function projectAgentName(projectName, pin) {
   const chosen = agentName(pin);
   if (chosen) return chosen;
   const project = normalizedAgentName(projectName);
-  if (!project) return "Project agent";
-  return /(?:^| )bot$/i.test(project) ? project : `${project} Bot`;
+  if (!project) return "Project Builder";
+  return /(?:^| )builder$/i.test(project) ? project : `${project} Builder`;
 }
 
 /**

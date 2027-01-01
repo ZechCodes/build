@@ -10,7 +10,7 @@ const SETTINGS = [
   setting("connection", "Bridge address", '[data-connection-choice] .connection-option:has(.connection-option-address)', "url https personal tunnel remove"),
   setting("connection", "Browser network permission", "[data-http-permission]", "local network access allow"),
   setting("agents", "Fallback agent", "#defaultharness", "default harness provider"),
-  setting("project-agent", "Project agent", "#projectagentharness", "coordinator harness model effort reasoning"),
+  setting("project-agent", "Project Builder", "#projectagentharness", "project agent coordinator harness model effort reasoning"),
   setting("models", "Agent roles", "[data-role]", "models implementation review planning effort"),
   setting("compaction", "Compaction thresholds", "[data-compaction-tokens]", "auto compact context tokens limit inherit"),
   setting("isolation", "Work isolation", "[data-isolation=select]", "worktree rift copy on write install"),

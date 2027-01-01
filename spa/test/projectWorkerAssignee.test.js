@@ -144,7 +144,7 @@ describe("project worker identities", () => {
   it("renders the worker's own name and harness while preserving coordinator fallback", () => {
     expect(actorName(actor, context)).toBe("Rail builder");
     expect(actorName(worker.id, context)).toBe("Rail builder");
-    expect(actorName({ kind: "agent", agent_id: pin.id }, context)).toBe("Build Bot");
+    expect(actorName({ kind: "agent", agent_id: pin.id }, context)).toBe("Build Builder");
     expect(taskAvatarHtml(actor, context)).toContain("is-harness");
     expect(actorHref(actor, context)).toContain("agent=project-worker");
   });

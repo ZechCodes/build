@@ -30,6 +30,10 @@
 //! same final deadline bounds the child, checks and moves. The reservation
 //! ends before trash is emptied off the mutex.
 
+mod automatic;
+#[cfg(test)]
+pub(in crate::app) use automatic::before_auto_suspend_inspection;
+use automatic::AutomaticOutcomes;
 mod capture;
 mod digest;
 mod explicit;
@@ -66,6 +70,17 @@ const NUDGE_SETTLE: Duration = Duration::from_secs(5);
 
 /// Where the service's own deliveries are charged on the frame clock.
 const SWEEP_METHOD: &str = "workspace.reclaim_sweep";
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_IDLE_DIGEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn before_idle_digest_for_test(hook: impl FnOnce() + 'static) {
+    BEFORE_IDLE_DIGEST.with_borrow_mut(|slot| assert!(slot.replace(Box::new(hook)).is_none()));
+}
 
 /// Every task that links a workspace, by workspace id, or why the tasks
 /// could not be read.
@@ -123,6 +138,13 @@ struct Quiet {
     record: LifecycleRecord,
     /// No digest has listed it since it went quiet.
     first: bool,
+    suspended: Option<ReportedSuspension>,
+    opted_out: bool,
+}
+
+struct ReportedSuspension {
+    space: crate::workspace::suspension::Space,
+    since_resumed: bool,
 }
 
 fn now_ms() -> i64 {
@@ -320,14 +342,19 @@ impl AppState {
     }
 
     pub(in crate::app) fn sweep_idle_digests(
-        state: &AppMutex,
+        state: &Arc<AppMutex>,
         now_ms: i64,
         policy: &ReclaimPolicy,
     ) {
+        let outcomes = Self::auto_suspend_quiet(state, now_ms, policy);
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_IDLE_DIGEST.with(std::cell::RefCell::take) {
+            hook();
+        }
         LoggedAppLock::lock_planned(state, "workspace.reclaim.digest", |app| {
-            app.idle_digest_claims(now_ms, policy)
+            app.idle_digest_claims(now_ms, policy, &outcomes)
         })
-        .publish_idle_digests(now_ms, policy);
+        .publish_idle_digests(now_ms, policy, &outcomes);
     }
 
     /// Drop a quiet workspace's build output, under a reservation, and answer
@@ -807,7 +834,7 @@ impl AppState {
     }
 
     /// The newest message in the workspace's conversation.
-    fn conversation_activity_of(&self, workspace: &Workspace) -> Option<i64> {
+    pub(super) fn conversation_activity_of(&self, workspace: &Workspace) -> Option<i64> {
         self.workspace_conversation_owner(workspace)
             .and_then(|owner| self.session_summary(&owner).last_activity_ms)
     }
@@ -846,7 +873,7 @@ impl AppState {
 
     /// One of the user's terminals open anywhere in the workspace. A shell's
     /// tab lasts exactly as long as its process.
-    fn terminal_open_within(&self, root: &Path) -> bool {
+    pub(super) fn terminal_open_within(&self, root: &Path) -> bool {
         self.session_registry.pending_shell_within(root)
             || self
                 .session_registry
@@ -909,7 +936,7 @@ impl AppState {
         policy: &ReclaimPolicy,
     ) {
         self.settle_measured(measured, now_ms, policy);
-        self.publish_idle_digests(now_ms, policy);
+        self.publish_idle_digests(now_ms, policy, &AutomaticOutcomes::new());
     }
 
     /// Keep what was measured and record each prune on its linked tasks.
@@ -963,8 +990,13 @@ impl AppState {
 
     /// Send each project agent its daily digest once it is due, keeping when
     /// each listed workspace was noticed.
-    fn publish_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) {
-        if self.send_idle_digests(now_ms, policy) {
+    fn publish_idle_digests(
+        &mut self,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+        outcomes: &AutomaticOutcomes,
+    ) {
+        if self.send_idle_digests(now_ms, policy, outcomes) {
             self.persist_workspace_lifecycle();
             self.publish_workspace_lifecycle();
         }
@@ -1058,7 +1090,7 @@ fn subject_from_workspace(
             .map(|directory| (directory.path.clone(), directory.branch.clone()))
             .collect(),
         holds,
-        conversation_activity_ms,
+        conversation_activity_ms: conversation_activity_ms.max(workspace.resumed_at_ms()),
         previous,
         tasks: tasks.unwrap_or_default(),
     }

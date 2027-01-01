@@ -2962,7 +2962,7 @@ describe("the strip's watched agents (#105)", () => {
         expect(projectBubble()?.classList.contains("active")).toBe(true);
         expect(projectBubble().classList.contains("rail-bubble-unwatched")).toBe(true);
       });
-      expect(bubbleTooltip(projectBubble()).purpose).toBe("Project agent");
+      expect(bubbleTooltip(projectBubble()).purpose).toBe("Project Builder");
 
       bubbleOf("ag-one").click();
       await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
@@ -2980,7 +2980,7 @@ describe("the strip's watched agents (#105)", () => {
         expect(projectBubble()?.classList.contains("active")).toBe(true);
         expect(projectBubble().classList.contains("rail-bubble-unwatched")).toBe(true);
       });
-      expect(bubbleTooltip(projectBubble()).purpose).toBe("Project agent");
+      expect(bubbleTooltip(projectBubble()).purpose).toBe("Project Builder");
 
       bubbleOf("ag-one").click();
       await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Workspace agent"));
@@ -8617,18 +8617,18 @@ describe("cached project worker rail", () => {
     } finally { release?.(); spy.mockRestore(); }
   });
 
-  it("names the project pin exactly Project agent", async () => {
+  it("labels the project pin Project Builder", async () => {
     await mountWorkers();
-    expect(bubbleTooltip(railHost().querySelector('[data-agent="project-pin"]')).purpose).toBe("Project agent");
+    expect(bubbleTooltip(railHost().querySelector('[data-agent="project-pin"]')).purpose).toBe("Project Builder");
   });
 
-  it("keeps Project agent as the unnamed pin's header and tooltip identity", async () => {
+  it("keeps Project Builder as the unnamed pin's header and tooltip identity", async () => {
     await mountWorkers();
     await writeRoster([worker(), { ...pin(), name: null }]);
     const pinBubble = railHost().querySelector('[data-agent="project-pin"]');
-    await vi.waitFor(() => expect(bubbleTooltip(pinBubble).name).toBe("Project agent"));
+    await vi.waitFor(() => expect(bubbleTooltip(pinBubble).name).toBe("Project Builder"));
     pinBubble.click();
-    await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent"));
+    await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project Builder"));
   });
 
   it("adds the cached old-bridge notice without replacing the pin conversation", async () => {
@@ -8643,7 +8643,7 @@ describe("cached project worker rail", () => {
     const notice = () => panel().querySelector(".rail-project-agents-update");
     expect(notice()).toBeNull();
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: false });
-    await vi.waitFor(() => expect(notice()?.textContent).toBe("Update this device to use project agents."));
+    await vi.waitFor(() => expect(notice()?.textContent).toBe("Update this device to use project workers."));
     expect(panel().querySelector("#railinput")).toBe(input);
     expect(panel().querySelector(".thread-items")).toBe(thread);
     expect(input.value).toBe("keep this draft");
@@ -8724,7 +8724,7 @@ describe("cached project worker rail", () => {
     await painted((root) => root.querySelector(".rail-newagent"), railHost());
     typeMessage("work in the original source");
     panel().querySelector("#railsend").click();
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "Update this device to use project agents."));
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "Update this device to use project workers."));
     expect(callsTo("agent.add")).toEqual([]);
     expect(callsTo("thread.post")).toEqual([]);
   });

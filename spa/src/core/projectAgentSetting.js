@@ -61,8 +61,8 @@ export async function loadProjectAgentSetting(deviceId, callRpc, owner) {
  *  is this machine's. */
 export function projectAgentPanelHtml() {
   return `<div class="panel">
-      <h3>${ICON_AGENT}Project agent</h3>
-      <div class="dim" style="font-size:13px;margin-bottom:10px">What a project's agent starts on. It is the one agent that talks about a project instead of working in a checkout, so it starts on its own choice rather than the fallback above. Agents already running keep what they were started on.</div>
+      <h3>${ICON_AGENT}Project Builder</h3>
+      <div class="dim" style="font-size:13px;margin-bottom:10px">Choose the harness, model and reasoning effort for the Project Builder, the agent that coordinates each project. These choices apply when a Project Builder starts.</div>
       <div class="field-row" style="display:flex;gap:10px;flex-wrap:wrap">
         <div class="field" style="flex:1;min-width:150px"><label for="projectagentharness">Agent</label>
           <select id="projectagentharness" disabled><option>loading…</option></select></div>
@@ -85,7 +85,7 @@ function offeredHarness(providers, providerId) {
   if (isDynamicHarness(providerId)) return providerId;
   if (!providers.some((provider) => provider.id === providerId)) {
     throw new Error(
-      "the project agent's harness is missing, malformed, or absent from models.list.providers",
+      "the Project Builder's harness is missing, malformed, or absent from models.list.providers",
     );
   }
   return providerId;
@@ -172,7 +172,7 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       await settingsRecord.write(settings);
       renderConfirmedSettings();
       await onSaved(settings);
-      saved.textContent = "Saved. New project agents start here.";
+      saved.textContent = "Saved. New Project Builders start here.";
     } catch (saveError) {
       error.textContent = saveError.message;
       saved.textContent = "";

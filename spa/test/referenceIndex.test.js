@@ -78,7 +78,7 @@ describe("what the index answers", () => {
   });
 
   it("finds the project's own agent on the reader's project page", () => {
-    expect(at().agent("project-01M2")).toMatchObject({ projectId: "proj-1", agentId: "project-01M2", name: "Build Bot" });
+    expect(at().agent("project-01M2")).toMatchObject({ projectId: "proj-1", agentId: "project-01M2", name: "Build Builder" });
   });
 
   it("finds a task in the reader's project", () => {
@@ -130,7 +130,7 @@ describe("the index every surface asks", () => {
     expect(referenceResolver({ place: here }).agent("project-worker").name).toBe("Scout");
     replace(null, "Scout");
     expect(referenceIndexVersion()).toBe(version + 2);
-    expect(referenceResolver({ place: here }).agent("project-pin").name).toBe("Build Bot");
+    expect(referenceResolver({ place: here }).agent("project-pin").name).toBe("Build Builder");
   });
 
   it("resolves a workspace mention against the current roster before a saved name", () => {

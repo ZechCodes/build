@@ -19,7 +19,7 @@ try {
       for (const theme of ["light", "dark"]) {
         await page.evaluate((theme) => {
           document.documentElement.dataset.theme = theme;
-          window.__layoutModules.attention.publishInboxAttentionCount(2);
+          window.__layoutModules.attention.publishUnreadConversations(2);
           for (const animation of document.getAnimations()) {
             if (animation instanceof CSSTransition) animation.finish();
           }

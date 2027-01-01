@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [0.2.18] - 2027-01-02
 
-Wire 3.93.0.
+Wire 3.94.0.
 
 ### Before you update
 

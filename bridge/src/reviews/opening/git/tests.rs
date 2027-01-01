@@ -34,6 +34,7 @@ fn workspace(repo: &Path) -> Workspace {
         created_by_agent: false,
         waiting_for_name: false,
         locked: false,
+        quiet_state: None,
         suspension: None,
     }
 }

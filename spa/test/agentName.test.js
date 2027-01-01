@@ -120,12 +120,18 @@ describe("the renderers that used to print an ordinal", () => {
 
 });
 
-it("uses the full project name, one Bot suffix, and a role for a blank project", () => {
-  expect(projectAgentName("   ")).toBe("Project agent");
-  expect(projectAgentName("North   Star BOT")).toBe("North Star BOT");
-  expect(projectAgentName("Robot")).toBe("Robot Bot");
-  expect(projectAgentName("Build", { name: "Project agent" })).toBe("Project agent");
+it("derives an unnamed Project Builder from the full project name", () => {
+  expect(projectAgentName("   ")).toBe("Project Builder");
+  expect(projectAgentName("Trailhead", { id: "project-old", name: null })).toBe("Trailhead Builder");
+  expect(projectAgentName("Site Builder")).toBe("Site Builder");
+  expect(projectAgentName("Site   bUiLdEr")).toBe("Site bUiLdEr");
+  expect(projectAgentName("News Bot")).toBe("News Bot Builder");
+  expect(projectAgentName("Rebuilder")).toBe("Rebuilder Builder");
   const prefix = "Release engineering for the northern region";
-  expect(projectAgentName(prefix + " East")).toBe(prefix + " East Bot");
-  expect(projectAgentName(prefix + " West")).toBe(prefix + " West Bot");
+  expect(projectAgentName(prefix + " East")).toBe(prefix + " East Builder");
+  expect(projectAgentName(prefix + " West")).toBe(prefix + " West Builder");
+});
+
+it("keeps a Project Builder's chosen name, even one ending in Bot", () => {
+  expect(projectAgentName("Build", { name: "Build Bot" })).toBe("Build Bot");
 });

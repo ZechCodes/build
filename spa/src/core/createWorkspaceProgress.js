@@ -7,7 +7,7 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { esc, messageOf } from "./text.js";
 import { deviceWriteOperations } from "./writeOperationRuntime.js";
 
-const STEP_LABELS = { environment: "Creating environment", project: "Creating project", agent: "Creating project agent", workspace: "Creating workspace" };
+const STEP_LABELS = { environment: "Creating environment", project: "Creating project", agent: "Creating Project Builder", workspace: "Creating workspace" };
 const UNKNOWN_STATES = new Set(["outcome_unknown", "result_expired"]);
 const NOOP = () => {};
 
@@ -142,7 +142,7 @@ function outcomeMessage(phase, { environment, project }, error, withoutWorkspace
 function landedProjectMessage(environment, project, error, withoutWorkspace, agentFailed) {
   const prefix = environment ? `${environmentLabel(environment)} was created. ` : "";
   const created = `${prefix}Project ${project.name || project.project_id || project.id} was created`;
-  if (agentFailed) return `${created}. Its project agent could not be created. ${error}`.trim();
+  if (agentFailed) return `${created}. Its Project Builder could not be created. ${error}`.trim();
   return withoutWorkspace ? `${created}. ${error}` : `${created}. Its workspace was not: ${error}`;
 }
 
@@ -164,7 +164,7 @@ function outcomeActions(phase, resources, withoutWorkspace, agentFailed, record)
   if (!project && environment) return [["resume", "Resume"], ["keepEnvironment", "Keep the environment"], ["discardEnvironment", "Discard the environment"]];
   if (!project) return [["back", "Back to the wizard"]];
   const projectActions = savedProjectActions(record);
-  if (agentFailed) return [["retryAgent", "Try project agent again"], ...projectActions];
+  if (agentFailed) return [["retryAgent", "Try Project Builder again"], ...projectActions];
   return withoutWorkspace ? projectActions : [["retry", "Try the workspace again"], ...projectActions];
 }
 

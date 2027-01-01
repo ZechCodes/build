@@ -169,6 +169,17 @@ impl AppState {
         self.workspace_suspension(workspace_id, action)
     }
 
+    pub(in crate::app) fn project_agent_set_auto_suspend(
+        &mut self,
+        owner_id: &str,
+        workspace_id: &str,
+        enabled: bool,
+    ) -> Result<VerbReply, String> {
+        self.project_agent_workspace(owner_id, workspace_id)?;
+        self.workspace_set_auto_suspend(workspace_id, enabled)
+            .map(Into::into)
+    }
+
     /// `reclaim_workspace` — remove one of this project's workspaces through
     /// `workspace.reclaim`, holds and all, with the reclaim logged on its
     /// tasks under the calling agent's name.

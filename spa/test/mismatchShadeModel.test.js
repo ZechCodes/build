@@ -8,7 +8,7 @@ const project = (id, name) => ({ id, project_id: id, deviceId: DEVICE, projectKe
 const workspace = (projectId, id, name) => ({ id, project_id: projectId, deviceId: DEVICE, projectKey: `${DEVICE}/${projectId}`, name, directories: [] });
 const agent = (projectId, workspaceId, agentId, over = {}) => ({
   key: `chat:["${DEVICE}/${projectId}","${agentId}"]`, kind: "chat", agentId, deviceId: DEVICE, projectId, workspaceId,
-  projectKey: `${DEVICE}/${projectId}`, name: agentId, pinned: false, done: false, lastMessageMs: 0,
+  projectKey: `${DEVICE}/${projectId}`, name: agentId, pinned: false, isProjectAgent: false, done: false, lastMessageMs: 0,
   route: { name: workspaceId ? "workspace" : "project", deviceId: DEVICE, projectId, ...(workspaceId ? { workspaceId, tab: "changes" } : {}), agent: agentId },
   ...over,
 });
@@ -16,7 +16,7 @@ const feed = {
   projects: [project("build", "Build"), project("site", "Site")],
   workspaces: [workspace("build", "pay", "Payment work"), workspace("build", "land", "Landing"), workspace("site", "docs", "Docs")],
 };
-const coordinator = agent("build", null, "coordinator", { pinned: true });
+const coordinator = agent("build", null, "coordinator", { pinned: true, isProjectAgent: true });
 const planner = agent("build", null, "planner");
 const builder = agent("build", "pay", "builder", { lastMessageMs: 5 });
 const checker = agent("build", "pay", "checker", { lastMessageMs: 9 });
@@ -149,14 +149,20 @@ describe("the shade", () => {
     const model = shade({ side: "page", place: PAY, chat: agentChat(writer) });
     expect(model.covers).toBe("chat");
     expect(model.note).toBe("Move back to writer");
-    expect(kinds(model)).toEqual(["Project agent", "Workspace agent", "Agent"]);
-    expect(named(model, "Project agent").row).toBe(coordinator);
+    expect(kinds(model)).toEqual(["Project Builder", "Workspace agent", "Agent"]);
+    expect(named(model, "Project Builder").row).toBe(coordinator);
     // The one most recently heard from, never a finished one ahead of it.
     expect(named(model, "Workspace agent").row).toBe(checker);
   });
   it("offers a workspace agent only on a workspace, and a project agent only where one is known", () => {
-    expect(kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor) }))).toEqual(["Project agent", "Agent"]);
+    expect(kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor) }))).toEqual(["Project Builder", "Agent"]);
     expect(kinds(shade({ side: "page", place: SITE, chat: agentChat(builder) }))).toEqual(["Agent"]);
+  });
+  it("offers the coordinator identified by the roster, even for a legacy roster without a pin", () => {
+    const oldCoordinator = { ...coordinator, pinned: false };
+    const options = (rows) => kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor), rows }));
+    expect(options([oldCoordinator, planner])).toEqual(["Project Builder", "Agent"]);
+    expect(options([planner])).toEqual(["Agent"]);
   });
   it("names an open task by its number and title", () => {
     const tasks = [task("a", 1, held("builder"))];

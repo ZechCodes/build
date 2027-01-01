@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS notice_wakes (
     agent_id        TEXT NOT NULL,
     handed          INTEGER NOT NULL,
     at_once         INTEGER NOT NULL,
+    resume_workspace INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (conversation_id, sequence, alert_id)
 ) WITHOUT ROWID;
 ";
@@ -46,6 +47,17 @@ const WAITING_MESSAGE: &str = "thread_items.agent_id = notice_wakes.conversation
 
 pub(super) fn install(connection: &Connection) -> Result<(), StoreError> {
     connection.execute_batch(SCHEMA)?;
+    let mut query = connection.prepare("PRAGMA table_info(notice_wakes)")?;
+    let columns = query
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(query);
+    if !columns.iter().any(|column| column == "resume_workspace") {
+        connection.execute(
+            "ALTER TABLE notice_wakes ADD COLUMN resume_workspace INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -64,10 +76,10 @@ pub(super) fn item_inserted(
     forget_given(tx, Some(&agent.id))?;
     let mut insert = tx.prepare_cached(
         "INSERT OR REPLACE INTO notice_wakes
-             (conversation_id, sequence, alert_id, message_id, agent_id, handed, at_once)
+             (conversation_id, sequence, alert_id, message_id, agent_id, handed, at_once, resume_workspace)
          VALUES (?1, ?2, ?3, ?4, ?5,
              EXISTS (SELECT 1 FROM alerts
-                     WHERE id = ?3 AND state = 'open' AND holder_agent = ?5), ?6)",
+                     WHERE id = ?3 AND state = 'open' AND holder_agent = ?5), ?6, ?7)",
     )?;
     for alert_id in alerts_told_of(message) {
         insert.execute(params![
@@ -76,7 +88,8 @@ pub(super) fn item_inserted(
             alert_id,
             message.id,
             wake.agent_id,
-            wake.at_once
+            wake.at_once,
+            wake.resume_workspace
         ])?;
     }
     Ok(())
@@ -120,6 +133,26 @@ pub(crate) struct WaitingNotice {
 }
 
 impl Store {
+    pub(crate) fn comment_resume_waiting(
+        &self,
+        conversation: &str,
+        agent: &str,
+    ) -> Result<bool, StoreError> {
+        self.with_read(|read| {
+            Ok(read.connection().query_row(
+                &format!(
+                    "SELECT EXISTS (
+                    SELECT 1 FROM notice_wakes JOIN thread_items ON {WAITING_MESSAGE}
+                    WHERE notice_wakes.conversation_id = ?1 AND notice_wakes.agent_id = ?2
+                        AND notice_wakes.resume_workspace = 1
+                )"
+                ),
+                params![conversation, agent],
+                |row| row.get(0),
+            )?)
+        })?
+    }
+
     /// The notices whose agents are still to be woken, oldest first in each
     /// conversation.
     ///
@@ -133,7 +166,7 @@ impl Store {
                     SELECT notice_wakes.*, thread_items.item
                     FROM notice_wakes JOIN thread_items ON {WAITING_MESSAGE}
                  )
-                 SELECT agent_id, at_once, conversation_id, item
+                 SELECT agent_id, at_once, resume_workspace, conversation_id, item
                  FROM waiting AS wake
                  WHERE alert_id = ''
                     OR EXISTS (SELECT 1 FROM alerts
@@ -153,8 +186,9 @@ impl Store {
                 let wake = NoticeWake {
                     agent_id: row.get(0)?,
                     at_once: row.get(1)?,
+                    resume_workspace: row.get(2)?,
                 };
-                Ok((wake, row.get(2)?, row.get(3)?))
+                Ok((wake, row.get(3)?, row.get(4)?))
             })?;
             let mut waiting = Vec::new();
             for row in rows {

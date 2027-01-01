@@ -12,6 +12,19 @@ export function suspensionButtonHtml(workspace, support, pending) {
   return `<button class="btn mini" type="button" data-workspace-suspension${unavailable ? " disabled" : ""}>${esc(pending || label)}</button>`;
 }
 
+export function autoSuspendWorkspaceHtml(workspace, supported, pending) {
+  if (!supported || typeof workspace.auto_suspend !== "boolean") return "";
+  const canChange = workspace.status === "ready" || workspace.status === "suspended";
+  return `<label style="display:flex;gap:8px;align-items:center;margin-top:8px">
+    <input type="checkbox" style="width:auto;margin:0" data-workspace-auto-suspend${workspace.auto_suspend ? " checked" : ""}${pending || !canChange ? " disabled" : ""} />
+    <span>Suspend automatically when quiet</span>
+  </label>`;
+}
+
+export function setWorkspaceAutoSuspension(call, workspace, enabled) {
+  return call("workspace.set_auto_suspend", { workspace_id: workspace.workspaceId || workspace.id, enabled });
+}
+
 export function suspensionSpaceHtml(workspace) {
   if (workspace.status !== "suspended" || !workspace.suspensionSize) return "";
   const { freed_bytes: freed, retained_bytes: retained, upper_limit: upperLimit } = workspace.suspensionSize;

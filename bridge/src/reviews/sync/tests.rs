@@ -47,6 +47,7 @@ pub(crate) fn request(home: &Path, source: &Path) -> OpenReviewRequest {
         created_by_agent: false,
         waiting_for_name: false,
         locked: false,
+        quiet_state: None,
         suspension: None,
         directories: vec![WorkspaceDirectory {
             id: "directory-1".into(),

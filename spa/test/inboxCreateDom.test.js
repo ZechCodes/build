@@ -497,7 +497,7 @@ describe("making an agent", () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
     field("form").requestSubmit();
     await flush();
-    expect(field(".inbox-create-error").textContent).toBe("Update this device to use project agents.");
+    expect(field(".inbox-create-error").textContent).toBe("Update this device to use project workers.");
     expect(mocks.call).not.toHaveBeenCalled();
   });
 

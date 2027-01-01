@@ -156,7 +156,7 @@ function namesOf(greeting, version) {
   if (typeof greeting?.api_version !== "string" || !satisfies(version, range)) return new Set();
   const names = new Set(Array.isArray(greeting.capabilities) ? greeting.capabilities : []);
   if (!satisfies(version, ">=3.90.0 <4.0.0")) names.delete("connections.setup");
-  if (!satisfies(version, ">=3.93.0 <4.0.0")) names.delete("agent.rename");
+  if (!satisfies(version, ">=3.94.0 <4.0.0")) names.delete("agent.rename");
   return names;
 }
 
@@ -327,6 +327,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     workspaces: {
       measureSizes: names.has("workspace.measure_sizes"),
       setLocked: names.has("workspace.set_locked"),
+      setAutoSuspend: names.has("workspace.set_auto_suspend"),
       suspends: names.has("workspace.suspend") && names.has("workspace.resume"),
     },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },

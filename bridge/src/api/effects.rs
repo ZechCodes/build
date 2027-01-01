@@ -290,6 +290,7 @@ const WRITE_METHODS: &[&str] = &[
     "workspace.retry",
     "workspace.set_compaction",
     "workspace.set_locked",
+    "workspace.set_auto_suspend",
 ];
 
 pub(crate) fn effect(method: &str) -> Option<Effect> {

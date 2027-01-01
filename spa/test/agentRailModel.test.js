@@ -121,9 +121,9 @@ describe("who an agent is", () => {
     expect(providerLabel("claude")).toBe("Claude Code");
   });
 
-  it("keeps a stable header name and calls an unnamed project pin Project agent", () => {
+  it("keeps a stable header name and calls an unnamed project pin Project Builder", () => {
     expect(railHeaderName(agent({ ordinal: 2, topic: "Fix login redirect" }))).toBe("Agent 2");
-    expect(railHeaderName(agent({ ordinal: 2 }), true)).toBe("Project agent");
+    expect(railHeaderName(agent({ ordinal: 2 }), true)).toBe("Project Builder");
     expect(railHeaderName(agent({ name: "Coordinator" }), true)).toBe("Coordinator");
     expect(railHeaderName(agent({ ordinal: 3, project_role: "worker" }))).toBe("Agent 3");
   });
@@ -148,18 +148,18 @@ describe("who an agent is", () => {
     const project = railBubbles({ kind: "project", projectName: "Build", pinnedAgentId: "pin",
       agents: [worker, pin], selectedId: "pin" })[0];
     expect(project.tooltip).toMatchObject({ name: "Coordinator", work: "Review changes",
-      provider: "Codex", status: "working", purpose: "Project agent", workingTime: { seconds: 85 } });
+      provider: "Codex", status: "working", purpose: "Project Builder", workingTime: { seconds: 85 } });
     expect(project.tooltip.model).toContain("Astra");
     const unnamedPin = railBubbles({ kind: "project", projectName: "Build", pinnedAgentId: "pin",
       agents: [worker, { ...pin, name: "" }], selectedId: "pin" })[0];
-    expect(unnamedPin.tooltip.name).toBe("Build Bot");
+    expect(unnamedPin.tooltip.name).toBe("Build Builder");
     const unknownModel = railBubbles({ agents: [agent({ provider: "pi", model: "gemini-2.5-pro" })],
       selectedId: "ag-1" })[0];
     expect(unknownModel.tooltip.model).toContain("gemini-2.5-pro");
     const legacyWorkers = railBubbles({ kind: "project", projectName: "Build",
       agents: [agent({ id: "pin", ordinal: 1, project_role: "coordinator" }),
         agent({ id: "worker", ordinal: 2, project_role: "worker" })], selectedId: "worker" });
-    expect(legacyWorkers[0].tooltip.name).toBe("Build Bot");
+    expect(legacyWorkers[0].tooltip.name).toBe("Build Builder");
     expect(legacyWorkers[1].tooltip.name).toBe("Agent 2");
     expect(projectPin([worker], "missing-pin")).toBeUndefined();
     const noOwnStamp = railBubbles({ agents: [agent({ working: true, working_time: null,
@@ -376,7 +376,7 @@ describe("the strip's watched agents (#105)", () => {
     expect(types(project(true, false))).toEqual([["project", false], ["separator", false], ["agent", false], ["add", false]]);
     expect(types(project(false, false))).toEqual([["agent", false], ["add", false]]);
     expect(types(project(false, true))).toEqual([["project", true], ["separator", false], ["agent", false], ["add", false]]);
-    expect(railBubbles({ agents: [], kind: "workspace", projectAgent: project(false, true) })[0].title).toBe("build Bot");
+    expect(railBubbles({ agents: [], kind: "workspace", projectAgent: project(false, true) })[0].title).toBe("build Builder");
     expect(types({ name: "build", entityId: null, agents: [], active: false })[0]).toEqual(["project", false]);
   });
 
@@ -385,7 +385,7 @@ describe("the strip's watched agents (#105)", () => {
       agents: [agent({ id: "ag-lead", watched: true }), agent({ id: "ag-helper", ordinal: 2, watched: false })] });
     const [openHelper] = railBubbles({ agents: [agent()], kind: "workspace", projectAgent: project("ag-helper") });
     expect(openHelper.unwatched).toBe(true);
-    expect(openHelper.title).toBe("build Bot");
+    expect(openHelper.title).toBe("build Builder");
     expect(railBubbles({ agents: [agent()], kind: "workspace", projectAgent: project("ag-lead") })[0].unwatched).toBe(false);
     expect(railBubbles({ agents: [agent()], kind: "workspace", projectAgent: project(null, false) })[0].unwatched).toBe(false);
   });
@@ -473,7 +473,7 @@ describe("the project's agent on a workspace's strip", () => {
   // it rather than reading as an empty ghost.
   it("names the project agent before anyone has talked to it", () => {
     const [bubble] = railBubbles({ agents: [agent()], kind: "workspace", projectAgent: projectAgent() });
-    expect(bubble.title).toBe("build Bot");
+    expect(bubble.title).toBe("build Builder");
     expect(bubble.unread).toBe(0);
     expect(bubble.working).toBe(false);
   });
@@ -489,7 +489,7 @@ describe("the project's agent on a workspace's strip", () => {
     });
     expect(bubble.unread).toBe(2);
     expect(bubble.working).toBe(true);
-    expect(bubble.title).toBe("build Bot");
+    expect(bubble.title).toBe("build Builder");
   });
 
   it("is the open conversation while the panel is on it, and nothing else is", () => {
@@ -862,7 +862,7 @@ describe("recorded project pin availability", () => {
       agent({ id: "worker-2", ordinal: 2, project_role: "worker" })];
     const bubbles = railBubbles({ kind: "project", projectName: "Build", agents, pinnedAgentId, canAdd: false });
     expect(bubbles.map((bubble) => [bubble.type, bubble.id])).toEqual([["agent", "worker-1"], ["agent", "worker-2"]]);
-    expect(bubbles.every((bubble) => !bubble.project && bubble.tooltip.purpose !== "Project agent")).toBe(true);
+    expect(bubbles.every((bubble) => !bubble.project && bubble.tooltip.purpose !== "Project Builder")).toBe(true);
   });
 
   const worker = agent({ id: "worker", ordinal: 1, topic: "Worker work", project_role: null });

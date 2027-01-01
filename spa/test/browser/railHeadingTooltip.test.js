@@ -13,12 +13,14 @@ const markup = (desktop) => `<div id="shell">${desktop ? '<aside id="inbox-rail"
   </div><div id="console-region"></div>
 </div></div>`;
 
-async function mountRail(page, basePath, { agent = {}, projectPin = false, theme, hosted = false } = {}) {
+async function mountRail(page, basePath, {
+  agent = {}, projectPin = false, projectName = "Build", theme, hosted = false, openPanel = true,
+} = {}) {
   await mountLayout(page, hosted ? hostedShellHtml() : markup(page.viewportSize().width > 600), { basePath });
   if (theme) await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
   await loadBrowserModules(page, { rail: "src/core/agentRail.js", cache: "src/core/localCache.js", ...hostedLayoutModule }, basePath);
   if (hosted) await page.evaluate(standHostedLayout);
-  await page.evaluate(async ({ agent, projectPin, hosted }) => {
+  await page.evaluate(async ({ agent, projectPin, projectName, hosted, openPanel }) => {
     const { mountAgentRail } = window.__layoutModules.rail;
     const { writeCached } = window.__layoutModules.cache;
     window.__railRow = {
@@ -38,14 +40,15 @@ async function mountRail(page, basePath, { agent = {}, projectPin = false, theme
     }
     window.__layoutRail = mountAgentRail(document.querySelector("#agent-rail"), {
       kind: "project", deviceId: "layout-device", projectId: "layout-project", entityId: "layout-run",
-      projectName: projectPin ? "Build" : "", openAgentId: "layout-agent", panelOpen: true, hosted,
+      projectName: projectPin ? projectName : "", panelOpen: openPanel, hosted,
+      ...(openPanel ? { openAgentId: "layout-agent" } : {}),
       ...(hosted ? { headerLayout: () => "single" } : {}),
       call: async (method) => method === "models.list"
         ? { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] }
         : { items: [] },
     });
-  }, { agent, projectPin, hosted });
-  await page.waitForSelector(".rail-head");
+  }, { agent, projectPin, projectName, hosted, openPanel });
+  await page.waitForSelector(openPanel ? ".rail-head" : '[data-bubble="agent"][data-agent="layout-agent"]');
 }
 
 it("retains the header controls while cached model changes update the bubble tooltip", async () => {
@@ -183,24 +186,70 @@ for (const state of ["starting", "live"]) it(`shimmers Starting on the work line
   }, { width: 390, height: 840 });
 }, 30_000);
 
-it("names an unnamed project pin Build Bot in its header and tooltip", async () => {
+const fullyVisible = (node) => {
+  const { left, right } = node.getBoundingClientRect();
+  return node.scrollWidth <= node.clientWidth && left >= 0 && right <= document.documentElement.clientWidth;
+};
+
+const builderProject = "Trailhead Operations";
+const builderName = "Trailhead Operations Builder";
+const builderPin = {
+  name: null, project_role: "coordinator", topic: "Coordinate the project",
+  provider: "pi", model: "gemini-2.5-pro",
+};
+
+it.each([1180, 390])("fits the full Project Builder name in the agent rail at %ipx", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountRail(page, basePath, { projectPin: true, agent: {
-      name: null, project_role: "coordinator", topic: "Coordinate the project",
-      provider: "pi", model: "gemini-2.5-pro",
-    } });
-    await page.waitForSelector('[data-bubble="agent"][data-agent="layout-agent"]');
-    assert.equal(await page.locator(".rail-who-name").textContent(), "Build Bot");
+    await mountRail(page, basePath, { projectPin: true, projectName: builderProject, agent: builderPin, openPanel: false });
     const button = page.locator('[data-bubble="agent"][data-agent="layout-agent"]');
-    assert.equal(await button.getAttribute("aria-label"), "Build Bot");
+    assert.equal(await button.getAttribute("aria-label"), builderName);
     const facts = JSON.parse(await button.getAttribute("data-rail-tooltip"));
-    assert.equal(facts.name, "Build Bot");
-    assert.equal(facts.purpose, "Project agent");
+    assert.equal(facts.name, builderName);
+    assert.equal(facts.purpose, "Project Builder");
     assert.match(facts.model, /gemini-2\.5-pro/i, "the pin retains an unfamiliar model in its tooltip");
-    await button.hover();
-    assert.equal(await page.locator(".rail-bubble-tooltip-name").textContent(), "Build Bot");
-    await captureLayout(page, "rail-project-agent-pin-390.png");
-  }, { width: 390, height: 840 });
+    await button.hover({ timeout: 5000 });
+    const tooltip = page.locator(".rail-bubble-tooltip-name");
+    assert.equal(await tooltip.textContent(), builderName);
+    assert.ok(await tooltip.evaluate(fullyVisible), "the rail tooltip fits the name");
+    await captureLayout(page, `project-builder-rail-${width}.png`);
+  }, { width, height: 840 });
+}, 30_000);
+
+it.each([1180, 390])("fits the full Project Builder name in the hosted thread and assignee menu at %ipx", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountRail(page, basePath, { hosted: true, projectPin: true, projectName: builderProject, agent: builderPin });
+    const name = page.locator(".rail-who-name");
+    assert.equal(await name.textContent(), builderName);
+    assert.ok(await name.evaluate(fullyVisible), "the thread header fits the name");
+    await captureLayout(page, `project-builder-thread-${width}.png`);
+
+    await loadBrowserModules(page, {
+      assignee: "src/core/trackerAssignee.js", picker: "src/core/trackerAssigneePicker.js",
+    }, basePath);
+    await page.evaluate((name) => {
+      const { assignee, picker } = window.__layoutModules;
+      const project = { id: "layout-project", projectKey: "layout-device/layout-project", name,
+        projectRoster: { pinned_agent_id: "layout-agent", agents: window.__railRow.agents } };
+      picker.openAssigneePicker({
+        task: { id: "task-42", number: 42, project_id: project.id, title: "Review the project plan" },
+        options: assignee.assigneeOptions(assignee.assignableAgents({ projects: [project] }, project.projectKey)),
+        callRpc: async () => ({ task: {} }),
+      });
+    }, builderProject);
+    const select = page.getByLabel("Assignee", { exact: true });
+    assert.equal(await select.locator('option[value="project_agent"]').textContent(), builderName);
+    await select.selectOption("project_agent");
+    assert.ok(await select.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = style.font;
+      const ink = canvas.measureText(node.selectedOptions[0].label).width;
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const { left, right } = node.getBoundingClientRect();
+      return ink + padding < node.clientWidth && left >= 0 && right <= document.documentElement.clientWidth;
+    }), "the selected assignee fits in the menu");
+    await captureLayout(page, `project-builder-assignee-${width}.png`);
+  }, { width, height: 840 });
 }, 30_000);
 
 async function mountBubble(page, basePath) {
@@ -368,7 +417,7 @@ async function measureShortTooltip(page) {
       const work = tip.querySelector(".rail-bubble-tooltip-work");
       const status = tip.querySelector(".rail-bubble-tooltip-status");
       const purpose = [...tip.querySelectorAll(".rail-bubble-tooltip-detail")]
-        .find((line) => line.textContent === "Project agent");
+        .find((line) => line.textContent === "Project Builder");
       const watch = [...tip.querySelectorAll(".rail-bubble-tooltip-detail")]
         .find((line) => line.textContent === "Not watching");
       const descendants = [...tip.querySelectorAll(".rail-bubble-tooltip-detail")]
@@ -436,7 +485,7 @@ it("keeps fixed tooltip facts visible through short viewport resize and cached c
       node.style.top = "2px";
       node.dataset.railTooltip = JSON.stringify({
         name: "Rail helper", work: "Describe every step of the current work in detail. ".repeat(50),
-        purpose: "Project agent", status: "working", watch: "Not watching",
+        purpose: "Project Builder", status: "working", watch: "Not watching",
         descendants: "2 agents working", news: "1 unread",
         workingTime: { since: new Date(Date.now() - 83_000).toISOString() },
         provider: "Claude Code", model: "Claude Opus 5",

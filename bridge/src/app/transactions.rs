@@ -380,6 +380,19 @@ impl AppState {
         self.finish_run_mutation_kind(run_id, active, RunMutationKind::for_post(acceptance))
     }
 
+    pub(in crate::app) fn finish_idle_workspace_digest(
+        &mut self,
+        run_id: String,
+        active: ActiveRun,
+        days: &crate::store::IdleDigestsSent,
+    ) -> Result<(), String> {
+        self.finish_run_mutation_kind(
+            run_id,
+            active,
+            RunMutationKind::Notice(crate::store::RunNotice::IdleDigest(days)),
+        )
+    }
+
     pub(in crate::app) fn finish_task_stall_report(
         &mut self,
         run_id: String,

@@ -87,9 +87,9 @@ describe("who did it", () => {
   // The reported defect. A project agent is not an agent of any workspace, so
   // the feed has no label for it and it fell through to four characters of id.
   it("names the project's own agent after the project", () => {
-    expect(actorName("project-01M2SCB", { projectName: "Build" })).toBe("Build Bot");
-    expect(actorName({ kind: "project_agent" }, { projectName: "Build" })).toBe("Build Bot");
-    expect(actorName("project-01M2SCB", { projectName: "wire-facade" })).toBe("wire-facade Bot");
+    expect(actorName("project-01M2SCB", { projectName: "Build" })).toBe("Build Builder");
+    expect(actorName({ kind: "project_agent" }, { projectName: "Build" })).toBe("Build Builder");
+    expect(actorName("project-01M2SCB", { projectName: "wire-facade" })).toBe("wire-facade Builder");
   });
 
   // What the bridge records on its own (#135) is Build's doing, not the user's.
@@ -98,8 +98,8 @@ describe("who did it", () => {
   });
 
   it("falls back to a name rather than an id when the project has none", () => {
-    expect(actorName("project-01M2SCB")).toBe("Project agent");
-    expect(actorName("project-01M2SCB", { projectName: "" })).toBe("Project agent");
+    expect(actorName("project-01M2SCB")).toBe("Project Builder");
+    expect(actorName("project-01M2SCB", { projectName: "" })).toBe("Project Builder");
   });
 
   it("says You for the reader", () => {

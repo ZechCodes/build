@@ -303,7 +303,7 @@ describe("Settings → agent defaults", () => {
       .toEqual(["def"]);
     expect(document.getElementById("projprovider")).toBeNull();
     expect(document.getElementById("projectagentharness")).toBeNull();
-    expect(document.querySelector("#root").textContent).not.toContain("Project agent");
+    expect(document.querySelector("#root").textContent).not.toContain("Project Builder");
   });
 });
 

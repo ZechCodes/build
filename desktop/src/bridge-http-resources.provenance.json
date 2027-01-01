@@ -1,12 +1,12 @@
 {
-  "sourceTask": 949,
-  "sourceCommit": "78f707bd50c52162a5a67f0fbfbe7030395d19fc",
+  "sourceTask": 2213,
+  "sourceCommit": "e7268c72f34172e52e593d5f7b03a3d566cf7ec7",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "45a618a90f2c8596979d628b9e7f25b5249f55eb63728d2f1536347998e4e668",
+  "sha256": "2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede",
   "predecessor": {
     "sourceTask": 948,
     "sourceCommit": "5d161716802659bfbaa42c0f74fb0259d4692fbb",
     "sha256": "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85"
   },
-  "scope": "#949 adds the optional agent.rename operation."
+  "scope": "#2213 adds the optional switch that keeps a workspace out of automatic suspension."
 }

@@ -367,7 +367,7 @@ for (const width of [1280, 390]) {
       await mount(page, basePath, mobile);
       const list = page.locator("#inbox-list");
       const names = list.locator(".conversation-name");
-      expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Build Bot", "Designer"]);
+      expect(await names.allTextContents()).toEqual([expect.stringContaining("Fix inbox ordering"), "Build Builder", "Designer"]);
       expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const background = el => getComputedStyle(el).backgroundColor;
       expect(await list.locator(".inbox-anchored").evaluate(background))
@@ -580,7 +580,7 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await page.getByRole("menuitemradio", { name: /^Two columns/ }).click();
     await page.locator('body[data-layout="two"]').waitFor({ state: "attached", timeout: 4000 });
     await page.clock.install();
-    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Build Bot" });
+    const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Build Builder" });
     await unread.locator(".conversation-name").click();
     await page.locator('#conversation-host[data-conversation="agent"]').waitFor({ state: "attached", timeout: 4000 });
     await page.evaluate(async () => {
@@ -601,7 +601,7 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await page.clock.fastForward(600);
     expect(await unread.count()).toBe(0);
     await page.locator("[data-inbox-group=idle] .conversation-heading").click();
-    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Build Bot" }).count()).toBe(1);
+    expect(await page.locator("#group-idle .conversation-row").filter({ hasText: "Build Builder" }).count()).toBe(1);
   }, { width: 1280, height: 800 });
 });
 
@@ -882,7 +882,7 @@ it("shows the same agents and active tasks in both groupings without workspace o
       await closeInboxFilters(page);
       const status = await keys();
       expect(parseInt(statusCount, 10)).toBe(status.length);
-      expect(await page.locator("#inbox-open .inbox-open-count").textContent()).toBe("8");
+      expect(await page.locator("#inbox-open .inbox-open-count").textContent()).toBe("4");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-status");
 
@@ -893,7 +893,7 @@ it("shows the same agents and active tasks in both groupings without workspace o
       await expect.poll(async () => parseInt(await count.textContent(), 10)).toBe(active.length);
       await closeInboxFilters(page);
       expect(await keys()).toEqual(active);
-      expect(await page.locator("#inbox-open .inbox-open-count").textContent()).toBe("8");
+      expect(await page.locator("#inbox-open .inbox-open-count").textContent()).toBe("4");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-project");
 

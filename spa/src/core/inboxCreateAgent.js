@@ -34,7 +34,7 @@ async function workspaceOwner(call, workspaceId) {
 /** How each placement finds (or makes) the owner the agent stands on. */
 const OWNERS = Object.freeze({
   [AGENT_PLACEMENTS.project]: async ({ call, project, capabilities }) => {
-    if (!capabilities?.agents?.projectWorkers) throw new Error("Update this device to use project agents.");
+    if (!capabilities?.agents?.projectWorkers) throw new Error("Update this device to use project workers.");
     const verb = "project.ensure_conversation";
     const entityId = ownerOf(await call(verb, { project_id: project.projectId }), verb);
     return { kind: "project", entityId, roleParams: { project_role: "worker" } };

@@ -555,3 +555,22 @@ it("paints workspace compaction from cache while workspace.get remains pending",
   expect(document.querySelector("#sheet").textContent).toContain("Compaction defaults for this workspace");
   expect(document.querySelector("#sheet").textContent).toContain("Inherit — 150k tokens from project");
 });
+
+it("saves the per-workspace opt-out beside the manual suspend action", async () => {
+  const { rememberWorkspaceSizeSupport } = await import("../src/core/workspaceSizeSupport.js");
+  await rememberWorkspaceSizeSupport("dev-1", { workspaces: { suspends: true, setAutoSuspend: true } });
+  const workspace = { ...WORKSPACE, status: "ready", auto_suspend: true };
+  const callRpc = vi.fn(async (method, params) =>
+    method === "workspace.set_auto_suspend" ? { ...workspace, auto_suspend: params.enabled } : workspace);
+  opened.push(openWorkspaceSettings(workspace, { callRpc, catalog: CATALOG }));
+  const preference = () => $("[data-workspace-auto-suspend]");
+  await vi.waitFor(() => expect(preference()?.checked).toBe(true));
+  expect($("[data-workspace-suspension]").textContent).toBe("Suspend");
+  preference().click();
+  await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("workspace.set_auto_suspend", {
+    workspace_id: WORKSPACE.id, enabled: false,
+  }));
+  await vi.waitFor(() => expect(preference()?.disabled).toBe(false));
+  expect(preference().checked).toBe(false);
+  expect($("[data-workspace-suspension]").textContent).toBe("Suspend");
+});

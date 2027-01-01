@@ -95,8 +95,8 @@ beforeEach(async () => {
     contexts: await import("../src/core/deviceContexts.js"),
     connection: await import("../src/connection.js"),
   };
-  const { subscribeInboxAttentionCount } = await import("../src/core/inboxAttention.js");
-  subscribeInboxAttentionCount((count) => { unreadTotal = count; });
+  const { subscribeUnreadConversations } = await import("../src/core/inboxAttention.js");
+  subscribeUnreadConversations((count) => { unreadTotal = count; });
 });
 
 afterEach(() => {
@@ -136,7 +136,7 @@ describe("a task's buttons", () => {
     "snoozes for %s, moves the row to Snoozed and leaves the total", async (preset, ms) => {
       answers["tasks.snooze"] = async ({ until: end }) => ({ task: { ...TASK, snooze: { until: end } } });
       await boot();
-      await vi.waitFor(() => expect(unreadTotal).toBe(5), WAIT);
+      await vi.waitFor(() => expect(unreadTotal).toBe(2), WAIT);
       await choose(TASK_KEY, `snooze:${preset}`);
       await vi.waitFor(() => expect(groupOf(TASK_KEY)).toBe("snoozed"), WAIT);
       const [params, ...more] = sent("tasks.snooze");
@@ -144,7 +144,7 @@ describe("a task's buttons", () => {
       expectUntil(params.until, ms);
       expect(await cachedTask()).toMatchObject({ watched: true, unread_count: 2, snooze: { until: params.until } });
       expect(rowFor(TASK_KEY).querySelector(".conversation-count")).toBe(null);
-      await vi.waitFor(() => expect(unreadTotal).toBe(3), WAIT);
+      await vi.waitFor(() => expect(unreadTotal).toBe(1), WAIT);
     });
 
   it("lifts a snooze and brings the row and its unread back", async () => {
@@ -266,7 +266,7 @@ it("a snooze ends on its own: rows, badges and totals come back with nothing sen
   vi.setSystemTime(NOW + 60_000);
   window.dispatchEvent(new Event("pageshow"));
   await vi.waitFor(() => expect([groupOf(TASK_KEY), groupOf(AGENT_KEY)]).toEqual(["unread", "unread"]), WAIT);
-  await vi.waitFor(() => expect(unreadTotal).toBe(5), WAIT);
+  await vi.waitFor(() => expect(unreadTotal).toBe(2), WAIT);
   expect(call.mock.calls.length).toBe(calls);
 });
 
@@ -306,7 +306,7 @@ describe("levels", () => {
     await pick(AGENT_KEY, "alerts");
     await vi.waitFor(async () => expect(await cachedAgent()).toMatchObject({ level: "alerts", watched: true }), WAIT);
     expect(sent("conversation.set_level")).toEqual([{ entity_id: RUN, agent_id: AGENT, level: "alerts" }]);
-    await vi.waitFor(() => expect(unreadTotal).toBe(2), WAIT);
+    await vi.waitFor(() => expect(unreadTotal).toBe(1), WAIT);
   });
 
   it("caches a task's new level, and its row leaves the Inbox", async () => {
@@ -337,7 +337,7 @@ describe("levels", () => {
 });
 
 describe("Edit agent from the Inbox", () => {
-  const hello = { ...GREETING, api_version: "3.93.0", capabilities: [...GREETING.capabilities, "inbox.pin", "agent.rename"] };
+  const hello = { ...GREETING, api_version: "3.94.0", capabilities: [...GREETING.capabilities, "inbox.pin", "agent.rename"] };
   const input = () => document.querySelector("#edit-agent-name");
   const save = (value) => {
     const field = input();
@@ -346,8 +346,8 @@ describe("Edit agent from the Inbox", () => {
     field.form.requestSubmit();
   };
 
-  it("keeps Pin but hides Rename on 3.92 even if both methods were advertised", async () => {
-    await boot({ hello: { ...hello, api_version: "3.92.0" } });
+  it("keeps Pin but hides Rename on 3.93 even if both methods were advertised", async () => {
+    await boot({ hello: { ...hello, api_version: "3.93.0" } });
     await vi.waitFor(() => expect(button(AGENT_KEY, "pin")).toBeTruthy(), WAIT);
     expect(button(AGENT_KEY, "rename")).toBeNull();
   });
@@ -449,7 +449,7 @@ describe("Inbox pins", () => {
           expect(groupOf(key)).toBe(group);
         }, WAIT);
       }
-      expect(unreadTotal).toBe(5);
+      expect(unreadTotal).toBe(2);
     }
     expect(sent("conversation.set_inbox_pin").map(params => params.pinned)).toEqual([true, false]);
     expect(sent("tasks.set_inbox_pin").map(params => params.pinned)).toEqual([true, false]);
@@ -534,7 +534,7 @@ describe("Inbox pins", () => {
     await vi.waitFor(async () => expect((await cachedTask()).inbox_pinned_at).toBeFalsy(), WAIT);
     expect(sent("tasks.set_inbox_pin").at(-1)).toEqual({ task_id: TASK.id, pinned: false });
     expect(await cachedTask()).toMatchObject({ updated_at: TASK.updated_at, unread_count: 2 });
-    expect(unreadTotal).toBe(5);
+    expect(unreadTotal).toBe(2);
   });
 
   it("preserves the exact bridge time and serializes a quick reversal without losing its preview", async () => {
@@ -551,7 +551,7 @@ describe("Inbox pins", () => {
       entity_id: RUN, agent_id: AGENT, thread_id: "new-chat", pinned,
     }))), WAIT);
     await vi.waitFor(async () => expect((await cachedAgent()).inbox_pinned_at).toBeUndefined(), WAIT);
-    expect(unreadTotal).toBe(5);
+    expect(unreadTotal).toBe(2);
   });
 
   it("follows another client's chat pin and keeps its newer push over a delayed answer", async () => {
@@ -593,7 +593,7 @@ describe("Inbox pins", () => {
     const calls = call.mock.calls.length;
     vi.setSystemTime(NOW + 60_000);
     window.dispatchEvent(new Event("pageshow"));
-    await vi.waitFor(() => expect(unreadTotal).toBe(9), WAIT);
+    await vi.waitFor(() => expect(unreadTotal).toBe(2), WAIT);
     expect(order()).toEqual(before);
     for (const key of keys) expect(rowFor(key).querySelector(".conversation-count")).toBeTruthy();
     expect(call.mock.calls.length).toBe(calls);

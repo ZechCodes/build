@@ -162,6 +162,8 @@ it("only offers setup when the cached greeting advertises it and closes the draf
     await update.waitFor();
     expect(await manage.isVisible()).toBe(false);
     await remember(["connections.setup"]);
+    // The greeting commit starts an asynchronous cache read before repaint.
+    await add.waitFor();
     expect(await update.isVisible()).toBe(false);
     await add.click();
     const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });

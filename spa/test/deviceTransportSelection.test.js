@@ -236,3 +236,17 @@ it("allows Automatic to fall back to WebRTC after hosted readiness without movin
   const pin = choiceForOption(rowFor(model, "hosted"));
   expect(selectDeviceTransport(record, null, true, pin)).toMatchObject({ kind: "http", origin: hosted });
 });
+
+it("keeps a WebRTC pin on denial or downgrade and never promotes an independent offer to HTTPS", () => {
+  const pin = { id: "webrtc" };
+  for (const transport of [hostedRoute, { ...hostedRoute, rtc_allowed: true, build_webrtc: false },
+    { ...hostedRoute, build_webrtc: "true" }]) {
+    expect(connectionOptions(device(transport), null, true, pin)).toMatchObject({
+      selectedId: "webrtc", selection: { kind: "blocked" },
+    });
+  }
+  const current = device({ ...hostedRoute, build_webrtc: true });
+  expect(connectionOptions(current, null, true)).toMatchObject({
+    selectedId: "automatic", selection: { kind: "webrtc" },
+  });
+});

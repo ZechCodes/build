@@ -300,7 +300,7 @@ it("offers the personal address, asks for local access and removes a different s
 it("reserves a tunnel only after confirmation and keeps Automatic selected", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const revision = "ef759907-647b-4c32-8d1a-746bd1e6a05d";
-    const transport = { source: "webrtc", rtc_allowed: true, tunnel_setup: { state: "available", revision } };
+    const transport = { source: "webrtc", rtc_allowed: true, build_webrtc: true, tunnel_setup: { state: "available", revision } };
     const requests = [];
     await page.route("**/api/devices/workstation/hosted-tunnel/setup", (route) => {
       requests.push([route.request().method(), route.request().postDataJSON()]);
@@ -313,6 +313,7 @@ it("reserves a tunnel only after confirmation and keeps Automatic selected", asy
     await setup.click();
     const dialog = page.getByRole("dialog", { name: "Set up Build HTTPS tunnel?" });
     expect(await dialog.innerText()).toContain("Cloudflare");
+    expect(await dialog.innerText()).not.toContain("WebRTC may be disabled");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     expect(requests).toEqual([]);
@@ -375,4 +376,25 @@ it("keeps a transient ICE retry in the picker and Insights until the next grant"
     await dial();
     await detail.waitFor({ state: "hidden" });
   }, { width: 390, height: 800 });
+}, 30_000);
+
+it.each([false, true])("offers WebRTC alongside a working tunnel (desktop %s)", async (desktop) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = hostedDevice(false);
+    device.transport.build_webrtc = true;
+    await openApp(page, basePath, {
+      desktop, hash: "#/device/workstation/settings/connection", devices: [device], fresh: true,
+    });
+    const button = routeOption(page, "webrtc").getByRole("button");
+    await button.waitFor();
+    expect(await button.isEnabled()).toBe(true);
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    await button.click();
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
+    await routeOption(page, "hosted").getByRole("button").click();
+    const dialog = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
+    expect(await dialog.innerText()).toContain("Cloudflare can read");
+    await page.keyboard.press("Escape");
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
+  }, { width: 760, height: 900 });
 }, 30_000);

@@ -797,7 +797,7 @@ const sourceFingerprintParts = {
   "core/projectAgentsCache.js": ["df092d26", "8fdabdd1", "668840f8", "93c32b41", "b6767aca", "8a31e047", "37a5ab43", "22b0a7b9"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   // #960 also reads settings.get on first use of New project, on its selected device.
-  "core/projectAgentSetting.js": ["2f14eb55", "777ada6c", "026258df", "18961e5c", "e3492f41", "a06600a4", "7a58661c", "72c7f975"],
+  "core/projectAgentSetting.js": ["0a14c425", "83aa532a", "884b2f74", "c8ebc832", "c36773d9", "cdd0342d", "02f36986", "2f082e22"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
   "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],

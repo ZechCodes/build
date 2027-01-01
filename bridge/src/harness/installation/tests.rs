@@ -228,3 +228,14 @@ fn an_unknown_pi_script_cannot_hide_a_known_native_install() {
     let pi = executable(bin, b"\x7fELF");
     assert_eq!(search.find(PiRpc), Ok(Some(Program::Native(pi))));
 }
+
+#[test]
+fn installer_precedes_fallbacks_but_respects_the_service_path() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let user = executable(home.join(".opencode/bin/opencode"), b"\x7fELF");
+    let other = executable(home.join(".local/bin/opencode"), b"\x7fELF");
+    assert_eq!(find_native(home, OsStr::new(""), None, None), Some(user));
+    let path = other.parent().unwrap().as_os_str();
+    assert_eq!(find_native(home, path, None, None), Some(other));
+}

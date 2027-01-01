@@ -1174,7 +1174,8 @@ const sourceFingerprintParts = {
   // #402: only the header comment changed.
   // #410: mounts a project page beside its other faces; it sends nothing itself.
   // #721: the page now receives workspace updates from the feed. RPC calls are unchanged.
-  "views/projectView.js": ["0ebbf670", "4ed5d1bc", "dcc5cf0a", "acfc3cf6", "0aa9e1b1", "42eaf9b2", "747e4c4e", "52431ef9"],
+  // #951: Removed the Tasks workspace prompt. Files and Changes RPC calls are unchanged.
+  "views/projectView.js": ["32124e25", "4d29cebc", "4dd055ae", "12066637", "dcd52d1c", "a706dde2", "3f64bca7", "4d48d84a"],
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.

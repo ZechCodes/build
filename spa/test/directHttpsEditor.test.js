@@ -177,7 +177,7 @@ it("shows how to proceed if every profile on an older bridge is already in use",
   expect(get("[data-direct-test]").disabled).toBe(true);
   expect(get("[data-direct-save]").disabled).toBe(true);
   expect(document.body.textContent).toMatch(/all.*in use/i);
-  expect(document.body.textContent).toContain("build-bridge connections profile add");
+  expect(get("[data-direct-bind] code")?.textContent).toBe("build-bridge connections profile add");
 });
 
 it.each([{ reason: "in_use" }, { ok: false, reason: "in_use" }])(

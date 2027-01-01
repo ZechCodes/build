@@ -67,6 +67,16 @@
   color: var(--secondary);
 }
 
+.direct-profile-command {
+  display: block;
+  margin-top: .4rem;
+  color: var(--text);
+}
+
+.direct-profile-command span {
+  white-space: nowrap;
+}
+
 .direct-editor .connection-actions {
   margin-top: .95rem;
 }

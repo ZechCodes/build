@@ -6,6 +6,7 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { esc } from "./text.js";
 import "../styles/directHttps.css";
 
+const profileCommand = `<code class="direct-profile-command"><span>build-bridge</span> connections profile add</code>`;
 const ipv6Hint = "Use a domain name that points to this IPv6 address.";
 const badHost = "Enter a domain name or IPv4 address without a scheme, port or path.";
 const fields = `<div class="direct-fields">
@@ -105,8 +106,9 @@ function populateProfiles(form, { profiles, addresses }, address) {
   profile.selectedIndex = profile.options.length - 1;
   form.querySelector("[data-direct-test]").disabled = true;
   form.querySelector("fieldset").disabled = true;
-  form.querySelector("[data-direct-bind]").textContent =
-    "All listeners are in use. To add another, run build-bridge connections profile add on the bridge computer.";
+  form.querySelector("[data-direct-bind]").innerHTML =
+    `All listeners are in use. To add another, run this command on the bridge computer.
+    ${profileCommand}`;
 }
 
 function prepareFields(form, inventory, address) {
@@ -143,7 +145,8 @@ function editAddress(view, inventory, address) {
   view.title(address ? "Edit Direct HTTPS" : "Add Direct HTTPS");
   if (!profiles.length) {
     view.content.innerHTML = `<p>No certificates are available for setup.</p>
-      <p class="sub">On the bridge computer, register a certificate and listening address with <code>build-bridge connections profile add</code>. Then reopen this screen.</p>`;
+      <p class="sub">Run this command on the bridge computer to register a certificate and listening address, then reopen this screen.
+      ${profileCommand}</p>`;
     return;
   }
   view.content.innerHTML = `<form novalidate><fieldset>${fields}</fieldset>

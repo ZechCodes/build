@@ -126,6 +126,10 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
       await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
       await editor.getByText(/All listeners are in use/).waitFor();
       expect(await editor.getByRole("button", { name: "Test address" }).isDisabled()).toBe(true);
+      const command = editor.locator("[data-direct-bind] code");
+      expect(await command.evaluate((element) => getComputedStyle(element).display)).toBe("block");
+      expect(await command.getByText("build-bridge", { exact: true }).evaluate((name) =>
+        name.getClientRects().length)).toBe(1);
       await capture("occupied");
     }, { width, height: width < 760 ? 844 : 960, hasTouch: width < 760 });
   }, 30_000);

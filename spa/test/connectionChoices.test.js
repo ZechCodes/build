@@ -277,6 +277,19 @@ it("refuses Keep after reassignment at the same address or a switch to Automatic
   expect(read().selectedId).toBe("automatic");
 });
 
+it("returns to Automatic once when the issuer first reports a pairing generation", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  await reload();
+  expect(read().selectedId).toBe("personal");
+  App.devices = [{ ...personal, pairing_generation: "a".repeat(64) }];
+  expect(read().selectedId).toBe("automatic");
+  await selectConnectionOption(id, offer("personal"));
+  await reload();
+  expect(read().selectedId).toBe("personal");
+});
+
 it("retires choices and rendered picks when the same device and keys are paired again", async () => {
   App.devices = [{ ...personal, pairing_generation: "a".repeat(64) }];
   await restoreHttpConnections();

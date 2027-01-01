@@ -29,7 +29,7 @@ const open=async options=>{screen=openCreateWorkspaceWizard(options);await scree
 beforeEach(async()=>{
  globalThis.indexedDB=new IDBFactory();globalThis.IDBKeyRange=IDBKeyRange;sessionStorage.clear();await wipeCache();await wipeUiRecords();await wipePendingOperations();document.body.innerHTML='';vi.clearAllMocks();
  progressScreens=[];App.devices=[{id:'d1',name:'Laptop'}];mocks.progress.mockReturnValue({ready:Promise.resolve(),close:vi.fn()});
- mocks.legacy.mockResolvedValue({workspace_id:'legacy-workspace',project_id:'p1',status:'ready'});
+ mocks.legacy.mockReset().mockResolvedValue({workspace_id:'legacy-workspace',project_id:'p1',status:'ready'});
  await writeCached({deviceId:'d1',entityId:'',kind:'projects'},[{project_id:'p1',name:'Board',environment_id:'e1',sources:[{path:'/code/api'}]}]);
  await writeCached({deviceId:'d1',entityId:'',kind:'environments'},[{environment_id:'e1',name:'Sources',sources:[{path:'/code/api'}],project_ids:['p1']}]);
 });

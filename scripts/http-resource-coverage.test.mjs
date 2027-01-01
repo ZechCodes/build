@@ -777,7 +777,8 @@ const sourceFingerprintParts = {
   // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
   "core/projectAgentsCache.js": ["b420335d", "ac3be5f9", "9a12aef7", "bafd3488", "e5accbd4", "871f5a73", "c95c9ed8", "869a46e4"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
-  "core/projectAgentSetting.js": ["6ca6a5cf", "ca6f667a", "1e147c2c", "d7316775", "aa322f56", "352af7b8", "03f13d46", "27ef7ea5"],
+  // #960 also reads settings.get on first use of New project, on its selected device.
+  "core/projectAgentSetting.js": ["2f14eb55", "777ada6c", "026258df", "18961e5c", "e3492f41", "a06600a4", "7a58661c", "72c7f975"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
   "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],

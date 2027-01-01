@@ -4,8 +4,8 @@ import { creationSupportForMethod, creationMethodForTarget } from './writeOperat
 import { environmentWizardSupported } from './environmentSupport.js';
 import { createdProjectRoute } from './createdProjectConversation.js';
 import { mountProjectAgentPicker, projectAgentParams, newProjectAgent } from './projectAgentPicker.js';
-import { projectAgentChoiceOf } from './projectAgentSetting.js';
-import { deviceCatalog } from './inboxDevices.js';
+import { projectAgentChoiceOf, loadProjectAgentSetting } from './projectAgentSetting.js';
+import { deviceCatalog, deviceCall } from './inboxDevices.js';
 import { go } from '../app.js';
 import { messageOf } from './text.js';
 import { openModal } from './modal.js';
@@ -41,6 +41,11 @@ function pickerKey(event,body) {
   const rows=[...body.querySelectorAll('[data-create-target], [data-create-new-environment]')];
   if(!rows.length) return;
   event.preventDefault();const at=rows.indexOf(document.activeElement);rows[(at+direction+rows.length)%rows.length].focus();
+}
+function wizardMenuOpen(body) {
+  if(body.querySelector('[data-project-agent-picker] [aria-expanded="true"]'))return true;
+  // Chromium dispatches Escape to the document before dismissing a base-select.
+  return globalThis.CSS?.supports?.('selector(select:open)') && body.querySelector('.create-project-form select:open');
 }
 function initialFocusSelector(state,name=false) {
   if(state.page===2)return '#create-environment-device, [data-folder-add]';
@@ -118,7 +123,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   let detached=false,submitting=false,readGeneration=0;
   let draft,stop=()=>{},askedCatalogDevice;
   const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',
-    isCovered:()=>!!modal.body.querySelector('[data-project-agent-picker] [aria-expanded="true"]'),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
+    isCovered:()=>wizardMenuOpen(modal.body),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
   modal.body.setAttribute('aria-labelledby','create-workspace-title');
   modal.body.dataset.createPage=String(state.page);
   draft=watchUiState(address,restoreDraft,{active:()=>!detached});
@@ -280,6 +285,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(options.deviceId !== askedCatalogDevice){
       askedCatalogDevice=options.deviceId;
       void deviceCatalog(options.deviceId).catch(()=>{});
+      if(state.projectOnly && !state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
+        void loadProjectAgentSetting(options.deviceId,deviceCall(options.deviceId),host).catch(()=>{});
+      }
     }
     mountProjectAgentPicker(host,{...options,disabled:state.busy || !!state.operationId,onChange:choice=>{
       state.agentSelection={deviceId:options.deviceId,choice};

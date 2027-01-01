@@ -41,7 +41,7 @@ impl Fixture {
         let fixture = Self::new();
         fixture.ask();
         fixture.leave_for_a_month();
-        assert!(fixture.counts.active_roots().is_empty());
+        assert!(fixture.counts.active_roots(false).is_empty());
         fixture
     }
 
@@ -83,10 +83,17 @@ impl Fixture {
 
     fn ask_with(&self, project_base: Option<git2::Oid>, reuse: Reuse) -> usize {
         self.counts
-            .answer(self.dir.path(), "main", project_base, reuse, || {
-                self.counted.set(self.counted.get() + 1);
-                Ok::<_, ()>(self.counted.get())
-            })
+            .answer(
+                self.dir.path(),
+                "main",
+                project_base,
+                reuse,
+                CountDemand::Run,
+                || {
+                    self.counted.set(self.counted.get() + 1);
+                    Ok::<_, ()>(self.counted.get())
+                },
+            )
             .unwrap()
     }
 
@@ -141,10 +148,17 @@ fn a_move_during_the_count_leaves_it_stale() {
     let (fixture, coverage) = Fixture::watched();
     fixture
         .counts
-        .answer(fixture.dir.path(), "main", None, Reuse::Unmoved, || {
-            coverage.note_move();
-            Ok::<_, ()>(0_usize)
-        })
+        .answer(
+            fixture.dir.path(),
+            "main",
+            None,
+            Reuse::Unmoved,
+            CountDemand::Run,
+            || {
+                coverage.note_move();
+                Ok::<_, ()>(0_usize)
+            },
+        )
         .unwrap();
     fixture.counts_once("moved while counting");
 }
@@ -215,12 +229,14 @@ fn a_failed_count_is_not_kept_and_does_not_bring_back_the_last_one() {
     let (fixture, coverage) = Fixture::watched();
     assert_eq!(fixture.ask(), 1);
     coverage.note_move();
-    let failed =
-        fixture
-            .counts
-            .answer::<usize, _>(fixture.dir.path(), "main", None, Reuse::Unmoved, || {
-                Err("index.lock")
-            });
+    let failed = fixture.counts.answer::<usize, _>(
+        fixture.dir.path(),
+        "main",
+        None,
+        Reuse::Unmoved,
+        CountDemand::Run,
+        || Err("index.lock"),
+    );
     assert_eq!(failed, Err("index.lock"));
     fixture.counts_once("after a failure");
 }
@@ -267,21 +283,24 @@ fn a_watched_checkout_is_still_counted_in_full_now_and_then() {
 #[test]
 fn a_recently_touched_checkout_is_worth_a_watcher_while_it_is_asked_about() {
     let fixture = Fixture::new();
-    assert!(fixture.counts.active_roots().is_empty(), "nobody asked");
+    assert!(
+        fixture.counts.active_roots(false).is_empty(),
+        "nobody asked"
+    );
     fixture.ask();
     assert_eq!(
-        fixture.counts.active_roots(),
+        fixture.counts.active_roots(false),
         BTreeSet::from([fixture.root()])
     );
     fixture.with_checkout(|checkout| checkout.asked = Some(Instant::now() - FORGET_AFTER));
-    assert!(fixture.counts.active_roots().is_empty());
+    assert!(fixture.counts.active_roots(false).is_empty());
     assert!(fixture.counts.checkouts().is_empty(), "and is forgotten");
 }
 
 #[test]
 fn a_watcher_started_for_a_subscription_does_not_count_as_asking() {
     let (fixture, _coverage) = Fixture::watched();
-    assert!(fixture.counts.active_roots().is_empty());
+    assert!(fixture.counts.active_roots(false).is_empty());
     fixture.counts_once("and vouches once somebody does ask");
 }
 
@@ -290,7 +309,7 @@ fn an_inactive_checkout_gets_no_watcher_and_the_slow_check() {
     let fixture = Fixture::new();
     let counted = fixture.ask();
     fixture.leave_for_a_month();
-    assert!(fixture.counts.active_roots().is_empty());
+    assert!(fixture.counts.active_roots(false).is_empty());
     assert_eq!(fixture.ask(), counted, "nothing was written since");
     fixture.with_checkout(|checkout| {
         for answer in checkout.answers.values_mut() {
@@ -298,6 +317,27 @@ fn an_inactive_checkout_gets_no_watcher_and_the_slow_check() {
         }
     });
     fixture.counts_once("the slow check");
+}
+
+#[test]
+fn an_external_checkout_is_watched_for_a_board_even_if_inactive() {
+    let fixture = Fixture::inactive();
+    fixture
+        .counts
+        .answer(
+            fixture.dir.path(),
+            "main",
+            None,
+            Reuse::Unmoved,
+            CountDemand::Board,
+            || Ok::<_, ()>(0_usize),
+        )
+        .unwrap();
+    assert!(fixture.counts.active_roots(false).is_empty());
+    assert_eq!(
+        fixture.counts.active_roots(true),
+        BTreeSet::from([fixture.root()])
+    );
 }
 
 #[test]
@@ -327,10 +367,10 @@ fn an_inactive_checkout_is_active_again_after_an_edit_a_commit_or_an_agent() {
         let fixture = Fixture::new();
         fixture.leave_for_a_month();
         fixture.ask();
-        assert!(fixture.counts.active_roots().is_empty(), "{touch}");
+        assert!(fixture.counts.active_roots(false).is_empty(), "{touch}");
         apply(&fixture);
         assert_eq!(
-            fixture.counts.active_roots(),
+            fixture.counts.active_roots(false),
             BTreeSet::from([fixture.root()]),
             "{touch}"
         );
@@ -389,11 +429,18 @@ fn a_count_the_watcher_left_during_is_not_kept() {
     let coverage = fixture.watch();
     let answered = fixture
         .counts
-        .answer(fixture.dir.path(), "main", None, Reuse::Unmoved, || {
-            coverage.note_move();
-            fixture.counts.detach(&fixture.root());
-            Ok::<_, ()>(usize::MAX)
-        })
+        .answer(
+            fixture.dir.path(),
+            "main",
+            None,
+            Reuse::Unmoved,
+            CountDemand::Run,
+            || {
+                coverage.note_move();
+                fixture.counts.detach(&fixture.root());
+                Ok::<_, ()>(usize::MAX)
+            },
+        )
         .unwrap();
     assert_eq!(answered, usize::MAX);
     fixture.counts_once("after the watcher left");

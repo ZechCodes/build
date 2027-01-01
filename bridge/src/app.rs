@@ -458,6 +458,8 @@ pub struct AppState {
     router_choice: Option<ModelChoice>,
     /// Board-owned attention, clocks, caches, refresh claims, and archive mirror.
     board: BoardIndex,
+    /// Bound the Git walks maintenance can run across the board's checkouts.
+    board_git_slots: board::BoardGitSlots,
     /// Test seam: see [`DiffComputeObserver`]. `None` in production.
     diff_compute_observer: Option<DiffComputeObserver>,
     /// Whether a [`sweep_vanished_runs`](AppState::sweep_vanished_runs) is
@@ -987,6 +989,7 @@ impl AppState {
             bridge_exe,
             router_choice: None,
             board: BoardIndex::new(HashMap::new(), HashMap::new()),
+            board_git_slots: board::BoardGitSlots::default(),
             vanished_run_sweep_in_flight: false,
             restored_recovery: Default::default(),
             diff_compute_observer: None,

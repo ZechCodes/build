@@ -7,8 +7,8 @@
 //! ([`ChangeBus::covered_worktrees`]) and what the board currently lists as a
 //! worktree entity (the roots snapshot the app refreshes on every board
 //! change), so a subscription going away and an entity leaving the board are
-//! the same code path. Or the board's counts are taken from it and it is active
-//! ([`CheckoutCounts::active_roots`]), which needs no client at all.
+//! the same code path. Or the checkout has counts to keep for an open board
+//! or an active workspace ([`CheckoutCounts::active_roots`]).
 //! Subscriptions are honoured whatever the checkout's activity: an open
 //! workspace is an active one.
 //!
@@ -266,11 +266,11 @@ impl WorktreeWatchers {
         });
     }
 
-    /// Watch the active checkouts whose counts the board keeps asking for, and
+    /// Watch the checkouts whose counts are still in use, and
     /// let go of those that went quiet. BLOCKING, but a checkout's start does
     /// not hold the running set, so a subscriber never waits for this pass.
     pub(in crate::app) fn watch_counted(&self, bus: &Arc<ChangeBus>) {
-        let active = self.counts.active_roots();
+        let active = self.counts.active_roots(bus.has_board_demand());
         *self.counted.lock().unwrap_or_else(PoisonError::into_inner) = active.clone();
         self.refused().retain(|root, _| active.contains(root));
         let missing: Vec<PathBuf> = {

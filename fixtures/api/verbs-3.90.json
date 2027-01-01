@@ -1,6 +1,6 @@
 {
   "api_version": "3.90.0",
-  "commit": "9e1a496b",
+  "commit": "b28e061c",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",

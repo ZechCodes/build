@@ -717,11 +717,20 @@ impl AppState {
         computed_at: std::time::Instant,
         ttl: Duration,
     ) -> bool {
+        self.diff_cache_is_stale_at(computed_at, ttl, Instant::now())
+    }
+
+    pub(in crate::app) fn diff_cache_is_stale_at(
+        &self,
+        computed_at: Instant,
+        ttl: Duration,
+        now: Instant,
+    ) -> bool {
         #[cfg(test)]
         if self.force_stale_diff_caches {
             return true;
         }
-        computed_at.elapsed() >= ttl
+        now.saturating_duration_since(computed_at) >= ttl
     }
 
     /// The refresh that recomputes one run's diffstat. `None` when the run has

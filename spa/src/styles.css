@@ -634,6 +634,14 @@ body.inbox-collapsed #root.device-settings { padding-top:calc(48px + env(safe-ar
   padding:7px 18px; font-size:12.5px; }
 #verbar[hidden] { display:none; }
 #verbar .btn { padding:3px 12px; font-size:12px; color:var(--accent); border-color:currentColor; background:transparent; }
+/* A missing feature can be requested inside a modal. Keep Reload reachable
+   and the close controls of a full-screen viewer below the offer. */
+body:has(> #verbar[role="alert"]) { --reload-bar:52px; }
+#verbar[role="alert"] { z-index:161; min-height:var(--reload-bar); justify-content:center;
+  gap:10px; padding:6px 12px; font-size:14px; font-weight:500; }
+#verbar[role="alert"] .btn { flex:none; min-height:36px; font-size:13px;
+  background:var(--accent-fill); color:var(--accent-ink); border-color:transparent; }
+#verbar[role="alert"] ~ .modal-scrim { top:var(--reload-bar); }
 /* The reading page: a capped column, centred in whatever the shell gives it.
    The cap carries the frame as well as the 1180px, because `margin:0 auto`
    stops the grid item stretching and sizes it to its own content instead — a

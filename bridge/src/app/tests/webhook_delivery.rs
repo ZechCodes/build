@@ -83,6 +83,81 @@ fn primary_agent(state: &AppState, run_id: &str) -> String {
 }
 
 #[test]
+fn webhook_retry_posts_once_to_a_busy_coordinator_after_a_conversation_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut state, project) = super::tracker::tracked(dir.path());
+    let (run, agent) = super::project_agent::project_agent(&mut state, &project);
+    let old = state
+        .agent_conversation(&run, Some(&agent))
+        .unwrap()
+        .id
+        .clone();
+    let reset = state.handle(req(
+        "conversation.reset",
+        json!({
+            "project_id": project, "entity_id": run, "agent_id": agent,
+            "conversation_id": agent, "expected_thread_id": old,
+        }),
+    ));
+    assert_eq!(reset["ok"], true, "{reset:?}");
+    state
+        .edit_agent_conversation(&run, &agent, |thread, _| {
+            assert_ne!(thread.id, old);
+            assert!(thread.generation_revision > 0);
+            for _ in 0..900 {
+                thread.post_agent("earlier reply", None, "2026-12-31T22:00:00Z");
+            }
+            thread.post_user("check the monitor", None, "2026-12-31T23:58:00Z");
+            thread.read_unread("2026-12-31T23:58:01Z");
+            assert!(thread.working_since().is_some());
+            Ok(())
+        })
+        .unwrap();
+    let root = state.entity_agent_snapshot_root(&run).unwrap();
+    insert_agent_tab(
+        &mut state,
+        &root,
+        &run,
+        &agent,
+        DictatedSession::reporting(crate::harness::AgentStatus::Working),
+    );
+    let store = queued_webhook_message(&state, &run, &agent);
+    let message = store.webhook_pending_messages(0, 1).unwrap().remove(0);
+    let before = state
+        .agent_conversation(&run, Some(&agent))
+        .unwrap()
+        .last_sequence();
+
+    // A reset in progress still fences the webhook. No receipt consumes its ID.
+    let fence = state.session_registry.fence_reset(&agent);
+    assert!(matches!(
+        state.enqueue(&message),
+        Err(crate::webhook_inbox::EnqueueError::Retry(reason))
+            if reason.contains("conversation is being cleared")
+    ));
+    assert!(!state.already_enqueued(&message.operation_id).unwrap());
+    drop(fence);
+
+    // Lose the first reply. A retry with the same operation must find the post.
+    state.enqueue(&message).unwrap();
+    state.enqueue(&message).unwrap();
+    let report = WebhookInbox::new(&store)
+        .drain_messages(&OpenHooks, &mut state, 300, 1)
+        .unwrap();
+    assert_eq!(report.delivered, 1);
+    assert_eq!(webhook_turns(&state, &message.operation_id), 1);
+    let items = store.thread_page_after(&agent, before, 2).unwrap();
+    let [crate::thread::ThreadItem::Message(posted)] = items.as_slice() else {
+        panic!("expected exactly one new message");
+    };
+    assert_eq!(
+        posted.operation_id.as_deref(),
+        Some(message.operation_id.as_str())
+    );
+    assert_eq!(posted.from_webhook.as_ref().unwrap().delivery_id, "d1");
+}
+
+#[test]
 fn a_lost_thread_post_reply_is_recognised_and_never_posted_twice() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());

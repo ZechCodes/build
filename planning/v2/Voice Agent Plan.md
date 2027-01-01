@@ -6,8 +6,8 @@ defines the evidence required to enable them.
 
 **V1 (#1888) is a remote speech proof over HTTPS and Voice WSS.** From another computer, use
 desktop Chromium on the dev SPA with the fixed EdgeIn provider on The Beast. Confirm the live HTTPS
-Opening first. Before Start disclose that **Cloudflare can read audio on hosted HTTPS**. Speak, hear
-a reply, talk over it and Stop. Keep a terminal and sync active. WebRTC belongs to V5. Never change
+Opening first. Before Start, show **“On hosted HTTPS, voice audio and text are encrypted in
+transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.”** Speak, hear a reply, talk over it and Stop. Keep a terminal and sync active. WebRTC belongs to V5. Never change
 issuer policy for the demo. [V1 scope](#implementation-slices) defines the entire first delivery.
 The rest of the plan describes the intended product.
 

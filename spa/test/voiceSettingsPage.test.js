@@ -71,6 +71,12 @@ it("says the model is separate and noncommercial before the switch", () => {
   expect(describesSwitch(licence)).toBe(true);
 });
 
+it("explains where hosted HTTPS audio encryption ends", () => {
+  expect(root.querySelector("#voice-agent-disclosure").textContent).toContain(
+    "On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.",
+  );
+});
+
 it("says how unreliable voice is before anyone can pick Always", () => {
   const reliability = root.querySelector("#voice-agent-reliability-note");
   expect(reliability?.textContent).toMatch(/experimental/);

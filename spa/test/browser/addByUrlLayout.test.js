@@ -9,7 +9,7 @@ it("keeps verified HTTPS identity and the explicit choice readable on a phone", 
       window.__layoutModules.url.openAddByUrl(() => {}, { services: {
         begin: async () => ({ identity: { deviceId: "26b96687-aeeb-42eb-a8d9-43e00ab9e891", name: "Development laptop",
           origin: `https://${"bridge".repeat(10)}.${"private".repeat(8)}.example:9443`, fingerprint: "AB:CD:EF:01:02:03:04:05" } }),
-        disclose: async () => "Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.",
+        disclose: async () => "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.",
         discard() {}, connect: async () => {}, navigate() {},
       } });
     });
@@ -20,7 +20,7 @@ it("keeps verified HTTPS identity and the explicit choice readable on a phone", 
     await captureLayout(page, "add-by-url-mobile.png");
     expect(dimensions.contentWidth).toBeLessThanOrEqual(dimensions.width + 1);
     expect(await page.locator("#urlconnect").textContent()).toBe("Use HTTPS");
-    expect(await page.locator("#urlidentity").textContent()).toContain("Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.");
+    expect(await page.locator("#urlidentity").textContent()).toContain("Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.");
   }, { width: 390, height: 800 });
 });
 

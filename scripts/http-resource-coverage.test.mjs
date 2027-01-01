@@ -733,7 +733,8 @@ const sourceFingerprintParts = {
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
   // #968: Automatic saves its restriction through the existing picker. No new RPC or change to connections.setup.
-  "core/httpTransportControls.js": ["6d109e2e", "9e2a4d2e", "24ffa862", "10ccd540", "0d199c51", "ae7b5292", "2aa7e29e", "87505802"],
+  // #1012: Clarify the encrypted-only note. No change to connection selection or RPCs.
+  "core/httpTransportControls.js": ["f23cefcb", "7c9ec62f", "294a8f8a", "e8ac9837", "de78cbe7", "1a7f8d3f", "23d2463b", "7ffda51d"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.

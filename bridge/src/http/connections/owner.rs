@@ -1,11 +1,15 @@
 //! Owner operations after sealed request authorization. Only local CLI
 //! profiles and the discovered Tailscale identity can supply paths or binds.
+use super::tailscale::{self, Offer};
 use super::{canonical_id, cli, overlap, probe::Listener, Connections, Direct, HttpSettings};
 use crate::http::tls::validation::ProfileError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +68,7 @@ enum Request {
         origin: String,
         bind: SocketAddr,
         accept_public_name: bool,
+        renew_id: Option<String>,
     },
     Add {
         revision: u64,
@@ -104,7 +109,7 @@ fn current(root: &Path, expected: u64) -> Result<Connections, String> {
     Ok(state)
 }
 
-fn snapshot(state: &Connections) -> Value {
+fn snapshot(root: &Path, state: &Connections) -> Value {
     let profiles = state
         .profiles
         .iter()
@@ -130,7 +135,7 @@ fn snapshot(state: &Connections) -> Value {
             json!({
                 "id": d.id, "origin": d.settings.origin,
                 "profile_id": state.profiles.iter().find(|p| p.matches(d)).map(|p| &p.id),
-                "enabled": d.enabled,
+                "enabled": d.enabled, "managed": tailscale::managed(root, d),
             })
         })
         .collect::<Vec<_>>();
@@ -220,7 +225,7 @@ fn prepare(
 pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
     let request = parse(request)?;
     let mut state = match request {
-        Request::List {} => return Ok(snapshot(&Connections::load(root)?)),
+        Request::List {} => return Ok(snapshot(root, &Connections::load(root)?)),
         Request::Test { .. } | Request::Tailscale { .. } => {
             return Err("expected a settings operation".into())
         }
@@ -273,12 +278,70 @@ pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
     }
     state.commit(root)?;
     state.revision += 1;
-    Ok(snapshot(&state))
+    Ok(snapshot(root, &state))
+}
+
+// The owner can create a profile or replace the credentials of one
+// existing route. Only a matching signed renew_id selects the latter.
+enum Target {
+    New,
+    Renewal {
+        route: usize,
+        profile: Option<usize>,
+    },
+}
+
+impl Target {
+    fn renew_id<'a>(&self, state: &'a Connections) -> Option<&'a str> {
+        match *self {
+            Self::New => None,
+            Self::Renewal { route, .. } => Some(&state.direct[route].id),
+        }
+    }
+
+    fn install(self, state: &mut Connections, mut issued: Profile) {
+        if let Self::Renewal { route, profile } = self {
+            let address = &mut state.direct[route];
+            address.settings.tls_cert.clone_from(&issued.tls_cert);
+            address.settings.tls_key.clone_from(&issued.tls_key);
+            address.ca = None;
+            if let Some(index) = profile {
+                let existing = &mut state.profiles[index];
+                issued.id.clone_from(&existing.id);
+                issued.label.clone_from(&existing.label);
+                *existing = issued;
+                return;
+            }
+        }
+        state.profiles.push(issued);
+    }
+}
+
+fn target(root: &Path, state: &Connections, offer: &Offer) -> Option<Target> {
+    if let Some(route) = state
+        .direct
+        .iter()
+        .position(|d| d.settings.origin == offer.origin)
+    {
+        let d = &state.direct[route];
+        if !d.enabled
+            || d.imported
+            || !d.direct_termination
+            || d.settings.bind != offer.bind
+            || tailscale::managed(root, d)
+        {
+            return None;
+        }
+        let profile = state.profiles.iter().position(|p| p.matches(d));
+        return (profile.is_some() || state.profiles.len() < super::MAX_ROUTES)
+            .then_some(Target::Renewal { route, profile });
+    }
+    available(state, offer).then_some(Target::New)
 }
 
 // A status read can suggest only the local node. A listed profile already
 // covering that origin wins, including when it needs a saved port corrected.
-fn available(state: &Connections, offer: &super::tailscale::Offer) -> bool {
+fn available(state: &Connections, offer: &Offer) -> bool {
     state.direct.len() < super::MAX_ROUTES
         && state.profiles.len() < super::MAX_ROUTES
         && !state.direct.iter().any(|route| {
@@ -297,12 +360,17 @@ pub(in crate::http) async fn list(root: PathBuf, request: Value) -> Result<Value
     let discovered = super::tailscale::discover().await;
     tokio::task::spawn_blocking(move || {
         let state = Connections::load(&root).map_err(|_| ())?;
-        let mut result = snapshot(&state);
+        let mut result = snapshot(&root, &state);
         match discovered {
-            Ok(offer) if available(&state, &offer) => {
-                result["tailscale"] = json!({"origin":offer.origin, "bind":offer.bind});
+            Ok(offer) => {
+                if let Some(target) = target(&root, &state, &offer) {
+                    result["tailscale"] = json!({"origin":offer.origin, "bind":offer.bind});
+                    if let Some(id) = target.renew_id(&state) {
+                        result["tailscale"]["renew_id"] = json!(id);
+                    }
+                }
             }
-            Ok(_) | Err("tailscale_missing") => {}
+            Err("tailscale_missing") => {}
             Err(reason) => result["tailscale"] = json!({"reason":reason}),
         }
         Ok(result)
@@ -316,23 +384,22 @@ pub(in crate::http) async fn provision(
     opening: crate::execution::session::Opening,
     request: Value,
 ) -> Result<Value, ()> {
-    use super::tailscale;
     let Request::Tailscale {
         revision,
         origin,
         bind,
         accept_public_name: true,
+        renew_id,
     } = parse(request).map_err(|_| ())?
     else {
         return Err(());
     };
     let requested = tailscale::Offer { origin, bind };
     let path = root.clone();
-    let Some((mut state, requested)) = tokio::task::spawn_blocking(move || {
-        current(&path, revision)
-            .ok()
-            .filter(|state| available(state, &requested))
-            .map(|state| (state, requested))
+    let Some((mut state, requested, target)) = tokio::task::spawn_blocking(move || {
+        let state = current(&path, revision).ok()?;
+        let target = target(&path, &state, &requested)?;
+        (target.renew_id(&state) == renew_id.as_deref()).then_some((state, requested, target))
     })
     .await
     .map_err(|_| ())?
@@ -357,16 +424,19 @@ pub(in crate::http) async fn provision(
     };
     tokio::task::spawn_blocking(move || {
         let directory = tailscale::directory(&root, &offer, &id);
-        state.profiles.push(Profile {
-            id,
-            label: "Tailscale".into(),
-            bind: offer.bind,
-            tls_cert,
-            tls_key,
-            ca: None,
-        });
-        // Issuance is not consent to start listening. The owner must still
-        // test and approve an add/edit against the new profile revision.
+        target.install(
+            &mut state,
+            Profile {
+                id,
+                label: "Tailscale".into(),
+                bind: offer.bind,
+                tls_cert,
+                tls_key,
+                ca: None,
+            },
+        );
+        // A new profile still needs a separate approved add/edit. Renewal
+        // only changes the credentials of the explicitly selected route.
         if !opening.is_open() || state.commit(&root).is_err() {
             // A durability error after rename can leave a committed profile.
             if Connections::load(&root).is_ok_and(|s| {
@@ -379,7 +449,7 @@ pub(in crate::http) async fn provision(
             return Ok(json!({"reason":"changed"}));
         }
         state.revision += 1;
-        Ok(snapshot(&state))
+        Ok(snapshot(&root, &state))
     })
     .await
     .map_err(|_| ())?

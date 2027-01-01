@@ -19,7 +19,10 @@ fn manual(root: &Path) -> (Connections, Offer) {
     std::fs::write(&profile.tls_key, "manual key").unwrap();
     state.direct.push(Direct {
         id: uuid::Uuid::new_v4().to_string(),
-        enabled: true, named: true, imported: false, direct_termination: true,
+        enabled: true,
+        named: true,
+        imported: false,
+        direct_termination: true,
         ca: profile.ca.clone(),
         settings: HttpSettings {
             bind: profile.bind,
@@ -46,10 +49,17 @@ fn switch_to_renewal_preserves_the_route_profile_and_original_files() {
     assert_eq!(snapshot(root, &state)["addresses"][0]["managed"], false);
     let id = uuid::Uuid::new_v4().to_string();
     let path = directory(root, &offer, &id).join("current");
-    target.install(&mut state, Profile {
-        id, label:"Tailscale".into(), bind:offer.bind,
-        tls_cert:path.join("cert.pem"), tls_key:path.join("key.pem"), ca:None,
-    });
+    target.install(
+        &mut state,
+        Profile {
+            id,
+            label: "Tailscale".into(),
+            bind: offer.bind,
+            tls_cert: path.join("cert.pem"),
+            tls_key: path.join("key.pem"),
+            ca: None,
+        },
+    );
     state.commit(root).unwrap();
     let fresh = Connections::load(root).unwrap();
     assert_eq!(fresh.revision, state.revision + 1);
@@ -59,12 +69,21 @@ fn switch_to_renewal_preserves_the_route_profile_and_original_files() {
     assert_eq!(fresh.profiles[0].label, profile.label);
     assert!(fresh.profiles[0].matches(&fresh.direct[0]));
     assert_eq!(fresh.direct[0].id, route.id);
-    assert_eq!(fresh.direct[0].settings.allowed_origins, route.settings.allowed_origins);
+    assert_eq!(
+        fresh.direct[0].settings.allowed_origins,
+        route.settings.allowed_origins
+    );
     assert_eq!(snapshot(root, &fresh)["addresses"][0]["managed"], true);
     assert!(super::target(root, &fresh, &offer).is_none());
     assert!(current(root, state.revision).is_err());
-    assert_eq!(std::fs::read_to_string(profile.tls_cert).unwrap(), "manual certificate");
-    assert_eq!(std::fs::read_to_string(profile.tls_key).unwrap(), "manual key");
+    assert_eq!(
+        std::fs::read_to_string(profile.tls_cert).unwrap(),
+        "manual certificate"
+    );
+    assert_eq!(
+        std::fs::read_to_string(profile.tls_key).unwrap(),
+        "manual key"
+    );
 }
 
 #[test]
@@ -92,7 +111,13 @@ async fn cannot_issue_by_omitting_or_substituting_the_saved_id_or_consent() {
     let (state, offer) = manual(root);
     let mut request = json!({"action":"tailscale", "origin":offer.origin, "bind":offer.bind,
         "revision":state.revision, "accept_public_name":true});
-    let send = |req| provision(root.into(), crate::execution::session::Opening::testing(), req);
+    let send = |req| {
+        provision(
+            root.into(),
+            crate::execution::session::Opening::testing(),
+            req,
+        )
+    };
     assert_eq!(send(request.clone()).await.unwrap()["reason"], "changed");
     request["renew_id"] = json!(state.profiles[0].id);
     assert_eq!(send(request.clone()).await.unwrap()["reason"], "changed");

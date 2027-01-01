@@ -94,8 +94,6 @@ impl TaskEditFootprint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToldAs {
     Tracker,
-    /// Explicitly addressed by a comment in the same project.
-    Mention,
     /// The change that finished the task took it off the list.
     FormerTracker,
     /// The task's level keeps the comment from the user. Tracking has nothing
@@ -392,7 +390,7 @@ impl Store {
             if current.project_path != task.project_path {
                 return Ok(None);
             }
-            let owner = matches!(told_as, ToldAs::Owner | ToldAs::Mention);
+            let owner = told_as == ToldAs::Owner;
             let still_tracking =
                 told_as != ToldAs::Tracker || current.trackers.iter().any(|tracker| tracker == agent);
             let (id, comment) = match anchor {

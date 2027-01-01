@@ -168,6 +168,9 @@ function manualResult(inventory, request, response) {
 }
 
 function addAddress(view, inventory) {
+  if (!inventory.profiles.length && inventory.tailscale?.reason) {
+    return view.problem(testWarning(inventory.tailscale.reason, inventory));
+  }
   if (inventory.published_addresses === true && (inventory.profiles.length || inventory.tailscale)) {
     showSuggestions(view, inventory, editAddress);
   } else {
@@ -188,8 +191,8 @@ function editAddress(view, inventory, address) {
   view.content.innerHTML = `<form novalidate><fieldset>${fields}</fieldset>
     <p role="status" data-direct-result></p>
     <div class="connection-actions">
-      <button class="btn" type="submit" data-direct-test>Test address</button>
-      <button class="btn primary" type="button" data-direct-save disabled>Save</button>
+      <button class="btn primary" type="submit" data-direct-test>Test address</button>
+      <button class="btn" type="button" data-direct-save disabled>Save</button>
     </div></form>`;
   const form = view.content.querySelector("form");
   const update = prepareFields(form, inventory, address);
@@ -205,6 +208,8 @@ function editAddress(view, inventory, address) {
     save.disabled = true;
     save.textContent = "Save";
     test.textContent = "Test address";
+    test.classList.add("primary");
+    save.classList.remove("primary");
     view.clearProblem();
     result.textContent = "";
     update();
@@ -233,6 +238,9 @@ function editAddress(view, inventory, address) {
       return;
     }
     [result.textContent, save.textContent] = manualResult(inventory, request, response);
+    const reachable = response.ok && response.browser !== false;
+    test.classList.toggle("primary", !reachable);
+    save.classList.toggle("primary", reachable);
     tested = request;
     save.disabled = false;
   };

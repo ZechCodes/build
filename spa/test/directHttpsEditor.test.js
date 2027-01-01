@@ -332,6 +332,8 @@ it("uses the listener port for manual setup, even for wildcard profiles and IPv6
   await vi.waitFor(() => expect(get("[data-direct-save]").textContent).toBe("Save anyway"));
   expect(document.body.textContent).toContain("9443");
   expect(get("[data-direct-result]").textContent).toContain("443");
+  expect(get("[data-direct-test]").classList.contains("primary")).toBe(true);
+  expect(get("[data-direct-save]").classList.contains("primary")).toBe(false);
 });
 
 it("can’t override failed network verification by typing a published address", async () => {
@@ -430,4 +432,12 @@ it("requires a fresh public-name decision after Tailscale permission is denied",
   press("retry");
   await vi.waitFor(() => expect(get("[data-direct-suggest]")).not.toBeNull());
   expect(requests().map(({ action }) => action)).toEqual(["list", "tailscale", "list"]);
+});
+
+it("leads with the Tailscale remedy if there is no manual profile", async () => {
+  setup.mockResolvedValueOnce({ ...published, profiles: [], tailscale: { reason: "tailscale_https" } });
+  press("add");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Enable HTTPS"));
+  expect(get("[data-direct-retry]").hidden).toBe(false);
+  expect(get("[data-direct-manual]")).toBeNull();
 });

@@ -240,8 +240,11 @@ for (const width of [320, 390, 820, 1440]) for (const theme of ["light", "dark"]
       expect((await dialog.boundingBox()).height).toBeGreaterThan(initial.height);
       await repo.click();
       await repo.click();
-      if (phone) await page.evaluate(() => document.body.style.setProperty("--phone-keyboard-inset", "440px"));
-      else await page.setViewportSize({ width, height: 360 });
+      if (phone) {
+        await page.evaluate(() => document.body.style.setProperty("--phone-keyboard-inset", "440px"));
+        // Even with reduced motion, the keyboard inset takes a frame to settle.
+        await page.waitForFunction(() => document.querySelector("#create-scrim").getBoundingClientRect().bottom <= innerHeight - 440);
+      } else await page.setViewportSize({ width, height: 360 });
       await checkPinnedActions(page, true);
     }, { width, height: 844, hasTouch: phone });
   }, 30000);

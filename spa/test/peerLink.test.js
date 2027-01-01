@@ -2356,17 +2356,22 @@ describe("clear negotiation attempt fences", () => {
     ["keeps the transcript, proof and payload mode", (params) => clearAnswer(params), false],
     ["closes the peer when the answer drops back to sealed payloads", async () => ({ sdp: clearSdp("CD") }), true],
   ])("on a scheduled TURN renewal %s", async (_, renewed, closed) => {
-    vi.useFakeTimers(); onTestFinished(() => vi.useRealTimers());
+    vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0.5);
+    onTestFinished(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+    const settled = vi.fn();
     const grant = { rtc_session_id: "6f6eeabb-4037-442c-8289-17e0f8224959", turn_ttl_s: 600,
       iceServers: [{ urls: ["turn:relay.example"], username: "login", credential: "fixture" }] };
     let offered = 0;
-    const stood = await clearStand({ fetchIceServers: async () => grant, confirmCarried: async () => true,
+    const stood = await clearStand({ fetchIceServers: async () => grant, confirmCarried: async () => true, onConnected: settled,
       respond: (params) => ++offered === 1 ? clearAnswer(params) : renewed(params) });
     const peer = stood.peer();
     peer.getStats = async () => asReport(pairEntries(`round-${peer.remoteDescriptions.length}`, { localType: "relay", remoteType: "host", nominated: true }));
     const link = await finishClear(stood);
-    await vi.advanceTimersByTimeAsync(460000);
+    await vi.advanceTimersByTimeAsync(420000);
+    // Hashing runs in real time, so never jump the clock to the deadline.
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce(), 5000);
     expect(offered).toBe(2);
+    expect(peer.remoteDescriptions).toHaveLength(closed ? 1 : 2);
     const [first, second] = stood.signalled.filter(([method]) => method === "rtc.offer").map(([, params]) => params);
     expect([first.peer_token, second.peer_token]).toEqual([undefined, clearToken(2)]);
     expect([second.negotiation, second.peer_nonce]).toEqual([2, first.peer_nonce]);

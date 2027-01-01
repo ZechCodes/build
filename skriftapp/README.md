@@ -138,7 +138,7 @@ the public asset URLs. That decision is made once, in
 `release_assets.asset_source`, and nothing else reads the variable — so removing
 the secret at launch is the whole change.
 
-### Invite preview controls
+### Invite-only alpha controls
 
 All controls default off. Leave them off until dev shows real tagged accounts
 and the usage report has been compared with Cloudflare totals. Keep the same
@@ -147,10 +147,10 @@ Existing membership, device, RTC and tunnel access checks still apply.
 
 | Setting | Effect |
 | --- | --- |
-| `TURN_PREVIEW_LIMITS=1` | Require tagged logins for redeemed invites on the preview plan. The default is 10,000,000,000 estimated egress bytes per UTC month across all devices. Warn at 80%. Allow up to 30 new login reservations per account per minute, including renewals. |
+| `TURN_PREVIEW_LIMITS=1` | Require tagged logins for redeemed invites on the alpha plan. The default is 10,000,000,000 estimated egress bytes per UTC month across all devices. Warn at 80%. Allow up to 30 new login reservations per account per minute, including renewals. |
 | `TURN_GLOBAL_LIMIT_BYTES` | Optional decimal byte ceiling per UTC month across this environment’s metered keys. Warn in issuer logs at 80%. Zero or malformed nonempty values stop issuance. |
 | `TURN_GLOBAL_STOP=1` | Stop new TURN logins and queue existing ones for revocation, even if the usage feed has no data. |
-| `BUILD_TUNNEL_LIMITS=1` | Require an explicit setup request. Each invited preview account can hold three assignments by default, one per device. Pending and retiring assignments count until removed. Existing assignments survive allowance reductions. |
+| `BUILD_TUNNEL_LIMITS=1` | Require an explicit setup request. Each invited alpha account can hold three assignments by default, one per device. Pending and retiring assignments count until removed. Existing assignments survive allowance reductions. |
 
 Only tagged bytes count toward an individual allowance. The aggregate guard
 uses the larger of provider totals and summed detail including unknown and

@@ -209,7 +209,17 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 .answer .steps label:hover, .changes .steps label:hover { box-shadow: 0 0 0 2px var(--green); }
 .decision h3 { font-size: clamp(32px, 3.5vw, 58px); }
 
-.conversation { padding-block: var(--chapter); }
+.experimental { display: contents; }
+.experimental a { color: var(--green); text-underline-offset: 3px; }
+.voice-demo {
+  --atrium: url("/landing/generated/app/atrium.webp");
+  grid-column: 1 / -1;
+  margin-inline: calc(-1 * var(--edge));
+}
+@media (width > 760px) {
+  .planned { grid-area: 1 / 3; }
+}
+.conversation { padding-block: 32px; }
 .exchange {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -313,6 +323,7 @@ footer .brand { font-size: 22px; }
   .review-intro > div { display: block; }
   .review-intro p { margin-top: 16px; max-width: none; }
   .changes .capture:not(.merged) { padding: 0; }
+  #signup-title { max-width: 8em; margin-inline: auto; }
   .waitlist-form { flex-direction: column; max-width: 360px; }
   .waitlist-input { width: 100%; }
 }
@@ -348,7 +359,7 @@ footer .brand { font-size: 22px; }
 .clients .resumed img { bottom: 0; }
 .clients .review img { width: calc(100% * 960 / 390); left: -69%; top: -55%; }
 .faq, .roadmap { border-top: 1px solid var(--line); }
-.groups { grid-template-columns: repeat(3, 1fr); margin-top: clamp(36px, 5vw, 76px); }
+.groups { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: clamp(36px, 5vw, 76px); }
 .groups small { display: flex; align-items: center; gap: 10px; font: 500 13px var(--mono); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 16px; }
 .groups small::before { content: ""; border-radius: 50%; width: 10px; height: 10px; background: currentColor; }
 .experimental small { color: #935215; }
@@ -357,7 +368,6 @@ footer .brand { font-size: 22px; }
 .planned small::before { background: none; border: 1.5px solid; }
 .groups ul { color: var(--copy); font-size: clamp(16px, 1.24vw, 19px); line-height: 1.45; letter-spacing: -.019em; padding-left: 1.1em; margin-top: 22px; }
 .groups li + li { margin-top: .65em; }
-.groups p { margin-top: 16px; font-size: 15px; }
 @media (max-width: 1050px) {
   .machines { grid-template-columns: 1fr; }
   .ownership { display: grid; grid-template-columns: 1fr 35%; column-gap: 6%; }

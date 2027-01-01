@@ -41,7 +41,9 @@ on, the poster should remain until the visitor presses Play.
 With motion enabled, scroll from the hero to the footer at 1440 × 900 and
 390 × 844. Stop on the two glass assignments and check the lettering. Follow
 #208 from Tasks through the agents’ feedback, the phone answer and resumed work,
-then the voice exchange, editor, tests and review.
+then the editor, tests and review. The map answer leads straight into Files.
+After the FAQ, scroll through the experimental voice exchange in the roadmap.
+Check all four turns and the microphone controls, then continue to signup.
 Scrub backwards as well. The chat has a pause and replay control. Later steps
 follow the scroll position, and choosing a radio button takes manual control
 of that example. Tabbing into an example should bring it into view.

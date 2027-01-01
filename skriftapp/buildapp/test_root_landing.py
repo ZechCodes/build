@@ -241,9 +241,11 @@ def test_docs_publish_current_host_and_harness_status():
         releases.install_command(public_base_url, desktop=True)
     ) in html
     assert (
-        "Installer downloads are public. You need invite preview access to pair and use a host."
+        "Installer downloads are public. You need invite-only alpha access to pair and use a host."
         in html
     )
+    assert "Open alpha setup" in html
+    assert "preview" not in html.lower()
     assert "authenticated installer" not in html
     assert 'id="architecture"' in html
     assert 'href="/app/"' in html

@@ -110,7 +110,9 @@ it.each(["light", "dark"])("shares one Automatic card hover across both controls
     expect(choice.background).not.toBe(idle.background);
     expect(choice.border).not.toBe(idle.border);
     expect(choice.border).toMatch(/^1px solid /);
-    expect(choice.controls[0]).toEqual(choice.controls[1]);
+    for (const control of choice.controls) {
+      expect(control).toEqual({ backgroundColor: "rgba(0, 0, 0, 0)", boxShadow: "none" });
+    }
     expect(await card.getByRole("switch").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("1px");
   }, { width: 1280, height: 960 });
 }, 30_000);

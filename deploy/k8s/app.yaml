@@ -98,12 +98,16 @@ spec:
                 secretKeyRef:
                   name: build-app
                   key: DATABASE_URL
+            - name: BUILD_TUNNEL_LIMITS
+              value: "1"
             - name: HOSTED_TUNNEL_ACCOUNT_ID
               valueFrom:
                 configMapKeyRef:
                   name: build-hosted-tunnel
                   key: HOSTED_TUNNEL_ACCOUNT_ID
                   optional: true
+            - name: HOSTED_TUNNEL_ZONE_NAME
+              value: builduser.net
             - name: HOSTED_TUNNEL_HOST_PREFIX
               value: b
             - name: HOSTED_TUNNEL_WRAPPING_KEY_FILE
@@ -152,6 +156,8 @@ spec:
                   name: build-hosted-tunnel
                   key: HOSTED_TUNNEL_CAPACITY
                   optional: true
+            - name: TURN_PREVIEW_LIMITS
+              value: "1"
             # Optional Cloudflare TURN key. Without it, ICE is STUN-only.
             - name: CF_TURN_KEY_ID
               valueFrom:

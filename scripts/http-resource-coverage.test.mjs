@@ -23,6 +23,10 @@ const baseCapabilitiesFingerprint = ["317f8a1f", "1025e7a2", "5991d46a", "e2af0c
 // #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
+  // #965: Vite's Mermaid chunk name, used only to locate the same-origin retry.
+  "core/mermaidRenderer.js": [
+    ["mermaid.core",'= defineChunk ( ["mermaid.core"] , ( )',"82b5f48f117a87fd0f02246458fa0e6e0dd913c5a6683d2d6f5e04160251fbca"],
+  ],
   // #746 local MessageChannel handoff to the download worker.
   "core/streamDownload.js": [
     ["build.download","{ type : [\"build.download\"] , name ,",["661d3d92","ed5544b4","0e122712","892824ef","0bb6f18d","984d6436","c92eed22","36a9d966"].join("")],
@@ -466,7 +470,10 @@ const stagedConsumerExclusions = {};
 // The greeting and bridge.epoch checks remain metadata. Repair dispatches
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
+// #965: Only module loading can retry. Callers still dispatch the same
+// RPC methods and payloads once the module arrives.
 const sourceFingerprintParts = {
+  "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],
   "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
@@ -683,8 +690,8 @@ const sourceFingerprintParts = {
   // creation still calls NEW_ENTRIES[kind].method using the same root scope.
   "core/filesUploadActions.js": ["e4e6d539", "55603a72", "83a9482b", "ee5dd2e9", "f5892820", "7732cb28", "e016ae63", "57e2f0c4"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
-  "core/fileUploadRpc.js": ["e14eba39", "83553dbf", "cd5e43b0", "108230f9", "0ecbfdf9", "4b2d0127", "27567577", "2fb3305c"],
-  "core/fileUploads.js": ["4c8ae511", "318711cf", "5956e853", "bcbffdde", "58167c8f", "ab8b10db", "9f8288f2", "feefaa67"],
+  "core/fileUploadRpc.js": ["f1b933eb", "85c8ad14", "e04eee51", "2944a94e", "8cb30c6d", "49fcc384", "486f46ac", "ebd3b036"],
+  "core/fileUploads.js": ["34419876", "90fef159", "91d12ab0", "170e50c4", "c2e606ca", "6548c037", "4f7bfa48", "5b0d53f9"],
   "core/fileUploadsModel.js": ["7da52819", "80d79279", "675bcd7a", "631c8d99", "231cf8cc", "0d97a7c4", "6083ff04", "eee89c4b"],
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
@@ -716,7 +723,7 @@ const sourceFingerprintParts = {
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
-  "core/httpTransportControls.js": ["311b9390", "c185edff", "e841469e", "36439c03", "540b5b46", "4f590a95", "9921e136", "10c03317"],
+  "core/httpTransportControls.js": ["7f5d80c0", "5baeb37d", "47e171b5", "89dfe203", "fe1d7e7b", "efdfa71b", "3f2261fe", "ac4bbd1c"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -759,7 +766,7 @@ const sourceFingerprintParts = {
   // #647 inboxView.js: openProjectPage goes to the project's own page through the toolbar's projectReturnTarget; no RPC or mutation dispatch.
   // #2033: updates nobody asked for are drawn together through updatePace; no RPC or mutation dispatch.
   // #728: only the grouping control's location in a comment changed.
-  "core/inboxView.js": ["f11b0429", "99c4ba16", "2f94fd3f", "18db1652", "1187194f", "61d92083", "a3d0e0e9", "9f2d29da"],
+  "core/inboxView.js": ["eb7d1be8", "47eda092", "ff13980a", "573e6488", "c2b8b717", "24d86d69", "254462d8", "505db1dd"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
@@ -777,7 +784,7 @@ const sourceFingerprintParts = {
   "core/peerLink.js": ["418f53c0", "10452c13", "e5e6cd52", "cf67dda3", "50a4f6ac", "7b164ba9", "8d4d37d8", "0c5007ff"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
-  "core/projectAgentsCache.js": ["b420335d", "ac3be5f9", "9a12aef7", "bafd3488", "e5accbd4", "871f5a73", "c95c9ed8", "869a46e4"],
+  "core/projectAgentsCache.js": ["df092d26", "8fdabdd1", "668840f8", "93c32b41", "b6767aca", "8a31e047", "37a5ab43", "22b0a7b9"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   "core/projectAgentSetting.js": ["6ca6a5cf", "ca6f667a", "1e147c2c", "d7316775", "aa322f56", "352af7b8", "03f13d46", "27ef7ea5"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
@@ -946,7 +953,7 @@ const sourceFingerprintParts = {
   "core/taskReviewSend.js": ["9258d021", "a893ef6c", "2f7ac287", "2126d81b", "cd53f31e", "50ab70e9", "d3551301", "52fa6b81"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
-  "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
+  "core/taskReviewSupport.js": ["8968d2f2", "c20d3ac2", "4eb69641", "e0107a82", "fe97ff05", "1945fdb0", "64037f29", "152be96c"],
   // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create); a refusal re-reads the cached lists and summary (no RPC).
   "core/taskSubtaskActions.js": ["9641ccf3", "f14e04d5", "761f38dc", "cbe7912b", "6e3ba3e1", "6c0f0a1c", "f21a404d", "5e09c264"],
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
@@ -1014,7 +1021,7 @@ const sourceFingerprintParts = {
   // #855 updates controls from the media clock and DOM events. No RPC or new storage.
   "core/videoPlayer.js": ["c9f2cf9f", "444a89a9", "9f218521", "d134b692", "ef06d44f", "7c9134eb", "c17933d2", "b361ba4e"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["31cb0a94", "57a07283", "298a6266", "f12493ab", "5d25b592", "d6f4ec7a", "95ab2f02", "c7498181"],
+  "core/voiceAgent/browserAccess.js": ["7488e716", "15541d3a", "a354ecfa", "8d32882d", "f60ddcb5", "d712d100", "a70919a7", "13132ec7"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
@@ -1096,9 +1103,9 @@ const sourceFingerprintParts = {
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
   "core/workspaceLock.js": ["d053ab98", "74f37928", "e5ed56c9", "f5fe2290", "7b426b04", "39ebac35", "69b318a2", "d968810f"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
-  "core/workspaceReviewEntry.js": ["c696fe96", "dce3321f", "2857665c", "3b808137", "2c441173", "249da532", "f2fd51cf", "82653c54"],
+  "core/workspaceReviewEntry.js": ["8e00749f", "50a69c93", "0220dbd5", "6bb14f0c", "865cb452", "51185ce8", "ad9f0c69", "cba9c7fd"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
-  "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
+  "core/workspaceReviewTasks.js": ["1593fa54", "1d31fe52", "f848eb1b", "2c7acad5", "fdf8ddb6", "4b803284", "4912e596", "cfda317a"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/workspaceSuspension.js": ["016c178d", "dff4a244", "b47f646f", "e3ed3e17", "93025962", "3476fbb3", "5f8379a6", "56f766c0"],

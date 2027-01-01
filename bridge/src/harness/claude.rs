@@ -37,10 +37,11 @@ impl Harness for ClaudeHarness {
         AgentProvider::Claude
     }
 
-    /// The terminal carrier of this CLI, named apart from the headless one
-    /// because both are creatable side by side and an agent is locked to the
-    /// one it was created on.
     fn label(&self) -> &'static str {
+        self.cli_name()
+    }
+
+    fn lineage_name(&self) -> &'static str {
         "Claude Code TUI"
     }
 

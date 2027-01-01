@@ -181,7 +181,7 @@ impl LifecycleSettlement<DispatchReached> for DispatchSettlement {
                 let choice = if self.explicit_choice {
                     self.model_choice
                 } else {
-                    state.entity_model_choice(&joined.run_id)?
+                    state.mint_model_choice(&joined.run_id)?
                 };
                 state.join_dispatched_run(
                     self.project_id,

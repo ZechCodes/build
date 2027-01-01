@@ -116,6 +116,7 @@ mod tests {
         for (status, body, truncated, denied) in [
             (200, r#"{"active":false}"#, true, false),
             (503, r#"{"active":false}"#, false, false),
+            (404, "Not Found", false, false),
             (401, r#"{"active":false}"#, false, false),
             (200, r#"{"active":"false"}"#, false, false),
             (200, "[false]", false, false),

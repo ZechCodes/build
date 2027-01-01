@@ -93,6 +93,7 @@ pub(in crate::app) fn harness_table_from(
     role_models: &RoleModels,
     readings: &Arc<Readings>,
 ) -> Value {
+    let default_harness = default_harness.for_new_agent();
     let catalog = readings.dynamic_catalog_snapshot();
     let by_role = crate::models::AgentRole::ALL
         .into_iter()
@@ -101,7 +102,7 @@ pub(in crate::app) fn harness_table_from(
                 role_model_from(default_harness, role_models, readings, &catalog, role, None).map(
                     |entry| {
                         json!({
-                            "provider": entry.provider.unwrap_or(default_harness),
+                            "provider": entry.provider.unwrap_or(default_harness).for_new_agent(),
                             "model": entry.model,
                             "capability": entry.capability,
                             "direction": entry.capability.describes(),
@@ -112,7 +113,7 @@ pub(in crate::app) fn harness_table_from(
         })
         .collect::<serde_json::Map<_, _>>();
     let mut table = json!({
-        "harnesses": models::provider_catalogs_from(readings),
+        "harnesses": models::creation_catalogs_from(readings),
         "default_harness": default_harness,
         "roles": crate::models::AgentRole::ALL
             .map(|role| json!({ "id": role.wire_id(), "describes": role.describes() })),
@@ -121,7 +122,7 @@ pub(in crate::app) fn harness_table_from(
             "direction": capability.describes(),
         })),
         // What this device has declared, in the user's own order.
-        "role_models": role_models,
+        "role_models": role_models.for_new_agents(),
         // And which model answers each role right now.
         "roles_in_effect": by_role,
     });
@@ -138,7 +139,7 @@ fn role_model_from<'a>(
     capability: Option<AgentCapability>,
 ) -> Option<&'a RoleModel> {
     role_models.for_role_where(role, capability, |entry| {
-        let provider = entry.provider.unwrap_or(default_harness);
+        let provider = entry.provider.unwrap_or(default_harness).for_new_agent();
         let harness = harness_for(provider);
         if let Some(catalog_id) = harness.dynamic_catalog_id() {
             return catalog

@@ -9,7 +9,7 @@ const session = await useLayoutSession([deviceShim, flowTerminalShim],
 const settings = "#/device/flow-device/project/p/settings";
 const projectTask = "#/device/flow-device/project/p/tasks/task-7";
 const address = { deviceId: "flow-device", entityId: "p", kind: "project-settings" };
-const providers = ["claude", "claude_adk", "codex", "codex_app_server", "pi"];
+const providers = ["claude_adk", "codex_app_server"];
 
 async function mountSettings(page, basePath, hash, { archived = false, legacy = false, preview = null, theme = "dark" } = {}) {
   await mountProjectFlow(page, basePath, { theme });
@@ -119,7 +119,7 @@ it("paints routed agent defaults and retains a pending keyboard Save through a b
     await expect.poll(() => isolation.isEnabled()).toBe(true);
     expect(await isolation.inputValue()).toBe("");
 
-    const codex = page.locator('[data-compaction-provider="codex"]');
+    const codex = page.locator('[data-compaction-provider="codex_app_server"]');
     const input = codex.locator("input");
     await input.fill("0");
     await input.press("Enter");
@@ -143,27 +143,27 @@ it("paints routed agent defaults and retains a pending keyboard Save through a b
       .toBe("Inherit Updated environment's setting (Git worktree)");
     expect(await input.evaluate(node => [node === window.__settingsInput, document.activeElement === node,
       node.value, node.selectionStart, node.selectionEnd, node.selectionDirection])).toEqual([true, true, "175000", 1, 4, "backward"]);
-    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
+    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(2);
     await input.press("Enter");
     expect(await page.evaluate(() => window.__settingsWrites.length)).toBe(3);
     await settleWrite(page, {
-      compaction_thresholds: { codex: 175000 },
-      compaction: { inherited: { codex: { tokens: 200000, source: { kind: "device" } } },
-        effective: { codex: { tokens: 175000, source: { kind: "project", id: "p" } } } },
+      compaction_thresholds: { codex_app_server: 175000 },
+      compaction: { inherited: { codex_app_server: { tokens: 200000, source: { kind: "device" } } },
+        effective: { codex_app_server: { tokens: 175000, source: { kind: "project", id: "p" } } } },
     });
     await page.getByText("Effective: 175k tokens").waitFor();
     const inherit = codex.getByRole("button", { name: /Inherit.*200k tokens from device/ });
     await inherit.focus();
     await page.keyboard.press("Enter");
     await writeCount(page, 4);
-    await settleWrite(page, { compaction_thresholds: {}, compaction: { inherited: { codex: { tokens: 200000, source: { kind: "device" } } },
-      effective: { codex: { tokens: 200000, source: { kind: "device" } } } } });
+    await settleWrite(page, { compaction_thresholds: {}, compaction: { inherited: { codex_app_server: { tokens: 200000, source: { kind: "device" } } },
+      effective: { codex_app_server: { tokens: 200000, source: { kind: "device" } } } } });
     await page.getByText("Effective: 200k tokens").waitFor();
     expect(await page.evaluate(() => window.__settingsWrites.map(({ method, params }) => [method, params]))).toEqual([
       ["project.set_isolation", { project_id: "p", isolation: "worktree" }],
       ["project.set_isolation", { project_id: "p", isolation: null }],
-      ["project.set_compaction", { project_id: "p", compaction_thresholds: { codex: 175000 } }],
-      ["project.set_compaction", { project_id: "p", compaction_thresholds: { codex: null } }],
+      ["project.set_compaction", { project_id: "p", compaction_thresholds: { codex_app_server: 175000 } }],
+      ["project.set_compaction", { project_id: "p", compaction_thresholds: { codex_app_server: null } }],
     ]);
   }, { width: 390, height: 700 });
 }, 30_000);
@@ -196,8 +196,8 @@ it("retains archive pending state and refusal and reopens archived defaults as r
     await isolation.waitFor();
     await expect.poll(() => isolation.inputValue()).toBe("");
     expect(await isolation.isDisabled()).toBe(true);
-    await expect.poll(() => page.locator("[data-compaction-tokens][readonly]").count()).toBe(5);
-    expect(await page.locator("[data-compaction-inherit]:disabled").count()).toBe(5);
+    await expect.poll(() => page.locator("[data-compaction-tokens][readonly]").count()).toBe(2);
+    expect(await page.locator("[data-compaction-inherit]:disabled").count()).toBe(2);
 
     await openSection(page, "lifecycle");
     await page.getByRole("button", { name: "Restore", exact: true }).click();
@@ -206,7 +206,7 @@ it("retains archive pending state and refusal and reopens archived defaults as r
     await archive.waitFor();
     await openSection(page, "agent-defaults");
     await expect.poll(() => isolation.isEnabled()).toBe(true);
-    expect(await page.locator("[data-compaction-save]:enabled").count()).toBe(5);
+    expect(await page.locator("[data-compaction-save]:enabled").count()).toBe(2);
     expect(await page.evaluate(() => window.__settingsWrites.map(({ method, params }) => [method, params]))).toEqual([
       ["project.archive", { project_id: "p" }], ["project.archive", { project_id: "p" }], ["project.restore", { project_id: "p" }],
     ]);
@@ -278,7 +278,7 @@ it("shows the old-bridge compaction message and hides unsupported lifecycle acti
   await session.withPage(async ({ page, basePath }) => {
     await mountSettings(page, basePath, `${settings}/agent-defaults`, { legacy: true });
     await page.locator("[data-compaction-support]").filter({ hasText: "Update the bridge to set compaction defaults by harness." }).waitFor();
-    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
+    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(2);
     await openSection(page, "lifecycle");
     await page.getByRole("heading", { name: "Project lifecycle" }).waitFor();
     expect(await page.getByRole("button", { name: /Archive project|Restore|Delete project/ }).count()).toBe(0);

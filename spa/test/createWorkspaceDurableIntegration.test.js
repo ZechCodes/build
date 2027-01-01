@@ -378,7 +378,7 @@ async function openAgentRepair(projectOnly) {
  await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalled());
  const operationId = mocks.progress.mock.calls.at(-1)[0].operationId;
  const {request} = await cache.get(operationId);
- expect(request.params.project_agent).toEqual(projectOnly ? savedAgent : {});
+ expect(request.params.project_agent).toEqual(projectOnly ? savedAgent : {provider:'claude_adk'});
  expect(request.params.workspace).toEqual(projectOnly ? undefined : {name:'Ship'});
  const project = {project_id:'landed', environment_id:'e1', name:'Ship'};
  await mocks.service.handleFrame({type:'writes.confirmed', bridge_epoch:'epoch', operation_id:operationId,
@@ -412,7 +412,8 @@ it.each([true, false])('repairs a missing agent on the saved project after reloa
   expect(raw.mock.calls.find(([method]) => method === 'workspace.create')[1]).toMatchObject({project_id:'landed', continues:operationId});
  }
  expect(mocks.legacy.mock.calls).toEqual([
-  ['project.ensure_conversation',{project_id:'landed',...(projectOnly ? savedAgent : {})}],
+  ...(projectOnly ? [] : [['settings.get']]),
+  ['project.ensure_conversation',{project_id:'landed',...(projectOnly ? savedAgent : {provider:'claude_adk'})}],
   ['agent.list',{entity_id:'owner', include_project_workers:true}],
  ]);
  expect(raw.mock.calls.some(([method]) => method.startsWith('environment.'))).toBe(false);
@@ -422,7 +423,7 @@ it.each([true,false])('resumes only the missing project after an environment lan
  const flags={create:true,createProject:true,projectOnly:supported};
  const original=await failedCreation(flags,'environment','environment.create',true);
  const prior=(await cache.get(original)).request.params.project;
- expect(prior).toEqual({name:'Ship',project_agent:{}});
+ expect(prior).toEqual({name:'Ship',project_agent:{provider:'claude_adk'}});
  expect(document.body.textContent).not.toMatch(/workspace/i);
  const resume=query('[data-progress-action="resume"]');
  if(!supported) {
@@ -442,7 +443,7 @@ it('omits discard when a separately repaired agent survives a failed workspace a
  expect(recoveryActionLabels()).toContain('Discard this project');
  const id = await failContinuation('retryAgent','checkout refused',{workspace:null},'unapplied');
  expect((await cache.get(id)).request).toMatchObject({method:'workspace.create',params:{project_id:'landed',continues:original}});
- expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['project.ensure_conversation','agent.list']);
+ expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['settings.get','project.ensure_conversation','agent.list']);
  const safeActions = ['Try the workspace again','Keep it'];
  expect(recoveryActionLabels()).toEqual(safeActions);
  await reloadFailure();

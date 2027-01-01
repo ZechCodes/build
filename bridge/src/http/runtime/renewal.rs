@@ -1,11 +1,9 @@
-//! `PATCH /v1/sessions/{id}`: a bearer hosted verifies afresh, of the opening's
-//! exact binding, renews the opening's lifecycle authority. Its live stream and
-//! event pushes follow that authority, so renewal is the only way past the
-//! first grant; a refused or late renewal leaves the existing deadline alone,
-//! and an expired lifecycle stays ended.
+//! Every PATCH asks the issuer. If it is down, only the live Opening's
+//! exact credential can carry it until the next check. The ordinary verifier
+//! cache never grants this exception to a new session or another Opening.
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 
 use axum::{
@@ -21,12 +19,60 @@ use super::{
     LegacyVoiceOffer, OpeningRenewalPermit, VerifiedAuthority,
 };
 use crate::execution::session::SessionLease;
+use crate::http::auth::token_digest;
 use crate::http::listener::OutputAuthority;
 
 pub(super) const MAX_OPENING_RENEWALS: usize = 2;
 
 type Check = Arc<dyn Fn() -> bool + Send + Sync>;
 type Deadline = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+/// Serialize installation (not network I/O) so a late outage cannot
+/// switch an Opening back to a credential that has since been replaced.
+pub(super) struct OpeningCredential {
+    current: VerifiedAuthority,
+    continued: bool,
+}
+
+impl OpeningCredential {
+    pub(super) fn new(authority: &VerifiedAuthority) -> Self {
+        Self {
+            current: authority.clone(),
+            continued: false,
+        }
+    }
+
+    fn during_outage(
+        &self,
+        state: &HttpState,
+        bearer: &str,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        let digest = token_digest(bearer)?;
+        if digest != self.current.credential_digest || !self.current.is_live() {
+            return Err(AuthError::Unavailable);
+        }
+        let authority = state.verifier.continue_opening(digest)?;
+        if !self.current.same_credential(&authority) {
+            return Err(AuthError::BindingMismatch);
+        }
+        Ok(authority)
+    }
+}
+
+/// Only session-bound requests can read the private continuation. PATCH
+/// always goes back to the issuer, and POST /v1/sessions never comes here.
+pub(super) fn continued_authority(
+    state: &HttpState,
+    id: &str,
+    bearer: &str,
+) -> Option<VerifiedAuthority> {
+    let credential = state.openings.lock().unwrap().get(id)?.credential.clone();
+    let held = credential.lock().unwrap();
+    (held.continued
+        && held.current.credential_digest == token_digest(bearer).ok()?
+        && held.current.is_live())
+    .then(|| held.current.clone())
+}
 
 /// The opening's lifecycle fences, re-read on every poll so renewal moves them.
 pub(super) fn lifecycle_fences(session: &SessionLease) -> (Check, Deadline) {
@@ -60,36 +106,45 @@ async fn renewed(
     let bearer = bearer(request.headers()).ok_or_else(unauthorized)?;
     // An unverified bearer changes nothing: hosted revocation reaches the
     // opening through the revoked token's own grants, not through this reply.
-    let authority = state
+    let result = state
         .verifier
         .revalidate(
             bearer,
             request_source(request.extensions()),
             reserve_renewal(state, session_id).map_err(auth_refusal)?,
         )
-        .await
-        .map_err(auth_refusal)?;
-    authority
-        .ensure_scope("bridge:read")
-        .map_err(auth_refusal)?;
+        .await;
+    let verified = match result {
+        Ok(authority) => Some(authority),
+        Err(AuthError::IssuerOutage) => None,
+        Err(error) => return Err(auth_refusal(error).into()),
+    };
     let output = request
         .extensions()
         .get::<OutputAuthority>()
         .cloned()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    let (mounted, generation, voice_scope, legacy_voice) = {
+    let (mounted, generation, voice_scope, legacy_voice, credential) = {
         let openings = state.openings.lock().unwrap();
         match openings.get(session_id) {
-            Some(opening) if opening.identity == authority.identity => (
-                opening.session.clone(),
-                opening.generation.clone(),
-                opening.voice_scope.clone(),
-                opening.legacy_voice.clone(),
-            ),
+            Some(opening)
+                if verified
+                    .as_ref()
+                    .is_none_or(|a| a.identity == opening.identity) =>
+            {
+                (
+                    opening.session.clone(),
+                    opening.generation.clone(),
+                    opening.voice_scope.clone(),
+                    opening.legacy_voice.clone(),
+                    opening.credential.clone(),
+                )
+            }
             _ => return Err(refusal(StatusCode::NOT_FOUND, "not_found").into()),
         }
     };
-    let session = resume(state, &mounted, &authority, &voice_scope)?;
+    let (session, authority) =
+        install(state, &mounted, &voice_scope, &credential, verified, bearer)?;
     let greeting = state
         .execution
         .greeting(&session)
@@ -120,6 +175,37 @@ async fn renewed(
     Ok(response)
 }
 
+fn install(
+    state: &HttpState,
+    mounted: &SessionLease,
+    voice_scope: &AtomicBool,
+    credential: &Mutex<OpeningCredential>,
+    verified: Option<VerifiedAuthority>,
+    bearer: &str,
+) -> HttpResult<(SessionLease, VerifiedAuthority)> {
+    let mut held = credential.lock().unwrap();
+    let continued = verified.is_none();
+    let authority = match verified {
+        Some(authority) => authority,
+        None => held.during_outage(state, bearer).map_err(auth_refusal)?,
+    };
+    authority
+        .ensure_scope("bridge:read")
+        .map_err(auth_refusal)?;
+    let session = resume(
+        state,
+        mounted,
+        &authority,
+        voice_scope,
+        held.continued && !continued,
+    )?;
+    if session.authorization().deadline() == Some(authority.deadline) {
+        held.current = authority.clone();
+        held.continued = continued;
+    }
+    Ok((session, authority))
+}
+
 fn reserve_renewal(
     state: &HttpState,
     session_id: &str,
@@ -146,18 +232,21 @@ fn resume(
     mounted: &SessionLease,
     authority: &VerifiedAuthority,
     voice_scope: &AtomicBool,
+    after_outage: bool,
 ) -> HttpResult<SessionLease> {
     let resume = || {
         if !state.accepting.load(Ordering::SeqCst) {
             return Err(refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into());
         }
-        state
-            .execution
-            .sessions()
-            .resume(authority.caller(), mounted.id())
-            .ok()
-            .filter(|session| session.opening().is(mounted.opening()))
-            .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
+        let sessions = state.execution.sessions();
+        if after_outage {
+            sessions.resume_after_outage(authority.caller(), mounted.id())
+        } else {
+            sessions.resume(authority.caller(), mounted.id())
+        }
+        .ok()
+        .filter(|session| session.opening().is(mounted.opening()))
+        .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
     };
     match (&state.voice, state.terminal_tickets.as_deref()) {
         (Some(voice), terminal) => voice

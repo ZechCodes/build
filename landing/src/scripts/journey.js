@@ -13,17 +13,8 @@ export function journey(scene, signal, jump) {
   const sky = find(".sky img");
   const row = find(".route-row");
   const walk = find(".walk");
-  const voice = find(".conversation");
   const bench = find(".bench");
   const code = find(".code");
-  const signalRings = document.createElement("div");
-  signalRings.className = "signal";
-  signalRings.setAttribute("aria-hidden", "true");
-  stage.append(signalRings);
-  const rings = Array.from({ length: 3 }, () => signalRings.appendChild(document.createElement("i")));
-  const wave = find(".wave");
-  const bars = Array.from({ length: 51 }, () => wave.appendChild(document.createElement("i")));
-  const lines = [...find(".exchange").children];
   const styled = new Set();
   let phone, origin, last, magnification;
 
@@ -44,9 +35,8 @@ export function journey(scene, signal, jump) {
   // Each stop has a visible animation interval and an absolute scroll destination.
   const stops = [
     [find(".answer"), 1.2, 2.78, 2.32],
-    [find(".voice"), 3.5, 4.76, 6.05],
-    [find(".workspace"), 5.45, 7.35, 7.15],
-    [find(".changes"), 8.22, 10.97, 10.9],
+    [find(".workspace"), 3.45, 5.35, 5.15],
+    [find(".changes"), 6.22, 8.97, 8.9],
   ];
   const manual = new Set();
   function takeControl(event) {
@@ -111,78 +101,41 @@ export function journey(scene, signal, jump) {
     answer.style.setProperty("--sent", ease(p, 2.26, 2.48));
   }
 
-  // The sent answer ripples out into the microphone's waveform.
-  function echo(p) {
-    const travel = ease(p, 2.72, 3.23);
-    const x = phone ? -16 : 17;
-    const y = phone ? 36 : 29;
-    paint(signalRings, `translate3d(${x * (1 - travel)}vw,${y * (1 - travel)}svh,0)`,
-      ease(p, 2.72, 2.94) * (1 - ease(p, 3.16, 3.44)));
-    rings.forEach((ring, i) => {
-      const t = ramp(p, 2.72 + i * .061, 3.32 + i * .061);
-      ring.style.transform = `scale(${.04 + 3 * t})`;
-    });
-  }
-
-  function speak(p) {
-    const enter = ease(p, 2.78, 3.51);
-    const exit = ease(p, 4.75, 5.32);
-    const active = ramp(p, 3.44, 4.67) * 4;
-    paint(voice, `translateY(${(1 - enter) * 48 - exit * 28}%)`,
-      ease(p, 3.05, 3.48) * (1 - ease(p, 5.04, 5.32)));
-    paint(find(".voice-intro"), `translateY(${-100 * exit}%)`, 1 - ease(p, 4.75, 5.05));
-    paint(find(".aside"), "none", 1 - ease(p, 4.75, 4.96));
-    paint(find(".sound"), `scale(${.42 + .58 * enter + .47 * exit})`);
-    paint(find(".voice"), `scaleY(${1 - exit})`, 1 - ease(p, 4.82, 5.15));
-    lines.forEach((line, i) => {
-      const turn = Math.floor(i / 2);
-      const spoken = ease(active, turn - .15, turn + .38);
-      paint(line, `translateX(${(1 - spoken) * 3}vw)`, .24 + spoken * .76);
-      line.toggleAttribute("data-speaking", Math.floor(active) === turn);
-    });
-    bars.forEach((bar, i) => {
-      const offset = i - 25;
-      const beat = Math.sin(offset * .44 - active * 5) ** 2;
-      const level = (.32 + .68 * Math.cos(offset * .91 + active * 3) ** 2) * beat;
-      bar.style.transform = `scaleY(${.06 + (1 - exit) * (.13 + level)})`;
-    });
-  }
-
   function work(p) {
-    const enter = ease(p, 4.8, 5.43);
-    const question = ease(p, 6.63, 6.92);
-    const out = ease(p, 7.34, 8.04);
-    paint(bench, `translateX(${-out * 100}%)`, ease(p, 5.05, 5.41));
-    const consoleZoom = ease(p, 5.7, 5.99) * (1 - question);
+    const enter = ease(p, 2.8, 3.43);
+    const question = ease(p, 4.63, 4.92);
+    const out = ease(p, 5.34, 6.04);
+    paint(bench, `translateX(${-out * 100}%)`, ease(p, 3.05, 3.41));
+    const consoleZoom = ease(p, 3.7, 3.99) * (1 - question);
     if (phone) paint(find(".work-intro"), `translateY(${-110 * consoleZoom}%)`, 1 - consoleZoom);
     else find(".work-intro").removeAttribute("style");
     paint(find(".workspace"), `translateY(${(1 - enter) * 65}%)
       scale(${.7 + enter * .3 + magnification * consoleZoom})`);
-    select(".workspace", p < 5.83 ? 0 : p < 6.88 ? 1 : 2);
+    select(".workspace", p < 3.83 ? 0 : p < 4.88 ? 1 : 2);
     const terminal = find(".terminal");
-    const up = ease(p, 5.83, 6.01);
+    const up = ease(p, 3.83, 4.01);
     styled.add(terminal);
     terminal.style.setProperty("--console", (1 - up) * 41 + "%");
     // Reveal through the baseline of each output row, leaving phone keys intact.
-    const rows = Math.floor(14 * ramp(p, 6, 6.53));
+    const rows = Math.floor(14 * ramp(p, 4, 4.53));
     terminal.style.setProperty("--printed", (phone ? 53.86 + rows * 1.894 : 63.38 + rows * 2.13) + "%");
   }
 
   function review(p) {
-    const arrive = ease(p, 7.35, 8.07);
-    const read = ease(p, 7.52, 8.22);
-    const merge = ease(p, 10.24, 10.67);
+    const arrive = ease(p, 5.35, 6.07);
+    const read = ease(p, 5.52, 6.22);
+    const merge = ease(p, 8.24, 8.67);
     paint(code, `translateX(${100 * (1 - arrive)}%)`, 1);
     const group = find(".changes");
     paint(group, `translateY(${(1 - read) * 16}%) scale(${.83 + .17 * read})`);
     // Start at the deletion and reveal whole rows in the capture's native pixels.
-    const lines = Math.floor(7 * ramp(p, 8.25, 9.3));
+    const lines = Math.floor(7 * ramp(p, 6.25, 7.3));
     const edge = phone ? (489 + lines * 64) / 1140 : (332 + lines * 48) / 920;
     group.style.setProperty("--diff", edge * 100 + "%");
-    select(".changes", p < 9.71 ? 0 : p < 10.24 ? 1 : 2);
-    group.style.setProperty("--comment", ease(p, 9.71, 9.91));
+    select(".changes", p < 7.71 ? 0 : p < 8.24 ? 1 : 2);
+    group.style.setProperty("--comment", ease(p, 7.71, 7.91));
     group.style.setProperty("--merge", merge);
-    group.style.setProperty("--done", Math.sin(Math.PI * ramp(p, 10.56, 10.98)));
+    group.style.setProperty("--done", Math.sin(Math.PI * ramp(p, 8.56, 8.98)));
   }
 
   function draw(position) {
@@ -190,7 +143,7 @@ export function journey(scene, signal, jump) {
     // the reply from Codex. Keep the original transitions on either side.
     const feedback = ramp(position, .1, 1.1);
     const reply = .5 * ramp(position, 3.61, 4.11);
-    const p = Math.max(0, Math.min(11, position - feedback - reply));
+    const p = Math.max(0, Math.min(9, position - feedback - reply));
     if (p === last && p === 0) return;
     select(".tasks", position > .32 && position < .98 ? 1 : 0);
     const reset = last > 0 && position === 0;
@@ -204,20 +157,56 @@ export function journey(scene, signal, jump) {
     }
     if (section(walk, p > .12 && p < 3.41)) trail(p, position > 3.68);
     else row.style.opacity = 0;
-    signalRings.hidden = p < 2.72 || p > 3.44;
-    if (!signalRings.hidden) echo(p);
-    if (section(voice, p > 2.78 && p < 5.32)) speak(p);
-    if (section(bench, p > 4.8 && p < 8.04)) work(p);
-    if (section(code, p > 7.35)) review(p);
+    if (section(bench, p > 2.8 && p < 6.04)) work(p);
+    if (section(code, p > 5.35)) review(p);
   }
 
   function clear() {
-    wave.replaceChildren();
-    signalRings.remove();
-    for (const el of [walk, voice, bench, code]) el.removeAttribute("data-current");
+    for (const el of [walk, bench, code]) el.removeAttribute("data-current");
     for (const el of manual) el.removeAttribute("data-manual");
-    for (const el of lines) el.removeAttribute("data-speaking");
     for (const el of [...styled, row, find(".answer .screens")]) el.removeAttribute("style");
   }
   return { draw, measure, clear };
+}
+
+// The roadmap has its own scroll position. Opening a FAQ above it can
+// move the demo without changing the size of the walkthrough.
+export function voiceDemo(demo, signal) {
+  const wave = demo.querySelector(".wave");
+  const bars = Array.from({ length: 51 }, () => wave.appendChild(document.createElement("i")));
+  const lines = [...demo.querySelector(".exchange").children];
+  const panel = demo.querySelector(".conversation");
+  demo.dataset.motion = "";
+  let previous;
+
+  function draw() {
+    const active = 4 * ramp(-demo.getBoundingClientRect().top, 0, demo.offsetHeight - panel.offsetHeight);
+    if (active === previous) return;
+    previous = active;
+    lines.forEach((line, i) => {
+      const turn = Math.floor(i / 2);
+      const spoken = ease(active, turn - .15, turn + .38);
+      line.style.transform = `translateX(${(1 - spoken) * 3}vw)`;
+      line.toggleAttribute("data-speaking", Math.floor(active) === turn);
+    });
+    bars.forEach((bar, i) => {
+      const offset = i - 25;
+      const beat = Math.sin(offset * .44 - active * 5) ** 2;
+      const level = (.32 + .68 * Math.cos(offset * .91 + active * 3) ** 2) * beat;
+      bar.style.transform = `scaleY(${.19 + level})`;
+    });
+  }
+
+  const resize = new ResizeObserver(draw);
+  resize.observe(document.body);
+  window.addEventListener("scroll", draw, { passive: true, signal });
+  signal.addEventListener("abort", () => {
+    resize.disconnect();
+    delete demo.dataset.motion;
+    wave.replaceChildren();
+    for (const line of lines) {
+      line.style.removeProperty("transform");
+      line.removeAttribute("data-speaking");
+    }
+  });
 }

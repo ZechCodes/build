@@ -650,6 +650,8 @@ impl AppState {
             Some(asked) => asked,
             None => self.mint_model_choice(entity_id)?,
         };
+        self.cli_readings.admit_choice(&choice)?;
+        choice.validate()?;
         let owner = self.agent_owner(entity_id);
         let mut active = self.take_run(entity_id)?;
         let agent_id = active
@@ -1100,7 +1102,10 @@ impl AppState {
         };
         Ok(Some((
             ModelChoice {
-                provider: entry.provider.unwrap_or(self.default_harness),
+                provider: entry
+                    .provider
+                    .unwrap_or(self.default_harness)
+                    .for_new_agent(),
                 model: Some(entry.model.clone()),
                 // The user chose the model; the creating agent chooses how
                 // hard it thinks.
@@ -1159,7 +1164,7 @@ impl AppState {
             model_choice_over(
                 params,
                 role.unwrap_or(ModelChoice {
-                    provider: self.default_harness,
+                    provider: self.default_harness.for_new_agent(),
                     model: None,
                     effort: None,
                 }),

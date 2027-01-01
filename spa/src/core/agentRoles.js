@@ -12,6 +12,8 @@
 // Pure: the shape and the words. The DOM is views' business, and the bridge
 // holds the same rule in bridge/src/models.rs.
 
+import { creationChoice } from "./providerCatalog.js";
+
 /** The roles a model can be declared for, in the order the panel lists them. */
 export const AGENT_ROLES = Object.freeze([
   { id: "planner", label: "Planner", describes: "works out what to do and how to split it" },
@@ -32,12 +34,10 @@ const rows = (models) => (Array.isArray(models) ? models : []);
 /** What fills a role: the first row that can, because the list is in the
  *  user's preference order. `null` when nothing has been declared for it. */
 export function modelForRole(models, role, capability = null) {
-  return (
-    rows(models).find(
-      (row) =>
-        (row.roles || []).includes(role) && (!capability || row.capability === capability),
-    ) || null
+  const match = rows(models).find(
+    (row) => (row.roles || []).includes(role) && (!capability || row.capability === capability),
   );
+  return match ? creationChoice(match) : null;
 }
 
 /** Every role that has a model, for a panel that wants to say which do not. */

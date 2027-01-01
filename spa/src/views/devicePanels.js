@@ -6,7 +6,6 @@
 // here and no page learns the order by hand.
 
 import { contextFor } from "../core/deviceContexts.js";
-import { agentModesPanelHtml, mountAgentModes } from "../core/agentModes.js";
 import { defaultHarnessPanelHtml, mountDefaultHarness } from "../core/defaultHarness.js";
 import { isolationPanelHtml, mountDeviceIsolation } from "../core/isolation.js";
 import { mountProjectAgentSetting, projectAgentPanelHtml } from "../core/projectAgentSetting.js";
@@ -17,7 +16,6 @@ import { mountWorkspaceLifecycleSetting, workspaceLifecyclePanelHtml } from "../
 /** The panels this machine's bridge owns: each states its own markup and mounts
  *  itself on the page's connection, so they are stood up in one pass. */
 const BRIDGE_PANELS = [
-  { category: "agents", html: agentModesPanelHtml, mount: mountAgentModes },
   { category: "agents", html: defaultHarnessPanelHtml, mount: mountDefaultHarness },
   { category: "project-agent", html: projectAgentPanelHtml, mount: mountProjectAgentSetting },
   { category: "models", html: agentRolesPanelHtml, mount: mountAgentRoles },

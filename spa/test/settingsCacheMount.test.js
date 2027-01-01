@@ -2,7 +2,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readCached, wipeCache, writeCached } from "../src/core/localCache.js";
 import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from "../src/core/settingsRecords.js";
-import { agentModesPanelHtml, mountAgentModes } from "../src/core/agentModes.js";
 import { defaultHarnessPanelHtml, mountDefaultHarness } from "../src/core/defaultHarness.js";
 import { projectAgentPanelHtml, mountProjectAgentSetting } from "../src/core/projectAgentSetting.js";
 import { agentRolesPanelHtml, mountAgentRoles } from "../src/core/agentRolesPanel.js";
@@ -19,7 +18,7 @@ const SETTINGS = {
   isolation: "rift",
   isolation_available: { rift: true },
 };
-const CATALOG = { providers: [{ id: "codex", label: "Codex", models: [{ id: "gpt-5", label: "GPT 5", supports_effort: true }], efforts: ["medium"] }] };
+const CATALOG = { providers: [{ id: "codex_app_server", label: "Codex", models: [{ id: "gpt-5", label: "GPT 5", supports_effort: true }], efforts: ["medium"] }] };
 const pending = vi.fn(() => new Promise(() => {}));
 
 beforeEach(async () => {
@@ -47,9 +46,8 @@ describe("bridge settings cached mounts", () => {
   });
 
   it.each([
-    ["agent modes", agentModesPanelHtml, mountAgentModes, "#agentmode-claude", "tui"],
-    ["fallback harness", defaultHarnessPanelHtml, mountDefaultHarness, "#defaultharness", "codex"],
-    ["project agent", projectAgentPanelHtml, mountProjectAgentSetting, "#projectagentharness", "codex"],
+    ["fallback harness", defaultHarnessPanelHtml, mountDefaultHarness, "#defaultharness", "codex_app_server"],
+    ["project agent", projectAgentPanelHtml, mountProjectAgentSetting, "#projectagentharness", "codex_app_server"],
     ["roles", agentRolesPanelHtml, mountAgentRoles, "[data-aroles-rows] tr th", "gpt-5"],
     ["watching", watchSettingPanelHtml, mountWatchSetting, "#watchagenttasks", "false"],
     ["isolation", isolationPanelHtml, (host, options) => mountIsolation(host, { ...options, target: DEVICE_ISOLATION }), "[data-isolation=select]", "rift"],
@@ -65,11 +63,12 @@ describe("bridge settings cached mounts", () => {
   });
 
   it("repaints from a real cache announcement and readback", async () => {
-    document.body.innerHTML = agentModesPanelHtml();
-    void mountAgentModes(document.body, { callRpc: pending, deviceId: DEVICE });
-    await vi.waitFor(() => expect(document.querySelector("#agentmode-claude").value).toBe("tui"));
-    await writeCached(deviceSettingsAddress(DEVICE), { ...SETTINGS, agent_modes: { claude: "headless", codex: "headless" } });
-    await vi.waitFor(() => expect(document.querySelector("#agentmode-claude").value).toBe("headless"));
-    expect((await readCached(deviceSettingsAddress(DEVICE))).value.agent_modes.claude).toBe("headless");
+    document.body.innerHTML = watchSettingPanelHtml();
+    void mountWatchSetting(document.body, { callRpc: pending, deviceId: DEVICE });
+    await vi.waitFor(() => expect(document.querySelector("#watchagenttasks").disabled).toBe(false));
+    expect(document.querySelector("#watchagenttasks").checked).toBe(false);
+    await writeCached(deviceSettingsAddress(DEVICE), { ...SETTINGS, watch_agent_filed_tasks: true });
+    await vi.waitFor(() => expect(document.querySelector("#watchagenttasks").checked).toBe(true));
+    expect((await readCached(deviceSettingsAddress(DEVICE))).value.watch_agent_filed_tasks).toBe(true);
   });
 });

@@ -71,24 +71,17 @@ async function expectVisibleText(container, text) {
   expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 }
 
-it("distinguishes Pi TUI and Pi by visible text before and after choosing their defaults on mobile", async () => {
+it("offers only native Pi on mobile", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openProjectWizard(page, basePath);
     const trigger = page.locator(".project-agent-picker-trigger");
     const legacy = page.getByRole("button", { name: "Pi TUI", exact: true });
     const pi = page.getByRole("button", { name: "Pi", exact: true });
     await trigger.tap();
-    await expectVisibleText(legacy, "Pi TUI");
+    expect(await legacy.count()).toBe(0);
     await expectVisibleText(pi, "Pi");
     await captureLayout(page, "project-agent-pi-harness-names-mobile.png");
 
-    await legacy.tap();
-    await page.getByRole("button", { name: "Default", exact: true }).and(page.locator("[data-agent-picker-model]")).tap();
-    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
-    await expectVisibleText(trigger, "Pi TUI · Default");
-    await captureLayout(page, "project-agent-pi-tui-default-mobile.png");
-
-    await trigger.press("Enter");
     await pi.press("Enter");
     await page.getByRole("button", { name: "Use harness default", exact: true }).press("Enter");
     expect(await trigger.getAttribute("aria-expanded")).toBe("false");
@@ -161,7 +154,7 @@ it("loads workspace defaults from cache, saves exact values and withdraws dynami
     await page.evaluate(() => window.downgradeCatalog());
     await model.waitFor({ state: "detached" });
     expect(await page.getByRole("combobox", { name: "Pi model", exact: true }).count()).toBe(0);
-    expect(await page.getByLabel("Pi TUI model", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByLabel("Pi TUI model", { exact: true }).count()).toBe(0);
     expect(await workspaceDefault()).toEqual(expected);
   }, { width: 1100, height: 800 });
 }, 45_000);
@@ -176,7 +169,7 @@ it.each([
   await session.withPage(async ({ page, basePath }) => {
     await openProjectWizard(page, basePath, eligible);
     await page.locator(".project-agent-picker-trigger").click();
-    await expectVisibleText(page.getByRole("button", { name: "Pi TUI", exact: true }), "Pi TUI");
+    expect(await page.getByRole("button", { name: "Pi TUI", exact: true }).count()).toBe(0);
     for (const label of ["Pi", "OpenCode"]) {
       const option = page.getByRole("button", { name: label, exact: true });
       if (labels.includes(label)) await option.waitFor({ timeout: 4000 });

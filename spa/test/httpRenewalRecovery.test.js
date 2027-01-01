@@ -48,6 +48,24 @@ afterEach(() => {
 });
 
 describe("HTTPS opening renewal under transient failure", () => {
+  it("spreads healthy renewals across the last second before the usual 20-second check", async () => {
+    const { endpoint, patches } = await openedEndpoint([]);
+    await vi.advanceTimersByTimeAsync(19_250);
+    expect(patches).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(patches).toHaveLength(1);
+    endpoint.close();
+  });
+
+  it("requires a live bearer for a new opening", async () => {
+    const fetchImpl = vi.fn();
+    const expired = { ...grant(), expiresAt: () => Date.now() - 1 };
+    const endpoint = createBrowserHttpEndpoint({ grant: expired, fetchImpl });
+    await expect(endpoint.open("range")).rejects.toMatchObject({ code: "scope_ended" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    endpoint.close();
+  });
+
   it.each([
     ["503 unavailable", () => refusal("unavailable", 503, true), 2],
     ["429 overloaded", () => refusal("overloaded", 429, true), 2],

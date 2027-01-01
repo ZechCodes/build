@@ -782,8 +782,8 @@ fn a_tools_harness_becomes_the_wires_provider() {
         .find(|agent| agent["id"] == made.as_str())
         .unwrap_or_else(|| panic!("the made agent is on the roster: {roster:?}"));
     assert_eq!(
-        agent["provider"], "codex",
-        "the tool's harness is the wire's provider"
+        agent["provider"], "codex_app_server",
+        "a cached tool choice uses the native provider"
     );
 }
 

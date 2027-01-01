@@ -239,7 +239,7 @@ async fn issue_response(state: &HttpState, request: Request<Body>) -> HttpResult
     let bearer = bearer(request.headers()).ok_or_else(invalid)?;
     let session_id = resource_session_id(request.headers())?;
     let authority = state
-        .verify_bearer(bearer, request.extensions())
+        .verify_bearer(bearer, session_id, request.extensions())
         .await
         .map_err(auth_refusal)?;
     authority.ensure_interactive_scope().map_err(auth_refusal)?;

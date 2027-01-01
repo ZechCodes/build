@@ -156,6 +156,10 @@ it.each(["narrow", "full", "docked"])("aligns Inbox rows and separates visible s
       expect.soft(Math.abs(left - label.x), selector).toBeLessThanOrEqual(0.5);
     }
 
+    for (const icon of await working.locator(".conversation-icon svg:visible").all()) {
+      expect.soft(Math.abs(await icon.evaluate(iconLeft) - label.x), "working chat").toBeLessThanOrEqual(0.5);
+    }
+
     const button = group.locator("[data-conversation-key]").first();
     const rail = await page.locator(".inbox-scroll").boundingBox();
     const row = await button.boundingBox();
@@ -224,6 +228,22 @@ it.each(Object.keys(GROUPINGS))("paints no hover on a touch screen's %s heading 
     }
     await heading.tap();
     await expect.poll(() => heading.getAttribute("aria-expanded")).toBe("false");
+  }, { width: 390, height: 800, hasTouch: true });
+}, 30_000);
+
+it("keeps the keyboard ring above the action strip on a touch screen", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const group = await mountPanel(page, basePath, { panel: "full", theme: "dark", grouping: "status" });
+    const button = group.locator("[data-conversation-key]").first();
+    await page.keyboard.press("Tab");
+    await button.focus();
+    await group.locator("[data-actions-shown=focus] .row-actions").waitFor();
+    const { x, y, width, height } = await button.boundingBox();
+    const [left, right, inside] = await coloursAt(page, [
+      [x + 1, y + height / 2], [x + width - 1, y + height / 2], [x + 4, y + height / 2],
+    ]);
+    expect(left).not.toBe(inside);
+    expect(right).toBe(left);
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
 

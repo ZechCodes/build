@@ -1,0 +1,109 @@
+use super::*;
+
+fn automatic() -> ReclaimPolicy {
+    ReclaimPolicy {
+        auto_suspend: true,
+        ..at_nine()
+    }
+}
+
+fn workspace_row(state: &Arc<AppMutex>, id: &str) -> crate::workspace::Workspace {
+    state.lock().unwrap().workspaces.get(id).unwrap().clone()
+}
+
+#[test]
+fn auto_suspension_keeps_the_user_lock_and_reports_the_space_once() {
+    let (_tmp, state, project, ws, _linked_open_task) = linked_workspace();
+    let locked = call(
+        &state,
+        "workspace.set_locked",
+        json!({ "workspace_id": ws, "locked": true }),
+    );
+    assert_eq!(locked["result"]["locked"], true, "{locked}");
+    let day = quiet_day();
+    let policy = automatic();
+    AppState::sweep_workspaces(&state, &policy, day + 8 * HOUR_MS);
+    assert!(workspace_row(&state, &ws).suspension.is_none());
+    AppState::sweep_workspaces(&state, &policy, day + 9 * HOUR_MS);
+    let row = workspace_row(&state, &ws);
+    let record = row
+        .suspension
+        .as_ref()
+        .expect("a quiet workspace was suspended");
+    assert!(record.user_locked);
+    let notices = project_agent_notices(&state, &project);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("quiet"), "{}", notices[0]);
+    assert!(notices[0].contains("freed"), "{}", notices[0]);
+    assert!(
+        notices[0].contains("Message or assign its agent, or resume it"),
+        "{}",
+        notices[0]
+    );
+
+    AppState::sweep_workspaces(&state, &policy, day + DAY_MS + 9 * HOUR_MS);
+    assert_eq!(project_agent_notices(&state, &project), notices);
+}
+
+#[test]
+fn auto_suspension_reports_dirty_git_without_holding_back_another_workspace() {
+    let (_tmp, state, project, dirty, _task) = linked_workspace();
+    let checkout = workspace_row(&state, &dirty).directories[0].path.clone();
+    let tracked = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(&checkout)
+        .output()
+        .unwrap();
+    assert!(tracked.status.success());
+    let file = tracked
+        .stdout
+        .split(|byte| *byte == 0)
+        .find(|name| !name.is_empty())
+        .unwrap();
+    let file = checkout.join(std::str::from_utf8(file).unwrap());
+    std::fs::write(&file, "keep this local edit").unwrap();
+    let clean = workspace(&mut state.lock().unwrap(), &project, "clean");
+    AppState::sweep_workspaces(&state, &automatic(), quiet_day() + 9 * HOUR_MS);
+
+    assert!(workspace_row(&state, &dirty).suspension.is_none());
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        "keep this local edit"
+    );
+    assert!(workspace_row(&state, &clean).suspension.is_some());
+    let notices = project_agent_notices(&state, &project);
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0].contains("couldn't suspend automatically"),
+        "{}",
+        notices[0]
+    );
+    assert!(notices[0].contains("unstaged"), "{}", notices[0]);
+    assert!(notices[0].contains("clean"), "{}", notices[0]);
+}
+
+#[test]
+fn auto_suspension_report_survives_restart_after_suspend_and_before_delivery() {
+    let (tmp, state, project, ws, _task) = linked_workspace();
+    let blocker = block_project_agent(&state, &project);
+    let due = quiet_day() + 9 * HOUR_MS;
+    AppState::sweep_workspaces(&state, &automatic(), due);
+    assert!(workspace_row(&state, &ws).suspension.is_some());
+    assert!(digest_days_stored(&state).is_empty());
+    drop(state);
+
+    std::fs::remove_file(blocker).unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let reopened = rooted(&state_root)
+        .with_config(state_root.join("config.json"))
+        .unwrap()
+        .with_task_store(state_root.join("store"))
+        .unwrap();
+    let reopened = Arc::new(AppMutex::new(reopened));
+    AppState::sweep_workspaces(&reopened, &automatic(), due + HOUR_MS);
+    let notices = project_agent_notices(&reopened, &project);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("freed"), "{}", notices[0]);
+    AppState::sweep_workspaces(&reopened, &automatic(), due + 2 * HOUR_MS);
+    assert_eq!(project_agent_notices(&reopened, &project), notices);
+}

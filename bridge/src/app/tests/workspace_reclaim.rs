@@ -1,6 +1,7 @@
 //! The workspace reclaim service and `workspace.reclaim` (#135), end to end
 //! over a real project, workspace and tracker.
 
+mod auto_suspend;
 mod digest_budget;
 
 use super::project_agent::{rooted, workspace};
@@ -28,6 +29,7 @@ fn digest_at(hour: i8) -> DigestSchedule {
 pub(super) fn daily() -> ReclaimPolicy {
     ReclaimPolicy {
         digest: digest_at(0),
+        auto_suspend: false,
         ..ReclaimPolicy::default()
     }
 }
@@ -490,7 +492,7 @@ fn unlocking_during_measurement_lists_the_workspace_as_unlocked() {
 fn at_nine() -> ReclaimPolicy {
     ReclaimPolicy {
         digest: digest_at(9),
-        ..ReclaimPolicy::default()
+        ..daily()
     }
 }
 

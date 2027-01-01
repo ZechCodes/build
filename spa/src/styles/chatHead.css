@@ -61,7 +61,7 @@
   flex:1 1 0; min-width:0; max-inline-size:max-content; }
 
 /* Reserve the folders icon and its gap before sharing the remaining text width. */
-.chat-head-crumbs > .chat-head-project { flex-basis:18px; }
+.chat-head-crumbs > .chat-head-project { flex-basis:18px; min-height:var(--chat-head-row); }
 
 .iconbtn[data-inbox-pin] svg { display:block; width:16px; height:16px; }
 .iconbtn[data-inbox-pin][aria-pressed=true] { color:var(--accent); }

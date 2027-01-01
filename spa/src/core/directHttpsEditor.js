@@ -5,7 +5,7 @@ import { confirmAction } from "./confirm.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 import { esc } from "./text.js";
 import {
-  browserWarning, disclosure, inUseBy, otherDevice, showSuggestions, testAddress, testWarning, verificationFailed,
+  bindRenewal, browserWarning, disclosure, inUseBy, otherDevice, renewalHtml, showSuggestions, testAddress, testWarning, verificationFailed,
 } from "./directHttpsSuggestions.js";
 import "../styles/directHttps.css";
 
@@ -54,11 +54,12 @@ export function directOrigin(input, port) {
   return origin;
 }
 
-function inventoryHtml(addresses) {
+function inventoryHtml({ addresses, tailscale }) {
   if (!addresses.length) return '<p>No saved addresses on this bridge.</p>';
   return addresses.map((row, index) => `<div class="direct-address" data-address="${index}">
     <strong>${esc(row.origin)}</strong>
     <span class="sub">${row.enabled ? "Enabled" : "Disabled"}</span>
+    ${renewalHtml(row, tailscale, true)}
     <div class="connection-actions">
       <button class="btn" data-direct-edit>${row.enabled ? "Edit" : "Edit and enable"}</button>
       ${row.enabled ? '<button class="btn" data-direct-disable>Disable</button>' : ""}
@@ -274,9 +275,10 @@ function editAddress(view, inventory, address) {
 
 function manageAddresses(view, inventory) {
   const { addresses, revision } = inventory;
-  view.content.innerHTML = inventoryHtml(addresses);
+  view.content.innerHTML = inventoryHtml(inventory);
+  bindRenewal(view, inventory);
   view.content.onclick = async (event) => {
-    const button = event.target.closest("button");
+    const button = event.target.closest("[data-direct-edit], [data-direct-disable], [data-direct-remove]");
     const group = button?.closest("[data-address]");
     if (!group || view.busy) return;
     const row = addresses[Number(group.dataset.address)];
@@ -290,6 +292,11 @@ function manageAddresses(view, inventory) {
     if (!await removal(action, row, last, view)) return;
     await view.write({ action, revision, id: row.id, confirm_last_route: last });
   };
+}
+
+function renewalConfirmed(list, request) {
+  return list.revision > request.revision && list.addresses?.some((row) =>
+    row.id === request.renew_id && row.origin === request.origin && row.enabled && row.managed === true);
 }
 
 function openEditor({ trigger, title, current, request, didSave, done, activeOrigin, registeredElsewhere }) {
@@ -355,12 +362,16 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
         view.busy = false;
       }
     },
-    async write(payload) {
-      const saved = await view.call(payload, "write");
-      if (saved) {
-        modal.close();
-        didSave();
+    async write(payload, inventory) {
+      const renewal = payload.action === "tailscale";
+      const saved = await view.call(payload, renewal ? "tailscale" : "write");
+      if (!saved) return;
+      if (saved.reason !== undefined || (renewal && !renewalConfirmed(saved, payload))) {
+        view.content.replaceChildren();
+        return view.problem(saved.reason !== undefined ? testWarning(saved.reason, inventory ?? {}) : warnings.write);
       }
+      modal.close();
+      didSave(renewal);
     },
   };
   return view;
@@ -376,8 +387,9 @@ export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope, 
   let view;
   let pairing;
   const current = () => pairing && pairing === scope();
-  const didSave = () => {
-    notice.textContent = "Saved on the bridge. The picker will update after registration.";
+  const didSave = (renewal) => {
+    notice.textContent = renewal ? "Automatic renewal is on. Devices may need to reconnect."
+      : "Saved on the bridge. The picker will update after registration.";
     void refresh();
   };
   const open = async (trigger, title, render) => {

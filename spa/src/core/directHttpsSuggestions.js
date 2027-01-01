@@ -67,14 +67,14 @@ function correction(profile, addresses, url) {
 
 function proposal(origin, profile, addresses) {
   const saved = addresses.find((row) => row.origin === origin);
-  if (saved) return { origin, profile, note: saved.enabled ? "Added" : "Added · Disabled" };
+  if (saved) return { origin, profile, saved, note: saved.enabled ? "Added" : "Added · Disabled" };
   const change = correction(profile, addresses, new URL(origin));
   const owners = profile && inUseBy(profile, addresses, change.edit?.id);
   if (owners?.length) return { origin, profile, note: "Listener in use by " + owners.join(", ") };
   return { origin, profile, ...change };
 }
 
-function proposals({ profiles, addresses, tailscale }) {
+function profileChoices(profiles, addresses) {
   const choices = new Map();
   for (const profile of profiles) {
     for (const origin of profile.origins ?? []) {
@@ -82,13 +82,51 @@ function proposals({ profiles, addresses, tailscale }) {
       if (!choices.has(origin) || !choices.get(origin).action) choices.set(origin, choice);
     }
   }
-  if (tailscale?.origin && !choices.has(tailscale.origin)) {
+  return choices;
+}
+
+function proposals({ profiles, addresses, tailscale }) {
+  const choices = profileChoices(profiles, addresses);
+  // A renewal offer is never permission to add a route, even if stale.
+  if (tailscale?.origin && !tailscale.renew_id && !choices.has(tailscale.origin)) {
     choices.set(tailscale.origin, proposal(tailscale.origin, null, addresses));
+  }
+  for (const row of addresses) {
+    if (!choices.has(row.origin) && (row.managed || row.id === tailscale?.renew_id)) {
+      choices.set(row.origin, proposal(row.origin, null, addresses));
+    }
   }
   return [...choices.values()];
 }
 
-function suggestionHtml({ origin, profile, action, note }, index, primary) {
+function mayRenew(row, tailscale) {
+  return row?.enabled && !row.managed && tailscale?.renew_id && tailscale.renew_id === row.id
+    && tailscale.origin === row.origin && tailscale.bind;
+}
+
+export function renewalHtml(row, tailscale, primary = false) {
+  if (!row?.enabled) return "";
+  if (row.managed === true) return '<p class="sub">Automatic renewal is on</p>';
+  if (!mayRenew(row, tailscale)) return "";
+  return `<div class="direct-renewal">
+    <p>Requesting a Tailscale certificate makes this computer’s full name public.</p>
+    <p>The bridge will replace the certificate it serves, keep your original files and renew the new certificate automatically. Devices may need to reconnect.</p>
+    <button type="button" class="btn${primary ? " primary" : ""}" data-direct-renew>Turn on automatic renewal</button>
+  </div>`;
+}
+
+export function bindRenewal(view, inventory) {
+  const button = view.content.querySelector("[data-direct-renew]");
+  if (!button) return;
+  const { origin, bind, renew_id } = inventory.tailscale;
+  button.onclick = () => {
+    if (view.busy || button.disabled) return;
+    button.disabled = true;
+    void view.write({ action: "tailscale", revision: inventory.revision, origin, bind, renew_id, accept_public_name: true }, inventory);
+  };
+}
+
+function suggestionHtml({ origin, profile, action, note, saved }, index, primary, tailscale) {
   const request = !profile && action;
   const label = request ? "Get certificate, " + action.toLowerCase() : action;
   return `<div class="direct-address direct-suggestion">
@@ -96,6 +134,7 @@ function suggestionHtml({ origin, profile, action, note }, index, primary) {
     <strong>${esc(new URL(origin).host)}</strong>
     ${request ? "<p>Requesting a certificate makes this computer’s full name public. The bridge will renew it automatically.</p>" : ""}
     ${note ? `<p class="sub">${esc(note)}</p>` : ""}
+    ${renewalHtml(saved, tailscale, primary)}
     ${action ? `<button type="button" class="btn${primary ? " primary" : ""}" data-direct-suggest="${index}">${esc(label)}</button>` : ""}
     <p role="status" data-direct-result></p>
   </div>`;
@@ -154,11 +193,12 @@ async function choose(view, inventory, choice, button, manual) {
 
 export function showSuggestions(view, inventory, manual) {
   const choices = proposals(inventory);
-  const first = choices.findIndex((choice) => choice.action);
+  const first = choices.findIndex((choice) => choice.action || mayRenew(choice.saved, inventory.tailscale));
   view.content.innerHTML = `<div class="direct-intro">${disclosure}</div>
-    ${choices.map((choice, index) => suggestionHtml(choice, index, index === first)).join("")}
+    ${choices.map((choice, index) => suggestionHtml(choice, index, index === first, inventory.tailscale)).join("")}
     ${!choices.length && inventory.profiles.length ? "<p>Enter an address for a wildcard certificate or a forwarded port.</p>" : ""}
     <button type="button" class="btn" data-direct-manual>Enter an address</button>`;
+  bindRenewal(view, inventory);
   if (inventory.tailscale?.reason) view.problem(testWarning(inventory.tailscale.reason, inventory));
   view.content.querySelector("[data-direct-manual]").onclick = () => manual(view, inventory);
   for (const button of view.content.querySelectorAll("[data-direct-suggest]")) {

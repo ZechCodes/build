@@ -441,3 +441,92 @@ it("leads with the Tailscale remedy if there is no manual profile", async () => 
   expect(get("[data-direct-retry]").hidden).toBe(false);
   expect(get("[data-direct-manual]")).toBeNull();
 });
+
+const renewable = {
+  ...published,
+  profiles: [{ ...profile, bind: tailscale.bind, origins: [tailscale.origin], used_by: [row.id] }],
+  addresses: [{ ...row, origin: tailscale.origin }],
+  tailscale: { ...tailscale, renew_id: row.id },
+};
+const managed = {
+  ...renewable, revision: 8, addresses: [{ ...renewable.addresses[0], managed: true }], tailscale: undefined,
+};
+
+async function openRenewal(mode) {
+  setup.mockResolvedValueOnce(renewable);
+  press(mode);
+  await vi.waitFor(() => expect(get("[data-direct-renew]")).not.toBeNull());
+}
+
+it.each(["manage", "add"])("adopts renewal for an existing route only on a single informed press in %s", async (mode) => {
+  await openRenewal(mode);
+  const button = get("[data-direct-renew]");
+  expect(button.textContent).toBe("Turn on automatic renewal");
+  const detail = button.closest(".direct-address").textContent;
+  expect(detail).toMatch(/full name public/);
+  expect(detail).toMatch(/replace.*certificate/);
+  expect(detail).toMatch(/keep.*files/);
+  expect(detail).toMatch(/reconnect/);
+  if (mode === "add") expect(detail).toContain("Added");
+  expect(get("[data-direct-suggest]")).toBeNull();
+  expect(requests()).toEqual([{ action: "list" }]);
+  const { resolve, promise } = Promise.withResolvers();
+  setup.mockReturnValueOnce(promise);
+  button.click();
+  button.click();
+  expect(confirmAction).not.toHaveBeenCalled();
+  expect(requests()).toEqual([{ action: "list" },
+    { action: "tailscale", revision: 7, ...tailscale, renew_id: row.id, accept_public_name: true }]);
+  resolve(managed);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(get("#editor").textContent).toContain("Automatic renewal is on");
+});
+
+it.each(["manage", "add"])("shows managed state without asking again in %s", async (mode) => {
+  setup.mockResolvedValueOnce(managed);
+  press(mode);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Automatic renewal is on"));
+  expect(get("[data-direct-renew]")).toBeNull();
+  expect(get("[data-direct-suggest]")).toBeNull();
+});
+
+it.each([
+  { tailscale: { ...tailscale, renew_id: "different-id" } },
+  { tailscale: { ...tailscale, origin: "https://other.example:9443", renew_id: row.id } },
+  { addresses: [{ ...renewable.addresses[0], enabled: false }] },
+])("doesn’t turn a stale renewal offer into an add or write: %j", async (patch) => {
+  await offer({ ...renewable, ...patch });
+  expect(get("[data-direct-renew]")).toBeNull();
+  expect(get("[data-direct-suggest]")).toBeNull();
+});
+
+it.each([
+  [{ reason: "changed" }, /settings.*changed/i],
+  [{ reason: "tailscale_permission" }, /permission/],
+  [{ reason: "sensitive details" }, /couldn’t verify/i],
+  [renewable, /confirm/],
+])("rejects an unsuccessful renewal and refreshes without replaying it: %j", async (reply, warning) => {
+  await openRenewal("manage");
+  setup.mockResolvedValueOnce(reply).mockResolvedValueOnce(renewable);
+  press("renew");
+  await vi.waitFor(() => expect(get("[data-direct-retry]").hidden).toBe(false));
+  expect(get("[data-direct-status]").textContent).toMatch(warning);
+  expect(document.body.textContent).not.toMatch(/sensitive details|Saved on the bridge/);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(get("[data-direct-renew]")).toBeNull();
+  press("retry");
+  await vi.waitFor(() => expect(get("[data-direct-renew]")).not.toBeNull());
+  expect(requests().map(({ action }) => action)).toEqual(["list", "tailscale", "list"]);
+});
+
+it("discards an in-flight renewal after dismissal", async () => {
+  await openRenewal("add");
+  const { resolve, promise } = Promise.withResolvers();
+  setup.mockReturnValueOnce(promise);
+  press("renew");
+  press("close");
+  expect(setup.mock.calls.at(-1)[2].signal.aborted).toBe(true);
+  resolve(managed);
+  await promise;
+  expect(refresh).not.toHaveBeenCalled();
+});

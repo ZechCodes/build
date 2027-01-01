@@ -275,3 +275,49 @@ it.each(layouts)("offers published addresses and shows setup failures at %s px i
     }
   }, { width, height: width < 760 ? 844 : 960, hasTouch: width < 760 });
 }, 30_000);
+
+it.each(layouts)("offers certificate renewal on a saved Tailscale address at %s px in %s", async (width, theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await openSettings(page, basePath, theme);
+    const capture = captureEditor(page, width, theme);
+    await page.evaluate(() => {
+      const origin = "https://desk.tail1234.ts.net:9443";
+      const bind = "100.101.102.103:9443";
+      const row = { id: "saved", profile_id: "tailnet", origin, enabled: true };
+      const listing = {
+        published_addresses: true, certificate_reasons: true, revision: 7,
+        profiles: [{ label: "Tailnet", bind, id: "tailnet", origins: [origin], used_by: [row.id] }],
+        addresses: [row], tailscale: { origin, bind, renew_id: row.id },
+      };
+      window.bridgeSetup = (request) => {
+        if (request.action === "list") return listing;
+        if (request.action !== "tailscale" || request.renew_id !== row.id || !request.accept_public_name) {
+          throw new Error("Unexpected request");
+        }
+        delete listing.tailscale;
+        row.managed = true;
+        listing.revision++;
+        return listing;
+      };
+    });
+    const editor = page.locator(".direct-editor");
+    const renew = editor.getByRole("button", { name: "Turn on automatic renewal" });
+    await page.locator("[data-direct-add]").click();
+    await renew.waitFor();
+    await editor.getByText("Added", { exact: true }).waitFor();
+    expect(await editor.locator("[data-direct-suggest]").count()).toBe(0);
+    await capture("renew-suggestion");
+    await page.keyboard.press("Escape");
+    await editor.waitFor({ state: "hidden" });
+    await page.locator("[data-direct-manage]").click();
+    await renew.waitFor();
+    await capture("renew-manage");
+    await renew.click();
+    await editor.waitFor({ state: "hidden" });
+    await page.locator("[data-direct-manage]").click();
+    await editor.getByText("Automatic renewal is on").waitFor();
+    expect(await renew.count()).toBe(0);
+    await capture("renew-managed");
+  }, { width, height: width < 760 ? 844 : 960, hasTouch: width < 760 });
+}, 30_000);

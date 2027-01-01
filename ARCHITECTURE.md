@@ -10824,6 +10824,15 @@ Words written beside a staged secret are never sent without it.
   review reads still fetch uncapped patches and pages. Markers follow the
   newest twenty unpushed hashes and the workspace's eviction and expiry rules;
   failed reads without size evidence remain retryable.
+- **An open conversation's tasks.** Scoped sync keeps a project's whole task
+  list current only while a view of it is mounted, so a conversation follows
+  its own agent instead. `trackerAgentTasksEntry.js` supplies the rows behind
+  the Tasks pill, and `trackerAgentTaskLists.js` registers two scopes for the
+  agent in focus: the tasks assigned to it and the tasks it tracks (finishing a
+  task removes its trackers). They move with the focus and go with the rail.
+  Rows paint from the cached whole list until both small lists are at least as
+  new; from then on those two decide. Bridges without `sync.projectTasks` and
+  browsers without Web Locks keep the whole list.
 - **Durable scope recovery.** `scopedSyncRegistry.js` describes mounted
   project task queries and task details, sharing presence with the lock holder
   across tabs and limiting each device to sixteen active scopes. Importing

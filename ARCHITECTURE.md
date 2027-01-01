@@ -12630,13 +12630,14 @@ carry `data-over-shade`, as do Mute and Stop during a voice session (#1967).
 Using them leaves the focused side unchanged. The open connection menu
 also clears the floating panel on narrow screens.
 
-A hosted chat's Back button (`backBadge.js`) shows a chevron at zero and
-otherwise the number of waiting Inbox entries, capped at 99 (#303, #749).
+A hosted chat's Back button (`backBadge.js`) and the top-bar Inbox button
+show the same number of waiting Inbox entries, capped at 99 (#303, #749).
+At zero, Back shows a chevron and the Inbox button has no badge.
 `inboxGroups.js` counts each agent chat or task that belongs in Unread once,
 whether it has unread messages, open alerts or both. It does this before
 filters, folding and holds, so a read chat kept in place counts only while it
 still has an alert. `conversationInbox.js` sends that count and the distinct
-alerts on those rows through `inboxAttention.js`. The number alone appears on
+alerts on those rows through `inboxAttention.js`. Both buttons show the number on
 orange for a question, blue for an update or green for messages alone.
 The tooltip and accessible name give the full count and name the alerts behind
 the colour. CSS transitions reverse from the current shape.
@@ -12673,8 +12674,8 @@ group or age out, except that terminal tasks leave Unread immediately and
 closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
 `conversationInbox.js` owns these holds and the device, project and type filters
-for one mounted rail. The clock wakes on the next deadline. The shell's Inbox opener counts
-unread messages on open rows before filtering and the filter banner counts hidden ones.
+for one mounted rail. The clock wakes on the next deadline. The filter banner
+counts hidden entries.
 
 `inboxFolds.js` reads the browser's saved status groups from `build-ui` before
 the list first appears. By default only Unread is open. Each heading click
@@ -13035,10 +13036,11 @@ greeting, trying a failed read again with the next read of the alerts.
   cache. An ask puts “?” on the left and turns the whole pill orange. An
   update does the same with “!” and blue when no ask is open. Unread messages
   put their number on the right, alone in mint when no alert remains. Reading
-  clears only the number. The accessible name includes both parts. The Inbox
-  opener, agent rail, workspace groups in the agent menu, Tasks tab and menu
-  trigger, and sub-task filter tabs use 99+ above 99. Back retains its 99
-  limit. All give the exact number in words.
+  clears only the number. The accessible name includes both parts. The agent
+  rail, workspace groups in the agent menu, Tasks tab and menu trigger, and
+  sub-task filter tabs use 99+ above 99. The Inbox and Back buttons use the
+  alert colour with a conversation count capped at 99. All give the exact
+  number in words.
 - **Pill motion.** `attentionPillMotion.js` observes visibility on the row,
   including when the pill itself is empty. A stable key identifies the same
   place within a view. A replacement can reclaim the previous face and any
@@ -13047,7 +13049,7 @@ greeting, trying a failed read again with the next read of the alerts.
   unchanged face and reduced motion need no new animation. Wrapping task
   titles have a dedicated slot for the pill on narrow screens.
 - **Inbox.** Every agent and task at `messages` or `alerts` has a row, so each
-  "?" and "!" on a heading or the Inbox icon has one that explains it, unless a
+  "?" and "!" on a heading has a row that explains it, unless a
   filter hides it. A row with an alert stands in Unread, finished or not, and in
   its project's group. A task at `alerts` never has an unread number. A heading shows its
   alerts only while folded. One that no row explains, because a filter hides the

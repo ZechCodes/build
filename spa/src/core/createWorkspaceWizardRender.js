@@ -81,10 +81,12 @@ function primaryActionHtml(state) {
   const label = state.projectOnly ? projectActionLabel(state) : "Create workspace";
   return `<button class="btn primary" type="button" data-create-go${state.busy || state.operationId ? ' disabled':''}>${state.busy ? 'Creating…' : label}</button>`;
 }
+function showBack(state) {
+  return state.page === 2 && (!state.projectOnly || state.sections.length || state.target);
+}
 function wizardActionsHtml(state) {
   const disabled=state.busy ? ' disabled':'';
-  const canGoBack=!state.projectOnly || state.sections.length || state.target;
-  const back=state.page === 2 && canGoBack ? `<button class="btn" type="button" data-create-back${disabled}>Back</button>`:'';
+  const back=showBack(state) ? `<button class="btn" type="button" data-create-back${disabled}>Back</button>`:'';
   const fresh=!state.projectOnly && state.page!==2 && !state.presetTarget && state.newEnvironmentDevices?.length ? `<button class="btn create-fresh" type="button" data-create-new-environment${disabled}>New environment…</button>`:'';
   return `<div class="row create-row">${fresh}${back}<button class="btn" type="button" data-create-cancel${disabled}>${state.operationId ? 'Close':'Cancel'}</button>${primaryActionHtml(state)}</div>`;
 }

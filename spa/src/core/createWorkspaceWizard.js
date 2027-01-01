@@ -108,7 +108,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     environmentDraft:initialEnvironmentDraft(options,initial),addedSources:[],advancedExpanded:options.advancedExpanded === true,folderReferences:snapshot};
   state.presetTarget=Boolean(initial.target);
   if(savedDraft)Object.assign(state,savedDraft);
-  if(state.projectOnly && !state.target)state.target=initial.target;
+  state.target ||= initial.target;
   if(state.page===3)state.page=1;
   updateAdvanced();
   const opener=options.opener || document.activeElement;
@@ -203,7 +203,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(state.operationId || state.busy)return;
     const target=state.target;
     state.createProjectAgent=!!canChooseProjectAgent(snapshot,target);
-    state.agentOffline=state.projectOnly && snapshot.devices.some(device=>device.id===target?.deviceId && device.status==='offline');
+    state.agentOffline=state.projectOnly && snapshot.devices?.some(device=>device.id===target?.deviceId && device.status==='offline');
     state.withoutWorkspace=state.projectOnly && (!target || state.createProjectAgent);
     if(state.agentSelection?.deviceId !== target?.deviceId)state.agentSelection=null;
   }
@@ -272,7 +272,6 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const choice=state.agentSelection?.choice || defaultChoice;
     if(!state.projectOnly)return {deviceId,catalog,defaultChoice,choice};
     return {deviceId,catalog,defaultChoice,projectOnly:true,...newProjectAgent(catalog,choice,defaultChoice)};
-
   }
   function wireProjectAgent() {
     const host=modal.body.querySelector('[data-project-agent-picker]');
@@ -350,8 +349,11 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   function validSubmission() {
     syncEnvironmentTarget();
     if(state.target.kind==='new-environment' && !validEnvironmentDraft())return false;
-    if(state.agentIssue)return false;
-    const error= (state.showAdvanced ? folderDraftError(state.addedSources):'');
+    if(state.agentIssue){
+      modal.body.querySelector('.project-agent-picker-trigger')?.focus();
+      return false;
+    }
+    const error=state.showAdvanced ? folderDraftError(state.addedSources):'';
     if(!error)return true;
     state.error=error;state.advancedExpanded=true;paint();return false;
   }

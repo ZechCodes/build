@@ -56,6 +56,10 @@ export function newProjectAgent(catalog, selected, defaultChoice) {
   return { choice, issue, params };
 }
 
+function incompleteOffer({ complete, stale, dropped, discovery }) {
+  return discovery?.state !== "ready" || stale || dropped || !complete;
+}
+
 function unavailableChoice(catalog, choice) {
   if (!choice.provider) return false;
   const provider = catalog.providers.find(row => row.id === choice.provider);
@@ -63,8 +67,7 @@ function unavailableChoice(catalog, choice) {
   if (!choice.model) return false;
   const model = provider.models.find(row => row.id === choice.model);
   if (provider.dynamic) {
-    const { complete, stale, dropped, discovery } = provider.dynamic;
-    if (discovery?.state !== "ready" || stale || dropped || !complete) return false;
+    if (incompleteOffer(provider.dynamic)) return false;
     if (dynamicModelIssue(provider, choice.model)) return true;
   }
   return !model || Boolean(choice.effort && !supportedEfforts(provider, model).includes(choice.effort));
@@ -236,24 +239,21 @@ export function mountProjectAgentPicker(host, options = {}) {
       && isDynamicHarness(browsing?.provider || defaultChoice?.provider);
   }
 
-  function paintValue() {
-    if (inputs.projectOnly) {
-      const selected = choice.provider;
-      const model = activeModelLabel(catalog, selected, choice.model) || "Default";
-      const label = selected ? [providerLabel(selected), model, choice.effort].filter(Boolean).join(" · ") : "Device default";
-      value.innerHTML = `${harnessIconHtml(selected)}<span title="${esc(label)}">${esc(label)}</span>`;
-      trigger.title = label;
-      return;
-    }
+  function displayChoice() {
+    if (inputs.projectOnly) return choice;
     const fallback = catalog.providers.length ? clampChoice(catalog, defaultChoice, defaultChoice) : defaultChoice;
     const selected = choice.provider || choice.model || choice.effort ? choice : fallback;
-    const provider = providerFor(catalog, selected.provider, defaultChoice);
-    const providerId = provider.id || selected.provider;
+    return { ...selected, provider: providerFor(catalog, selected.provider, defaultChoice).id || selected.provider };
+  }
+
+  function paintValue() {
+    const selected = displayChoice();
+    const providerId = selected.provider;
     const model = activeModelLabel(catalog, providerId, selected.model) || "Default";
     const label = selected.effort ? `${model} · ${selected.effort}` : model;
     const harness = providerId ? providerLabel(providerId) : "Default harness";
-    const fullLabel = `${harness} · ${label}`;
-    const content = NAMED_HARNESSES.has(providerId)
+    const fullLabel = inputs.projectOnly && !providerId ? "Device default" : `${harness} · ${label}`;
+    const content = inputs.projectOnly || NAMED_HARNESSES.has(providerId)
       ? `<span title="${esc(fullLabel)}">${esc(fullLabel)}</span>`
       : `<span class="sr-only">${esc(harness)} </span><span title="${esc(label)}">${esc(label)}</span>`;
     value.innerHTML = `${harnessIconHtml(providerId)}${content}`;
@@ -270,6 +270,9 @@ export function mountProjectAgentPicker(host, options = {}) {
     }
     trigger.setAttribute("aria-expanded", "true");
     browsing = choice;
+    if (inputs.projectOnly && !choice.provider) {
+      browsing = { ...choice, provider: chosenProviderId(catalog, choice) };
+    }
     paintPopup();
     focusButton(popup, PROVIDER_BUTTON);
     document.addEventListener("pointerdown", closeOutside, true);

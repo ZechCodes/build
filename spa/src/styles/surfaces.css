@@ -280,17 +280,21 @@
 /* A size the machine is still to send (#273): there, but quieter than a number. */
 .project-size-pending { opacity:.5; }
 /* Workspace actions sit beside the destination and size. */
-.project-workspace-actions { display:flex; flex:none; align-items:center; gap:4px; }
+.project-workspace-actions { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:4px; }
+.project-row:has(> .workspace-suspension-error) { flex-wrap:wrap; }
+.workspace-suspension-error { flex-basis:100%; grid-column:1 / -1; white-space:pre-line; overflow-wrap:anywhere; }
+.workspace-suspension-error p { margin:4px 0; }
+.workspace-suspension-error ul { margin:4px 0; padding-inline-start:1.3em; }
 /* Keep the title and size columns steady when reclaim starts. */
 .project-workspace-actions [data-workspace-reclaim] { display:inline-grid; }
 .project-workspace-actions [data-workspace-reclaim] > span,
 .project-workspace-actions [data-workspace-reclaim]::after { grid-area:1 / 1; }
 .project-workspace-actions [data-workspace-reclaim]::after { content:attr(data-pending-label); visibility:hidden; }
 @container (max-width: 520px) {
-  .project-workspaces .project-row:has([data-workspace-reclaim]) {
+  .project-workspaces .project-row:has([data-workspace-reclaim], [data-workspace-suspension]) {
     display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:start;
   }
-  .project-workspaces .project-row:has([data-workspace-reclaim]) > .project-workspace-actions {
+  .project-workspaces .project-row:has([data-workspace-reclaim], [data-workspace-suspension]) > .project-workspace-actions {
     grid-column:1 / -1; justify-self:end;
   }
 }

@@ -128,10 +128,24 @@ it.each(sizes)("confirms suspension with measured size and resumes at $width px"
     });
     await row.getByRole("button", { name: "Suspend" }).click();
     const dialog = page.getByRole("dialog", { name: "Suspend workspace" });
-    await dialog.getByText("582 MB", { exact: false }).waitFor();
+    await dialog.getByText("“Move the workspace list into Project settings” uses 582 MB", { exact: false }).waitFor();
+    await dialog.evaluate(async node => {
+      const scrim = node.closest("#confirm-scrim") || node;
+      await new Promise(requestAnimationFrame);
+      await Promise.all(scrim.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
+      await new Promise(requestAnimationFrame);
+    });
+    for (const control of ["Cancel", "Suspend"]) {
+      const bounds = await dialog.getByRole("button", { name: control }).boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.y).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+    }
     await captureLayout(page, `workspace-suspend-confirm-${viewport.width}.png`);
     await dialog.getByRole("button", { name: "Suspend" }).click();
-    await row.getByText("570 MB freed · 12 MB kept").waitFor();
+    await row.getByText("570 MB freed · 12.0 MB kept").waitFor();
+    expect(await row.locator(".project-size").textContent()).toBe("");
     await captureLayout(page, `workspace-suspended-${viewport.width}.png`);
     await row.getByRole("button", { name: "Resume" }).click();
     await row.getByRole("button", { name: "Suspend" }).waitFor();

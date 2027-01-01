@@ -320,7 +320,11 @@ function baseCapabilitiesOf(greeting, names, version) {
       deleteProject: names.has("projects.deleteTasks"),
       deletePreview: names.has("projects.deletePreview"),
     },
-    workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
+    workspaces: {
+      measureSizes: names.has("workspace.measure_sizes"),
+      setLocked: names.has("workspace.set_locked"),
+      suspends: names.has("workspace.suspend") && names.has("workspace.resume"),
+    },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
     alerts: alertCapabilities(names, greeting),
   };

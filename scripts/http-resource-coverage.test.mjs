@@ -657,7 +657,7 @@ const sourceFingerprintParts = {
   // 609270510 dropped the overview link's title attribute; markup only.
   // #956 The ring reads the pinned route and retry reason from the local context.
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
-  "core/connectionMenuRows.js": ["d74d52d0", "d9a82ac7", "f2430177", "a55a5129", "eb26bb26", "a5946050", "2eb03a1e", "085a53ce"],
+  "core/connectionMenuRows.js": ["2c47bbe1", "22d87c13", "db7a4789", "ce3f2a81", "23053916", "3bb47184", "350d3ab6", "56395690"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
@@ -673,7 +673,7 @@ const sourceFingerprintParts = {
   // #956 A single anonymous image GET checks a sealed draft. No application method.
   "core/directHttpsProbe.js": ["e6faad56", "0d1fe832", "8e4f543b", "a98a53ee", "b695e56e", "1618e2da", "1cc203b3", "9c0373fc"],
   // #956 Both the proposed test and Tailscale issuance use the same sealed setup operation.
-  "core/directHttpsSuggestions.js": ["53cb2b8e", "949028bb", "a8af8a18", "ae39374d", "08cb9c30", "c8e43a31", "dd79420e", "345459f8"],
+  "core/directHttpsSuggestions.js": ["b4d7c7f7", "1a4b68aa", "802ce324", "c2198151", "f0a6fdea", "ede88215", "c3d0034b", "a053222e"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -720,7 +720,7 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["0b778425", "c7fcb12d", "411df110", "d8432cab", "49484381", "f07c680a", "8e96540a", "88bb8cb5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #956 Pinned failure text reads the local selection. Cached connections.setup support gates the editor.
-  "core/httpTransportControls.js": ["e159791b", "337f4fed", "ce8e9b3c", "616633d0", "28f36b4a", "363cb21e", "9449aa24", "7572558e"],
+  "core/httpTransportControls.js": ["2dab0a3e", "43b8aa2a", "b500a63c", "9350afd2", "deb074ce", "9aa95821", "9da28338", "e6abf7d3"],
   // #956 Test diagnostics, provisioning and renewal use connections.setup through challenge, sealed submit and poll.
   "directHttpsSetup.js": ["dfdd6c24", "80b81b88", "297cb541", "9327d8f5", "37e4f0b6", "c3de5efb", "55b732e7", "c11cb7cc"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.

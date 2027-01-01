@@ -119,11 +119,11 @@ function consentReminder({ selectedOption, options, selection }, context) {
   };
 }
 
-function recoveryFor(model, context) {
+function recoveryFor(model, context, deviceId) {
   const { selectedOption, needsConsent } = model;
   if (!selectedOption) return null;
   if (needsConsent) return consentReminder(model, context);
-  const problem = pinnedHttpsProblem(model, recoveryReason(context));
+  const problem = pinnedHttpsProblem(model, recoveryReason(context), deviceFor(deviceId)?.name);
   if (problem) return { ...problem, canRetry: true };
   if (!needsRecovery(selectedOption, context)) return null;
   const message = selectedOption.reason || connectionProblems.get(context?.blocked)
@@ -207,13 +207,13 @@ export function mountHttpTransportControls(host, deviceId) {
     updateHint.hidden = !device || device.approved === false || deviceMethodSupport(deviceId, "connections.setup") !== false;
   };
   const paintRecovery = (context) => {
-    const problem = recoveryFor(model, context);
+    const problem = recoveryFor(model, context, deviceId);
     recovery.hidden = !problem;
     if (!problem) return;
     recovery.querySelector("[data-recovery-title]").textContent = problem.title;
     const address = recovery.querySelector("[data-previous-address]");
-    address.textContent = problem.previous || "";
-    address.hidden = !problem.previous;
+    address.textContent = problem.previous || problem.address || "";
+    address.hidden = !address.textContent;
     recovery.querySelector("[data-recovery-message]").textContent = problem.message;
     reviewButton.hidden = !problem.reviewLabel;
     reviewButton.textContent = problem.reviewLabel || "";
@@ -255,7 +255,7 @@ export function mountHttpTransportControls(host, deviceId) {
     try {
       await run();
     } catch (error) {
-      const explained = recoveryFor(model, contextFor(deviceId)) || automaticHint(model);
+      const explained = recoveryFor(model, contextFor(deviceId), deviceId) || automaticHint(model);
       result = actionProblems.get(error?.code) || (explained ? ""
         : "Couldn’t connect using this option. Try again.");
     }

@@ -1,3 +1,5 @@
+import { isTailscaleHostname } from "./httpEndpoint.js";
+
 export const connectionProblems = new Map([
   ["http-sign-in", "Sign in with an account that can access this device."],
   ["http-wrong-bridge", "This HTTPS address answered as a different device."],
@@ -12,23 +14,23 @@ export const connectionProblems = new Map([
 
 export const recoveryReason = (context) => context?.blocked || context?.retryingAfter;
 
-function reachabilityHint(hostname) {
-  return hostname.endsWith(".ts.net")
-    ? "Check that Tailscale is connected to the same network on both devices."
-    : "Check your network access and whether this device trusts the certificate.";
-}
-
 // The selection only carries a canonical origin after validating the listing
 // and the saved choice. A failed Automatic candidate is never a pin.
-export function pinnedHttpsProblem({ selectedOption, selection, needsConsent }, reason) {
+export function pinnedHttpsProblem({ selectedOption, selection, needsConsent }, reason, name = "this device") {
   if (!selectedOption || needsConsent || selection.kind !== "http" || !reason?.startsWith("http-")) return null;
-  const { hostname, port } = new URL(selection.origin);
-  const address = hostname + ":" + (port || "443");
-  if (reason === "http-network" || reason === "http-failed") {
-    return { title: "This device can’t reach or verify " + address, message: reachabilityHint(hostname) };
+  const { hostname, host } = new URL(selection.origin);
+  const unreachable = reason === "http-network" || reason === "http-failed";
+  if (isTailscaleHostname(hostname)) {
+    return {
+      title: unreachable ? `Can’t reach ${name} over Tailscale` : `Couldn’t connect to ${name} over Tailscale`,
+      address: selection.origin,
+      message: unreachable ? "Check that Tailscale is on and connected to the same network on both devices."
+        : connectionProblems.get(reason) || "Try again or switch to Automatic.",
+    };
   }
   return {
-    title: "Couldn’t connect to " + address,
-    message: connectionProblems.get(reason) || "Try again or switch to Automatic.",
+    title: unreachable ? "This device can’t reach or verify " + host : "Couldn’t connect to " + host,
+    message: unreachable ? "Check your network access and whether this device trusts the certificate."
+      : connectionProblems.get(reason) || "Try again or switch to Automatic.",
   };
 }

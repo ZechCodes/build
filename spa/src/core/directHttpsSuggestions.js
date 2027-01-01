@@ -1,5 +1,6 @@
 // The signed inventory is short-lived. Keep profile IDs and proposed origins
 // inside the open editor, and get a fresh authorization for each operation.
+import { isTailscaleHostname } from "./httpEndpoint.js";
 import { esc } from "./text.js";
 
 export const disclosure = `<p>Use this only when the address leads straight to this computer. Your app and bridge can read code, prompts and terminal traffic.</p>
@@ -37,7 +38,7 @@ export function testWarning(reason, inventory) {
 }
 
 export function browserWarning(origin) {
-  const hint = new URL(origin).hostname.endsWith(".ts.net")
+  const hint = isTailscaleHostname(new URL(origin).hostname)
     ? "Check that Tailscale is on." : "Check network access and certificate trust on this device.";
   return `The bridge verified the address, but this browser can’t reach it. ${hint} You can save it for other devices.`;
 }

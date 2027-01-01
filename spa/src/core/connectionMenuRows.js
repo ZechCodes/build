@@ -62,10 +62,11 @@ function recoveryHtml(row) {
   const context = openedContext(row.id);
   const reason = recoveryReason(context);
   if (!reason?.startsWith("http-")) return "";
-  const problem = pinnedHttpsProblem(connectionOptionsFor(row.id), reason);
+  const problem = pinnedHttpsProblem(connectionOptionsFor(row.id), reason, row.name);
   if (!problem) return "";
   return `<div class="connection-pin-problem" data-patch-key="pin-problem">
     <strong>${esc(problem.title)}</strong>
+    ${problem.address ? `<span>${esc(problem.address)}</span>` : ""}
     <span>${esc(problem.message)}</span>
     <div>
       <button type="button" class="btn" data-pin-action="retry">Try again</button>

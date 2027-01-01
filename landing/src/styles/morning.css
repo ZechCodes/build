@@ -1,5 +1,5 @@
 /* In the still version both sections stay in reading order. */
-.dispatch { --rim: clamp(9px, 1.25vw, 23px); }
+.dispatch, .voice-demo { --rim: clamp(9px, 1.25vw, 23px); }
 .stage { position: relative; overflow: clip; isolation: isolate; }
 .sky, .portal, .morning-control[hidden] { display: none; }
 .brief { display: grid; grid-template-columns: 44% 46%; align-items: center; justify-content: space-between; padding-block: var(--chapter); }
@@ -80,7 +80,7 @@
 }
 
 /* The pin is entirely native scrolling. No wheel/touch handlers or scroll snap. */
-[data-motion] { height: 1560svh; }
+.dispatch[data-motion] { height: 1360svh; }
 [data-motion] .stage {
   position: sticky;
   top: 0;
@@ -216,7 +216,7 @@
   [data-motion] .overview > :is(h2,p) { width: 88vw; padding-right: 0; }
   [data-motion] .overview h2 { font-size: min(8vw, 4svh); }
   [data-motion] .overview::before { background: linear-gradient(#fff, #f8fcffeb 20%, transparent 35%); }
-  [data-motion] .tasks { width: min(88vw, 39svh); margin-top: 2svh; }
+  [data-motion] .tasks { width: min(88vw, 37svh); margin-top: 2svh; }
   [data-motion] .tasks .steps { position: static; margin-bottom: 2.4svh; }
   [data-motion] .tasks .steps label { font-size: 14px; padding-block: 10px; }
 }

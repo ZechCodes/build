@@ -26,8 +26,8 @@ its identity. Knowing the address doesn’t give someone access to your files
 or terminal. Build checks that the computer belongs to your signed-in account
 and issues a device-specific access token.
 
-These steps require the Direct HTTPS build of the bridge. The published
-0.2.17 release lacks these commands. On the bridge computer, run
+These steps require **bridge 0.2.18 or later**. If you use 0.2.17 or
+earlier, update first. On the bridge computer, run
 `"$HOME/.local/bin/build-bridge" connections help` and check that it lists
 both `add` and `reload` before continuing.
 

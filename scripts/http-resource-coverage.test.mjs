@@ -545,7 +545,9 @@ const sourceFingerprintParts = {
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
   // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
-  "connection.js": ["37252376", "47304486", "7efbac3c", "0747645e", "26f75edf", "dc0fbee0", "e92ece45", "9151460b"],
+  // #968: Automatic can defer adoption after the same checked greeting. No RPC or signaling change.
+  // #963: A lost peer listed offline can dial again on the next online poll. Both RPC forwarders are unchanged.
+  "connection.js": ["5a0671e6", "64558c21", "10b6f730", "555a958c", "453d61bd", "fc9451ac", "2985fe27", "015aaa33"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -707,7 +709,8 @@ const sourceFingerprintParts = {
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
-  "core/httpBrowserEndpoint.js": ["2dd71793", "5ffe02bb", "02e6104d", "0ab0ceb4", "8c2395a1", "71b84947", "64ad9ab2", "25fedc99"],
+  // #963 keeps the existing session PATCH and resource routes through issuer outages.
+  "core/httpBrowserEndpoint.js": ["f245380e", "2de5eb3a", "8b119c0f", "a4c4022b", "1b51f3bd", "4d973b8d", "34765a94", "c589968f"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -729,14 +732,15 @@ const sourceFingerprintParts = {
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
-  "core/httpTransportControls.js": ["7f5d80c0", "5baeb37d", "47e171b5", "89dfe203", "fe1d7e7b", "efdfa71b", "3f2261fe", "ac4bbd1c"],
+  // #968: Automatic saves its restriction through the existing picker. No new RPC or change to connections.setup.
+  "core/httpTransportControls.js": ["6d109e2e", "9e2a4d2e", "24ffa862", "10ccd540", "0d199c51", "ae7b5292", "2aa7e29e", "87505802"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
   // #952: Picker rendering only. Creation still uses the selected device.
-  "core/inboxCreate.js": ["7759d38a", "066eb1a1", "c8e32a0d", "2b61a084", "c6f0c23d", "4d925bbf", "f084dd57", "2636b599"],
+  "core/inboxCreate.js": ["6510cd20", "b65d291c", "24c060de", "6ba27764", "5eea0dad", "945e2e43", "8e3bb520", "da1923ca"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.

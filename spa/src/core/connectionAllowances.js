@@ -1,6 +1,7 @@
 import { setupHostedTunnel } from "../api.js";
 import { deviceFor, onDevicesChanged, refreshDevices } from "../devices.js";
 import { refreshAccountUsage, watchAccountUsage } from "./accountUsage.js";
+import { automaticTunnelNotice } from "./deviceTransportSelection.js";
 import { confirmAction } from "./confirm.js";
 import { captureSettingsAccount } from "./settingsAccount.js";
 import { turnDetailsText, watchTurnDetails } from "./turnNotice.js";
@@ -18,8 +19,7 @@ function explainFailure(status) {
   return "Couldn’t confirm tunnel setup. Check the device’s connection options before trying again.";
 }
 
-// Setup reserves a slot. Choosing the new route and accepting its actual
-// origin remain separate actions in the existing connection picker.
+// Only explicit setup reserves a slot. Automatic can use a ready assignment.
 export function mountConnectionAllowances(host, deviceId) {
   const account = captureSettingsAccount();
   if (!account) return { close() {}, dispose() {} };
@@ -71,9 +71,9 @@ export function mountConnectionAllowances(host, deviceId) {
     const confirmed = await confirmAction({
       title: "Set up Build HTTPS tunnel?",
       intro: deviceFor(deviceId)?.transport?.build_webrtc === true
-        ? "This reserves one tunnel slot for this device. WebRTC stays available. Choose the tunnel separately to use it."
-        : "This reserves one tunnel slot for this device. When the tunnel is ready, WebRTC may be disabled. Choose the tunnel separately to use it.",
-      warnings: ["Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic sent through the tunnel."],
+        ? "This reserves one tunnel slot for this device. WebRTC stays available."
+        : "This reserves one tunnel slot for this device. When the tunnel is ready, WebRTC may be disabled.",
+      warnings: [automaticTunnelNotice],
       confirmLabel: "Set up tunnel",
       scrollable: true,
     }, { signal: review.signal });

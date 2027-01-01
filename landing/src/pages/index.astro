@@ -81,7 +81,7 @@ const repositoryTitle = "Build’s source code on GitHub";
           <Morning />
           <section class="overview wrap" aria-labelledby="tasks">
             <h2 id="tasks">Let the agents work together.</h2>
-            <p>Codex writes the code. Claude Code tests it in a separate Git worktree and flags a network request. They fix it together and keep the task board up to date.</p>
+            <p>Codex writes the code. Claude Code tests it in a separate Git worktree and flags a network request. They fix it together. Your agents manage their own tasks. You see the progress without maintaining another issue tracker.</p>
             <Sequence name="tasks" legend="Follow the agents’ work on offline maps" frames={[
               { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving maps and Claude Code is testing in airplane mode." },
               { name: "feedback", label: "Feedback", alt: "Claude Code catches a network request in airplane mode. Codex checks disk first. Claude Code retests and the map opens offline." },
@@ -106,27 +106,6 @@ const repositoryTitle = "Build’s source code on GitHub";
                 <p>Save the whole area or just the trail? Answer on your phone and Codex picks up where it left off. The other tasks keep moving.</p>
               </div>
             </div>
-          </section>
-
-          <section class="conversation" aria-labelledby="voice">
-            <div class="wrap voice-intro">
-              <div>
-                <small>Experimental</small>
-                <h2 id="voice">Talk to Build.</h2>
-                <p>Ask for an update out loud. You can cut in while Build is speaking, and it can speak up when an agent needs you.</p>
-              </div>
-              <dl class="exchange" aria-label="Example voice conversation">
-                <dt>You</dt><dd>How’s the map coming along?</dd>
-                <dt>Build</dt><dd>Codex saved the trail. The download is—</dd>
-                <dt>You</dt><dd>Wait, does it work offline?</dd>
-                <dt>Build</dt><dd>Yes. Claude Code tested it in airplane mode.</dd>
-              </dl>
-            </div>
-            <div class="sound">
-              <div class="wave" aria-hidden="true"></div>
-              <Capture name="voice" alt="Build’s voice controls with Open mic, Push to talk and Hold to talk" />
-            </div>
-            <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers.</p>
           </section>
 
           <section class="bench wrap" aria-labelledby="workspace">
@@ -163,7 +142,7 @@ const repositoryTitle = "Build’s source code on GitHub";
         <div class="ownership">
           <h2 id="terms">All of it happens on your terms.</h2>
           <p>Your agents use the files, tools and environment already on your desktop or server. You keep your native coding harnesses and the subscriptions you pay for.</p>
-          <p>Close your laptop and the tests keep running. Your project stays on hardware you control. Model requests still go to your providers.</p>
+          <p>Close your laptop and the tests keep running. Build stores your working files on hardware you control. Model requests still go to your providers.</p>
           <a href="#privacy-summary">Who can read my connection?</a>
           <Capture name="devices" alt="Studio Linux and MacBook Air connected over WebRTC, with processor, memory and disk usage" />
         </div>
@@ -202,7 +181,7 @@ const repositoryTitle = "Build’s source code on GitHub";
           </details>
           <details>
             <summary>Where does my code live?</summary>
-            <p>Your agents run on your machine. Your project files are stored on that machine. Model requests still go to the providers you configure.</p>
+            <p>Your agents work with files on your machine. Model requests go to the providers you configure and can include code. When you push changes, they also go to your Git remote.</p>
           </details>
           <details id="privacy-summary">
             <summary>Who can read my connection?</summary>
@@ -213,7 +192,7 @@ const repositoryTitle = "Build’s source code on GitHub";
           </details>
           <details>
             <summary>What does it cost?</summary>
-            <p>Build is in an invite preview. Preview accounts have usage limits, which may change. You pay your model providers as you do now. Build is open source under AGPL-3.0, so you can also host it yourself.</p>
+            <p>Build is in an invite-only alpha. Usage limits may change. You pay your model providers as you do now. Build is open source under AGPL-3.0, so you can also host it yourself.</p>
           </details>
         </div>
       </section>
@@ -234,13 +213,36 @@ const repositoryTitle = "Build’s source code on GitHub";
             </ul>
           </div>
           <div class="experimental">
-            <small>Experimental</small>
-            <h3>Already experimental</h3>
-            <ul>
-              <li>Local transcription into the composer</li>
-              <li>A voice agent that gives updates, takes instructions and asks for decisions</li>
-            </ul>
-            <p>Voice is off by default.</p>
+            <div>
+              <small>Experimental</small>
+              <h3>Already experimental</h3>
+              <ul>
+                <li>Dictate messages with local speech-to-text</li>
+                <li><a href="#voice-example">Get updates and give instructions by voice</a></li>
+              </ul>
+            </div>
+            <div class="voice-demo" id="voice-example">
+              <section class="conversation" aria-labelledby="voice">
+                <div class="wrap voice-intro">
+                  <div>
+                    <small>Experimental</small>
+                    <h2 id="voice">Talk to Build.</h2>
+                    <p>Ask for an update out loud. You can cut in while Build is speaking, and it can speak up when an agent needs you.</p>
+                  </div>
+                  <dl class="exchange" aria-label="Example voice conversation">
+                    <dt>You</dt><dd>How’s the map coming along?</dd>
+                    <dt>Build</dt><dd>Codex saved the trail. The download is—</dd>
+                    <dt>You</dt><dd>Wait, does it work offline?</dd>
+                    <dt>Build</dt><dd>Yes. Claude Code tested it in airplane mode.</dd>
+                  </dl>
+                </div>
+                <div class="sound">
+                  <div class="wave" aria-hidden="true"></div>
+                  <Capture name="voice" alt="Build’s voice controls with Open mic, Push to talk and Hold to talk" />
+                </div>
+                <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers.</p>
+              </section>
+            </div>
           </div>
           <div class="planned">
             <small>Planned</small>
@@ -256,8 +258,8 @@ const repositoryTitle = "Build’s source code on GitHub";
 
       <section class="signup" id="waitlist" aria-labelledby="signup-title">
         <div class="wrap" data-waitlist>
-          <h2 id="signup-title">Join the Build invite preview.</h2>
-          <p>Accounts are invite-only during the preview, with usage limits that may change.</p>
+          <h2 id="signup-title">Join Build’s invite-only alpha.</h2>
+          <p>Usage limits may change during the alpha.</p>
           <form class="waitlist-form" method="post">
             <input class="waitlist-input" type="email" name="email" placeholder="you@example.com" autocomplete="email" aria-label="Email address" required />
             <button class="cta button-primary--form" type="submit">Join the waitlist</button>

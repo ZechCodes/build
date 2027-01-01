@@ -169,6 +169,7 @@ export function openInboxCreate(kind, options = {}) {
   const modal = openModal({
     dialogHtml: dialogHtml(spec.title),
     scrimId: "inbox-create-scrim",
+    fitKeyboard: true,
     initialFocus: "[data-create-project]",
     trap: true,
     onClose: teardown,

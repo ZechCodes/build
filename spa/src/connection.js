@@ -121,6 +121,7 @@ configureTerminalPeerLinks({
 // its provisional resources; deviceContexts remains the availability model.
 const connectionAttempts = createDeviceConnectionAttempts();
 const attemptedSelections = new Map();
+const rtcSessionKeys = new WeakMap();
 const pendingChoiceWrites = new Map();
 
 // Recovery decides when another attempt may begin; connectionAttempts remains
@@ -181,10 +182,14 @@ function wakeRecovery(reason, { hint = false } = {}) {
 export function watchForWake() {
   stopWatchingForWake();
   const stopRtc = watchRtcWake((id) => {
-    const selection = deviceTransportFor(id);
-    const key = dialSelectionKey(id, selection);
-    return () => selection.kind === "webrtc" && !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id)
-      && dialSelectionKey(id) === key;
+    const key = dialSelectionKey(id);
+    return () => {
+      const selection = deviceTransportFor(id);
+      // A speculative peer replacement bypasses Automatic. Leave a live
+      // peer alone when the next fresh dial must try a tunnel first.
+      return selection.kind === "webrtc" && !selection.automaticRoutes?.some(route => route.source === "hosted")
+        && !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id) && dialSelectionKey(id, selection) === key;
+    };
   }, connectOverChannels);
   const [visible] = WAKE_SIGNALS;
   const onVisible = () => {
@@ -215,10 +220,18 @@ export function stopWatchingForWake() {
   stopWakeWatch = null;
 }
 
+function selectionStillCurrent(deviceId, key) {
+  const selection = deviceTransportFor(deviceId, { existing: true });
+  // A tunnel can win a retry under the original WebRTC-only dial key.
+  // If it is withdrawn, that key alone cannot identify the live endpoint.
+  const endpoint = contextFor(deviceId)?.session?.transportSelectionKey;
+  return dialSelectionKey(deviceId, selection) === key && (!endpoint || endpoint === selection.key);
+}
+
 export function syncDeviceRecoveryPresence(devices) {
   const listed = new Set(devices.map((device) => device.id));
   for (const [deviceId, key] of attemptedSelections) {
-    if (listed.has(deviceId) && dialSelectionKey(deviceId) === key) continue;
+    if (listed.has(deviceId) && selectionStillCurrent(deviceId, key)) continue;
     retireAttemptSelection(deviceId);
     if (listed.has(deviceId)) retryDeviceConnection(deviceId);
   }
@@ -403,8 +416,17 @@ const devicePairing = (deviceId) => {
   const device = listedDevice(deviceId);
   return device ? pairingOf(device) : null;
 };
-const dialSelectionKey = (deviceId, selection = deviceTransportFor(deviceId)) =>
-  JSON.stringify([devicePairing(deviceId), selection.automaticKey ?? selection.key]);
+function dialSelectionKey(deviceId, selection = deviceTransportFor(deviceId, { existing: true })) {
+  const pairing = devicePairing(deviceId);
+  // A change read can lose storage while a peer is serving this pairing.
+  // Keep that session's push and loss callbacks authoritative. No provisional
+  // candidate or HTTPS session can inherit the old dial key this way.
+  if (selection.storageUnavailable && selection.kind === "webrtc") {
+    const live = rtcSessionKeys.get(contextFor(deviceId)?.session);
+    if (live && live.pairing === pairing) return live.key;
+  }
+  return JSON.stringify([pairing, selection.automaticKey ?? selection.key]);
+}
 
 // Intentionally content-free and bounded; support can ask a user to run this
 // after a failure without requiring the console to have been open beforehand.
@@ -476,6 +498,7 @@ async function connectOverChannels(deviceId, attempt, candidate, preloadIce) {
     if (!authority.current()) throw new Error(`connection attempt for ${deviceId} was cancelled`);
     const landed = await landSession(session, link, sessionLease.release, attempt, authority, (adopted) => {
       lifetime = adopted;
+      rtcSessionKeys.set(session, { pairing: devicePairing(deviceId), key });
       attempt.release(session);
       attempt.release(link);
       attempt.own(adopted, () => loseEstablishedConnection(deviceId, adopted));
@@ -562,7 +585,8 @@ async function connectOnce(deviceId, attempt) {
     if (selection.reason === "policy_unknown") void refreshDevices().catch(() => {});
     throw becauseOf(new Error(transportReasonText(selection.reason)), "http-setup");
   }
-  const current = () => attempt.isCurrent() && dialSelectionKey(deviceId) === key;
+  // Each delayed candidate needs permission to start a new connection.
+  const current = () => attempt.isCurrent() && dialSelectionKey(deviceId, deviceTransportFor(deviceId)) === key;
   const dial = (route, child, candidate) => route.kind === "http"
     ? connectOverHttp(deviceId, child, route, () => dialSelectionKey(deviceId) === key, candidate)
     : connectOverChannels(deviceId, child, candidate, firstDial);
@@ -571,10 +595,10 @@ async function connectOnce(deviceId, attempt) {
     ? await raceAutomatic(routes, attempt, {
       current,
       choose: (route) => chooseAutomaticRoute(deviceId, selection, route),
-      dial: (route, child, candidate) => dial(route, child, { ...candidate, prepare: checkCandidate }),
+      dial, prepare: checkCandidate,
     })
     : await dial(selection, attempt, null);
-  if (current() && listedDevice(deviceId)?.pairing_generation) {
+  if (current() && selection.automaticKey) {
     void rememberAutomaticRoute(deviceId, deviceTransportFor(deviceId)).catch(() => {});
   }
   return connected;
@@ -762,7 +786,11 @@ function loseEstablishedConnection(deviceId, lifetime, retryAfterMs = 0) {
   // fresh attempt and owns the backoff. Starting recovery here would supersede
   // that epoch and turn repeated greeting-time drops into a silent tight loop.
   if (!connectionAttempts.isConnecting(deviceId) && !context.unsupported) {
-    if (retryAfterMs) {
+    // A peer that outlived an offline listing has no recovery timer.
+    // Leave it eligible for the first online poll after it actually dies.
+    if (context.accountSaysAway && !usesHttp(deviceId)) {
+      deviceWentAway(deviceId);
+    } else if (retryAfterMs) {
       const epoch = deviceRecovery.beginAttempt(deviceId, { resetFailures: true });
       deviceRecovery.failed(deviceId, { epoch, retryAfterMs });
     } else {
@@ -865,14 +893,10 @@ export function goOffline(deviceId) {
 }
 
 /**
- * The account no longer lists this machine as online (spec rule 6).
- *
- * Its bridge has gone, so it is plainly away rather than blocked: nothing here
- * failed to reach it, and there is nothing for a reader to retry until the api
- * says it is back. A machine that WAS blocked and has now gone is written over
- * for the same reason — and because a block is what keeps this layer from
- * asking for a machine again, so one that is only away is asked for the moment
- * the account calls it online.
+ * The account lists a disconnected machine as offline (spec rule 6).
+ * An offline listing alone cannot tell us whether a peer is still alive.
+ * Once that peer is gone, clear the block so the first online listing can
+ * start a fresh connection.
  */
 export function deviceWentAway(deviceId) {
   if (usesHttp(deviceId)) return; // relay presence does not describe this endpoint

@@ -7,14 +7,11 @@ import { uniqueSourceName, sourceDraftError } from './sourceDraft.js';
 import { addedFolderLabel } from './createWorkspaceWizardModel.js';
 
 export function folderDraftsHtml(sources, { deviceId, snapshot, advanced = false, projectOnly = false } = {}) {
-  const add = projectOnly ? `<label class="project-folder-add">
-      <span>Extra folders or repositories <span class="sub">(optional)</span></span>
-      <select data-project-add>
-        <option value="" disabled selected>Add folder or repository…</option>
-        <option value="path">Local folder…</option>
-        <option value="remote">Git repository…</option>
-      </select>
-    </label>` : `<div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>`;
+  const add = projectOnly ? `<div class="project-folder-add" role="group" aria-labelledby="project-folder-add-label">
+      <span id="project-folder-add-label">Extra folders or repositories <span class="sub">(optional)</span></span>
+      <button class="btn" type="button" data-folder-add="path">Add folder</button>
+      <button class="btn" type="button" data-folder-add="remote">Add repository</button>
+    </div>` : `<div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>`;
   return `<div data-folder-drafts>${sources.map((source, index) => folderHtml(source, index, advanced ? addedFolderLabel(source, deviceId, snapshot) : '', projectOnly)).join('')}</div>${add}`;
 }
 function localFolderHtml(source, index, projectOnly) {
@@ -66,7 +63,7 @@ async function browseForFolder(host, source, { deviceId, sources, adding, onChoo
   const restoreFocus = () => {
     if (activeBrowsers.get(host) !== opening) return null;
     activeBrowsers.delete(host);
-    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`) || host.querySelector('[data-project-add]');
+    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`) || host.querySelector('[data-folder-add="path"]');
   };
   const { dialog, close, isOpen } = openFolderBrowserDialog(host.parentElement, {
     title: 'Choose folder', headingId: 'create-folder-browser-title', bodyHtml: '<div data-folder-listing></div>',
@@ -106,19 +103,13 @@ export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fa
   const add = kind => {
     if (!deviceId) return fail('Choose a device.');
     const source = { kind, path: '', remote: '', name: '', base_branch: '', automaticName: true };
-    // Cancelling the project menu's chooser must leave no empty draft row.
-    if (menu && kind === 'path') return browse(source, true);
+    // Cancelling the project folder chooser must leave no empty draft row.
+    if (kind === 'path' && host.querySelector('.project-folder-add')) return browse(source, true);
     sources.push(source); changed(); repaint();
     if (source.kind === 'path') browse(source);
     else host.querySelector(`[data-folder-value="${sources.length - 1}"]`)?.focus();
   };
   host.querySelectorAll('[data-folder-add]').forEach(button => { button.onclick = () => add(button.dataset.folderAdd); });
-  const menu = host.querySelector('[data-project-add]');
-  if (menu) menu.onchange = () => {
-    const kind = menu.value;
-    menu.value = '';
-    add(kind);
-  };
   wireSourceInputs(host, sources, rename, changed);
   host.querySelectorAll('[data-folder-remove]').forEach(button => { button.onclick = () => { sources.splice(Number(button.dataset.folderRemove), 1); changed(); repaint(); }; });
   host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => browse(sources[Number(button.dataset.folderChoose)]); });

@@ -1,4 +1,4 @@
-import { journey } from "./journey.js";
+import { journey, voiceDemo } from "./journey.js";
 
 // The still capture is the source of truth. Only decorate a visible example,
 // and leave the full conversation in place on fast scrolls or preference changes.
@@ -184,6 +184,7 @@ function mount() {
   const events = new AbortController();
   const { signal } = events;
   const chat = conversation();
+  voiceDemo(document.querySelector(".voice-demo"), signal);
   scene.dataset.motion = "";
   const route = camera();
   const story = journey(scene, signal, position => route.jump(1 + position / 2.1));

@@ -6,6 +6,28 @@
   overflow: auto;
 }
 
+.inbox-create[data-create-kind] {
+  /* Leave room for the buttons, divider and padding when focusing a field. */
+  scroll-padding-bottom: calc(55px + var(--create-gutter));
+}
+
+.inbox-create-agent,
+.inbox-create .task-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inbox-create .inbox-create-agent > :is(.inbox-create-field, .level-field, .inbox-create-recovery) {
+  margin-bottom: 0;
+}
+
+.inbox-create[data-create-kind] :is(.inbox-create-row, .task-compose-row) {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+}
+
 .inbox-create-heading {
   margin: 0 0 12px;
   font-size: 16px;

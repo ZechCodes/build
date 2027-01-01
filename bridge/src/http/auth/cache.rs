@@ -29,8 +29,40 @@ impl HttpAuthVerifier {
         .map_err(|_| AuthError::Unavailable)?;
         drop(waiting);
         // This request owns its Opening slot even when it joins another job.
-        drop(mode);
-        result
+        match result {
+            Err(AuthError::IssuerOutage)
+                if !matches!(mode, VerificationMode::OpeningRenewal(_)) =>
+            {
+                Err(AuthError::Unavailable)
+            }
+            other => other,
+        }
+    }
+
+    /// A private copy for one timely renewal. Never publish this deadline
+    /// through cached(), even to another Opening using the same bearer.
+    pub(in crate::http) fn continue_opening(
+        &self,
+        digest: TokenDigest,
+    ) -> Result<VerifiedHttpGrant, AuthError> {
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .map_err(|_| AuthError::Unavailable)?;
+        let entry = cache.get_mut(&digest).ok_or(AuthError::Unavailable)?;
+        let prior = entry.evidence.as_ref().ok_or(AuthError::Unavailable)?;
+        let now = Instant::now();
+        let deadline = now + self.inner.freshness.window;
+        let grant = VerifiedHttpGrant::mint(Arc::new(Evidence {
+            binding: prior.binding.clone(),
+            credential_digest: digest,
+            token_state: entry.state.clone(),
+            deadline,
+            refresh_at: now + self.inner.freshness.refresh_after,
+        }))?;
+        entry.retain_until = Some(deadline);
+        Ok(grant)
     }
 
     fn prepare(
@@ -67,7 +99,9 @@ impl HttpAuthVerifier {
         )?;
         let waiting = self.inner.waiters.try_acquire(lane)?;
         cache.retain(|_, entry| {
-            entry.pending.is_some() || entry.evidence.as_ref().is_some_and(|e| e.deadline > now)
+            entry.pending.is_some()
+                || entry.retain_until.is_some_and(|until| until > now)
+                || entry.evidence.as_ref().is_some_and(|e| e.deadline > now)
         });
         if cache.len() >= CACHE_LIMIT && !cache.contains_key(&digest) {
             return Err(AuthError::Overloaded);
@@ -79,6 +113,7 @@ impl HttpAuthVerifier {
         // background queue. Waiters and outstanding work have separate limits.
         let job = self.inner.jobs.try_acquire(lane)?;
         let entry = cache.entry(digest).or_insert_with(|| CacheEntry {
+            retain_until: None,
             state: Arc::new(TokenState {
                 revoked: AtomicBool::new(false),
                 verifier_closed: self.inner.closed.clone(),

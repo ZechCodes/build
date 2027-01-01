@@ -92,7 +92,7 @@ impl HttpPolicy {
             .layer(middleware::from_fn_with_state(self, guard))
     }
 
-    fn check(&self, request: &Request) -> Result<(), (StatusCode, &'static str)> {
+    pub(super) fn check(&self, request: &Request) -> Result<(), (StatusCode, &'static str)> {
         let bytes: usize = request
             .headers()
             .iter()

@@ -64,7 +64,44 @@ async fn name_only_edit_verifies_the_new_name_on_the_live_listener() {
     });
     let (draft, target) = owner::stage(root, request.clone()).unwrap();
     assert_eq!(target, probe::Listener::Running);
-    assert_eq!(probe::check(draft, target).await, json!({"ok":true}));
+    assert_eq!(
+        probe::check(draft.clone(), target).await,
+        json!({"ok":true})
+    );
+    let check = probe::diagnose(
+        draft,
+        target,
+        crate::execution::session::Opening::testing(),
+        ISSUER,
+    )
+    .await;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .resolve("localhost", live.address)
+        .resolve("home.example.test", live.address)
+        .timeout(DEADLINE)
+        .tls_certs_only([reqwest::Certificate::from_der(ca.cert.der()).unwrap()])
+        .build()
+        .unwrap();
+    let path = format!(
+        "/.well-known/build-bridge/check/{}",
+        check["probe"].as_str().unwrap()
+    );
+    // The new authority is valid only on the single-use image route.
+    let wrong = client
+        .get(format!("{}{path}", live.origin))
+        .header("Origin", ISSUER)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), 404);
+    let answer = client
+        .get(format!("{}{path}", request["origin"].as_str().unwrap()))
+        .header("Origin", ISSUER)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), 200);
     let mut invalid = request.clone();
     invalid["origin"] = json!(format!(
         "https://wrong.example.test:{}",

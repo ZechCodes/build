@@ -17,6 +17,7 @@ pub mod cli;
 pub mod live;
 pub mod owner;
 pub mod probe;
+pub(in crate::http) mod tailscale;
 
 const MAX_ROUTES: usize = 16;
 

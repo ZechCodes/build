@@ -1,5 +1,5 @@
-//! Synchronous owner operations after sealed request authorization. Only the
-//! local CLI creates profiles. Never deserialize settings from a remote edit.
+//! Owner operations after sealed request authorization. Only local CLI
+//! profiles and the discovered Tailscale identity can supply paths or binds.
 use super::{canonical_id, cli, overlap, probe::Listener, Connections, Direct, HttpSettings};
 use crate::http::tls::validation::ProfileError;
 use serde::{Deserialize, Serialize};
@@ -51,11 +51,19 @@ enum Request {
     List {},
     Test {
         #[serde(default)]
+        diagnostics: bool,
+        #[serde(default)]
         certificate_reasons: Value,
         revision: u64,
         id: Option<String>,
         origin: String,
         profile_id: String,
+    },
+    Tailscale {
+        revision: u64,
+        origin: String,
+        bind: SocketAddr,
+        accept_public_name: bool,
     },
     Add {
         revision: u64,
@@ -111,6 +119,7 @@ fn snapshot(state: &Connections) -> Value {
                 .collect();
             json!({
                 "id": p.id, "label": p.label, "bind": p.bind, "used_by": used_by,
+                "origins": crate::http::tls::validation::published_origins(&p.tls_cert, p.bind.port()),
             })
         })
         .collect::<Vec<_>>();
@@ -125,7 +134,7 @@ fn snapshot(state: &Connections) -> Value {
             })
         })
         .collect::<Vec<_>>();
-    json!({"revision":state.revision, "profiles":profiles, "addresses":addresses, "certificate_reasons":true})
+    json!({"revision":state.revision, "profiles":profiles, "addresses":addresses, "certificate_reasons":true, "published_addresses":true})
 }
 
 // For a fresh staged test the caller owns the tentative socket. Never expose
@@ -136,6 +145,7 @@ pub(in crate::http) fn stage(
 ) -> Result<(Direct, Listener), ProfileError> {
     let Request::Test {
         certificate_reasons,
+        diagnostics,
         revision,
         id,
         origin,
@@ -151,7 +161,7 @@ pub(in crate::http) fn stage(
         index,
         &origin,
         &profile_id,
-        certificate_reasons == Value::Bool(true),
+        diagnostics || certificate_reasons == Value::Bool(true),
     )
 }
 
@@ -211,7 +221,9 @@ pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
     let request = parse(request)?;
     let mut state = match request {
         Request::List {} => return Ok(snapshot(&Connections::load(root)?)),
-        Request::Test { .. } => return Err("use the staged HTTPS test".into()),
+        Request::Test { .. } | Request::Tailscale { .. } => {
+            return Err("expected a settings operation".into())
+        }
         Request::Add { revision, .. }
         | Request::Edit { revision, .. }
         | Request::Disable { revision, .. }
@@ -262,4 +274,113 @@ pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
     state.commit(root)?;
     state.revision += 1;
     Ok(snapshot(&state))
+}
+
+// A status read can suggest only the local node. A listed profile already
+// covering that origin wins, including when it needs a saved port corrected.
+fn available(state: &Connections, offer: &super::tailscale::Offer) -> bool {
+    state.direct.len() < super::MAX_ROUTES
+        && state.profiles.len() < super::MAX_ROUTES
+        && !state.direct.iter().any(|route| {
+            overlap(route.settings.bind, offer.bind) || route.settings.origin == offer.origin
+        })
+        && !state.profiles.iter().any(|p| {
+            crate::http::tls::validation::published_origins(&p.tls_cert, p.bind.port())
+                .contains(&offer.origin)
+        })
+}
+
+pub(in crate::http) async fn list(root: PathBuf, request: Value) -> Result<Value, ()> {
+    if !matches!(parse(request), Ok(Request::List {})) {
+        return Err(());
+    }
+    let discovered = super::tailscale::discover().await;
+    tokio::task::spawn_blocking(move || {
+        let state = Connections::load(&root).map_err(|_| ())?;
+        let mut result = snapshot(&state);
+        match discovered {
+            Ok(offer) if available(&state, &offer) => {
+                result["tailscale"] = json!({"origin":offer.origin, "bind":offer.bind});
+            }
+            Ok(_) | Err("tailscale_missing") => {}
+            Err(reason) => result["tailscale"] = json!({"reason":reason}),
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|_| ())?
+}
+
+pub(in crate::http) async fn provision(
+    root: PathBuf,
+    opening: crate::execution::session::Opening,
+    request: Value,
+) -> Result<Value, ()> {
+    use super::tailscale;
+    let Request::Tailscale {
+        revision,
+        origin,
+        bind,
+        accept_public_name: true,
+    } = parse(request).map_err(|_| ())?
+    else {
+        return Err(());
+    };
+    let requested = tailscale::Offer { origin, bind };
+    let path = root.clone();
+    let Some((mut state, requested)) = tokio::task::spawn_blocking(move || {
+        current(&path, revision)
+            .ok()
+            .filter(|state| available(state, &requested))
+            .map(|state| (state, requested))
+    })
+    .await
+    .map_err(|_| ())?
+    else {
+        return Ok(json!({"reason":"changed"}));
+    };
+    if !opening.is_open() {
+        return Err(());
+    }
+    let offer = match tailscale::discover().await {
+        Ok(offer) if offer == requested => offer,
+        Ok(_) => return Ok(json!({"reason":"tailscale_changed"})),
+        Err(reason) => return Ok(json!({"reason":reason})),
+    };
+    if !opening.is_open() {
+        return Err(());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let (tls_cert, tls_key) = match tailscale::issue(&root, &offer, &id).await {
+        Ok(pair) => pair,
+        Err(reason) => return Ok(json!({"reason":reason})),
+    };
+    tokio::task::spawn_blocking(move || {
+        let directory = tailscale::directory(&root, &offer, &id);
+        state.profiles.push(Profile {
+            id,
+            label: "Tailscale".into(),
+            bind: offer.bind,
+            tls_cert,
+            tls_key,
+            ca: None,
+        });
+        // Issuance is not consent to start listening. The owner must still
+        // test and approve an add/edit against the new profile revision.
+        if !opening.is_open() || state.commit(&root).is_err() {
+            // A durability error after rename can leave a committed profile.
+            if Connections::load(&root).is_ok_and(|s| {
+                !s.profiles
+                    .iter()
+                    .any(|p| p.tls_cert.starts_with(&directory))
+            }) {
+                let _ = std::fs::remove_dir_all(directory);
+            }
+            return Ok(json!({"reason":"changed"}));
+        }
+        state.revision += 1;
+        Ok(snapshot(&state))
+    })
+    .await
+    .map_err(|_| ())?
 }

@@ -119,7 +119,14 @@ async fn certificate_reasons_require_explicit_support_and_only_describe_local_pr
         "missing",
     ] {
         let (root, mut request) = test_profile(problem);
-        let run = |request| apply(root.path().into(), Opening::testing(), request);
+        let run = |request| {
+            apply(
+                root.path().into(),
+                Opening::testing(),
+                request,
+                "https://app.example",
+            )
+        };
         assert!(run(request.clone()).await.is_err());
         for flag in [json!("true"), json!(1), json!(false), Value::Null] {
             request["certificate_reasons"] = flag;
@@ -136,4 +143,66 @@ async fn certificate_reasons_require_explicit_support_and_only_describe_local_pr
         assert_eq!(list["certificate_reasons"], json!(true));
         assert_eq!(list["addresses"], json!([]));
     }
+}
+
+#[test]
+fn sealed_inventory_publishes_concrete_leaf_origins_on_the_listener_port() {
+    let (root, _) = test_profile("");
+    let list = owner::apply(root.path(), json!({"action":"list"})).unwrap();
+    assert_eq!(list["published_addresses"], true);
+    assert_eq!(
+        list["profiles"][0]["origins"],
+        json!(["https://desk.example:9443"])
+    );
+    assert!(!list.to_string().contains("--cert"));
+    assert!(!list.to_string().contains("--key"));
+}
+
+#[tokio::test]
+async fn requesting_a_public_name_requires_explicit_and_current_approval() {
+    let (root, _) = test_profile("");
+    let mut request = json!({"action":"tailscale", "revision":1,
+        "origin":"https://desk.tail123.ts.net:9443", "bind":"100.64.0.5:9443"});
+    for consent in [Value::Null, json!(false), json!("true")] {
+        request["accept_public_name"] = consent;
+        assert!(apply(
+            root.path().into(),
+            Opening::testing(),
+            request.clone(),
+            "https://app.example"
+        )
+        .await
+        .is_err());
+    }
+    request["revision"] = json!(2);
+    request["accept_public_name"] = json!(true);
+    let result = apply(
+        root.path().into(),
+        Opening::testing(),
+        request,
+        "https://app.example",
+    )
+    .await
+    .unwrap();
+    assert_eq!(result, json!({"reason":"changed"}));
+}
+
+#[tokio::test]
+async fn changed_revisions_and_missing_files_have_bounded_opt_in_reasons() {
+    let (root, mut request) = test_profile("missing");
+    request["diagnostics"] = json!(true);
+    let run = |request| {
+        apply(
+            root.path().into(),
+            Opening::testing(),
+            request,
+            "https://app.example",
+        )
+    };
+    assert_eq!(
+        run(request.clone()).await.unwrap(),
+        json!({"reason":"profile"})
+    );
+    request["revision"] = json!(4);
+    assert_eq!(run(request).await.unwrap(), json!({"reason":"changed"}));
 }

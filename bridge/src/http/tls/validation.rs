@@ -313,3 +313,100 @@ fn chain_digest(certificates: &[CertificateDer<'_>]) -> [u8; 32] {
     }
     hash.finalize().into()
 }
+
+// The issuer learns only a saved origin. Bound each profile's share of the
+// sealed listing and never take names from intermediate certificates or CNs.
+pub(in crate::http) fn published_origins(path: &Path, port: u16) -> Vec<String> {
+    use x509_parser::extensions::GeneralName;
+    let Ok(chain) = read_pem(path, false).and_then(|pem| parse_certificates(&pem)) else {
+        return Vec::new();
+    };
+    let Ok(leaf) = parse_one_certificate(&chain[0]) else {
+        return Vec::new();
+    };
+    let Ok(Some(names)) = leaf.subject_alternative_name() else {
+        return Vec::new();
+    };
+    let mut remaining = 1536usize;
+    let mut origins = Vec::new();
+    for name in &names.value.general_names {
+        let host = match name {
+            GeneralName::DNSName(dns)
+                if dns.is_ascii()
+                    && dns.len() <= 253
+                    && dns
+                        .bytes()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'.' | b'-'))
+                    && dns.parse::<IpAddr>().is_err() =>
+            {
+                dns.to_ascii_lowercase()
+            }
+            GeneralName::IPAddress(bytes) => match **bytes {
+                [a, b, c, d] => std::net::Ipv4Addr::new(a, b, c, d).to_string(),
+                _ => {
+                    let Ok(ip) = <[u8; 16]>::try_from(*bytes) else {
+                        continue;
+                    };
+                    format!("[{}]", std::net::Ipv6Addr::from(ip))
+                }
+            },
+            _ => continue,
+        };
+        let Ok(origin) =
+            crate::http::connections::cli::parse_origin(&format!("https://{host}:{port}"))
+        else {
+            continue;
+        };
+        let origin = origin.to_string();
+        if origins.contains(&origin) {
+            continue;
+        }
+        let Some(left) = remaining.checked_sub(origin.len() + 3) else {
+            break;
+        };
+        remaining = left;
+        origins.push(origin);
+    }
+    origins
+}
+
+#[cfg(test)]
+mod publication {
+    use super::*;
+
+    #[test]
+    fn uses_only_concrete_leaf_sans_and_canonicalizes_the_port() {
+        let directory = crate::test_support::private_tempdir();
+        let path = directory.path().join("chain");
+        let cert = |names: &[&str]| {
+            rcgen::generate_simple_self_signed(
+                names.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            )
+            .unwrap()
+            .cert
+            .pem()
+        };
+        let leaf = cert(&[
+            "*.example.org",
+            "Desk.example.org",
+            "desk.example.org",
+            "192.168.1.4",
+            "::1",
+        ]);
+        std::fs::write(&path, leaf + &cert(&["authority.example.org"])).unwrap();
+        assert_eq!(
+            published_origins(&path, 443),
+            [
+                "https://desk.example.org",
+                "https://192.168.1.4",
+                "https://[::1]",
+            ]
+        );
+        assert_eq!(
+            published_origins(&path, 9443)[0],
+            "https://desk.example.org:9443"
+        );
+        std::fs::write(&path, "invalid").unwrap();
+        assert!(published_origins(&path, 9443).is_empty());
+    }
+}

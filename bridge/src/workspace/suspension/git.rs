@@ -577,17 +577,18 @@ impl Checkout {
             marker.push(b'\n');
             return fs::write(scratch.join(".git"), marker).map_err(display);
         }
-        command_os(
-            scratch,
-            &[
-                "clone".as_ref(),
-                "--local".as_ref(),
-                "--no-checkout".as_ref(),
-                "--".as_ref(),
-                self.source.as_os_str(),
-                ".".as_ref(),
-            ],
-        )?;
+        let repo = self.source_repo()?;
+        let objects = DiskId::read(&repo.commondir().join("objects"))?;
+        let mut args = vec![
+            "clone".as_ref(),
+            "--local".as_ref(),
+            "--no-checkout".as_ref(),
+        ];
+        if objects.device != DiskId::read(scratch)?.device {
+            args.push("--no-hardlinks".as_ref());
+        }
+        args.extend(["--".as_ref(), self.source.as_os_str(), ".".as_ref()]);
+        command_os(scratch, &args)?;
         // Keep only the recovered object store. The workspace owns its
         // original config, HEAD, branch refs, index and reflogs.
         for entry in fs::read_dir(scratch.join(".git")).map_err(display)? {

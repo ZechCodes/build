@@ -66,7 +66,7 @@ loginctl show-user "$USER" -p Linger
 
 Expect `enabled`, `active` and `Linger=yes`. With **bridge 0.2.17 and
 earlier**, use the manual command below if the setting is off. Starting
-with the next release, the installer checks the setting after the service
+with **bridge 0.2.18**, the installer checks the setting after the service
 starts and turns it on if needed. It prints **Keep running after logout:
 turned on.** or **Keep running after logout: already on.**
 

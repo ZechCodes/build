@@ -268,8 +268,8 @@ it('opens the most recent environment once, selects a new draft and adds a proje
  click('[data-folder-add="remote"]');input('[data-folder-value]','https://example.org/new.git');
  click('[data-create-next]');
  expect(query('#create-project-environment').selectedOptions[0].textContent).toMatch(/new.*Laptop/);
- const add=query('[data-project-add]');
- add.value='remote';add.dispatchEvent(new Event('change'));
+ click('[data-folder-add="remote"]');
+ expect(document.activeElement).toBe(query('[data-folder-value]'));
  input('[data-folder-value]','https://example.org/extra.git');
  click('[data-create-go]');
  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
@@ -284,7 +284,7 @@ it('does not send hidden extra sources after switching to an older bridge', asyn
  mocks.read.mockResolvedValue(current);
  await open({projectOnly:true});
  const choose=(selector,value)=>{const field=query(selector);field.value=value;field.dispatchEvent(new Event('change'));};
- choose('[data-project-add]','remote');
+ click('[data-folder-add="remote"]');
  input('[data-folder-value]','https://example.org/extra.git');
  choose('#create-project-environment','d2/b');
  expect(query('[data-folder-value]')).toBeNull();

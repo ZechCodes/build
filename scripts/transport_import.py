@@ -19,7 +19,9 @@ IMPORT_PATHS = (
     'python/src/build_secure_transport/exceptions.py',
     'python/tests/interop_helper.py', 'python/tests/test_device.py', 'python/uv.lock',
 )
-# Crypto/runtime and license remain immutable; explicit harness amendments only.
+# A fresh import and the reviewed Build runtime each have an exact pin.
+JS_IMPORT_SHA = '55f85d864691aa4915a32876ff1511af2d24083adeba744d9935a834b64dc443'
+JS_BUILD_SHA = '42ff0c80c8432853a364af2188452e87e3665404da1a419387206053edc23a1b'
 AMENDABLE = {'README.md', 'E2E-MVP.md', 'js/package.json',
              'js/package-lock.json', 'python/pyproject.toml', 'js/test/index.test.js',
              'python/tests/test_device.py'}
@@ -34,6 +36,7 @@ PINNED_LOCAL_FILES = {
     'js/src/build.js',
     'js/src/secretEdit.js',
     'js/src/secretsUpload.js',
+    'js/test/connectionSetup.test.js',
     'js/test/secretsUpload.test.js',
     'js/testing/secret-edit-context.json',
     'js/testing/secret-edit.mjs',
@@ -123,15 +126,19 @@ def manifest(root):
                       text, re.MULTILINE)
     if len(rows) != len(IMPORT_PATHS) or {r[0] for r in rows} != set(IMPORT_PATHS):
         raise ValueError('provenance allowlist mismatch')
-    for path, source, current in rows:
-        if path not in AMENDABLE and source != current:
-            raise ValueError(f'immutable source amendment: {path}')
-    # A fresh import has only upstream rows. The maintained tree pins the
-    # Build-owned edit codec in a separate table with no upstream digests.
+    # A fresh import has only upstream rows. The maintained tree also pins
+    # Build-owned files in a separate table with no upstream digests.
     local_rows = re.findall(r'^\| `([^`]+)` \| `([0-9a-f]{64})` \|$',
                             text, re.MULTILINE)
     if local_rows and sorted(path for path, _ in local_rows) != sorted(PINNED_LOCAL_FILES):
         raise ValueError('Build-owned file allowlist mismatch')
+    for path, source, current in rows:
+        if path == 'js/src/index.js':
+            expected = JS_BUILD_SHA if local_rows else JS_IMPORT_SHA
+            if source != JS_IMPORT_SHA or current != expected:
+                raise ValueError(f'unreviewed runtime digest: {path}')
+        elif path not in AMENDABLE and source != current:
+            raise ValueError(f'immutable source amendment: {path}')
     return rows, local_rows
 
 
@@ -167,10 +174,10 @@ def check_import(root, upstream=None):
                 raise ValueError(f'unexpected file: {relative}')
     if upstream:
         blobs, excluded = pinned_blobs(upstream)
-        for path, source, _ in rows:
+        for path, source, current in rows:
             if digest(blobs[path]) != source:
                 raise ValueError(f'pinned source digest mismatch: {path}')
-            if path not in AMENDABLE and regular_bytes(root / 'transport' / path) != blobs[path]:
+            if source == current and regular_bytes(root / 'transport' / path) != blobs[path]:
                 raise ValueError(f'pinned source bytes mismatch: {path}')
         print(f'compared {len(rows)} original digests and immutable bytes; {len(excluded)} exclusions')
     print(f'checked {len(rows)} imported file digests at {SOURCE_COMMIT}')

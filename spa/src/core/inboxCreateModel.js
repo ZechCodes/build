@@ -9,7 +9,7 @@
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { STARTING_LEVEL } from "./attentionLevel.js";
 import { projectDeviceName, projectNameText } from "./projectDevice.js";
-import { workspaceDisplayName, workspaceTakesAgents } from "./workspaceModel.js";
+import { workspaceChoices as choicesForProject } from "./workspaceModel.js";
 
 /** Where a new agent stands: the project itself (a worker beside its
  *  coordinator), an existing workspace, or a workspace made for it. */
@@ -64,18 +64,7 @@ export function initialProjectKey(choices, projectKey) {
 /** The chosen project's workspaces that take agents, in name order. */
 export function workspaceChoices(workspaces, projectKey) {
   if (!projectKey) return [];
-  // The feed comes first. A just-created workspace from a draft only fills
-  // a gap until the feed knows its name and whether it still takes agents.
-  const byId = new Map();
-  for (const workspace of workspaces || []) {
-    if (workspace?.projectKey !== projectKey) continue;
-    const id = workspace.workspace_id || workspace.id;
-    if (!byId.has(id)) byId.set(id, workspace);
-  }
-  return [...byId]
-    .filter(([, workspace]) => workspaceTakesAgents(workspace))
-    .map(([id, workspace]) => ({ id, label: workspace.label || workspaceDisplayName(workspace) }))
-    .sort(byLabel);
+  return choicesForProject((workspaces || []).filter(workspace => workspace?.projectKey === projectKey));
 }
 
 /** Why each placement cannot be created yet, or "" when it can. */

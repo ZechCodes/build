@@ -9,7 +9,7 @@ import { notifyError } from "./notify.js";
 import { esc, messageOf } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { AGENT_PLACEMENTS, agentDraftRefusal, workspaceChoices } from "./inboxCreateModel.js";
-import { createPickerOptions } from "./inboxCreatePicker.js";
+import { workspacePickerOptions } from "./createPicker.js";
 import { agentNameRefusal } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import { chosenLevel, levelFieldHtml } from "./levelField.js";
@@ -24,16 +24,15 @@ const CHOICE_PREFIX = "inbox-agent-choice";
 // Only the menu uses a prefix. Drafts and requests retain the original id.
 const WORKSPACE_PREFIX = "workspace:";
 const workspaceValue = (id) => WORKSPACE_PREFIX + id;
-const workspaceOptionsHtml = (choices) => createPickerOptions({
-  first: { value: AGENT_PLACEMENTS.project, label: "Project (no workspace)" },
-  separateFirst: true,
+const workspaceOptionsHtml = (choices) => workspacePickerOptions({
+  project: AGENT_PLACEMENTS.project,
   choices: choices.map(({ id, label }) => ({ value: workspaceValue(id), label })),
-  create: { value: AGENT_PLACEMENTS.newWorkspace, label: "New workspace…" },
+  newWorkspace: AGENT_PLACEMENTS.newWorkspace,
 });
 
 export const workspaceFieldHtml = (choices) => `<label class="inbox-create-field">
       <span>Workspace</span>
-      <select class="inbox-create-picker" name="workspace"${choices ? "" : " disabled"}>${workspaceOptionsHtml(choices || [])}</select>
+      <select class="create-picker" name="workspace"${choices ? "" : " disabled"}>${workspaceOptionsHtml(choices || [])}</select>
     </label>`;
 
 const formHtml = (draft, choices, deviceId) => `<form class="inbox-create-agent" novalidate>

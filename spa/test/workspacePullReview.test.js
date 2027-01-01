@@ -146,6 +146,8 @@ it("previews committed sources and restores the exact submitted opening after fa
   await enable(); const rpc = mount(vi.fn(async () => { throw new Error("Unavailable"); }));
   await openForm();
   expect([...document.querySelector("#review-create-assignee").options].map((option) => option.value)).not.toContain("new_workspace");
+  expect(document.querySelector("#review-create-assignee").textContent).not.toContain("New agent…");
+  expect(document.querySelector("#review-create-assignee").classList.contains("create-picker")).toBe(false);
   type("[data-review-title]", "Add CSV export");
   type("[data-review-description]", "Review the exports");
   expect(document.querySelector("[role=dialog]").textContent).toContain("review/<number>-add-csv-export");

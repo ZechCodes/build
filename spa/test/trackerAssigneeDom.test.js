@@ -49,10 +49,10 @@ const placement = () => document.querySelector("[data-assignee-workspace]");
 const choose = async (id) => {
   if (id.startsWith("new_")) {
     change(assignee(), [...assignee().options].find(one => one.label === "New agent…").value);
+    if (placement().value !== id) change(placement(), id);
+  } else {
+    change(assignee(), id);
   }
-  const select = id.startsWith("new_") ? placement() : assignee();
-  select.value = id;
-  select.dispatchEvent(new Event("change"));
   await flush();
 };
 
@@ -145,7 +145,7 @@ describe("the picker", () => {
     expect(document.querySelector(".task-assignee-hint").textContent).toContain("this workspace");
     expect(document.querySelector("#task-assign-isolation")).toBeNull();
     press("[data-assign-go]");
-    await flush();
+    await called(call);
     expect(call.mock.calls[0][1].assignee).toMatchObject({ kind: "new_agent", workspace_id: "ws-1", model: "opus" });
   });
 

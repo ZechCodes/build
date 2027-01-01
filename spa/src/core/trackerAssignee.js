@@ -1,11 +1,7 @@
 // The assignee picker, as a pure model.
 //
-// Assigning IS dispatching. One tagged field says both who holds the task and
-// where the work runs, and five kinds cover every answer: the user, the
-// project's own agent, an agent already standing on one of the project's
-// workspaces, a new agent on one of those workspaces, or a new workspace with a
-// new agent on it. So every option below says what it is about to DO — the
-// reader should not discover afterwards that choosing a name cut a workspace.
+// Each draft holds a concrete assignment, including where a new agent
+// will run. The control presents these choices in two steps.
 //
 // Who the project's agents are is read off the feed the whole app already has:
 // the workspace list, and the agent digests the board carries for each
@@ -17,7 +13,7 @@
 import { cachedProjectPin } from "./projectRosterFeed.js";
 import { agentDisplayName, normalizedAgentName, projectAgentName, workspaceAgentLabel } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
-import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
+import { workspaceChoices, workspaceDisplayName } from "./workspaceModel.js";
 import { assigneeKey } from "./trackerModel.js";
 
 /** The conversation owner a workspace's agents stand on — the same derivation
@@ -53,7 +49,8 @@ export function workspaceAgents(feed, projectKey) {
       return {
         workspaceId: workspace.workspace_id || workspace.id,
         name,
-        takesNewAgent: !workspaceRecoveryBlocked(workspace),
+        status: workspace.status,
+        label: workspace.label,
         agents: (row?.agents || []).map((agent, index) => ({
           id: agent.id,
           label: workspaceAgentLabel(name, agent, index + 1),
@@ -144,67 +141,43 @@ const standingOptions = (name) => [
   },
 ];
 
-const newAgentOption = (group) => ({
-  id: `new_agent:${group.workspaceId}`,
-  kind: "new_agent",
+const existingAgents = (group) => group.agents.map((agent) => ({
+  id: `agent:${agent.id}`,
+  kind: "agent",
+  agentId: agent.id,
   workspaceId: group.workspaceId,
-  label: `New agent in ${group.name}`,
-  hint: "Starts another agent on this workspace and hands it the task.",
+  label: agent.label,
+  hint: "Delivers the task into this agent's conversation.",
   group: group.name,
-  form: AGENT_FORM,
-});
+}));
 
-/** A workspace the bridge would refuse a new agent in still offers the agents
- *  it has. */
-const workspaceOptions = (group) => [
-  ...group.agents.map((agent) => ({
-    id: `agent:${agent.id}`,
-    kind: "agent",
-    agentId: agent.id,
-    workspaceId: group.workspaceId,
-    label: agent.label,
-    hint: "Delivers the task into this agent's conversation.",
-    group: group.name,
-  })),
-  ...(group.takesNewAgent === false ? [] : [newAgentOption(group)]),
-];
-
-const projectOptions = (group) => [
-  ...group.agents.map((agent) => ({
-    id: `agent:${agent.id}`, kind: "agent", agentId: agent.id,
-    label: agent.label, group: group.name,
-    hint: "Delivers the task into this agent's conversation.",
-  })),
-  ...(group.assignProjectAgent ? [{
-    id: "new_project_agent", kind: "new_project_agent", label: "New project worker",
-    group: group.name, form: AGENT_FORM,
-    hint: "Starts a worker in the project's shared checkout and hands it the task.",
-  }] : []),
-];
-
-const groupOptions = (group) => group.kind === "project" ? projectOptions(group) : workspaceOptions(group);
-
-const newWorkspaceOption = () => ({
-  id: "new_workspace",
-  kind: "new_workspace",
-  label: "New workspace and agent",
-  hint: "Cuts a workspace in this project and starts an agent on it.",
-  group: "",
-  form: WORKSPACE_FORM,
-});
-
-/**
- * Every answer the picker offers, in one flat list.
- *
- * Flat rather than nested: `group` is the heading a row sits under, so the same
- * list draws as a menu, as a set of optgroups, or as the quick-assign popover
- * on a row without any of them re-deriving the grouping.
- */
-export function assigneeOptions(groups) {
+function creationOptions(project, groups) {
+  const workspaces = groups.filter(group => group.kind !== "project")
+    .map(({ workspaceId, name, status, label }) => ({ id: workspaceId, name, status, label }));
   return [
-    ...standingOptions(groups?.find(group => group.kind === "project")?.coordinatorName),
-    ...(groups || []).flatMap(groupOptions),
-    newWorkspaceOption(),
+    ...(project?.assignProjectAgent ? [{
+      id: "new_project_agent", kind: "new_project_agent", form: AGENT_FORM,
+      hint: "Starts a worker in the project's shared checkout and hands it the task.",
+    }] : []),
+    ...workspaceChoices(workspaces).map(({ id, label }) => ({
+      id: `new_agent:${id}`, kind: "new_agent", workspaceId: id, label, form: AGENT_FORM,
+      hint: "Starts another agent on this workspace and hands it the task.",
+    })),
+    {
+      id: "new_workspace", kind: "new_workspace", form: WORKSPACE_FORM,
+      hint: "Cuts a workspace in this project and starts an agent on it.",
+    },
+  ];
+}
+
+/** Creation choices follow existing assignees in placement order. The first
+ *  one is the default when the reader chooses New agent. */
+export function assigneeOptions(groups) {
+  const project = groups?.find(group => group.kind === "project");
+  return [
+    ...standingOptions(project?.coordinatorName),
+    ...(groups || []).flatMap(existingAgents),
+    ...creationOptions(project, groups || []),
   ];
 }
 

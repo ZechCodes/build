@@ -459,7 +459,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   }
   select option {
     display:block; position:relative; min-width:0; padding:9px 32px 9px 10px;
-    font:inherit; color:var(--ink); background:var(--panel); border:0; border-radius:6px;
+    font:inherit; color:var(--ink); background:var(--raised); border:0; border-radius:6px;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
   }
   select option:hover, select option:focus-visible { background:var(--accent-soft); outline:none; }
@@ -467,16 +467,16 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   select option::checkmark { position:absolute; inset-inline-end:10px; color:var(--accent); }
   select option:disabled { color:var(--dim); cursor:not-allowed; }
   select optgroup { font:inherit; color:var(--dim); }
-  /* The Inbox creation menus keep their last option against the menu edge.
+  /* Only the direct last option sticks, never the last agent in each group.
      Reserve its line, padding, divider and a pixel for scroll rounding. */
-  select.inbox-create-picker::picker(select) {
+  select.create-picker::picker(select) {
     padding-bottom:0;
   }
-  select.inbox-create-picker hr { margin:0; border:0; border-top:1px solid var(--line); }
-  select.inbox-create-picker option:not(:last-child) {
+  select.create-picker hr { margin:0; border:0; border-top:1px solid var(--line); }
+  select.create-picker > option:not(:last-child), select.create-picker optgroup option {
     scroll-margin-bottom:calc(1lh + 20px);
   }
-  select.inbox-create-picker option:last-child {
+  select.create-picker > option:last-child {
     position:sticky; bottom:0; z-index:1; margin-inline:-4px; padding-inline-start:14px;
     border-top:1px solid var(--line); border-radius:0;
   }

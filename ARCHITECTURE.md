@@ -5630,6 +5630,11 @@ saves the project identity before preparing added sources and writing config.
 With `project_agent`, the bridge then ensures the project's conversation and
 pinned coordinator over its stable scratch directory. The empty object uses
 device settings. Explicit provider, model and effort apply to this pin alone.
+The bridge validates explicit choices before publishing either resource.
+Until the attempt ends, its creation claim holds the initial agent request
+by project key. A client opening the project or a task delivery that creates
+the first pin during that interval uses the same choice and operation ID.
+Recovery rebuilds this claim from the journal.
 The step posts no message and launches no harness. A restart before the
 checkpoint finds the same owner. On a known failure after project creation,
 the SPA can repeat `project.ensure_conversation` for that project, then resume

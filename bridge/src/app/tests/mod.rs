@@ -259,6 +259,7 @@ mod git;
 mod github;
 mod harness_inventory;
 mod harness_models;
+mod icons;
 mod inbox_message_facts;
 mod inbox_snooze;
 mod installed_models;

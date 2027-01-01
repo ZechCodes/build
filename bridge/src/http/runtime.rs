@@ -545,9 +545,15 @@ async fn resource_response(
 ) -> HttpResult<Response> {
     let bearer = bearer(request.headers())
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
-    let session_id = resource_session_id(request.headers())?;
+    // An authenticated request for an unmounted route still receives 404.
+    // Require the session header only once we know this is a resource.
+    let session_id = resource_session_id(request.headers());
     let authority = state
-        .verify_bearer(bearer, session_id, request.extensions())
+        .verify_bearer(
+            bearer,
+            session_id.as_deref().unwrap_or_default(),
+            request.extensions(),
+        )
         .await
         .map_err(|error| admission::unverified(state, error))?;
     authority
@@ -566,6 +572,7 @@ async fn resource_response(
         route.1.insert("include_dynamic".into(), json!(true));
     }
     authorize_resource(&authority, operation, request.headers())?;
+    let session_id = session_id?;
     let output = request
         .extensions()
         .get::<super::listener::OutputAuthority>()

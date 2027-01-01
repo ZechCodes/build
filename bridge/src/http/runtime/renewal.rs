@@ -192,7 +192,13 @@ fn install(
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;
-    let session = resume(state, mounted, &authority, voice_scope)?;
+    let session = resume(
+        state,
+        mounted,
+        &authority,
+        voice_scope,
+        held.continued && !continued,
+    )?;
     if session.authorization().deadline() == Some(authority.deadline) {
         held.current = authority.clone();
         held.continued = continued;
@@ -226,18 +232,21 @@ fn resume(
     mounted: &SessionLease,
     authority: &VerifiedAuthority,
     voice_scope: &AtomicBool,
+    after_outage: bool,
 ) -> HttpResult<SessionLease> {
     let resume = || {
         if !state.accepting.load(Ordering::SeqCst) {
             return Err(refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into());
         }
-        state
-            .execution
-            .sessions()
-            .resume(authority.caller(), mounted.id())
-            .ok()
-            .filter(|session| session.opening().is(mounted.opening()))
-            .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
+        let sessions = state.execution.sessions();
+        if after_outage {
+            sessions.resume_after_outage(authority.caller(), mounted.id())
+        } else {
+            sessions.resume(authority.caller(), mounted.id())
+        }
+        .ok()
+        .filter(|session| session.opening().is(mounted.opening()))
+        .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
     };
     match (&state.voice, state.terminal_tickets.as_deref()) {
         (Some(voice), terminal) => voice

@@ -63,7 +63,11 @@ impl VerifierInner {
             return Err(AuthError::Unavailable);
         }
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| AuthError::IssuerOutage)?
+        {
             if body.len() + chunk.len() > RESPONSE_LIMIT {
                 return Err(AuthError::Unavailable);
             }

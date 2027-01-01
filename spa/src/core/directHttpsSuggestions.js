@@ -114,7 +114,10 @@ async function verifySuggestion(view, inventory, choice, button) {
   const response = await testAddress(view, inventory, draft);
   result.textContent = "";
   if (!response) return;
-  if (response.reason === "changed") return view.problem(testWarning(response.reason, inventory));
+  if (response.reason === "changed") {
+    view.content.replaceChildren();
+    return view.problem(testWarning(response.reason, inventory));
+  }
   if (response.reason !== undefined || response.ok !== true) {
     result.textContent = testWarning(response.reason, inventory);
     button.textContent = "Try again";
@@ -137,7 +140,10 @@ async function choose(view, inventory, choice, button, manual) {
   const { origin, bind } = inventory.tailscale;
   const fresh = await view.call({ action: "tailscale", revision: inventory.revision, origin, bind, accept_public_name: true }, "tailscale");
   if (!fresh) return;
-  if (fresh.reason) return view.problem(testWarning(fresh.reason, inventory));
+  if (fresh.reason) {
+    view.content.replaceChildren();
+    return view.problem(testWarning(fresh.reason, inventory));
+  }
   // Provisioning changed the revision. Retrying must never issue another
   // certificate or silently test a different name or listener.
   const updated = showSuggestions(view, fresh, manual);

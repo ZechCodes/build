@@ -148,6 +148,11 @@ function draft(form, revision, address) {
   return { revision, origin: directOrigin(host.value, port.value), profile_id: profile.value, ...(address && { id: address.id }) };
 }
 
+function allowOverride(inventory, address, origin) {
+  if (address?.origin === origin || inventory.tailscale?.origin === origin) return false;
+  return !inventory.profiles.some((entry) => entry.origins?.includes(origin));
+}
+
 function manualWarning(inventory, request) {
   const profile = inventory.profiles.find((row) => row.id === request.profile_id);
   const listener = profile.bind.split(":").at(-1);
@@ -212,15 +217,18 @@ function editAddress(view, inventory, address) {
   };
 
   const showResult = (request, response) => {
-    test.textContent = "Try again";
     if (!response) return;
-    if (response.reason === "changed") return view.problem(testWarning(response.reason, inventory));
+    if (response.reason === "changed") {
+      inputs.disabled = test.disabled = true;
+      return view.problem(testWarning(response.reason, inventory));
+    }
+    test.textContent = "Try again";
     if (response.reason !== undefined || typeof response.ok !== "boolean") {
       result.textContent = testWarning(response.reason, inventory);
       return;
     }
     if (conflict(request.origin)) return;
-    if (!response.ok && profiles.some((entry) => entry.origins?.includes(request.origin))) {
+    if (!response.ok && !allowOverride(inventory, address, request.origin)) {
       result.textContent = verificationFailed;
       return;
     }
@@ -316,6 +324,10 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
       if (uncertain) view.content.replaceChildren();
       const detail = setupErrors.get(error?.code);
       view.problem(uncertain ? [detail, warnings[stage]].filter(Boolean).join(" ") : detail || warnings[stage]);
+      if (stage === "test" && view.content.querySelector("[data-direct-test]")) {
+        retry.hidden = true;
+        view.content.querySelector("[data-direct-test]").textContent = "Try again";
+      }
     },
     async call(payload, stage) {
       if (view.busy || view.signal.aborted || !current()) return null;

@@ -409,3 +409,25 @@ it("explains an unavailable session and can request a new list after reconnect",
   await vi.waitFor(() => expect(get("[data-direct-suggest]")).not.toBeNull());
   expect(requests()).toEqual([{ action: "list" }, { action: "list" }]);
 });
+
+it("never offers an override for an unchanged saved address", async () => {
+  setup.mockResolvedValueOnce({ ...published, addresses: [row] }).mockResolvedValueOnce({ ok: false });
+  press("manage");
+  await vi.waitFor(() => expect(get("[data-direct-edit]")).not.toBeNull());
+  press("edit");
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-test]").disabled).toBe(false));
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("Save anyway");
+});
+
+it("requires a fresh public-name decision after Tailscale permission is denied", async () => {
+  const listing = { ...published, profiles: [], tailscale };
+  await offer(listing);
+  setup.mockResolvedValueOnce({ reason: "tailscale_permission" }).mockResolvedValueOnce(listing);
+  press("suggest");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("TS_PERMIT_CERT_UID"));
+  press("retry");
+  await vi.waitFor(() => expect(get("[data-direct-suggest]")).not.toBeNull());
+  expect(requests().map(({ action }) => action)).toEqual(["list", "tailscale", "list"]);
+});

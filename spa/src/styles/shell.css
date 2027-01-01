@@ -1260,3 +1260,16 @@ select.console-source { width:100%; max-width:100%; }
 .identity-badge .identity-letters { display:block; width:16px; height:16px; color:var(--badge-ink); font-family:inherit; font-size:8px; font-weight:700; line-height:16px; text-align:center; text-transform:none; letter-spacing:normal; }
 .identity-badge .identity-letters::before { content:attr(data-glyph); }
 .identity-line { display:flex; align-items:center; min-width:0; }
+
+/* SVG viewBox scales a single decorative glyph into the existing icon slot. */
+.identity-custom .identity-image { display:block; width:16px; height:16px; border-radius:3px; }
+.identity-custom .identity-emoji { display:grid; place-content:center; width:16px; height:16px;
+  font:normal 13px/16px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",emoji;
+  letter-spacing:normal; text-transform:none; }
+.identity-emoji::before { content:attr(data-glyph); }
+:is(.tb-agent-icon, .global-search-icon) :is(.rail-harness-icon, .rail-harness-icon svg) {
+  width:16px; height:16px;
+}
+.rail-bubble > .rail-harness-icon ~ :is(.rail-glyph, .rail-bubble-label),
+.chat-avatar > .rail-harness-icon ~ .chat-initial { display:none; }
+.rail-bubble:has(> .rail-count:not([hidden])) > .rail-harness-icon { opacity:.25; }

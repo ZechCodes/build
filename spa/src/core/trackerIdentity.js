@@ -46,7 +46,8 @@ export function actorHref(actor, context = {}) {
 const actorMarkHtml = (actor, context, id) => {
   if (projectActor(actor, id, context)) return taskAvatarHtml({ kind: "project_agent", agent_id: id }, context);
   const provider = context.identities?.[id]?.provider || context.agentProviders?.[id];
-  return provider ? agentIconHtml({ provider }) : "";
+  return provider ? agentIconHtml({ provider, agentId: id, deviceId: context.deviceId,
+    projectId: context.projectId, projectBadge: context.projectBadge }) : "";
 };
 
 function actorLinkHtml(href, label, openChat) {

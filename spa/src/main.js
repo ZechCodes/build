@@ -14,6 +14,7 @@ import { mountDeviceFilterCache } from "./core/deviceFilter.js";
 import { installPushOpenListener, registerPushWorker } from "./push.js";
 import { startPushKeySync } from "./core/pushKeySync.js";
 import { startAlertSync } from "./core/alertSync.js";
+import { startIconSync } from "./core/iconSync.js";
 import { installAlertLinks } from "./core/alertWanted.js";
 import { createVersionWatcher, fetchServedVersion } from "./core/version.js";
 import { requestSheetDismiss } from "./core/sheetDismiss.js";
@@ -113,3 +114,4 @@ startPushKeySync();
 // Every bridge that keeps alerts lists its open ones into the cache when it
 // greets, and its pushes keep them current (#425).
 startAlertSync();
+startIconSync();

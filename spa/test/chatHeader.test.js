@@ -197,7 +197,7 @@ describe("what the rail knows, as what a head says", () => {
       layout: "single",
       hosted: true,
       scope: { kind: "workspace", label: "mint-agent", href: "#/device/d1/project/p1/workspace/w1/changes?agent=a1" },
-      project: { name: "Build", href: "#/device/d1/project/p1" },
+      project: { name: "Build", href: "#/device/d1/project/p1", deviceId: "d1", projectId: "p1" },
     });
   });
 
@@ -205,7 +205,7 @@ describe("what the rail knows, as what a head says", () => {
 
   it.each(["single", "two-column"])("links the project just once in a hosted %s header", (layout) => {
     const place = chatHeadPlace({ ...PROJECT, layout });
-    expect(place.project).toEqual({ name: "Build", href: "#/device/d1/project/p1" });
+    expect(place.project).toEqual({ name: "Build", href: "#/device/d1/project/p1", deviceId: "d1", projectId: "p1" });
     expect(place.scope).toBeNull();
     const head = headOf(place);
     expect(head.querySelectorAll("a")).toHaveLength(1);

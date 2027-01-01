@@ -10,6 +10,7 @@
 import "../styles/chatHead.css";
 import "../styles/chat.css";
 import { esc } from "./text.js";
+import { projectMarkHtml } from "./environmentIdentity.js";
 import { agentIconHtml } from "./harnessIcon.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
@@ -47,7 +48,7 @@ export const chatHeaderLayout = (context) => (context?.headerLayout?.() === "sin
 
 /** The project a hosted bar names, or null until its name is known. */
 export const chatHeadProject = (place) =>
-  (place.projectName ? { name: place.projectName, href: projectPageHref(place) } : null);
+  (place.projectName ? { name: place.projectName, href: projectPageHref(place), deviceId: place.deviceId, projectId: place.projectId } : null);
 
 /**
  * Everything a head says about where its conversation is, from what the rail
@@ -112,7 +113,7 @@ function whoHtml(head) {
 /** Both chat headers link to the project. The agent bar also shows its icon. */
 export function chatProjectLinkHtml(project, { icon = false } = {}) {
   const label = esc(goToLabel("project", project.name));
-  const prefix = icon ? `<span aria-hidden="true">${ICON_PROJECT}</span>` : "";
+  const prefix = icon ? `<span aria-hidden="true">${projectMarkHtml(project, "folder")}</span>` : "";
   return `<a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}"
     title="${label}" aria-label="${label}">${prefix}<span>${esc(project.name)}</span></a>`;
 }

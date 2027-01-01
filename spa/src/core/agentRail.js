@@ -214,7 +214,7 @@ import { surfaceSessionGeneration } from "./surfacesCache.js";
 import { groupedMenuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { mountAgentTab } from "./surfaceTabs.js";
 import { projectBadgeAt, projectBadgeSignature } from "./environmentIdentity.js";
-import { harnessIconHtml } from "./harnessIcon.js";
+import { agentIconHtml, harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
 import { createWatchToggle } from "./watchToggle.js";
 import {
@@ -658,9 +658,10 @@ const bubbleCountHtml = (bubble) => attentionHtml(bubble, {
  *  and the bubble that adds an agent wears the agent's icon with a plus. */
 const bubbleFaceHtml = (bubble) => {
   if (bubble.type === "add") return newIcon(ICON_AGENT);
+  const icon = bubble.icon ? agentIconHtml(bubble.icon, "empty") : "";
   const count = bubbleCountHtml(bubble);
-  if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
-  return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
+  if (bubble.pattern) return `${icon}<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
+  return `${icon}<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
 };
 
 const bubbleClasses = (bubble) => {
@@ -860,6 +861,7 @@ export function panelHeadHtml(who, mode, given = {}) {
     ...head.place,
     name: who,
     heading: head.heading,
+    agentId: head.agentId,
     provider: head.provider,
     isProjectAgent: head.isProjectAgent,
     projectBadge: head.projectBadge,
@@ -2347,20 +2349,31 @@ function mountRailOnContext(host, context, swap) {
     return { ...bubble, ...alertsAtPlaces(places) };
   };
 
+  const stripIcon = (bubble, agents, owner) => {
+    if (bubble.type !== "agent" && bubble.type !== "project") return null;
+    const agent = bubble.type === "project" ? projectPin(owner.agents, owner.pinnedAgentId)
+      : agents.find(row => row.id === bubble.id);
+    return { deviceId: context.deviceId, projectId: entity.projectId || context.projectId,
+      projectBadge: standingProjectBadge(), agentId: agent?.id, provider: agent?.provider,
+      isProjectAgent: bubble.type === "project" || bubble.project };
+  };
+
   const stripBubbles = () => {
     const below = belowTheLine();
+    const agents = withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents());
+    const owner = projectAgentEntry();
     const bubbles = railBubbles({
       // Below the line are the work item's agents, whichever side of the swap
       // this rail is standing on.
-      agents: withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents()),
+      agents,
       selectedId, selectedKind, kind: below.kind,
       chatCapable: below.chatCapable !== false && pageTakesNewAgent(),
       canAdd: anotherAgentOffered(below),
       pinnedAgentId: below.pinnedAgentId,
-      projectAgent: projectAgentEntry(),
+      projectAgent: owner,
       projectName,
     });
-    const opened = (bubble) => ({ ...bubble, expanded: panelVisible && Boolean(bubble.active) });
+    const opened = (bubble) => ({ ...bubble, icon: stripIcon(bubble, agents, owner), expanded: panelVisible && Boolean(bubble.active) });
     return bubbles.map(withAlerts).map(opened);
   };
 
@@ -2716,7 +2729,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, isProjectAgent, projectBadge, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { agentId: agent?.id, provider, isProjectAgent, projectBadge, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${offersComposer() ? composerRowHtml() : ""}`
@@ -2741,7 +2754,7 @@ function mountRailOnContext(host, context, swap) {
       // this one went away. Rewriting on every poll would eat a press that
       // landed mid-repaint.
       rebuildHead(panel, agent, panelHeadHtml(who, shownMode, {
-        provider,
+        agentId: agent?.id, provider,
         isProjectAgent,
         projectBadge,
         removable,
@@ -3594,7 +3607,7 @@ function mountRailOnContext(host, context, swap) {
       canDismissFailed: controller.canDismissFailed(),
       canReply: controller.canReply(),
       unreadFrom,
-      speakers: { agent: { name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
+      speakers: { agent: { agentId: selectedId, name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
       place: { ...conversationPlace(), agentId: selectedId, entityId: controller.identity.entityId },
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),

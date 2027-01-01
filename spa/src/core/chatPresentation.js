@@ -206,10 +206,11 @@ export function chatAvatarHtml(given = {}) {
     return `<span class="thread-avatar chat-avatar is-user"${titleAttribute(title)} aria-hidden="true">${ICON_USER}</span>`;
   }
   if (kind === "harness" && (provider || isProjectAgent)) {
-    return `<span class="thread-avatar chat-avatar is-harness"${titleAttribute(title)} aria-hidden="true">${agentIconHtml({ provider, isProjectAgent, projectBadge })}</span>`;
+    return `<span class="thread-avatar chat-avatar is-harness"${titleAttribute(title)} aria-hidden="true">${agentIconHtml({ provider, isProjectAgent, projectBadge, agentId: given.agentId })}</span>`;
   }
   const shape = kind === "project" ? " is-project" : "";
-  return `<span class="thread-avatar chat-avatar${shape}"${titleAttribute(title)} aria-hidden="true">${esc(initialOf(initial))}</span>`;
+  const mark = given.speaker ? agentIconHtml(given.speaker, "empty") : "";
+  return `<span class="thread-avatar chat-avatar${shape}"${titleAttribute(title)} aria-hidden="true">${mark}<span class="chat-initial">${esc(initialOf(initial))}</span></span>`;
 }
 
 /**

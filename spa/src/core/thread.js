@@ -811,7 +811,7 @@ function speakersOf(speakers, agentLabel, projectBadge) {
     user: { name: user.name, avatarHtml: chatAvatarHtml({ kind: "user" }) },
     agent: {
       name: agent.name,
-      avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
+      avatarHtml: chatAvatarHtml({ kind: "harness", agentId: agent.agentId, provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
     },
   };
 }
@@ -825,8 +825,14 @@ const speakingAt = (speakers, agentLabel, place, now) => ({
 
 /// The face of an agent that wrote in from elsewhere: its name's initial,
 /// squared off when it stands in the project.
-const senderAvatarHtml = (sender) =>
-  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
+function senderAvatarHtml(sender, { place, agentModels }) {
+  const agent = agentModels?.[sender.id];
+  const project = sender.owner?.kind === "project";
+  const speaker = { deviceId: place?.deviceId, projectId: project ? sender.owner.id : place?.projectId,
+    projectBadge: place?.projectBadge, provider: agent?.provider, agentId: sender.id,
+    isProjectAgent: agent?.project_role === "coordinator" };
+  return chatAvatarHtml({ kind: project ? "project" : "initial", initial: topicLabel(sender), speaker });
+}
 
 /// What a conversation nobody has named is called, so the second half of a
 /// reference is always something a reader can aim at.
@@ -1033,7 +1039,7 @@ function arrivedMessageHtml(message, context, { written, actions, card }) {
   const cardId = `thread-arrival-${esc(key)}`;
   const long = !context.compact && bodyRunsLong(written);
   const open = !long || context.threadState.arrivalIsOpen(key);
-  const sender = `${senderAvatarHtml(message.from_agent)}
+  const sender = `${senderAvatarHtml(message.from_agent, context)}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>`;
   return `<article class="thread-message thread-comment from-agent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(sender, actions)}

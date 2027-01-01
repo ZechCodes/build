@@ -53,7 +53,8 @@ export function taskAvatarHtml(actor, context = {}) {
 function authorIconHtml(actor, context) {
   const provider = harnessOf(actor, context.agentProviders || {}, context.identities || {});
   const isProjectAgent = isProjectActor(actor, context);
-  return isProjectAgent || provider ? agentIconHtml({ provider, isProjectAgent, projectBadge: context.projectBadge }) : "";
+  return isProjectAgent || provider ? agentIconHtml({ provider, isProjectAgent, agentId: actor.agent_id,
+    deviceId: context.deviceId, projectId: context.projectId, projectBadge: context.projectBadge }) : "";
 }
 
 const isAgent = (actor) => actor?.kind === "agent" || actor?.kind === "project_agent";

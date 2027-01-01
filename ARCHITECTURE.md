@@ -9578,7 +9578,10 @@ and system emoji occupy the original slot. Letter badges stay at least 16px.
 
 `icons.v1` is optional on both WebRTC and HTTPS. The app reads choices and
 opaque revisions with `icon.list` and requests missing image bytes separately
-by owner and revision with `icon.read`. A successful `icon.set` invalidates the
+by owner and revision with `icon.read`. Both read on the shared SQL lane.
+IndexedDB stores the directory and its matching images together per device.
+The app loads them before the first cached paint and revokes page-local image
+URLs when a revision disappears. A successful `icon.set` invalidates the
 list with `icons.changed`. Neither the list nor the event carries image bytes.
 No task, message or activity changes. A missing capability hides editing.
 The bridge holds one SQLite row per override, including the PNG if present.

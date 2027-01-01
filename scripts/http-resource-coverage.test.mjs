@@ -1098,7 +1098,7 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
-  "core/workspaceSuspension.js": ["5d3f54c6", "cf17f9c1", "90aa26f4", "7d210c09", "54f02c35", "cb4aee2f", "aaf81d9e", "fdae9af4"],
+  "core/workspaceSuspension.js": ["016c178d", "dff4a244", "b47f646f", "e3ed3e17", "93025962", "3476fbb3", "5f8379a6", "56f766c0"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],

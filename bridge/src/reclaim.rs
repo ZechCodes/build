@@ -38,7 +38,7 @@ use sizes::SizeRetry;
 pub use sizes::{size_is_fresh, SizeRequests, SIZE_REUSE_WINDOW};
 
 use artifacts::Artifact;
-use containment::WorkspaceBoundary;
+use containment::{DiskSpace, WorkspaceBoundary};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -295,10 +295,13 @@ pub struct LifecycleRecord {
     pub dirty_files: u64,
     pub unpushed_commits: u64,
     pub behind_commits: u64,
-    /// Allocated bytes under the root. Measured when a quiet workspace is
+    /// Unshared allocated bytes under the root. Measured when a quiet workspace is
     /// first seen, announced or pruned, and when the Workspaces tab asks
     /// (`workspace.measure_sizes`, #273).
     pub size_bytes: Option<u64>,
+    /// Whether some file allocations could only be counted as upper limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_upper_limit: Option<bool>,
     /// When `size_bytes` was measured. A sweep that did not size the
     /// workspace keeps it, like the size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -318,8 +321,9 @@ pub struct LifecycleRecord {
 }
 
 impl LifecycleRecord {
-    pub(crate) fn record_size(&mut self, bytes: u64, now_ms: i64) {
-        self.size_bytes = Some(bytes);
+    pub(crate) fn record_size(&mut self, size: DiskSpace, now_ms: i64) {
+        self.size_bytes = Some(size.bytes);
+        self.size_upper_limit = Some(size.upper_limit);
         self.size_measured_at_ms = Some(now_ms);
         self.size_retry = None;
     }
@@ -351,6 +355,7 @@ impl LifecycleRecord {
             current.size_bytes.is_some() && current.size_measured_at_ms > self.size_measured_at_ms
         }) {
             self.size_bytes = current.size_bytes;
+            self.size_upper_limit = current.size_upper_limit;
             self.size_measured_at_ms = current.size_measured_at_ms;
             self.size_retry = current.size_retry;
         }
@@ -711,6 +716,7 @@ impl Subject {
             pruned_bytes: if pruned { previous.pruned_bytes } else { 0 },
             pruned_at_ms: if pruned { previous.pruned_at_ms } else { None },
             size_bytes: previous.size_bytes,
+            size_upper_limit: previous.size_upper_limit,
             size_measured_at_ms: previous.size_measured_at_ms,
             size_retry: previous.size_retry,
             ..LifecycleRecord::default()
@@ -729,10 +735,10 @@ impl Subject {
     }
 }
 
-/// Allocated bytes under a workspace's root, walked only while its boundary
+/// Unshared allocated bytes under a workspace's root, walked only while its boundary
 /// holds before and after. `None` when it does not, or the budget ran out or
 /// the daemon stopped first.
-pub fn size_within(boundary: &WorkspaceBoundary, budget: &Budget) -> Option<u64> {
+pub fn size_within(boundary: &WorkspaceBoundary, budget: &Budget) -> Option<DiskSpace> {
     let size = boundary.validate().ok()?.size_on_disk(budget).ok()?;
     boundary.validate().ok()?;
     Some(size)

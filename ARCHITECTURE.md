@@ -6354,12 +6354,23 @@ writes made through files opened before reclaim.
 **Suspension** (#2196). Project settings → Workspaces and Workspace settings
 offer Suspend and Resume for managed workspaces on bridges that advertise
 both methods. The rail keeps the workspace and its conversation visible.
-`workspace.suspend` with `preview: true` answers the current allocated size,
-retained size and all known blockers. Confirming runs the checks again.
+`workspace.suspend` with `preview: true` answers the space it expects to
+free, the space it will keep and all known blockers. Confirming runs the
+checks again. The existing size and discard walks exclude shared extents
+where Linux FIEMAP can identify them, and fall back to allocated blocks with
+an upper-limit label when sharing is unknown. Space walks count an inode once
+if every hard link is inside the workspace. Suspension counts it as retained
+if any link is kept. The discard walk counts it once when it removes the last
+link. A preview can undercount data reflinked only inside the discard tree,
+since FIEMAP marks those extents as shared until one copy remains.
+Background workspace sizes use the same counter.
+Held-trash figures still describe the allocation being held. A completed
+suspend reports the sum of retained and freed space as its before size.
 The project agent uses `suspend_workspace` for work it may return to,
 `reclaim_workspace` for finished work, and `resume_workspace` to reopen the
-existing checkout. `list_workspaces` and `workspace.list` carry the suspended
-status and space figures.
+existing checkout. `list_workspaces`, `workspace.list` and device sync carry
+the same suspended status and space figures. The restore journal stays in the
+local workspace manifest.
 
 The workspace manifest retains its original identity, paths, settings and
 conversation ownership. A suspension journal records each checkout, its source

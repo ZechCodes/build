@@ -95,8 +95,17 @@ export function deviceDirectories(rows, held, deviceId, snapshot = false) {
     projects: mergeList(held("projects"), projects, deletedKeys(rows, "project"), (project) => project.id || project.project_id, snapshot),
     workspaces: mergeList(held("workspaces"), workspaces, deletedKeys(rows, "workspace"), (workspace) => workspace.id, snapshot),
   };
+  clearAbsentSuspensionSizes(rows, result.workspaces);
   clearRetiredDirectoryFields(rows, result);
   return result;
+}
+
+function clearAbsentSuspensionSizes(rows, workspaces) {
+  for (const workspace of workspaces) {
+    if (!Object.hasOwn(workspace, "suspension_size")) continue;
+    const row = rows.get(deviceRecordId("workspace", workspace.id))?.row;
+    if (row && !Object.hasOwn(row, "suspension_size")) delete workspace.suspension_size;
+  }
 }
 
 export function deviceProjectReplica(rows, project, held) {
@@ -112,7 +121,7 @@ export function deviceProjectReplica(rows, project, held) {
   return next;
 }
 
-const lifecycleFields = ["pruned_bytes", "pruned_at_ms", "noticed_at_ms", "size_bytes", "size_measured_at_ms"];
+const lifecycleFields = ["pruned_bytes", "pruned_at_ms", "noticed_at_ms", "size_bytes", "size_measured_at_ms", "size_upper_limit"];
 const sessionFields = ["session_started_ms", "last_activity_ms", "retained_last_activity_ms"];
 const sessionProjection = (session) => Object.fromEntries(sessionFields.map((field) => [field, session?.[field] ?? null]));
 const lifecycleProjection = (held, row) => row ? { ...held, ...Object.fromEntries(lifecycleFields.map((field) => [field, row[field]])) } : held;

@@ -81,7 +81,14 @@ fn quiet_workspace_line(subject: &Subject, record: &LifecycleRecord) -> String {
     };
     let size = record
         .size_bytes
-        .map(crate::reclaim::human_bytes)
+        .map(|bytes| {
+            let size = crate::reclaim::human_bytes(bytes);
+            if record.size_upper_limit == Some(true) {
+                format!("up to {size}")
+            } else {
+                size
+            }
+        })
         .unwrap_or_else(|| "unmeasured".to_string());
     let last_activity = record
         .last_activity_ms

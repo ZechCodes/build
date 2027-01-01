@@ -36497,7 +36497,8 @@
                         "status": "ready",
                         "before_bytes": 0,
                         "retained_bytes": 0,
-                        "freed_bytes": 0
+                        "freed_bytes": 0,
+                        "upper_limit": false
                       }
                     }
                   }
@@ -37257,7 +37258,8 @@
                         "status": "suspended",
                         "before_bytes": 582000000,
                         "retained_bytes": 12000000,
-                        "freed_bytes": 570000000
+                        "freed_bytes": 570000000,
+                        "upper_limit": false
                       }
                     }
                   }

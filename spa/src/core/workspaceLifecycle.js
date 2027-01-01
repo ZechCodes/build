@@ -29,6 +29,8 @@ export function humanBytes(bytes) {
   return `${value.toFixed(digits)} ${BYTE_UNITS[unit]}`;
 }
 
+export const diskSpaceText = (bytes, upperLimit) => `${upperLimit ? "up to " : ""}${humanBytes(bytes)}`;
+
 const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 /** Each hold in the words a row has room for. Counted where the verdict counts. */
@@ -49,7 +51,7 @@ const HOLD_WORDS = Object.freeze({
 const holdWords = (hold, verdict) => HOLD_WORDS[hold]?.(verdict) ?? String(hold).replace(/_/g, " ");
 
 const sizeWords = (verdict) => [
-  verdict.size_bytes ? humanBytes(verdict.size_bytes) : "",
+  verdict.size_bytes ? diskSpaceText(verdict.size_bytes, verdict.size_upper_limit) : "",
   verdict.pruned_bytes > 0 ? `${humanBytes(verdict.pruned_bytes)} of build output dropped` : "",
 ];
 

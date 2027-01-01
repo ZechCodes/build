@@ -1526,7 +1526,7 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
         "project_id": workspace.project_id,
         "name": workspace.name,
         "root": workspace.root.display().to_string(),
-        "status": workspace.suspension.as_ref().map_or_else(|| json!(workspace.status), |saved| json!(saved.wire_status())),
+        "status": workspace.status,
         "finished_at": workspace.archived_at,
         // False for a checkout Build only adopted. A row with no conversation
         // has no work summary and no Done to offer, and saying which of the
@@ -1547,9 +1547,7 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             "error": directory.error,
         })).collect::<Vec<_>>()
     });
-    if let Some(suspension) = &workspace.suspension {
-        value["suspension_size"] = json!(suspension.space);
-    }
+    apply_suspension_projection(workspace, &mut value);
     if workspace.archived_at.is_none() {
         value
             .as_object_mut()
@@ -1557,6 +1555,13 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             .remove("finished_at");
     }
     value
+}
+
+pub(in crate::app) fn apply_suspension_projection(workspace: &Workspace, row: &mut Value) {
+    if let Some(suspension) = &workspace.suspension {
+        row["status"] = json!(suspension.wire_status());
+        row["suspension_size"] = json!(suspension.space);
+    }
 }
 
 #[cfg(test)]

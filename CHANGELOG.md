@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.89.0.
+Wire 3.90.0.
 
 ### Before you update
 

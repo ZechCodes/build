@@ -8670,6 +8670,19 @@ the trackers left on tasks that finished before this rule. The user's watch
 
 ### Relay and direct connection
 
+On first startup the bridge imports the personal `BRIDGE_HTTP_*` settings
+into `connections.json` under the channel state root. Version 1 stores a
+revision, the hosted or personal mode, and up to one direct route with a
+stable ID, enabled flag, bind, origin, app origins and absolute TLS file
+references. Keys stay in their original files. A present origin reserves
+the personal slot even when disabled. The daemon leaves the old service
+environment and endpoint record format intact for rollback. The settings
+store shares the endpoint transaction lock and durable replacement code,
+with its own lock file. A digest of the imported environment detects
+changes and removal at startup. Only saved settings control the listener.
+Invalid settings keep HTTPS off at startup. If a hosted first start cannot
+create the file, the bridge runs hosted and retries on the next start.
+
 The optional HTTPS listener prepares on the liveness runtime, independently of
 relay, MCP and agent startup (`http/supervisor.rs`). The bridge registers its
 personal origin with the hosted issuer. Endpoint registration

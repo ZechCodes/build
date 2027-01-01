@@ -12,6 +12,7 @@
 
 pub mod auth;
 pub mod body;
+pub mod connections;
 pub mod discovery;
 pub mod discovery_limits;
 pub(crate) mod endpoint_restart;

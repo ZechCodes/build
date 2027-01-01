@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+from .http_settings import saved_http_status
 from .migrate import migration_lock
 from .registry import clean_environment, full_sha
 from .runtime import (
@@ -482,6 +483,9 @@ class Bridge:
             )
 
     def http_status(self):
+        saved = saved_http_status(self.env)
+        if saved is not None:
+            return saved
         try:
             http = self.env.http_settings()
         except BuildctlError as error:

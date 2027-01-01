@@ -65,6 +65,7 @@ use build_bridge::config::{self, BridgeConfig};
 use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::execution::ExecutionService;
 use build_bridge::harness::{run_pi_rpc_command, HarnessContext};
+use build_bridge::http::connections::Connections;
 use build_bridge::http::hosted::{self, LocalTransport};
 use build_bridge::http::settings::{HttpSettings, OriginMode};
 use build_bridge::liveness::DedicatedRuntime;
@@ -700,8 +701,7 @@ fn start_http_service(
     reachable: Reachability,
     voice: Option<Arc<VoiceService>>,
 ) -> Option<HttpService> {
-    let mode = OriginMode::resolve(|name| std::env::var_os(name).is_some());
-    let settings = personal_http_settings(mode);
+    let (mode, settings) = personal_http_settings(&runtime.config.state_root);
     let Some(stored) = stored.cloned() else {
         if settings.is_some() {
             exit_startup(
@@ -733,19 +733,20 @@ fn start_http_service(
     Some((stop, task))
 }
 
-fn personal_http_settings(mode: OriginMode) -> Option<HttpSettings> {
-    if mode != OriginMode::Personal {
-        if std::env::vars_os().any(|(name, _)| name.as_encoded_bytes().starts_with(b"BRIDGE_HTTP_"))
-        {
-            eprintln!("Ignoring personal HTTP settings because BRIDGE_HTTP_ORIGIN is unset. Hosted setup follows account policy.");
-        }
-        return None;
-    }
-    match HttpSettings::resolve(|name| std::env::var(name).ok()) {
-        Ok(settings) => settings,
+fn personal_http_settings(root: &std::path::Path) -> (OriginMode, Option<HttpSettings>) {
+    // Preserve the legacy presence check even for a non-UTF-8 origin. An
+    // invalid personal configuration must never opt the device into hosted.
+    let connections = Connections::initialize(root, |name| {
+        std::env::var_os(name).map(|value| value.into_string().unwrap_or_default())
+    });
+    match connections {
+        Ok(config) => (
+            config.mode,
+            config.active().map(|route| route.settings.clone()),
+        ),
         Err(error) => {
-            eprintln!("HTTP is off: invalid personal HTTP configuration: {error}");
-            None
+            eprintln!("HTTP is off: cannot load connection settings: {error}");
+            (OriginMode::Personal, None)
         }
     }
 }
@@ -1505,6 +1506,9 @@ async fn install_service() {
         env: daemon_environment(&cfg),
     };
 
+    if let Some(warning) = Connections::install_warning(&cfg.state_root, &config.env) {
+        eprintln!("{warning}");
+    }
     let ctx = service_context(home);
     let unit_path =
         service::install(&*manager, &ctx, &config, &mut run_shell).unwrap_or_else(|error| {

@@ -1520,7 +1520,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. Reuse an idle agent if it fits the work. Use `new_workspace` for work that changes files and needs its own branch. Use `new_agent` to put an agent in the existing workspace to help with its work. Use `new_project_agent` for work that changes no files. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. Don't create a workspace just to review. Tell a project agent assigned to review to leave the shared sources unchanged. Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes. Give any new agent a short job name in `agent_name`. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1529,7 +1529,7 @@ impl DoneServer {
                             "type": "object",
                             "description": "Who gets it, and where the work runs. Pass null to unassign.",
                             "properties": {
-                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"] },
+                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"], "description": "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent." },
                                 "agent_id": { "type": "string", "description": "With kind=agent. An agent of your project; one outside it is refused." },
                                 "workspace_id": { "type": "string", "description": "With kind=new_agent: the workspace the new agent works in." },
                                 "name": { "type": "string", "description": "With kind=new_workspace, the WORKSPACE name. The task's title when omitted." },
@@ -1880,7 +1880,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_workspace",
-                "description": "Cut a new workspace in your project: its own checkout of every source, on a branch of its own. This is how a separate checkout is obtained in Build — never `git worktree add`, never a manual clone or copy of the folder you are standing in, because a checkout Build did not cut is one nobody can see, review or clean up. It is made the way the project is configured (a git worktree, or a copy-on-write clone) unless you say otherwise, cut in your project — there is nothing to name — and nobody is working in it until you add an agent.",
+                "description": "Use a new workspace for work that changes files and needs its own branch. Don't create a workspace just to review. A new workspace checks out every project source. This is how a separate checkout is obtained in Build — never `git worktree add`, never a manual clone or copy of the folder you are standing in, because a checkout Build did not cut is one nobody can see, review or clean up. It is made the way the project is configured (a git worktree, or a copy-on-write clone) unless you say otherwise, cut in your project — there is nothing to name — and nobody is working in it until you add an agent.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1892,7 +1892,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_workspace_agent",
-                "description": "Put a new agent on one of your workspaces, in its own conversation there. The workspace gets a conversation of its own if it has none yet. Nothing is said to the agent until you message it. The agent starts muted unless you pass `level`.",
+                "description": "Use an agent in the existing workspace to help with its work. The new agent gets its own conversation. The workspace gets a conversation of its own if it has none yet. The agent starts receiving work when you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1983,7 +1983,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_project_agent",
-                "description": "Put a new worker on your project's own conversation. It works directly in the project's original sources, shared with the user and every other agent there; use create_workspace and add_workspace_agent instead for work that should not touch them. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
+                "description": "Default to a project agent for work that changes no files. This includes reviews, research, planning, and answering questions. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -4935,6 +4935,70 @@ mod tests {
                 named(name)["inputSchema"]["properties"]["track"].is_null(),
                 "{name} offers a flag it cannot honour"
             );
+        }
+    }
+
+    #[test]
+    fn workspace_tool_descriptions_explain_where_to_place_agents() {
+        for owner in ["agent-01H", "project-01H"] {
+            let tools = DoneServer::for_owner(owner).tools();
+            let tools = tools.as_array().unwrap();
+            let named = |name| tools.iter().find(|tool| tool["name"] == name).unwrap();
+            let kind = &named("assign_task")["inputSchema"]["properties"]["assignee"]["properties"]
+                ["kind"]["description"];
+            assert_eq!(
+                kind,
+                "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent.",
+            );
+            for (name, guidance) in [
+                (
+                    "assign_task",
+                    &[
+                        "Reuse an idle agent if it fits the work.",
+                        "Use `new_workspace` for work that changes files and needs its own branch.",
+                        "Use `new_agent` to put an agent in the existing workspace",
+                        "Use `new_project_agent` for work that changes no files.",
+                    ][..],
+                ),
+                (
+                    "create_workspace",
+                    &["Don't create a workspace just to review."],
+                ),
+                (
+                    "add_workspace_agent",
+                    &["Use an agent in the existing workspace to help with its work."],
+                ),
+                (
+                    "add_project_agent",
+                    &[
+                        "Default to a project agent for work that changes no files.",
+                        "Choose one for edits only when the work calls for changes in those shared sources.",
+                        "For a review, tell the agent to leave the shared sources unchanged",
+                    ],
+                ),
+                (
+                    "open_review",
+                    &[
+                        "Don't create a workspace just to review.",
+                        "If no project agent is idle, add one first with `add_project_agent`.",
+                        "Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes.",
+                    ],
+                ),
+                (
+                    "read_review",
+                    &["Uncommitted changes are outside the snapshot."],
+                ),
+            ] {
+                let description = named(name)["description"].as_str().unwrap();
+                assert_eq!(
+                    description.contains("Reuse an idle agent if it fits the work."),
+                    name == "assign_task",
+                    "{owner} {name}",
+                );
+                for sentence in guidance {
+                    assert!(description.contains(sentence), "{owner} {name} should say {sentence:?}");
+                }
+            }
         }
     }
 

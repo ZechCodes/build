@@ -2937,7 +2937,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.91.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.91.0 adds `inbox.pin`, `conversation.set_inbox_pin` and `tasks.set_inbox_pin`
+  (#948). Older HTTP Openings can omit both pin operations.
   3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
   and optional `processor_series` to `device.metrics_history` (#2190).
@@ -3715,6 +3717,18 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Inbox pins (#948)
+
+The two pin methods take a required boolean `pinned`. A conversation write
+uses the same entity, agent and optional thread guard as snoozing. A task write
+names the task. Only a transition to pinned records the bridge clock. Both
+kinds of record expose `inbox_pinned_at` as a UTC RFC 3339 timestamp with
+nine fractional digits, omitted when unpinned. The conversation reply returns
+the agent ID and optional timestamp. The task reply includes the full task.
+A pin leaves activity times, notifications, read marks and the task
+timeline unchanged. Normal roster and task synchronization carries the change to peers.
+The project coordinator's `pinned_agent_id` is independent of Inbox placement.
 
 ### Snoozes (#344)
 
@@ -10682,10 +10696,10 @@ Words written beside a staged secret are never sent without it.
   (`inboxGroups.js` `projectInboxGroups`), the Inbox keeps agent rows and
   active task rows only: a Done or Closed task leaves its project group and
   its count, selected or not, and stays in the status grouping's Done and
-  Closed groups. A snoozed task or agent leaves its project group and count
+  Closed groups. An unpinned snoozed task or agent leaves its project group and count
   the same way (#420): the status grouping's Snoozed group and the project's own
   pages still list it, and it returns when the snooze ends or is lifted. No Inbox row
-  shows a last-activity time. Rows keep their recency order, and a row without
+  shows a last-activity time. Unpinned rows keep their recency order, and a row without
   a badge or working mark gives the title that space.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
@@ -11901,6 +11915,12 @@ decides what is routine, and it logs out every held token in all other cases.
 
 ### Capability gating
 
+- Inbox controls use cached device method support for `inbox.pin`. A greeting
+  must advertise it on 3.91 or later. `inboxPinState.js` previews changes in
+  each view while `inboxPin.js` sends them in press order per device and item.
+  On refusal, the views resume showing the cached state. A more recent cache
+  write takes precedence over a late reply.
+
 - The chat repository remembers `thread.replies` in the device's
   `thread-reply-support` cache entry. Only a device with that capability
   offers Reply in agent chat. Dispatch checks support again, including
@@ -12363,17 +12383,25 @@ The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the agent name, with the project-based
 default for an unnamed coordinator and the usual ordinal for other unnamed agents. Topic changes leave the heading stable.
-`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest
+`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each collapsible group the latest
 message from the user or the chat's own agent (`last_message_at`) or task
 comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
+A pin adds the row to the unlabeled top of either grouping and removes it
+from its ordinary group. The project stays visible. Pins sort by ascending
+`inbox_pinned_at`, then by the stable device-qualified row key. Pinning and
+unpinning end a reading hold. Muting and completion leave the pin in place
+indefinitely. Snoozing also keeps it there, with an accessible “zzz” in place
+of the bubble until the normal snooze clock restores it. Filters and the rules
+for unread counts and Mark all read apply across the entire list.
+
 With Status grouping, `inboxGroups.js` excludes Done and Closed tasks and completed agent chats
 from Unread, including its counts and active-row holds. Done shows recent
 completions and Closed shows recent discards, both for 72 hours. The SPA uses
 the terminal timestamp, including the legacy timestamp fallback, or `ended_at`
-for chats. Older or undated finishes drop out. An open alert is the exception:
+for chats. Older or undated finishes without pins drop out. An open alert is the exception:
 it puts even a finished row in Unread. Open rows with unseen
 messages go to Unread before Working or Idle. Ordinary unread task comments
 contribute to that count. Notifications, mentions and assignments supply task

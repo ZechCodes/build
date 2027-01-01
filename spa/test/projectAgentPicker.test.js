@@ -34,7 +34,7 @@ it("starts on the device's project agent and offers only the cached startable ha
   mountProjectAgentPicker(host, { catalog, defaultChoice, onChange });
   expect(trigger().textContent).toContain("Sol · low");
   expect(trigger().previousElementSibling.classList.contains("create-label")).toBe(true);
-  expect(trigger().querySelector('[data-harness-icon="codex"]')).not.toBeNull();
+  expect(trigger().querySelector('[data-harness-icon="codex_app_server"]')).not.toBeNull();
   trigger().click();
   expect(harnesses().map(button => button.getAttribute("aria-label"))).toEqual(["Default", "Claude Code", "Codex"]);
   expect(harnesses().every(button => button.title === button.getAttribute("aria-label"))).toBe(true);

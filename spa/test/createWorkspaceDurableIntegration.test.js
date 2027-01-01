@@ -412,6 +412,7 @@ it.each([true, false])('repairs a missing agent on the saved project after reloa
   expect(raw.mock.calls.find(([method]) => method === 'workspace.create')[1]).toMatchObject({project_id:'landed', continues:operationId});
  }
  expect(mocks.legacy.mock.calls).toEqual([
+  ...(projectOnly ? [] : [['settings.get']]),
   ['project.ensure_conversation',{project_id:'landed',...(projectOnly ? savedAgent : {provider:'claude_adk'})}],
   ['agent.list',{entity_id:'owner', include_project_workers:true}],
  ]);
@@ -442,7 +443,7 @@ it('omits discard when a separately repaired agent survives a failed workspace a
  expect(recoveryActionLabels()).toContain('Discard this project');
  const id = await failContinuation('retryAgent','checkout refused',{workspace:null},'unapplied');
  expect((await cache.get(id)).request).toMatchObject({method:'workspace.create',params:{project_id:'landed',continues:original}});
- expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['project.ensure_conversation','agent.list']);
+ expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['settings.get','project.ensure_conversation','agent.list']);
  const safeActions = ['Try the workspace again','Keep it'];
  expect(recoveryActionLabels()).toEqual(safeActions);
  await reloadFailure();

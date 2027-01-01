@@ -694,7 +694,7 @@ describe("the advanced panel", () => {
     expect(location.hash).toBe("");
   });
 
-  it("dispatches an untouched branch with the agent displayed when the account default is not offered", async () => {
+  it("blocks a missing Pi default until the writer chooses an offered agent", async () => {
     modelCatalog = {
       default_provider: "pi",
       providers: [
@@ -707,6 +707,14 @@ describe("the advanced panel", () => {
     type("#compose-text", "finish the redirect");
     $('[data-compose-kind="branch"]').click();
     type("#compose-branch", "build/login");
+    const agent = $("#compose-choice-provider");
+    expect(agent.value).toBe("pi_rpc");
+    expect(agent.selectedOptions[0].disabled).toBe(true);
+    $("#compose-manual-go").click();
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/Pi is unavailable/));
+    expect(bridge.call.mock.calls.some(([method]) => method === "branch.dispatch")).toBe(false);
+    agent.value = "claude_adk";
+    agent.dispatchEvent(new Event("change", { bubbles: true }));
     expect($("#compose-choice-provider").value).toBe("claude_adk");
     $("#compose-manual-go").click();
     await vi.waitFor(() => expect(location.hash).toBe("#/device/dev-1/project/p1/branch/build%2Flogin/changes"));

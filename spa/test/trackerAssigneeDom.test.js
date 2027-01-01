@@ -28,7 +28,7 @@ const feed = {
 const CATALOG = {
   default_provider: "claude",
   providers: [
-    { id: "claude", label: "Claude Code", models: [{ id: "opus", label: "Opus" }], efforts: ["low", "high"] },
+    { id: "claude_adk", label: "Claude Code", models: [{ id: "opus", label: "Opus" }], efforts: ["low", "high"] },
   ],
 };
 

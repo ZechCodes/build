@@ -559,13 +559,19 @@ fn opening_a_just_published_project_does_not_replace_its_requested_agent() {
     let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
     submit(&f, "environment.create_project", params, &id).unwrap();
     let state = f.state.clone();
+    let expected = choice.clone();
     let observer = observe_boundary(move |at| {
         if at == Boundary::ProjectPersisted {
-            state
-                .lock()
-                .unwrap()
-                .project_ensure_conversation(&json!({"project_id":"proj-2"}))
+            let mut app = state.lock().unwrap();
+            let row = app.projects.get("proj-2").unwrap();
+            let prepare_delivery = app.project_conversation_job(row).unwrap();
+            let scratch = crate::app::projects::scratch_dir_for_project(&app.state_root, row);
+            app.project_ensure_conversation(&json!({"project_id":"proj-2"}))
                 .unwrap();
+            drop(app);
+            // Task delivery and custody prepare their first pin outside the lock.
+            let detached = prepare_delivery(scratch);
+            assert_eq!(json!(detached.agents.primary().unwrap().choice), expected);
         }
     });
     f.run(&id);

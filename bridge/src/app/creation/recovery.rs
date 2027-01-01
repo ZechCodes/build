@@ -85,6 +85,7 @@ pub(super) fn restore(
                 if app.hold_creation_sources(&record.execution).is_err() {
                     return Some("the managed source destination fence could not be restored");
                 }
+                app.hold_creation_agent(&record);
                 app.track_creation_workspace(&record.execution);
                 None
             });

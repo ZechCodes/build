@@ -105,10 +105,11 @@ fn scratch_key(identity: &Path) -> String {
 
 /// Build the detached owner and its first coordinator. The caller prepares
 /// the scratch and publishes the owner only after its durable save succeeds.
-pub(in crate::app) fn new_project_conversation(
+fn new_project_conversation(
     name: String,
     scratch: PathBuf,
     choice: ModelChoice,
+    creation_id: Option<&str>,
 ) -> ActiveRun {
     let run_id = format!("run-{}", uuid::Uuid::new_v4());
     let mut active = ActiveRun::workspace_conversation(
@@ -118,6 +119,11 @@ pub(in crate::app) fn new_project_conversation(
         choice.clone(),
     );
     super::coordinator::pin_new_owner(&run_id, &mut active, choice);
+    if let Some(id) = creation_id {
+        let pin = active.agents.primary_mut().expect("new project has a pin");
+        pin.creation_id = Some(id.to_owned());
+        pin.creation_choice = Some(pin.choice.clone());
+    }
     active
 }
 
@@ -177,14 +183,14 @@ impl AppState {
             return Ok(conversation(&project_id, &run_id));
         }
 
+        // A second client may open the project between its publication and
+        // its first pin. Whoever mints the owner spends the creation request.
+        let (creation_id, params) = self
+            .pending_project_agent(&project.project_key)
+            .map_or((creation_id, params), |(id, choice)| (Some(id), choice));
         let model_choice = self.asked_project_agent_choice(params)?;
         recut_project_scratch(&scratch)?;
-        let mut active = new_project_conversation(project_name, scratch, model_choice);
-        if let Some(id) = creation_id {
-            let pin = active.agents.primary_mut().expect("new project has a pin");
-            pin.creation_id = Some(id.to_owned());
-            pin.creation_choice = Some(pin.choice.clone());
-        }
+        let active = new_project_conversation(project_name, scratch, model_choice, creation_id);
         let run_id = active.run.id.0.clone();
         self.projects
             .bind_entity(run_id.clone(), project_id.clone());
@@ -205,12 +211,25 @@ impl AppState {
 
     /// Reading the runnable catalog can inspect the installed CLI. Capture
     /// the settings under admission so a detached provision can do that off-lock.
-    pub(in crate::app) fn project_agent_choice_job(
+    pub(in crate::app) fn project_conversation_job(
         &self,
-    ) -> impl FnOnce() -> ModelChoice + 'static {
-        let choice = self.project_agent.resolved(self.default_harness);
+        project: &Project,
+    ) -> Result<impl FnOnce(PathBuf) -> ActiveRun + 'static, String> {
+        let name = project.name.clone();
+        let pending = self.pending_project_agent(&project.project_key);
+        let creation_id = pending.map(|(id, _)| id.to_owned());
+        let requested = pending
+            .filter(|(_, params)| has_agent_choice(params))
+            .map(|(_, params)| self.asked_project_agent_choice(params))
+            .transpose()?;
+        let default = self.project_agent.resolved(self.default_harness);
         let readings = self.cli_readings.clone();
-        move || crate::app::model_catalog::runnable_default_from(&readings, choice)
+        Ok(move |scratch| {
+            let choice = requested.unwrap_or_else(|| {
+                crate::app::model_catalog::runnable_default_from(&readings, default)
+            });
+            new_project_conversation(name, scratch, choice, creation_id.as_deref())
+        })
     }
 
     /// The harness a project agent falls back to when the caller names none.

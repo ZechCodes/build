@@ -401,6 +401,15 @@ describe("the menu behind the ring", () => {
     ]);
   });
 
+  it("names the active Direct HTTPS host in the ring even when the listing says WebRTC", async () => {
+    contexts.sessions = new Map([
+      ["a", { transport: "http", transportSource: "direct", transportHostname: "studio.example" }],
+    ]);
+    mountConnectionStatus();
+    await press();
+    expect(rows()[0].status).toBe("studio.example");
+  });
+
   it("uses the active HTTP source and keeps terminal fallback below the transport", async () => {
     App.devices[0].transport = { source: "personal" };
     App.devices[1].transport = { source: "hosted" };

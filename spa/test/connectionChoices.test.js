@@ -301,6 +301,24 @@ it("retires choices and rendered picks when the same device and keys are paired 
   await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
 });
 
+it("preserves the live WebRTC dial when Automatic gains its first Direct address", async () => {
+  const { rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const paired = { ...personal, pairing_generation: "a".repeat(64) };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const rtc = deviceTransportFor(id);
+  expect(rtc.kind).toBe("webrtc");
+  await rememberAutomaticRoute(id, rtc);
+  const direct = { option_id: crypto.randomUUID(), origin: "https://home.example", termination: "direct",
+    endpoint_epoch: "first", enabled: true };
+  App.devices = [{ ...paired, http_endpoints: [direct] }];
+  const selection = deviceTransportFor(id);
+  expect(selection.automaticKey ?? selection.key).toBe(rtc.key);
+  expect(selection.automaticRoutes.map(route => route.kind)).toEqual(["webrtc", "http"]);
+  App.devices[0].transport = { ...paired.transport, rtc_allowed: false };
+  expect(deviceTransportFor(id).source).toBe("direct");
+});
+
 it("keeps a successful Automatic hint in this pairing only, without overriding pins", async () => {
   const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
   const named = {

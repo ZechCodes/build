@@ -249,14 +249,14 @@ impl Authority {
 
 async fn apply(root: PathBuf, opening: Opening, request: Value) -> Result<Value> {
     if request.get("action").and_then(Value::as_str) == Some("test") {
-        let (route, active) = tokio::task::spawn_blocking(move || owner::stage(&root, request))
+        let (route, listener) = tokio::task::spawn_blocking(move || owner::stage(&root, request))
             .await
             .map_err(|_| ())?
             .map_err(|_| ())?;
         if !opening.is_open() {
             return Err(());
         }
-        return Ok(json!({"ok":probe::reached(route,active).await}));
+        return Ok(probe::check(route, listener).await);
     }
     tokio::task::spawn_blocking(move || {
         if !opening.is_open() {

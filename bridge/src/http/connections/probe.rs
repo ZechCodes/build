@@ -23,6 +23,23 @@ pub(in crate::http) fn observe(local: SocketAddr, server: &rustls::ServerConnect
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Listener {
+    Staged,
+    Running,
+    InUse,
+}
+
+pub(crate) async fn check(route: Direct, listener: Listener) -> serde_json::Value {
+    // Only our own saved bind can produce this answer. Never expose the
+    // reason for a failed network connection or an unexpected bind failure.
+    if listener == Listener::InUse {
+        return serde_json::json!({"reason": "in_use"});
+    }
+    let ok = reached(route, listener == Listener::Running).await;
+    serde_json::json!({"ok": ok})
+}
+
 pub(crate) async fn reached(route: Direct, active: bool) -> bool {
     let started = tokio::time::Instant::now();
     let deadline = started + Duration::from_secs(4);

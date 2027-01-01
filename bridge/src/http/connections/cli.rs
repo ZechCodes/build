@@ -609,8 +609,8 @@ mod tests {
         let profile_id = &list["profiles"][0]["id"];
         let mut request =
             json!({"action":"test", "origin": ORIGIN, "revision":1, "profile_id":profile_id});
-        let (_, active) = stage(root, request.clone()).unwrap();
-        assert!(!active);
+        let (_, target) = stage(root, request.clone()).unwrap();
+        assert_eq!(target, crate::http::connections::probe::Listener::Staged);
         assert!(fixture.state().direct.is_empty());
         request["action"] = json!("add");
         assert!(apply(root, request.clone()).is_err());
@@ -630,6 +630,10 @@ mod tests {
         let saved = apply(root, request.clone()).unwrap();
         assert_eq!(saved["revision"], 2);
         assert_eq!(saved["addresses"][0]["profile_id"], *profile_id);
+        assert_eq!(
+            saved["profiles"][0]["used_by"],
+            json!([saved["addresses"][0]["id"]])
+        );
         assert!(!saved.to_string().contains(FILE_MARKER));
         assert!(apply(root, request).is_err());
         assert_eq!(fixture.state().mode, OriginMode::Hosted);
@@ -639,6 +643,7 @@ mod tests {
         retire["confirm_last_route"] = json!(true);
         let disabled = apply(root, retire).unwrap();
         assert_eq!(disabled["addresses"][0]["enabled"], false);
+        assert_eq!(disabled["profiles"][0]["used_by"], json!([id]));
         let edited = apply(root, json!({"action":"edit", "id":id, "origin":ORIGIN, "revision":3, "profile_id":profile_id, "accept_direct":true})).unwrap();
         assert_eq!(edited["addresses"][0]["id"], *id);
         assert_eq!(edited["addresses"][0]["enabled"], true);
@@ -653,6 +658,52 @@ mod tests {
         fixture
             .execute(owned(&["profile", "remove", profile_id.as_str().unwrap()]))
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn alternate_certificate_on_a_live_bind_is_not_a_network_failure() {
+        use crate::http::connections::{owner, probe};
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let replacement = Fixture::new();
+        let root = fixture.directory.path();
+        fixture.add(&["--accept-direct"]).unwrap();
+        let mut args = owned(&["profile", "add", "--label", "Replacement"]);
+        args.extend_from_slice(&replacement.arguments[2..]);
+        fixture.execute(args).unwrap();
+        let list = owner::apply(root, json!({"action": "list"})).unwrap();
+        let id = &list["addresses"][0]["id"];
+        let profile = &list["profiles"][0];
+        assert_eq!(profile["used_by"], json!([id]));
+        let mut request = json!({
+            "action": "test", "id": id, "origin": ORIGIN, "profile_id": profile["id"],
+            "revision": list["revision"],
+        });
+        let (draft, target) = owner::stage(root, request.clone()).unwrap();
+        assert_eq!(
+            probe::check(draft, target).await,
+            json!({"reason":"in_use"})
+        );
+        let disabled = owner::apply(root, json!({
+            "action": "disable", "id": id, "confirm_last_route": true, "revision": list["revision"],
+        })).unwrap();
+        request["revision"] = disabled["revision"].clone();
+        let (_, target) = owner::stage(root, request).unwrap();
+        assert_eq!(target, probe::Listener::Staged);
+
+        // A disabled address still blocks a new wildcard profile on the same port.
+        let mut args = owned(&[
+            "profile",
+            "add",
+            "--label",
+            "Wildcard",
+            "--bind",
+            "0.0.0.0:9443",
+        ]);
+        args.extend_from_slice(&replacement.arguments[4..]);
+        fixture.execute(args).unwrap();
+        let list = owner::apply(root, json!({"action": "list"})).unwrap();
+        assert_eq!(list["profiles"][1]["used_by"], json!([id]));
     }
 
     #[test]

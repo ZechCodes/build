@@ -19,6 +19,76 @@ const ISSUER: &str = "https://issuer.example";
 const DEADLINE: Duration = Duration::from_secs(12);
 
 #[tokio::test]
+async fn name_only_edit_verifies_the_new_name_on_the_live_listener() {
+    use crate::http::connections::{cli, owner, probe, Connections};
+    let directory = crate::test_support::private_tempdir();
+    let root = directory.path();
+    let ca = TestCa::new(root.join("ca.pem"));
+    let mut issuer = Issuer::start().await;
+    let mut live = Listener::start(
+        &directory,
+        &ca,
+        &issuer,
+        "home.example.test",
+        "127.0.0.1",
+        false,
+    );
+    let epoch = issuer.next(&live, true).await.acknowledge();
+    live.wait_ready(true).await;
+
+    let bind = live.address.to_string();
+    let args = [
+        "profile",
+        "add",
+        "--label",
+        "Home",
+        "--bind",
+        &bind,
+        "--cert",
+        live.cert_path.to_str().unwrap(),
+        "--key",
+        live.key_path.to_str().unwrap(),
+        "--ca",
+        ca.path.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    cli::run(root, &args).unwrap();
+    let mut saved = Connections::load(root).unwrap();
+    saved.direct.push(live.route.clone());
+    saved.commit(root).unwrap();
+    let list = owner::apply(root, json!({"action": "list"})).unwrap();
+    let request = json!({
+        "action": "test", "id": live.route.id, "revision": list["revision"],
+        "profile_id": list["profiles"][0]["id"],
+        "origin": format!("https://localhost:{}", live.address.port()),
+    });
+    let (draft, target) = owner::stage(root, request.clone()).unwrap();
+    assert_eq!(target, probe::Listener::Running);
+    assert_eq!(probe::check(draft, target).await, json!({"ok":true}));
+    let mut invalid = request.clone();
+    invalid["origin"] = json!(format!(
+        "https://wrong.example.test:{}",
+        live.address.port()
+    ));
+    assert!(owner::stage(root, invalid).is_err());
+    assert_eq!(
+        Connections::load(root).unwrap().direct[0].settings.origin,
+        live.origin
+    );
+    live.assert_serves(&ca, &live.leaf, &epoch).await;
+    let mut edit = request;
+    edit["action"] = json!("edit");
+    edit["accept_direct"] = json!(true);
+    let saved = owner::apply(root, edit.clone()).unwrap();
+    assert_eq!(saved["addresses"][0]["origin"], edit["origin"]);
+    assert_eq!(saved["addresses"][0]["id"], live.route.id);
+    // Committing settings must not stop the original listener inline.
+    // Reconciliation owns the subsequent epoch change and replacement.
+    live.assert_serves(&ca, &live.leaf, &epoch).await;
+    live.stop(&mut issuer).await;
+}
+
+#[tokio::test]
 async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() {
     let directory = tempfile::tempdir().unwrap();
     let ca = TestCa::new(directory.path().join("ca.pem"));
@@ -174,7 +244,11 @@ impl TestCa {
 
     fn issue(&self, host: &str, expires: Option<time::OffsetDateTime>) -> rcgen::CertifiedKey {
         let host = host.trim_start_matches('[').trim_end_matches(']');
-        let mut params = CertificateParams::new([host.to_owned()]).unwrap();
+        let mut names = vec![host.to_owned()];
+        if host == "home.example.test" {
+            names.push("localhost".to_owned());
+        }
+        let mut params = CertificateParams::new(names).unwrap();
         if let Some(expiry) = expires {
             params.not_after = expiry;
         }
@@ -315,6 +389,7 @@ impl Listener {
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve("localhost", self.address)
+            .resolve("home.example.test", self.address)
             .http1_only()
             .timeout(DEADLINE)
             .tls_certs_only([reqwest::Certificate::from_der(ca.cert.der()).unwrap()])

@@ -1,6 +1,6 @@
 //! Synchronous owner operations after sealed request authorization. Only the
 //! local CLI creates profiles. Never deserialize settings from a remote edit.
-use super::{canonical_id, cli, Connections, Direct, HttpSettings};
+use super::{canonical_id, cli, overlap, probe::Listener, Connections, Direct, HttpSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -98,8 +98,16 @@ fn snapshot(state: &Connections) -> Value {
         .profiles
         .iter()
         .map(|p| {
+            // Disabled routes still reserve their binds. Different profiles
+            // can refer to overlapping sockets, including wildcard listeners.
+            let used_by: Vec<_> = state
+                .direct
+                .iter()
+                .filter(|d| overlap(p.bind, d.settings.bind))
+                .map(|d| &d.id)
+                .collect();
             json!({
-                "id": p.id, "label": p.label, "bind": p.bind,
+                "id": p.id, "label": p.label, "bind": p.bind, "used_by": used_by,
             })
         })
         .collect::<Vec<_>>();
@@ -119,7 +127,7 @@ fn snapshot(state: &Connections) -> Value {
 
 // For a fresh staged test the caller owns the tentative socket. Never expose
 // this value or its errors to the app verbatim, as Direct contains file paths.
-pub fn stage(root: &Path, request: Value) -> Result<(Direct, bool), String> {
+pub(crate) fn stage(root: &Path, request: Value) -> Result<(Direct, Listener), String> {
     let Request::Test {
         revision,
         id,
@@ -139,7 +147,7 @@ fn prepare(
     index: Option<usize>,
     origin: &str,
     profile_id: &str,
-) -> Result<(Direct, bool), String> {
+) -> Result<(Direct, Listener), String> {
     let profile = state
         .profiles
         .iter()
@@ -161,8 +169,13 @@ fn prepare(
             origin: cli::parse_origin(origin)?.to_string(),
         },
     };
-    let unchanged = previous
-        .is_some_and(|old| old.enabled && old.settings == route.settings && old.ca == route.ca);
+    // The server presents the profile's certificate regardless of the
+    // advertised name. The client still verifies the proposed name.
+    let listener = match previous.filter(|old| old.enabled) {
+        Some(old) if profile.matches(old) => Listener::Running,
+        Some(old) if overlap(profile.bind, old.settings.bind) => Listener::InUse,
+        _ => Listener::Staged,
+    };
     if let Some(i) = index {
         state.direct[i] = route.clone();
     } else {
@@ -170,7 +183,7 @@ fn prepare(
     }
     state.validate()?;
     cli::validate_local(&route).map_err(|_| "check the HTTPS address and certificate profile")?;
-    Ok((route, unchanged))
+    Ok((route, listener))
 }
 
 pub fn apply(root: &Path, request: Value) -> Result<Value, String> {

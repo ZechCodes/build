@@ -1137,3 +1137,110 @@ fn rr_p7_many_source_refs_manifest() {
     assert!(git.get("refs").is_none());
     back(&f, &f.read_after_restart()).unwrap();
 }
+
+fn fetched_workspace(fixture: &Fixture) -> (PathBuf, PathBuf, String) {
+    let (source, checkout) = private(fixture);
+    let origin = fixture._temp.path().join("origin");
+    git_in(
+        &source,
+        &["clone", source.to_str().unwrap(), origin.to_str().unwrap()],
+    );
+    let url = origin.to_str().unwrap();
+    git_in(&source, &["remote", "add", "origin", url]);
+    git_in(&source, &["fetch", "origin", "main"]);
+    git_in(&checkout, &["remote", "set-url", "origin", url]);
+    fs::write(origin.join("upstream.txt"), "available on origin").unwrap();
+    git_in(&origin, &["add", "upstream.txt"]);
+    git_in(&origin, &["commit", "-m", "Advance origin"]);
+    git_in(&origin, &["branch", "fetched-only"]);
+    git_in(&checkout, &["fetch", "origin"]);
+    let fetched = rev(&checkout, "origin/fetched-only");
+    assert_ne!(rev(&source, "origin/main"), fetched);
+    assert!(
+        !has(&source, &fetched),
+        "the source never fetched the new commit"
+    );
+    (source, checkout, fetched)
+}
+
+#[test]
+fn suspension_reloads_remote_tracking_refs_from_source_without_pinning_fetched_work() {
+    let f = Fixture::new();
+    let (source, checkout, fetched) = fetched_workspace(&f);
+    let head = rev(&checkout, "HEAD");
+    let source_tip = rev(&source, "origin/main");
+    git_in(
+        &checkout,
+        &["branch", "--set-upstream-to=origin/fetched-only"],
+    );
+    git_in(&checkout, &["pack-refs", "--all"]);
+    git_in(
+        &checkout,
+        &["update-ref", "refs/remotes/origin/loose", &fetched],
+    );
+
+    let row = try_suspend(&f).unwrap();
+    assert!(
+        !has(&source, &fetched),
+        "the cached tip must not be imported or pinned"
+    );
+    back(&f, &row).unwrap();
+    let repo = git2::Repository::open(&checkout).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), head);
+    assert_eq!(rev(&checkout, "origin/main"), source_tip);
+    assert!(repo
+        .find_reference("refs/remotes/origin/fetched-only")
+        .is_err());
+    assert!(repo.find_reference("refs/remotes/origin/loose").is_err());
+    assert!(!checkout.join(".git/FETCH_HEAD").exists());
+    assert_eq!(
+        repo.config()
+            .unwrap()
+            .get_string("branch.crash.merge")
+            .unwrap(),
+        "refs/heads/fetched-only"
+    );
+    assert!(!checkout
+        .join(".git/logs/refs/remotes/origin/fetched-only")
+        .exists());
+
+    git_in(&checkout, &["fetch", "origin"]);
+    assert_eq!(rev(&checkout, "crash@{upstream}"), fetched);
+    assert_eq!(rev(&source, "origin/main"), source_tip);
+    assert!(!has(&source, &fetched));
+}
+
+#[test]
+fn suspension_saves_a_local_branch_whose_commit_was_only_in_the_fetched_cache() {
+    let f = Fixture::new();
+    let (source, checkout, fetched) = fetched_workspace(&f);
+    git_in(&checkout, &["branch", "local-work", "origin/fetched-only"]);
+    git_in(&checkout, &["pack-refs", "--all"]);
+
+    let row = try_suspend(&f).unwrap();
+    assert_eq!(rev(&source, "refs/heads/local-work"), fetched);
+    let repo = git2::Repository::open(&source).unwrap();
+    assert!(repo
+        .find_reference("refs/remotes/origin/fetched-only")
+        .is_err());
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "refs/heads/local-work"), fetched);
+    assert!(git2::Repository::open(&checkout)
+        .unwrap()
+        .find_reference("refs/remotes/origin/fetched-only")
+        .is_err());
+}
+
+#[test]
+fn suspension_still_refuses_uncovered_tags_and_other_named_refs() {
+    let f = Fixture::new();
+    let (source, checkout, fetched) = fetched_workspace(&f);
+    git_in(&checkout, &["tag", "local-tag", &fetched]);
+    git_in(&checkout, &["update-ref", "refs/notes/local", &fetched]);
+    let error = try_suspend(&f).unwrap_err();
+    for name in ["refs/tags/local-tag", "refs/notes/local"] {
+        assert!(error.contains(name), "{error}");
+        assert_eq!(rev(&checkout, name), fetched);
+    }
+    assert!(!has(&source, &fetched));
+}

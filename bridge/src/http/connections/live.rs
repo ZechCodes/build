@@ -110,23 +110,37 @@ async fn serve_personal(
     mut shutdown: watch::Receiver<bool>,
 ) {
     if selection.mode == OriginMode::Personal {
-        let result = supervisor::run_with_ready(
-            selection
-                .direct
-                .as_ref()
-                .map(|route| route.settings.clone()),
-            services.identity.clone(),
-            services.issuer.clone(),
-            services.web_origin.clone(),
-            services.state_path.clone(),
-            services.execution.clone(),
-            HttpSignals {
-                shutdown: shutdown.clone(),
-                ready: Some(ready),
-                voice: services.voice.clone(),
-            },
-        )
-        .await;
+        let result = match selection.direct {
+            Some(route) => {
+                let endpoint = supervisor::renewal::Endpoint {
+                    identity: services.identity.clone(),
+                    issuer: services.issuer.clone(),
+                    web_origin: services.web_origin.clone(),
+                    state_path: services.state_path.clone(),
+                    state_root: services.state_root.clone(),
+                    execution: services.execution.clone(),
+                    #[cfg(test)]
+                    test_issuer: None,
+                };
+                endpoint
+                    .run(
+                        route,
+                        HttpSignals {
+                            shutdown: shutdown.clone(),
+                            ready: Some(ready),
+                            voice: services.voice.clone(),
+                        },
+                    )
+                    .await
+            }
+            None => {
+                let disable =
+                    supervisor::reconcile_disabled(&services.identity, services.state_path.clone());
+                supervisor::prepare_or_shutdown(disable, &mut shutdown)
+                    .await
+                    .unwrap_or(Ok(()))
+            }
+        };
         if let Err(error) = result {
             eprintln!("HTTP is off: {error}");
         }

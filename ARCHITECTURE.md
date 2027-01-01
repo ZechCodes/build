@@ -8693,6 +8693,21 @@ Disabling or removing Direct HTTPS leaves the slot
 personal. After removal, `connections hosted --confirm-hosted` explicitly
 returns to account-managed setup. See the [local example](docs/how-to/tailscale.md).
 
+The personal listener checks the key, certificate usage, validity, DNS or IP
+SAN, and offline chain against system roots and any local CA file. On an
+imported address without a CA file, an unknown issuer alone gives a warning
+once per leaf. The deadline includes every intermediate supplied in the
+file. This exception survives restarts and ends at the first successful
+edit. Client trust requirements stay unchanged.
+
+Parent directory watches, `connections reload` and a one-minute poll recheck the
+files. Partial replacements leave a valid serving pair alone. Replacing the
+chain for the same leaf updates the TLS resolver atomically. A new leaf
+fences all openings on this listener, registers a successor against its
+predecessor and waits for durable acknowledgement before accepting again.
+At leaf or intermediate expiry the listener closes even offline and retries
+withdrawal. The hosted connector keeps its own TLS lifecycle.
+
 The optional HTTPS listener prepares on the liveness runtime, independently of
 relay, MCP and agent startup (`http/supervisor.rs`). The bridge registers its
 personal origin with the hosted issuer. Endpoint registration

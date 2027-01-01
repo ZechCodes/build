@@ -33,9 +33,12 @@ both `add` and `reload` before continuing.
 
 If you already use this tunnel with an older bridge, keep the original
 service settings and files for rollback. The new bridge imports them once.
-It also checks the origin certificate against a trusted root. Have
-`root.pem` ready to add to the imported address as described below. The
-listener will stay off until the chain verifies.
+If the only problem is an unknown CA, the imported listener keeps serving
+across restarts and renewals. The bridge warns in its log and in
+`connections list` and `connections test`. It still checks the key, hostname,
+dates and certificate usage. Cloudflare’s connector still verifies the
+certificate. Add `root.pem` on your first edit as shown below. All new
+addresses and edits must pass the full chain check.
 
 ## Make a certificate for the bridge
 

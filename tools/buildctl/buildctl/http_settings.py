@@ -102,7 +102,8 @@ def saved_route_status(route):
     if (
         not isinstance(route, dict)
         or not {"id", "enabled", "settings"} <= route.keys()
-        or route.keys() - {"id", "enabled", "settings", "ca"}
+        or route.keys() - {"id", "enabled", "settings", "ca", "imported"}
+        or not isinstance(route.get("imported", False), bool)
         or not isinstance(route["id"], str)
         or not isinstance(route["enabled"], bool)
     ):

@@ -401,12 +401,15 @@ dependencies = [
  "rusqlite",
  "rustix",
  "rustls",
+ "rustls-native-certs",
+ "rustls-webpki",
  "semver",
  "serde",
  "serde_json",
  "sha2",
  "socket2",
  "tar",
+ "tempfile",
  "thiserror 2.0.18",
  "time",
  "tokio",
@@ -417,6 +420,7 @@ dependencies = [
  "uuid",
  "vt100",
  "webrtc",
+ "x509-parser 0.18.1",
  "zeroize",
 ]
 

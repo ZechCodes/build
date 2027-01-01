@@ -49,6 +49,18 @@ pub struct Direct {
     pub enabled: bool,
     pub settings: HttpSettings,
     pub ca: Option<PathBuf>,
+    // Only the first daemon import sets this. An edit builds a strict route.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
+}
+
+impl Direct {
+    pub(crate) fn issuer_warning(&self) -> String {
+        format!(
+            "Warning: the imported HTTPS certificate chain does not reach a trusted CA. To verify it, run build-bridge connections edit {} --ca /absolute/path/to/root.pem --accept-direct",
+            self.id
+        )
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -251,6 +263,7 @@ fn import(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Direct>, Str
         enabled,
         settings,
         ca: None,
+        imported: true,
     }))
 }
 

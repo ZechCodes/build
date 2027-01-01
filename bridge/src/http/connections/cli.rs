@@ -1,10 +1,8 @@
 //! Owner-side configuration for the single personal HTTPS slot.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
-
-use rustls::pki_types::{pem::PemObject, CertificateDer};
 
 use super::{Connections, Direct};
 use crate::http::{
@@ -23,6 +21,7 @@ const USAGE: &str = "Usage
   build-bridge connections disable ID [--confirm-last-route]
   build-bridge connections remove ID [--confirm-last-route]
   build-bridge connections hosted --confirm-hosted
+  build-bridge connections reload
 
 Route options include --origin, --bind, --cert, --key, --ca ABS_PATH,
 --default-roots, --app-origin HTTPS_ORIGIN (repeatable), and --default-app-origin.
@@ -37,6 +36,12 @@ fn run_with(root: &Path, args: &[String], output: &mut dyn Write) -> Result<(), 
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let message = match args.as_slice() {
         ["help" | "-h" | "--help"] => USAGE.to_owned(),
+        ["reload"] => {
+            let settings = Connections::load(root)?;
+            settings.active().ok_or("no active Direct HTTPS address")?;
+            super::persist_bytes(&root.join("connections.reload"), b"reload\n")?;
+            "Certificate check requested.".into()
+        }
         [command, flags @ ..] => configure(root, command, flags)?,
         [] => return Err(USAGE.into()),
     };
@@ -82,6 +87,9 @@ fn list(connections: &Connections) -> Result<String, String> {
             "\n{}  {}  bind {}  {status}",
             direct.id, origin, direct.settings.bind
         ));
+        if direct.imported && tls::validate(direct).is_ok_and(|tls| tls.unknown_issuer) {
+            summary.push_str(&format!("\n{}", direct.issuer_warning()));
+        }
     }
     Ok(summary)
 }
@@ -171,7 +179,10 @@ fn test(connections: &Connections, args: &[&str]) -> Result<String, String> {
         [id] if !id.starts_with("--") => connections.direct[route_index(connections, id)?].clone(),
         flags => RouteOptions::parse(flags)?.build(None)?,
     };
-    validate_local(&route)?;
+    let tls = validate_local(&route)?;
+    if tls.unknown_issuer {
+        return Ok(route.issuer_warning());
+    }
     let origin = parse_origin(&route.settings.origin)?;
     Ok(format!(
         "Passed local Direct HTTPS checks for {origin}. Check reachability and certificate trust from a client device."
@@ -307,6 +318,7 @@ impl<'a> RouteOptions<'a> {
                 allowed_origins,
             },
             ca,
+            imported: false,
         })
     }
 
@@ -422,7 +434,7 @@ fn absolute_path(input: &str) -> Result<PathBuf, String> {
     Ok(path.to_owned())
 }
 
-fn validate_local(route: &Direct) -> Result<(), String> {
+fn validate_local(route: &Direct) -> Result<tls::ValidatedTls, String> {
     let settings = &route.settings;
     let origin = parse_origin(&settings.origin)?;
     let allowed = settings.allowed_origins.as_deref().unwrap_or_default();
@@ -430,44 +442,7 @@ fn validate_local(route: &Direct) -> Result<(), String> {
         return Err("--bind requires an explicit IP address and nonzero port".into());
     }
     HttpPolicy::new(origin.as_str(), allowed)?;
-    if let Some(ca) = &route.ca {
-        validate_ca(ca)?;
-    }
-    tls::load_identity(&settings.tls_cert, &settings.tls_key)?;
-    Ok(())
-}
-
-fn validate_ca(path: &Path) -> Result<(), String> {
-    const INVALID_CA: &str = "invalid or missing HTTP TLS CA file";
-    const MAX_BYTES: u64 = 65_536;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|_| INVALID_CA)?;
-    if !file
-        .metadata()
-        .is_ok_and(|info| info.is_file() && info.len() <= MAX_BYTES)
-    {
-        return Err(INVALID_CA.into());
-    }
-    let mut pem = Vec::new();
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut pem)
-        .map_err(|_| INVALID_CA)?;
-    let mut roots = rustls::RootCertStore::empty();
-    for certificate in CertificateDer::pem_slice_iter(&pem) {
-        roots
-            .add(certificate.map_err(|_| INVALID_CA)?)
-            .map_err(|_| INVALID_CA)?;
-    }
-    if roots.is_empty() || pem.len() as u64 > MAX_BYTES {
-        return Err(INVALID_CA.into());
-    }
-    Ok(())
+    tls::validate(route)
 }
 
 #[cfg(all(test, unix))]
@@ -535,6 +510,44 @@ mod tests {
 
     fn owned(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn untrusted_legacy_import_warns_until_first_successful_edit() {
+        let mut fixture = Fixture::new();
+        let ca = fixture.arguments.pop().unwrap();
+        fixture.arguments.pop();
+        assert!(fixture.add(&["--accept-direct"]).is_err());
+        let load = || {
+            Connections::initialize(fixture.directory.path(), |key| match key {
+                "BRIDGE_HTTP_ENABLED" => Some("true".into()),
+                "BRIDGE_HTTP_ORIGIN" => Some(ORIGIN.into()),
+                "BRIDGE_HTTP_BIND" => Some(fixture.arguments[3].clone()),
+                "BRIDGE_HTTP_TLS_CERT" => Some(fixture.arguments[5].clone()),
+                "BRIDGE_HTTP_TLS_KEY" => Some(fixture.arguments[7].clone()),
+                _ => None,
+            })
+            .unwrap()
+        };
+        let id = load().direct[0].id.clone();
+        assert!(load().direct[0].imported);
+        for command in [owned(&["list"]), owned(&["test", &id])] {
+            let output = fixture.execute(command).unwrap();
+            assert!(output.contains(&format!("build-bridge connections edit {id} --ca ")));
+            assert!(!output.contains(FILE_MARKER));
+        }
+        assert!(fixture
+            .execute(owned(&["edit", &id, "--bind", "127.0.0.1:8443"]))
+            .is_err());
+        assert!(load().direct[0].imported);
+        fixture
+            .execute(owned(&["edit", &id, "--ca", &ca, "--accept-direct"]))
+            .unwrap();
+        assert!(!load().direct[0].imported);
+        assert!(!fixture.execute(owned(&["list"])).unwrap().contains("--ca"));
+        assert!(fixture
+            .execute(owned(&["edit", &id, "--default-roots", "--accept-direct"]))
+            .is_err());
     }
 
     #[test]

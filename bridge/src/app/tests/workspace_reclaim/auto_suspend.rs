@@ -107,3 +107,26 @@ fn auto_suspension_report_survives_restart_after_suspend_and_before_delivery() {
     AppState::sweep_workspaces(&reopened, &automatic(), due + 2 * HOUR_MS);
     assert_eq!(project_agent_notices(&reopened, &project), notices);
 }
+
+#[test]
+fn auto_suspension_opt_out_is_reported_and_survives_manual_suspend_and_resume() {
+    let (_tmp, state, project, ws, _task) = linked_workspace();
+    let setting = call(
+        &state, "workspace.set_auto_suspend",
+        json!({ "workspace_id": ws, "enabled": false }),
+    );
+    assert_eq!(setting["result"]["auto_suspend"], false, "{setting}");
+    AppState::sweep_workspaces(&state, &automatic(), quiet_day() + 9 * HOUR_MS);
+    assert!(workspace_row(&state, &ws).suspension.is_none());
+    let report = project_agent_notices(&state, &project);
+    assert_eq!(report.len(), 1);
+    assert!(report[0].contains("opted out"), "{}", report[0]);
+    assert!(!report[0].contains("couldn't suspend"), "{}", report[0]);
+
+    for method in ["workspace.suspend", "workspace.resume"] {
+        let response = call(&state, method, json!({ "workspace_id": ws }));
+        assert_eq!(response["ok"], true, "{response}");
+        let workspace = call(&state, "workspace.get", json!({ "workspace_id": ws }));
+        assert_eq!(workspace["result"]["auto_suspend"], false, "{workspace}");
+    }
+}

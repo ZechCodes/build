@@ -162,12 +162,13 @@ async function checkProjectForm(page, width, theme) {
   })).toBe(true);
   await captureLayout(page, `project-menu-${width}-${theme}.png`);
   await page.keyboard.press("Escape");
-  const add = page.locator("[data-project-add]");
-  await add.selectOption("path");
+  const add = page.getByRole("button", { name: "Add folder", exact: true });
+  await add.click();
   await page.locator(".wizard-folder-browser #bcancel").click();
   await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
   expect(await page.locator("[data-folder-remove]").count()).toBe(0);
-  await add.selectOption("path");
+  expect(await add.evaluate(button => button === document.activeElement)).toBe(true);
+  await add.click();
   await page.locator(".wizard-folder-browser .use").first().click();
   await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
   expect(await page.locator("[data-folder-name]").inputValue()).toBe("design-system");
@@ -212,4 +213,55 @@ async function checkMatchingFields(page) {
   expect((await title.boundingBox()).y).toBeGreaterThan((await card.boundingBox()).y);
   expect(Math.abs(await center(title) - await center(card.locator("[data-folder-remove]")))).toBeLessThan(2);
   expect(Math.abs(await center(path) - await center(card.locator("[data-folder-choose]")))).toBeLessThan(2);
+}
+
+for (const width of [320, 390, 820, 1440]) for (const theme of ["light", "dark"]) {
+  it(`fits New project to its fields and keeps actions visible at ${width}px in ${theme}`, async () => {
+    const phone = width <= 520;
+    await layout.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(5000);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      // A visible phone bar reserves space for both the controls and the keyboard.
+      const bar = phone ? '<div id="phone-bottom-bar"></div>' : "";
+      await mountLayout(page, `<main id="root" style="flex:1"></main>${bar}`, { basePath });
+      await loadBrowserModules(page, modules, basePath);
+      await page.evaluate(startProject, theme);
+      const dialog = page.getByRole("dialog");
+      const folder = page.getByRole("button", { name: "Add folder", exact: true });
+      const repo = page.getByRole("button", { name: "Add repository", exact: true });
+      const initial = await dialog.boundingBox();
+      await checkPinnedActions(page, false);
+      const left = await folder.boundingBox();
+      const right = await repo.boundingBox();
+      expect(left.y).toBe(right.y);
+      expect(left.x + left.width).toBeLessThan(right.x);
+      expect(right.x + right.width).toBeLessThanOrEqual(initial.x + initial.width);
+      await repo.click();
+      expect((await dialog.boundingBox()).height).toBeGreaterThan(initial.height);
+      await repo.click();
+      await repo.click();
+      if (phone) await page.evaluate(() => document.body.style.setProperty("--phone-keyboard-inset", "440px"));
+      else await page.setViewportSize({ width, height: 360 });
+      await checkPinnedActions(page, true);
+    }, { width, height: 844, hasTouch: phone });
+  }, 30000);
+}
+
+async function checkPinnedActions(page, shouldScroll) {
+  const fields = page.locator("[data-create-scroll]");
+  const actions = page.locator("[data-create-cancel], [data-create-go]");
+  const positions = () => actions.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().bottom));
+  const { bottom, limit, padding } = await page.getByRole("dialog").evaluate(dialog => ({
+    bottom: dialog.getBoundingClientRect().bottom,
+    limit: document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? innerHeight,
+    padding: parseFloat(getComputedStyle(dialog).paddingBottom),
+  }));
+  expect(bottom).toBeLessThanOrEqual(limit);
+  await fields.evaluate(el => { el.scrollTop = 0; });
+  const before = await positions();
+  expect(before).toHaveLength(2);
+  for (const y of before) expect(Math.abs(bottom - padding - y)).toBeLessThan(2);
+  await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await fields.evaluate(el => el.scrollTop > 0)).toBe(shouldScroll);
+  expect(await positions()).toEqual(before);
 }

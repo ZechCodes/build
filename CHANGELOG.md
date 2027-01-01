@@ -14,7 +14,10 @@ Wire 3.92.0.
 
 - Back up your tasks with `build-bridge backup <new file>`. If you’re
   upgrading from 0.2.15 or earlier, you’ll need that backup to go back.
-  Restoring it loses changes made after the backup.
+  Restoring it loses changes made after the backup. Coming from 0.2.13?
+  By default, each chat keeps the last seven days of conversation, with a
+  minimum of 50 turns where available and a maximum of 100. Older turns
+  can disappear on the first start. Tasks and comments stay.
 - If your bridge serves a single HTTPS address, keep its previous service
   settings, certificate and key. Back up `connections.json` if present.
   To roll back, restore those settings and files. An older single-address

@@ -333,6 +333,16 @@ describe("a session that is being upgraded", () => {
     await expect(reply).resolves.toEqual({ tasks: [] });
   });
 
+  it("lets the pause policy distinguish a provisional greeting from a user call", async () => {
+    const { session, peer } = await carrying({ isPaused: method => method !== "session.hello" });
+    const result = session.call("session.hello").catch(error => error);
+    await tick();
+    expect(peer.sent).toHaveLength(1);
+    answer(peer, { api_version: "3.24.0" });
+    await expect(result).resolves.toMatchObject({ api_version: "3.24.0" });
+    await expect(session.call("board.list")).rejects.toThrow(/offline/);
+  });
+
   it("signals even while the app is paused — the pause holds user actions, not the upgrade", async () => {
     let paused = false;
     const { session, signaling } = await carrying({ isPaused: () => paused });

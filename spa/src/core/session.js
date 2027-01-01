@@ -134,7 +134,7 @@ const beforeGreeting = (method) => method === "session.hello" || method === "pin
  *
  * @param rendezvous that device's `Rendezvous` — the relay one today, a direct
  *   one when that mode is built. This module never learns which.
- * @param isPaused whether the user's calls are being held back. Signaling runs
+ * @param isPaused whether the named method is paused. Signaling runs
  *   either way: the pause holds the user's actions, and `rtc.*` is the
  *   machinery looking for a better wire under them.
  * @param onLost nothing is carrying this session any more. The peer connection
@@ -256,7 +256,7 @@ export async function openSession({
    * better wire under them.
    */
   const rawCall = (method, params = {}, options = {}) => {
-    if (isPaused() && !isSignaling(method)) {
+    if (isPaused(method) && !isSignaling(method)) {
       return Promise.reject(new Error("your device is offline — reconnecting…"));
     }
     // Workspace detail waits until the bridge answers or the session fails;

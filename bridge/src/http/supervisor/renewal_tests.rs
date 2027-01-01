@@ -28,6 +28,7 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
     primary.assert_not_listening().await;
     let original_epoch = initial.acknowledge();
     primary.wait_ready(true).await;
+    assert!(crate::http::connections::probe::reached(primary.route.clone(), true).await);
     primary
         .assert_serves(&ca, &primary.leaf, &original_epoch)
         .await;
@@ -186,6 +187,7 @@ impl TestCa {
 }
 
 struct Listener {
+    route: Direct,
     option_id: Option<String>,
     identity: StoredIdentity,
     address: SocketAddr,
@@ -271,8 +273,10 @@ impl Listener {
             ready: Some(ready_signal),
             voice: None,
         };
+        let route = direct.clone();
         let task = tokio::spawn(async move { endpoint.run(direct, signals).await });
         Self {
+            route,
             option_id: (!imported).then_some(id),
             identity,
             address,

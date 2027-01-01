@@ -727,3 +727,45 @@ async def test_postgres_two_moves_of_one_family_both_get_a_credential(postgres_s
             token = credential["access_token"]
             assertion = signed(key, device, "introspection", token_hash=auth.hash_token(token))
             assert (await auth.introspect(db, token, assertion, ISSUER, utc_now()))["active"]
+
+
+@pytest.mark.asyncio
+async def test_postgres_legacy_and_named_registration_for_same_address_serialize(postgres_sessions):
+    """Across both endpoint tables the same pairing lock protects origin uniqueness."""
+    maker = postgres_sessions
+    user, device, key, binding = await owner_with_login(maker)
+    async with maker() as db:
+        proofs = []
+        for option in (str(uuid4()), None):
+            challenge = await auth.registration_challenge(
+                db, device.id, signed(key, device, "registration-challenge"), ISSUER, utc_now(),
+            )
+            proofs.append(signed(
+                key, device, "option-registration" if option else "registration",
+                challenge_id=challenge["challenge_id"], nonce=challenge["nonce"],
+                origin="https://shared.example", endpoint_epoch="first",
+                previous_endpoint_epoch=None if option else "epoch-one", enabled=True,
+                **({"option_id": option} if option else {}),
+            ))
+        await db.commit()
+    async with maker() as first, maker() as second:
+        first_pid = await first.scalar(text("SELECT pg_backend_pid()"))
+        second_pid = await second.scalar(text("SELECT pg_backend_pid()"))
+        await auth.register_endpoint(first, device.id, proofs[0], ISSUER, utc_now())
+        competing = asyncio.create_task(
+            auth.register_endpoint(second, device.id, proofs[1], ISSUER, utc_now())
+        )
+        try:
+            await assert_blocked(maker, second_pid, first_pid)
+            await first.commit()
+            with pytest.raises(ClientException) as conflict:
+                await asyncio.wait_for(competing, timeout=5)
+            assert conflict.value.status_code == 409
+        finally:
+            competing.cancel()
+            await asyncio.gather(competing, return_exceptions=True)
+            await first.rollback()
+            await second.rollback()
+    async with maker() as db:
+        pending, proof = await pending_proof(db, user, device, key, binding)
+        assert (await complete(db, user, binding, pending, proof))["origin"] == ORIGIN

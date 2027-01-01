@@ -4,7 +4,11 @@ use build_bridge::{
     app::AppState,
     execution::ExecutionService,
     harness::HarnessContext,
-    http::{settings::HttpSettings, supervisor::PreparedHttp},
+    http::{
+        connections::Direct,
+        settings::HttpSettings,
+        supervisor::{renewal::Endpoint, HttpSignals},
+    },
     identity,
 };
 use serde::Deserialize;
@@ -91,17 +95,28 @@ async fn run(path: &Path) -> Result<(), String> {
         tls_key: run_dir.join("key.pem"),
         allowed_origins: Some(vec![fixture.hosted_origin.clone()]),
     };
-    let prepared = PreparedHttp::prepare(
-        settings,
-        &stored,
-        &fixture.hosted_origin,
-        &fixture.hosted_origin,
-        home.join("http-endpoint.json"),
+    let endpoint = Endpoint {
+        identity: stored,
+        issuer: fixture.hosted_origin.clone(),
+        web_origin: fixture.hosted_origin,
+        state_root: home.clone(),
+        state_path: home.join("http-endpoint.json"),
         execution,
-    )
-    .await?;
+    };
+    let direct = Direct {
+        id: uuid::Uuid::new_v4().to_string(),
+        enabled: true,
+        settings,
+        ca: Some(run_dir.join("ca.pem")),
+        imported: false,
+    };
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let mut serving = tokio::spawn(prepared.serve(stopped));
+    let signals = HttpSignals {
+        shutdown: stopped,
+        ready: None,
+        voice: None,
+    };
+    let mut serving = tokio::spawn(async move { endpoint.run(direct, signals).await });
     let mut terminated = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|error| error.to_string())?;
     tokio::select! {

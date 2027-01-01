@@ -227,8 +227,38 @@ fn deliver_step(
     }
     match sink.enqueue(message) {
         Ok(()) => Step::Delivered,
-        Err(EnqueueError::Refused(code)) => Step::Refused(code),
-        Err(EnqueueError::Retry(_)) => Step::PostFailed,
+        Err(error) => {
+            let (step, reason) = match error {
+                EnqueueError::Refused(code) => (Step::Refused(code), code.as_str()),
+                EnqueueError::Retry(error) => (Step::PostFailed, retry_reason(error)),
+            };
+            crate::logline::say(format_args!(
+                "webhook post failed operation_id={} reason={reason}",
+                crate::store::webhook_inbox::webhook_operation_id(&message.id)
+            ));
+            step
+        }
+    }
+}
+
+/// A post error can contain arbitrary text. Emit only fixed reasons or the
+/// bridge's closed set of API codes, never the message or its details.
+fn retry_reason(error: String) -> &'static str {
+    let error = crate::api::ApiError::classify(error);
+    match error.message() {
+        "stale unversioned mutation: cleared conversation requires current thread_id" => {
+            "missing_thread_id"
+        }
+        "conversation.reset: conversation is being cleared; try again shortly" => {
+            "reset_in_progress"
+        }
+        "Run recovery is in progress; try again" => "run_recovery_in_progress",
+        "thread.post: operation_id already used with different request" => "operation_conflict",
+        "webhook message reached admission without its checked run" => "unresolved_run",
+        message if message.starts_with("run store: ") => "run_store",
+        message if message.starts_with("task store: ") => "task_store",
+        message if message.starts_with("operation store: ") => "operation_store",
+        _ => error.code(),
     }
 }
 

@@ -129,6 +129,11 @@ def test_device_transport_listing_is_additive_and_uses_current_personal_endpoint
             "origin": ORIGIN if personal else None,
             "assignment_revision": None,
         },
+        "pairing_generation": device_transport.pairing_generation(device),
+        "http_endpoints": [{
+            "option_id": "legacy", "origin": ORIGIN, "endpoint_epoch": "epoch-one",
+            "termination": "unknown", "enabled": True, "assignment_revision": None,
+        }] if personal else [],
     }]}
 
     policy = {"tunnel_access": False, "promotion_revision": 0}
@@ -317,6 +322,7 @@ def test_device_transport_readiness_resets_when_device_is_paired_again(
     with client.portal() as portal:
         owner, old, key = portal.call(seed)
     client.set_session_data({SESSION_USER_ID: str(owner)})
+    original_generation = client.get("/api/devices").json()["devices"][0]["pairing_generation"]
     response = client.post(f"/api/devices/{old.id}/revoke")
     assert response.is_success, response.text
 
@@ -345,6 +351,10 @@ def test_device_transport_readiness_resets_when_device_is_paired_again(
     assert response.is_success, response.text
     response = client.post("/api/devices/approve", json={"code": code})
     assert response.is_success, response.text
+
+    renewed = client.get("/api/devices").json()["devices"][0]
+    assert renewed["pairing_generation"] != original_generation
+    assert renewed["http_endpoints"] == []
 
     async def inspect():
         async with client.app.state.make_session() as db:

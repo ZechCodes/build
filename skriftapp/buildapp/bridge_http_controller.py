@@ -84,7 +84,10 @@ async def hosted_claim_request(operation, device_id, request, db, issuer, succes
 
 
 async def discovery_challenge(request, db_session, public_base_url, device_id=None):
-    body = await fields(request, ("origin",), 2200)
+    selectors = ("option_id", "endpoint_epoch", "pairing_generation") if device_id else ()
+    body = await fields(request, ("origin",), 2500, optional=selectors)
+    if len(body) > 1 and not all(isinstance(body.get(key), str) and body[key] for key in selectors):
+        raise ClientException("Incomplete HTTPS option")
     try:
         payload = await auth.create_discovery(
             db_session,
@@ -94,6 +97,7 @@ async def discovery_challenge(request, db_session, public_base_url, device_id=No
             public_base_url,
             utc_now(),
             device_id=device_id,
+            **{key: body[key] for key in selectors if key in body},
         )
     except ValueError:
         raise ClientException("Invalid HTTPS origin") from None
@@ -209,7 +213,7 @@ class BridgeHttpController(Controller):
         public_base_url: str,
     ) -> Response:
         body = await fields(
-            request, ("family_id", "endpoint_epoch"), 8192, optional=("previous_token",)
+            request, ("family_id", "endpoint_epoch"), 8192, optional=("previous_token", "option_id")
         )
         previous_binding = None
         if "previous_token" in body:
@@ -226,6 +230,7 @@ class BridgeHttpController(Controller):
             public_base_url,
             utc_now(),
             previous_binding=previous_binding,
+            option_id=body.get("option_id"),
         )
         await db_session.commit()
         return response(payload)

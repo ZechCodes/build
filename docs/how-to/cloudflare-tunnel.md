@@ -26,6 +26,20 @@ its identity. Knowing the address doesn’t give someone access to your files
 or terminal. Build checks that the computer belongs to your signed-in account
 and issues a device-specific access token.
 
+These steps require the Direct HTTPS build of the bridge. The published
+0.2.17 release lacks these commands. On the bridge computer, run
+`"$HOME/.local/bin/build-bridge" connections help` and check that it lists
+both `add` and `reload` before continuing.
+
+If you already use this tunnel with an older bridge, keep the original
+service settings and files for rollback. The new bridge imports them once.
+If the only problem is an unknown CA, the imported listener keeps serving
+across restarts and renewals. The bridge warns in its log and in
+`connections list` and `connections test`. It still checks the key, hostname,
+dates and certificate usage. Cloudflare’s connector still verifies the
+certificate. Add `root.pem` on your first edit as shown below. All new
+addresses and edits must pass the full chain check.
+
 ## Make a certificate for the bridge
 
 Your browser checks Cloudflare’s public certificate. Cloudflare’s connector,
@@ -38,28 +52,39 @@ Your browser checks Cloudflare’s public certificate. Cloudflare’s connector,
 
 ## Turn on HTTPS on Linux or Mac
 
-Finish any agent sessions and terminal work first. Restarting the bridge
-interrupts them. These commands assume a standard installation. If you set
-custom `BRIDGE_*` values when installing, use the same settings again.
+As the bridge user, check the saved addresses and test your local files.
+Replace the example hostname throughout. The bridge listens on loopback
+so only a program on this computer can reach the listener directly.
+The test does not check the public tunnel.
 
-Run this as one command after replacing the hostname. The bridge listens
-only on this computer. Leave `BRIDGE_HTTP_ALLOWED_ORIGINS` unset so the
-bridge accepts the Build web app’s address.
-
-```
-BRIDGE_HTTP_ENABLED=true \
-BRIDGE_HTTP_BIND=127.0.0.1:9443 \
-BRIDGE_HTTP_ORIGIN=https://bridge.example.com \
-BRIDGE_HTTP_TLS_CERT="$HOME/.config/build-tls/cert.pem" \
-BRIDGE_HTTP_TLS_KEY="$HOME/.config/build-tls/key.pem" \
-"$HOME/.local/bin/build-bridge" install-service
+```bash
+bridge="$HOME/.local/bin/build-bridge"
+tls="$HOME/.config/build-tls"
+"$bridge" connections list
+"$bridge" connections test \
+  --origin https://bridge.example.com --bind 127.0.0.1:9443 \
+  --cert "$tls/cert.pem" --key "$tls/key.pem" --ca "$tls/root.pem"
 ```
 
-- **Linux** saves the settings in `~/.config/systemd/user/build-bridge.service`. Run `systemctl --user restart build-bridge.service`.
-- **Mac** saves them in `~/Library/LaunchAgents/ing.getbuild.bridge.plist` and restarts the bridge for you.
+The CLI calls this listener Direct HTTPS. With this tunnel, Cloudflare
+also terminates TLS and **can read your traffic**. The paired issuer
+receives the address. Clients that support Automatic may select it.
+This uses the bridge’s only HTTPS slot and can disconnect a hosted tunnel.
+If you accept those changes and have no saved personal address, run
 
-The settings survive restarts and in-app updates. A manual reinstall drops
-them unless you supply them again.
+```bash
+"$bridge" connections add \
+  --origin https://bridge.example.com --bind 127.0.0.1:9443 \
+  --cert "$tls/cert.pem" --key "$tls/key.pem" --ca "$tls/root.pem" \
+  --accept-direct
+```
+
+If the same address was imported, use the ID from `connections list`
+instead of adding a second address. Run
+`"$bridge" connections edit ID --ca "$tls/root.pem" --accept-direct`.
+Include `--enable` only if you intend to turn on a disabled listener.
+Check the saved files with `"$bridge" connections test ID`. The running
+bridge picks up saved changes automatically.
 
 ## Connect Cloudflare
 
@@ -74,10 +99,18 @@ them unless you supply them again.
 2. Enter `https://bridge.example.com` and press **Verify address**. The page may reload. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**.
 3. Press **Settings…** beside the computer, then **Connection**. Look for **HTTPS and live updates**. Change a task from another device and watch for the change without refreshing. Try a terminal and a file upload.
 
-Before the bridge certificate expires, issue a new one for the same hostname.
-Replace `cert.pem` and `key.pem` and set the key permissions again.
-On Linux, restart the bridge service. On a Mac, repeat the full
-`install-service` command above with all five settings. Check the connection again.
+## Renew the bridge certificate
+
+Before expiry, issue a new origin certificate for the same hostname.
+Replace `cert.pem` and `key.pem` at the saved paths and set the key mode
+to `600` again. Run `build-bridge connections test ID` to check the pair.
+The bridge watches the files and checks every minute. You can request
+an immediate check with `build-bridge connections reload`.
+
+A new certificate closes existing HTTPS sessions. Reconnect in Build
+after registration finishes. If verification fails, check the bridge
+log and fix the files before the previous certificate expires. The
+bridge can serve the previous chain only while it remains valid.
 
 ## If it doesn’t work
 
@@ -89,4 +122,5 @@ On Linux, restart the bridge service. On a Mac, repeat the full
 
 1. In **Devices & keys**, open the computer’s **Settings…** → **Connection**. Select **WebRTC** under **Views and actions**, then press **Remove HTTPS address**.
 2. In Cloudflare, remove the published route and its DNS record. If you installed the connector service just for this tunnel, run `sudo cloudflared service uninstall` on the computer. Delete the unused tunnel in Cloudflare.
-3. To turn off the HTTPS listener, open a fresh terminal with no `BRIDGE_HTTP_*` settings and run `"$HOME/.local/bin/build-bridge" install-service`. On Linux, restart the service again. Check that you can open a task over WebRTC.
+3. On the bridge machine, find the ID with `build-bridge connections list`. Run `build-bridge connections disable ID --confirm-last-route` to stop the listener, or `build-bridge connections remove ID --confirm-last-route` to forget the address too. Removing environment variables leaves the saved listener unchanged.
+4. Check `build-bridge connections list` for a disabled or removed address and open a task over WebRTC.

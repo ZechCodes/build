@@ -19,8 +19,7 @@ skriftapp/buildapp/landing/unsubscribe-form.html
 # The rules that fire there are upstream's own CI workflows (unpinned action
 # tags) and examples (a browser example's plain WebSocket URL), none of which ships or
 # runs here; the patched files themselves scan clean. The patches are
-# reviewed as bridge/vendor/webrtc-driver-drain.patch and
-# bridge/vendor/rtc-dtls-client-hello.patch.
+# reviewed as the bridge/vendor/*.patch files.
 bridge/vendor/
 
 # Synthetic bridge-http device proofs: JWTs signed by the public seed-7 test

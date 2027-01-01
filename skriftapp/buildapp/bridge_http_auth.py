@@ -21,16 +21,20 @@ from buildapp.bridge_http_models import (
     BridgeHttpClient,
     BridgeHttpChallenge,
     BridgeHttpEndpoint,
+    BridgeHttpOption,
     BridgeHttpFamily,
     BridgeHttpReplay,
     BridgeHttpToken,
 )
+from buildapp import bridge_http_options as options
+from buildapp.bridge_http_options import get_endpoint as _endpoint
 from buildapp.bridge_http_proofs import (
     TYPES as TYPES,
     audience as audience,
     canonical_origin,
     proof_device_id,
     verify,
+    verify_registration,
 )
 from buildapp.models import Device
 from buildapp.pairing_crypto import fingerprint
@@ -65,9 +69,10 @@ async def registration_challenge(db, device_id, proof, issuer, now):
         )
         await _bounded_challenges(db, registration, now, 8)
         challenge, nonce = await _challenge(
-            db, now, purpose="registration", device_id=device_id
+            db, now, purpose="registration", device_id=device_id, pairing_generation=options.pairing_generation(device)
         )
     return {
+        "http_options": True,
         "challenge_id": str(challenge.id),
         "nonce": nonce,
         "expires_at": int(challenge.expires_at.timestamp()),
@@ -142,12 +147,15 @@ async def _record_replay(db, device, claims, now):
 
 async def register_endpoint(db, device_id, proof, issuer, now):
     device = await current_device(db, device_id)
-    claims = verify(proof, device, "registration", issuer, now)
-    challenge = await _get_challenge(db, claims.get("challenge_id"), "registration")
-    if challenge.device_id != device.id:
+    claims = verify_registration(proof, device, issuer, now)
+    if "option_id" in claims and not options.valid_option_id(claims["option_id"]):
         refuse()
-    endpoint = await _endpoint(db, device.id)
+    challenge = await _get_challenge(db, claims.get("challenge_id"), "registration")
+    if challenge.device_id != device.id or challenge.pairing_generation != options.pairing_generation(device):
+        refuse()
+    endpoint = await _endpoint(db, device.id, claims.get("option_id"))
     _validate_registration(claims, endpoint, device)
+    options.check_termination(device, endpoint, claims)
     generation = claims.get("assignment_generation")
     hosted = (
         generation is not None
@@ -156,32 +164,16 @@ async def register_endpoint(db, device_id, proof, issuer, now):
     )
     if hosted and not await _current_hosted_origin(db, device, claims["origin"], generation):
         refuse()
+    await options.check_slot(db, device, claims, hosted)
     await _record_replay(db, device, claims, now)
     await _spend(db, challenge, claims.get("nonce"), now)
-    changed = endpoint is not None and (
-        endpoint.origin,
-        endpoint.endpoint_epoch,
-        endpoint.enabled,
-        endpoint.assignment_generation,
-    ) != (claims["origin"], claims["endpoint_epoch"], claims["enabled"], generation)
-    if changed:
-        await revoke_device(db, device.id, now, bump_epoch=False)
-    if endpoint is None:
-        endpoint = BridgeHttpEndpoint(device_id=device.id)
-        db.add(endpoint)
-    endpoint.origin = claims["origin"]
-    endpoint.endpoint_epoch = claims["endpoint_epoch"]
-    endpoint.enabled = claims["enabled"]
-    endpoint.assignment_generation = generation
-    endpoint.user_id = device.owner_user_id
-    endpoint.authorization_epoch = device.authorization_epoch
-    endpoint.identity_fingerprint = fingerprint(device.identity_public_key_b64)
-    await db.flush()
+    endpoint = await options.save_registration(db, device, endpoint, claims, now)
     if hosted and endpoint.enabled and not device.hosted_ready_once:
         from buildapp.device_transport import mark_hosted_ready_once
 
         await mark_hosted_ready_once(db, device)
     return {
+        **options.option_fields(endpoint.option_id),
         "origin": endpoint.origin,
         "endpoint_epoch": endpoint.endpoint_epoch,
         "enabled": endpoint.enabled,
@@ -250,19 +242,15 @@ async def _get_challenge(db, challenge_id, purpose):
         challenge = await db.get(BridgeHttpChallenge, UUID(str(challenge_id)))
     except ValueError:
         refuse()
-    if challenge is None or challenge.purpose != purpose:
+    accepted = options.DISCOVERY_PURPOSES if purpose == "discovery" else (purpose,)
+    if challenge is None or challenge.purpose not in accepted:
         refuse()
     return challenge
 
 
-async def _endpoint(db, device_id):
-    return await db.scalar(
-        select(BridgeHttpEndpoint).where(BridgeHttpEndpoint.device_id == device_id)
-    )
-
-
 async def create_discovery(
-    db, user_id, client_binding, origin, issuer, now, *, device_id=None
+    db, user_id, client_binding, origin, issuer, now, *, device_id=None,
+    option_id=None, endpoint_epoch=None, pairing_generation=None,
 ):
     # Serializes bounded per-account challenge allocation across hosted workers.
     await db.scalar(select(User).where(User.id == user_id).with_for_update())
@@ -270,16 +258,25 @@ async def create_discovery(
         refuse()
     await _client_active(db, user_id, client_binding, now)
     origin = canonical_origin(origin)
+    if option_id is None and (endpoint_epoch is not None or pairing_generation is not None):
+        refuse()
     if device_id is None:
+        if option_id is not None:
+            refuse()
         await _bounded_challenges(db, _discovery_scope(user_id, None), now, 8)
     else:
-        pending = await _saved_discovery(db, user_id, client_binding, device_id, origin, now)
+        pending = await _saved_discovery(
+            db, user_id, client_binding, device_id, origin, now, option_id, endpoint_epoch, pairing_generation,
+        )
         if pending:
             return discovery_payload(pending, issuer)
     challenge, _ = await _challenge(
         db,
         now,
-        purpose="discovery",
+        purpose="option-discovery" if option_id is not None else "discovery",
+        option_id=option_id,
+        endpoint_epoch=endpoint_epoch,
+        pairing_generation=pairing_generation,
         user_id=user_id,
         client_binding=client_binding,
         origin=origin,
@@ -291,22 +288,34 @@ async def create_discovery(
 def _discovery_scope(user_id, device_id):
     return (
         (BridgeHttpChallenge.user_id == user_id)
-        & (BridgeHttpChallenge.purpose == "discovery")
+        & BridgeHttpChallenge.purpose.in_(options.DISCOVERY_PURPOSES)
         & (BridgeHttpChallenge.device_id == device_id)
     )
 
 
-async def _saved_discovery(db, user_id, client_binding, device_id, origin, now):
+async def _saved_discovery(db, user_id, client_binding, device_id, origin, now,
+                           option_id, endpoint_epoch, pairing_generation):
     device = await current_device(db, device_id)
     if device.owner_user_id != user_id:
         refuse()
-    if hosted_tunnel_source.is_hosted_origin(origin):
+    if option_id is not None:
+        if option_id != options.LEGACY and not options.valid_option_id(option_id):
+            refuse()
+        if pairing_generation != options.pairing_generation(device):
+            refuse()
+        endpoint = await _endpoint(db, device.id, None if option_id == options.LEGACY else option_id)
+        if not await endpoint_is_current(db, endpoint, device):
+            refuse()
+        if (endpoint.origin, endpoint.endpoint_epoch) != (origin, endpoint_epoch):
+            refuse()
+    elif hosted_tunnel_source.is_hosted_origin(origin):
         endpoint = await _endpoint(db, device.id)
         if not await endpoint_is_current(db, endpoint, device) or endpoint.origin != origin:
             refuse()
     device_scope = _discovery_scope(user_id, device_id)
     current = (
         device_scope
+        & (BridgeHttpChallenge.option_id == option_id)
         & (BridgeHttpChallenge.client_binding == client_binding)
         & BridgeHttpChallenge.consumed_at.is_(None)
         & (BridgeHttpChallenge.expires_at > now)
@@ -315,7 +324,9 @@ async def _saved_discovery(db, user_id, client_binding, device_id, origin, now):
     # nonce and expiry until success, expiry, or a change to the address.
     pending = await db.scalar(
         select(BridgeHttpChallenge)
-        .where(current, BridgeHttpChallenge.origin == origin)
+        .where(current, BridgeHttpChallenge.origin == origin,
+               BridgeHttpChallenge.endpoint_epoch == endpoint_epoch,
+               BridgeHttpChallenge.pairing_generation == pairing_generation)
         .order_by(BridgeHttpChallenge.expires_at.desc())
         .limit(1)
     )
@@ -324,7 +335,7 @@ async def _saved_discovery(db, user_id, client_binding, device_id, origin, now):
     await db.execute(update(BridgeHttpChallenge).where(current).values(consumed_at=now))
     # Recovery on one device cannot consume the interactive budget or another
     # device's slots, even when the account has several separate logins.
-    await _bounded_challenges(db, device_scope, now, 8)
+    await _bounded_challenges(db, device_scope & (BridgeHttpChallenge.option_id == option_id), now, 8)
     return None
 
 
@@ -337,6 +348,8 @@ def discovery_payload(challenge, issuer):
         "issuer": canonical_origin(issuer),
         "account_id": str(challenge.user_id),
         **({"device_id": str(challenge.device_id)} if challenge.device_id else {}),
+        **({"option_id": challenge.option_id, "endpoint_epoch": challenge.endpoint_epoch,
+            "pairing_generation": challenge.pairing_generation} if challenge.option_id else {}),
         "resume_url": f"/app/?bridge_discovery={challenge.id}",
     }
 
@@ -365,7 +378,8 @@ async def complete_discovery(
     claims = verify(proof, device, "discovery", issuer, now)
     challenge = await _get_challenge(db, challenge_id, "discovery")
     _check_pending(challenge, user_id, client_binding, now)
-    endpoint = await _endpoint(db, device.id)
+    option_id = _proof_option(challenge, claims, device)
+    endpoint = await _endpoint(db, device.id, option_id)
     if not await endpoint_is_current(db, endpoint, device):
         refuse()
     expected = (
@@ -385,7 +399,8 @@ async def complete_discovery(
     await _record_replay(db, device, claims, now)
     await _spend(db, challenge, claims.get("nonce"), now)
     family = BridgeHttpFamily(
-        issuer=canonical_origin(issuer),
+        issuer=options.family_issuer(issuer, option_id),
+        option_id=option_id,
         user_id=user_id,
         device_id=device.id,
         client_binding=client_binding,
@@ -397,14 +412,26 @@ async def complete_discovery(
     )
     db.add(family)
     await db.flush()
-    return await _mint(db, family, device, now)
+    return await _mint(db, family, device, now, issuer)
 
 
-def valid_endpoint(endpoint: BridgeHttpEndpoint | None, device: Device) -> bool:
+def _proof_option(challenge, claims, device):
+    if challenge.option_id is not None:
+        if challenge.pairing_generation != options.pairing_generation(device):
+            refuse()
+        if challenge.endpoint_epoch != claims.get("endpoint_epoch"):
+            refuse()
+    option_id = None if challenge.option_id == options.LEGACY else challenge.option_id
+    if claims.get("option_id") != option_id:
+        refuse()
+    return option_id
+
+
+def valid_endpoint(endpoint: BridgeHttpEndpoint | BridgeHttpOption | None, device: Device) -> bool:
     return endpoint is not None and endpoint.enabled and endpoint_matches_pairing(endpoint, device)
 
 
-def endpoint_matches_pairing(endpoint: BridgeHttpEndpoint, device: Device) -> bool:
+def endpoint_matches_pairing(endpoint: BridgeHttpEndpoint | BridgeHttpOption, device: Device) -> bool:
     return (
         endpoint.user_id == device.owner_user_id
         and endpoint.authorization_epoch == device.authorization_epoch
@@ -426,12 +453,18 @@ async def _current_hosted_origin(db, device, origin, generation):
 async def endpoint_is_current(db, endpoint, device):
     if not valid_endpoint(endpoint, device):
         return False
+    if endpoint.option_id is not None:
+        # A rolling old worker can still write its own slot without seeing
+        # named registrations. Suppress the ambiguous named option.
+        legacy = await _endpoint(db, device.id)
+        if legacy and legacy.enabled and legacy.origin == endpoint.origin:
+            return False
     if endpoint.assignment_generation is None and not hosted_tunnel_source.is_hosted_origin(endpoint.origin):
         return True
     return await _current_hosted_origin(db, device, endpoint.origin, endpoint.assignment_generation)
 
 
-async def _mint(db, family, device, now):
+async def _mint(db, family, device, now, issuer):
     await db.execute(delete(BridgeHttpToken).where(BridgeHttpToken.expires_at < now))
     raw = "bhttp_" + secrets.token_urlsafe(32)
     token = BridgeHttpToken(
@@ -454,13 +487,14 @@ async def _mint(db, family, device, now):
         "scope": family.scope,
         "name": device.name,
         "fingerprint": fingerprint(device.identity_public_key_b64),
-        "issuer": family.issuer,
+        "issuer": canonical_origin(issuer),
+        **options.option_fields(family.option_id),
     }
 
 
 async def renew(
     db, user_id, client_binding, device_id, family_id, endpoint_epoch, issuer, now,
-    *, previous_binding=None,
+    *, previous_binding=None, option_id=None,
 ):
     """Issue the next credential for a family.
 
@@ -473,12 +507,16 @@ async def renew(
         await _require_replacement(db, user_id, previous_binding, client_binding, now)
     device = await current_device(db, device_id)
     family = await _family(db, family_id)
-    request = (user_id, device_id, canonical_origin(issuer), endpoint_epoch)
+    if option_id == options.LEGACY:
+        option_id = None
+    if not family or family.option_id != option_id:
+        refuse()
+    request = (user_id, device_id, options.family_issuer(issuer, option_id), endpoint_epoch)
     if previous_binding is not None and family and family.client_binding == previous_binding:
         await _require_renewable(db, family, (previous_binding, *request), device, now)
         family = await _move_family(db, family, client_binding)
     await _require_renewable(db, family, (client_binding, *request), device, now)
-    return await _mint(db, family, device, now)
+    return await _mint(db, family, device, now, issuer)
 
 
 async def _require_replacement(db, user_id, previous_binding, client_binding, now):
@@ -504,7 +542,7 @@ async def _require_renewable(db, family, expected, device, now):
         family.endpoint_epoch,
     ) != expected:
         refuse()
-    endpoint = await _endpoint(db, device.id)
+    endpoint = await _endpoint(db, device.id, family.option_id)
     if not await _valid_family(db, family, endpoint, device) or not await _parent_active(
         db, family, now
     ):
@@ -545,11 +583,13 @@ async def _valid_family(db, family, endpoint, device):
         return False
     return (
         family.user_id,
+        family.option_id,
         family.origin,
         family.endpoint_epoch,
         family.authorization_epoch,
     ) == (
         device.owner_user_id,
+        endpoint.option_id,
         endpoint.origin,
         endpoint.endpoint_epoch,
         device.authorization_epoch,
@@ -570,9 +610,11 @@ async def introspect(db, raw, assertion, issuer, now):
     if token is None or token.expires_at <= now:
         return {"active": False}
     family = await db.get(BridgeHttpFamily, token.family_id)
-    endpoint = await _endpoint(db, device.id)
+    if family is None or family.option_id != claims.get("option_id"):
+        return {"active": False}
+    endpoint = await _endpoint(db, device.id, family.option_id)
     if (
-        family.issuer != canonical_origin(issuer)
+        family.issuer != options.family_issuer(issuer, family.option_id)
         or family.device_id != device.id
         or not await _valid_family(db, family, endpoint, device)
         or not await _parent_active(db, family, now)
@@ -580,6 +622,7 @@ async def introspect(db, raw, assertion, issuer, now):
         return {"active": False}
     return {
         "active": True,
+        **options.option_fields(family.option_id),
         "issuer": canonical_origin(issuer),
         "account_id": str(family.user_id),
         "device_id": str(device.id),
@@ -641,10 +684,12 @@ async def revoke_device(db, device_id, now, *, bump_epoch=True):
             .values(authorization_epoch=Device.authorization_epoch + 1)
         )
     await db.execute(
-        update(BridgeHttpEndpoint)
-        .where(BridgeHttpEndpoint.device_id == device_id)
-        .values(enabled=False)
+        update(BridgeHttpChallenge)
+        .where(BridgeHttpChallenge.device_id == device_id, BridgeHttpChallenge.consumed_at.is_(None))
+        .values(consumed_at=now)
     )
+    for model in (BridgeHttpEndpoint, BridgeHttpOption):
+        await db.execute(update(model).where(model.device_id == device_id).values(enabled=False))
     await db.execute(
         update(BridgeHttpFamily)
         .where(BridgeHttpFamily.device_id == device_id)

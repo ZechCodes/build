@@ -1,12 +1,12 @@
 {
-  "sourceTask": 895,
-  "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+  "sourceTask": 2196,
+  "sourceCommit": "60f2d0303c902e091fcf03b043a7b4135335cd0d",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17",
+  "sha256": "9151571d2fc4e56ed6026285a57865d8a4ea2e0d5c71c278d85872c8b803e6bc",
   "predecessor": {
-    "sourceTask": 748,
-    "sourceCommit": "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
-    "sha256": "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436"
+    "sourceTask": 895,
+    "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+    "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17"
   },
-  "scope": "#895 adds optional owner-authorized Direct HTTPS setup."
+  "scope": "#2196 adds optional workspace suspension and resume."
 }

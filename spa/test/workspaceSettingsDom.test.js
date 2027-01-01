@@ -22,6 +22,7 @@ vi.mock("../src/core/notify.js", () => ({
 
 let settingsFeedListener;
 vi.mock("../src/core/taskFeed.js", () => ({
+  refreshFeed: async () => {},
   subscribeFeed: (listener) => {
     settingsFeedListener = listener;
     return () => { settingsFeedListener = null; };
@@ -106,6 +107,21 @@ describe("the workspace settings sheet", () => {
     expect($("#wsdelete").disabled).toBe(true);
     expect($("#wsdelete").title).toBe("Unlock the workspace to delete it");
     $("#wsdelete").click();
+    expect(confirmAction).not.toHaveBeenCalled();
+  });
+
+  it("lets a supported device resume the same workspace from settings", async () => {
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "workspace-size-support" }, { supportsSuspension: true });
+    const callRpc = open();
+    settingsFeedListener({ workspaces: [{
+      ...WORKSPACE, deviceId: "dev-1", locked: true, status: "suspended",
+      suspension_size: { before_bytes: 20000000, freed_bytes: 18000000, retained_bytes: 2000000 },
+    }] });
+    await vi.waitFor(() => expect($("[data-workspace-suspension]")?.textContent).toBe("Resume"));
+    expect($("#wsdelete").disabled).toBe(true);
+    expect($("[data-suspension-controls]").textContent).toContain("18.0 MB freed · 2.0 MB kept");
+    $("[data-workspace-suspension]").click();
+    await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("workspace.resume", { workspace_id: "ws-1" }));
     expect(confirmAction).not.toHaveBeenCalled();
   });
 

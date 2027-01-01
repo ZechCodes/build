@@ -2937,7 +2937,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.91.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.91.0 adds workspace suspension and resume (#2196).
   3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
   and optional `processor_series` to `device.metrics_history` (#2190).
@@ -6312,6 +6313,70 @@ Before explicit reclaim deletes the workspace, it moves the checkout tree
 aside, rechecks Git and the checkout identity, and then deletes immediately.
 A save at the original path is outside that tree. Reclaim cannot preserve
 writes made through files opened before reclaim.
+
+**Suspension** (#2196). Project settings → Workspaces and Workspace settings
+offer Suspend and Resume for managed workspaces on bridges that advertise
+both methods. The rail keeps the workspace and its conversation visible.
+`workspace.suspend` with `preview: true` answers the current allocated size,
+retained size and all known blockers. Confirming runs the checks again.
+The project agent uses `suspend_workspace` for work it may return to,
+`reclaim_workspace` for finished work, and `resume_workspace` to reopen the
+existing checkout. `list_workspaces` and `workspace.list` carry the suspended
+status and space figures.
+
+The workspace manifest retains its original identity, paths, settings and
+conversation ownership. A suspension journal records each checkout, its source
+repository identity, named branch, commit, retained paths and the phase of the
+operation. The bridge reads that journal at startup before run recovery. It
+reuses the workspace and Git source reservations and stops idle agents and
+terminals after preflight. Source directories added after workspace creation
+carry explicit provenance. Shared and unrecoverable additions stay in place.
+Legacy directory IDs matching their recorded addition mounts also identify
+additions. Other legacy records receive the inherited-directory checks.
+
+Suspension requires a verifiably clean, named checkout. It reports dirty
+files, private stashes, ongoing Git operations and unsafe paths with actions
+to fix them. Linked worktrees retain their source administration and shared
+stash and receive a suspension lock. For private clones, the source's
+reachable commits determine which
+named branches need saving. A guarded create or fast-forward verifies the old
+tip, refuses occupied branches and records ownership of the change in the
+reflog. Build branch deletion checks the source guard before and after removal.
+The saved clone metadata includes origin, branches, index, reflogs and local
+Git config. The journal pins the linked checkout's expected commit and each
+recoverable private ref and reflog tip under transaction-owned source refs.
+Those refs survive ordinary branch deletion and Git garbage collection. Build
+releases them after rollback or completed resume.
+A Rift checkout also keeps the registration needed to reattach its original
+marker after Rift garbage collection.
+
+Checkout trees are staged by no-replace rename after workspace processes stop.
+Build rechecks the staged status, branch and HEAD for each checkout. It also
+compares all named refs and checks for stashes before moving private Git
+metadata. Paths that Git cannot recreate move into private storage under the
+same workspace root. Build discards an output directory, including Python
+`__pycache__`, when Git and libgit2 agree on the root and its files. Empty
+descendant directories can be absent from Git's listing, but libgit2 must
+still report them ignored. Nested repositories, files on other mounts, and
+unknown Git objects are held or refused. Freed bytes describe allocated files removed
+from the staged tree. The filesystem can share blocks across reflink copies.
+No suspension operation makes a second copy of an ignored file.
+
+Resume verifies the source and exact branch tip, checks checkout occupancy and
+available space, and recreates checkouts in private staging before publishing
+the original paths and checkout folder permissions. A collision leaves the
+existing path and saved local files intact. Startup rolls back an interrupted
+suspend or resume and finishes
+committed cleanup. A rollback that needs an operator keeps the journal and
+blocks workspace writers until the recorded paths or refs are restored.
+
+Suspended paths are excluded from reclaim, size measurements and the Git
+watcher subjects. Durable task notices, alerts and digests stay on their
+existing conversations. Explicit direct posts and assignment delivery request
+resume before handing a turn to the existing recipient. The regular delivery
+queue releases earlier notices in that conversation after resume. Managed
+manifests use a locked recovery state that older bridges can read. The new
+bridge projects the suspension-specific status and space fields to clients.
 
 **Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces
 section of Project settings asks for the rest: opening it calls `workspace.measure_sizes`, which queues a

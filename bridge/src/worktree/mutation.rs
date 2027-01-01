@@ -451,6 +451,7 @@ impl WorktreeManager {
     /// Delete `branch` only while it still points at `expected_head` — a branch
     /// that moved since it was read carries work the caller never saw.
     pub fn delete_branch_at(&self, branch: &str, expected_head: &str) -> Result<(), WorktreeError> {
+        self.refuse_protected_branch_deletion(branch)?;
         run_git(
             &self.repo_path,
             &["update-ref", "-d", &local_branch_ref(branch), expected_head],
@@ -582,6 +583,7 @@ impl WorktreeManager {
     /// Drop `branch` from the project repo. Only deletable once nothing has it
     /// checked out; already gone is done.
     pub(super) fn delete_branch(&self, branch: &str) -> Result<(), WorktreeError> {
+        self.refuse_protected_branch_deletion(branch)?;
         let repo = git2::Repository::open(&self.repo_path)?;
         let found = repo.find_branch(branch, git2::BranchType::Local);
         match found {
@@ -591,6 +593,15 @@ impl WorktreeManager {
         }
         Ok(())
     }
+    fn refuse_protected_branch_deletion(&self, branch: &str) -> Result<(), WorktreeError> {
+        if crate::workspace::suspension::branch_protected(&self.repo_path, branch) {
+            return Err(WorktreeError::Refused(format!(
+                "A suspended workspace needs branch {branch}. Resume the workspace before deleting the branch."
+            )));
+        }
+        Ok(())
+    }
+
     /// The path a restore is allowed to act on: the one this manager would have
     /// given the checkout. A recorded path that is not it, or a name that could
     /// climb out of the root, is refused before anything is read from disk.
@@ -669,7 +680,9 @@ impl WorktreeManager {
                 Err(error) if error.code() == git2::ErrorCode::NotFound => false,
                 Err(error) => return Err(error.into()),
             };
-        if !deletes_branch {
+        if deletes_branch {
+            self.refuse_protected_branch_deletion(&worktree.recorded_branch)?;
+        } else {
             self.publish_before_removal(worktree)?;
         }
         self.remove_checkout(&worktree.path)?;

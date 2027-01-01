@@ -2,6 +2,8 @@
 //! fixed when the registry opens; a manifest cannot redefine that boundary.
 //! Destructive walks use directory descriptors and never traverse a link.
 
+mod suspension;
+
 use super::artifacts::Artifact;
 use super::Budget;
 use sha2::{Digest, Sha256};

@@ -409,7 +409,9 @@ impl AppState {
     ) -> BTreeMap<String, CheckoutSubject> {
         let mut subjects = BTreeMap::new();
         for (id, active) in &self.runs {
-            if active.run.state == crate::run::RunState::Archived {
+            if active.run.state == crate::run::RunState::Archived
+                || self.suspended_workspace_at(&active.worktree.path).is_some()
+            {
                 continue;
             }
             let root = self.snapshot_run_git_root(id, &active.worktree.path, ownership);
@@ -450,6 +452,9 @@ impl AppState {
                 continue;
             };
             for checkout in &scan.worktrees {
+                if self.suspended_workspace_at(&checkout.path).is_some() {
+                    continue;
+                }
                 subjects.insert(
                     checkout.id.clone(),
                     CheckoutSubject {

@@ -32,6 +32,8 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+pub(crate) mod suspension;
+pub(crate) use branch_delete::checkouts::held_elsewhere as suspension_branch_hold;
 mod removal_aliases;
 pub(in crate::app) mod removal_scope;
 pub(in crate::app) mod scoped;
@@ -493,14 +495,10 @@ impl AppState {
             .get(&workspace_id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {workspace_id}"))?;
-        if workspace.status != crate::workspace::WorkspaceStatus::Ready {
-            return Err(format!(
-                "workspace.ensure_conversation: workspace is {:?}",
-                workspace.status
-            )
-            .to_lowercase());
-        }
-        if let Some(run_id) = self.workspace_conversation_owner(&workspace) {
+        if let Some(run_id) = self.workspace_conversation_owner(&workspace).filter(|_| {
+            workspace.status == crate::workspace::WorkspaceStatus::Ready
+                || workspace.suspension.is_some()
+        }) {
             return Ok(json!({
                 "workspace_id": workspace_id,
                 "entity_id": run_id,
@@ -508,6 +506,13 @@ impl AppState {
             }));
         }
 
+        if workspace.status != crate::workspace::WorkspaceStatus::Ready {
+            return Err(format!(
+                "workspace.ensure_conversation: workspace is {:?}",
+                workspace.status
+            )
+            .to_lowercase());
+        }
         self.refuse_conversation_in_removing_checkout(&workspace.root)?;
         let model_choice = model_choice_from(params, self.default_harness)?;
         self.cli_readings.admit_choice(&model_choice)?;
@@ -1521,7 +1526,7 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
         "project_id": workspace.project_id,
         "name": workspace.name,
         "root": workspace.root.display().to_string(),
-        "status": workspace.status,
+        "status": workspace.suspension.as_ref().map_or_else(|| json!(workspace.status), |saved| json!(saved.wire_status())),
         "finished_at": workspace.archived_at,
         // False for a checkout Build only adopted. A row with no conversation
         // has no work summary and no Done to offer, and saying which of the
@@ -1542,6 +1547,9 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             "error": directory.error,
         })).collect::<Vec<_>>()
     });
+    if let Some(suspension) = &workspace.suspension {
+        value["suspension_size"] = json!(suspension.space);
+    }
     if workspace.archived_at.is_none() {
         value
             .as_object_mut()

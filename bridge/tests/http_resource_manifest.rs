@@ -101,7 +101,7 @@ fn retired_legacy_writes_keep_http_routes_for_structured_refusals() {
             "missing compatibility route {method}"
         );
     }
-    assert_eq!(manifest["operations"].as_array().unwrap().len(), 223);
+    assert_eq!(manifest["operations"].as_array().unwrap().len(), 225);
 }
 
 #[test]
@@ -225,5 +225,30 @@ fn secret_management_resources_are_post_with_distinct_caps() {
         assert_eq!(operation["path"], path);
         assert_eq!(operation["requestMaxBytes"], max_bytes);
         assert_eq!(operation["requires_events"], false);
+    }
+}
+
+#[test]
+fn workspace_suspension_has_explicit_http_resources() {
+    let manifest = json(root().join("fixtures/api/http/resource-manifest.json"));
+    for (method, path) in [
+        (
+            "workspace.suspend",
+            "/v1/workspaces/{workspace_id}/suspensions",
+        ),
+        (
+            "workspace.resume",
+            "/v1/workspaces/{workspace_id}/resumptions",
+        ),
+    ] {
+        let row = manifest["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["method"] == method)
+            .unwrap_or_else(|| panic!("missing {method}"));
+        assert_eq!(row["verb"], "POST");
+        assert_eq!(row["path"], path);
+        assert_eq!(row["requires_events"], false);
     }
 }

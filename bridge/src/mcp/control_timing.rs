@@ -71,6 +71,8 @@ pub(crate) fn writer(frame: &serde_json::Value) -> &'static str {
             "set_workspace_name"
             | "create_workspace"
             | "delete_workspace"
+            | "suspend_workspace"
+            | "resume_workspace"
             | "reclaim_workspace"
             | "add_workspace_agent"
             | "remove_workspace_agent"

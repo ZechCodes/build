@@ -73,7 +73,7 @@ mod updates;
 mod watchers;
 mod webhook_delivery;
 mod webhooks;
-mod workspaces;
+pub(crate) mod workspaces;
 mod worktrees;
 
 #[cfg(test)]

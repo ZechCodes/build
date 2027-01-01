@@ -163,6 +163,8 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "workspace.finish",
     "workspace.init_git",
     "workspace.reclaim",
+    "workspace.resume",
+    "workspace.suspend",
     "workspace.remove_directory",
     "workspace.rename",
     "workspace.set_locked",

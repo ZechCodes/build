@@ -141,6 +141,18 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             WorkspaceDeleteResult
         ),
         v1_method!(
+            "workspace.suspend",
+            workspace_suspend,
+            WorkspaceSuspendParams,
+            WorkspaceSuspensionResult
+        ),
+        v1_method!(
+            "workspace.resume",
+            workspace_resume,
+            WorkspaceIdParams,
+            WorkspaceSuspensionResult
+        ),
+        v1_method!(
             "workspace.measure_sizes",
             workspace_measure_sizes,
             WorkspaceMeasureSizesParams,
@@ -170,6 +182,29 @@ pub struct WorkspaceListParams {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct WorkspaceIdParams {
     pub workspace_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspendParams {
+    pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspensionSize {
+    pub before_bytes: u64,
+    pub freed_bytes: u64,
+    pub retained_bytes: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspensionResult {
+    pub workspace_id: String,
+    pub status: String,
+    pub before_bytes: u64,
+    pub retained_bytes: u64,
+    pub freed_bytes: u64,
 }
 
 /// The user's removal guard. Agents have no corresponding MCP action.
@@ -328,8 +363,10 @@ pub struct WorkspaceRow {
     pub project_id: String,
     pub name: String,
     pub root: String,
-    /// `provisioning`, `ready`, `finished`, `failed` or `recovery_blocked`.
+    /// Includes suspend and resume states on a bridge with those verbs.
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_size: Option<WorkspaceSuspensionSize>,
     /// Whether an agent created this workspace. Older peers omit the field.
     #[serde(default)]
     pub created_by_agent: bool,
@@ -717,6 +754,29 @@ fn workspace_reclaim(
     answer(app.workspace_reclaim(&params.wire(), &crate::tracker::Actor::User)).map_err(refine)
 }
 
+fn workspace_suspend(
+    app: &mut AppState,
+    params: WorkspaceSuspendParams,
+) -> Result<Answer<WorkspaceSuspensionResult>, ApiError> {
+    use crate::app::workspaces::suspension::Action;
+    let action = if params.preview {
+        Action::Preview
+    } else {
+        Action::Suspend
+    };
+    answer(app.workspace_suspension(&params.workspace_id, action))
+}
+
+fn workspace_resume(
+    app: &mut AppState,
+    params: WorkspaceIdParams,
+) -> Result<Answer<WorkspaceSuspensionResult>, ApiError> {
+    answer(app.workspace_suspension(
+        &params.workspace_id,
+        crate::app::workspaces::suspension::Action::Resume,
+    ))
+}
+
 /// Queue the size walks and answer at once; nothing is walked here.
 fn workspace_measure_sizes(
     app: &mut AppState,
@@ -800,6 +860,12 @@ mod tests {
     #[test]
     fn the_workspace_reclaim_fixture_round_trips() {
         round_trips("workspace.reclaim");
+    }
+
+    #[test]
+    fn workspace_suspension_wire_fixtures_round_trip() {
+        round_trips("workspace.suspend");
+        round_trips("workspace.resume");
     }
 
     #[test]

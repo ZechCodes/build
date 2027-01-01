@@ -28,7 +28,12 @@ export function createAutomaticHistory(accountId, current) {
       const winner = active.get(device.id);
       if (winner?.pairing === pairing) {
         const route = routes.find((item) => item.key === winner.key);
-        if (route) return { ...automaticPlan(https, rtc, route), automaticKey: winner.routeSetKey };
+        if (route) {
+          // Report the live transport to callers, but schedule the next
+          // connection independently. Never inherit another route's fields.
+          const { automaticRoutes } = automaticPlan(https, rtc, route);
+          return { ...route, automaticRoutes, automaticKey: winner.routeSetKey };
+        }
       }
       const hint = saved.get(device.id);
       const preferred = hint?.pairing === pairing ? routes.find((route) => routeId(route) === hint.route) : null;

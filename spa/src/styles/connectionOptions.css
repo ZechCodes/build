@@ -64,6 +64,13 @@
   border-color: var(--selected-border);
 }
 
+#connection-encryption-note {
+  display: block;
+  margin-top: .25rem;
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
 .connection-encryption-label {
   color: var(--text);
   font-weight: 550;

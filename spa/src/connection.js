@@ -571,10 +571,10 @@ async function connectOnce(deviceId, attempt) {
     ? await raceAutomatic(routes, attempt, {
       current,
       choose: (route) => chooseAutomaticRoute(deviceId, selection, route),
-      dial: (route, child, candidate) => dial(route, child, { ...candidate, prepare: checkCandidate }),
+      dial, prepare: checkCandidate,
     })
     : await dial(selection, attempt, null);
-  if (current() && listedDevice(deviceId)?.pairing_generation) {
+  if (current() && selection.automaticKey) {
     void rememberAutomaticRoute(deviceId, deviceTransportFor(deviceId)).catch(() => {});
   }
   return connected;

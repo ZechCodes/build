@@ -140,7 +140,9 @@ export async function rememberAutomaticRoute(deviceId, route) {
   // The WebRTC-only plan skips the race. Record its winner too so that
   // receiving the first Direct address preserves the live connection.
   if (route.automaticKey && !route.automaticRoutes) runtime.history.choose(device, route, route);
-  if (route.kind === "webrtc" || route.source === "direct" || route.source === "hosted") await runtime.history.remember(device, route);
+  // Older listings still need live-session continuity, but their hints
+  // must not be persisted without a pairing generation.
+  if (device.pairing_generation) await runtime.history.remember(device, route);
 }
 
 export function cachedTerminalTransport(deviceId, activeKey) {

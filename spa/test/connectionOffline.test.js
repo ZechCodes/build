@@ -31,8 +31,7 @@ vi.mock("../src/core/httpConnections.js", async (importOriginal) => ({
   usesHttp: (id) => resolvedTransport(id).kind === "http",
   deviceTransportFor: (id) => resolvedTransport(id),
   chooseAutomaticRoute: (id, selection, route) => http.resolved.set(id, {
-    ...automaticPlan(selection.automaticRoutes.filter((item) => item.kind === "http"),
-      selection.automaticRoutes.find((item) => item.kind === "webrtc"), route),
+    ...route, automaticRoutes: selection.automaticRoutes, automaticKey: selection.automaticKey,
   }),
   httpEndpointFor: (...args) => http.endpoint(...args),
   rememberHttpTerminalMode: async () => {},
@@ -2852,15 +2851,17 @@ describe("explicit HTTP selection with independent relay presence", () => {
       const connecting = connectDevice(id).then((context) => {
         times.push(Math.round((performance.now() - start) * 10) / 10);
         expect(canAnswer(context)).toBe(true);
-        expect(context.session.transport === "http").toBe(home === "reachable");
+        // Only the first POST stalls. The second dial retries Direct
+        // before the earlier WebRTC fallback.
+        expect(context.session.transport === "http").toBe(home === "reachable" || (home === "stalled" && n === 1));
       });
       if (!measure) await vi.advanceTimersByTimeAsync(200);
       await connecting;
     }
     if (measure) process.stdout.write(JSON.stringify({ home, times }) + "\n");
-    else expect(times).toEqual({ none: [35, 35], stalled: [135, 35], reachable: [0, 0] }[home]);
-    expect(http.open.mock.calls.length).toBe({ none: 0, stalled: 1, reachable: 2 }[home]);
-    expect(wire.openPeerLink.mock.calls.length).toBe(home === "reachable" ? 0 : 2);
+    else expect(times).toEqual({ none: [35, 35], stalled: [135, 0], reachable: [0, 0] }[home]);
+    expect(http.open.mock.calls.length).toBe({ none: 0, stalled: 2, reachable: 2 }[home]);
+    expect(wire.openPeerLink.mock.calls.length).toBe({ none: 2, stalled: 1, reachable: 0 }[home]);
     if (measure) vi.useFakeTimers();
   });
 

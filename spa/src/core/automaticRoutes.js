@@ -1,6 +1,7 @@
 import { createDeviceConnectionAttempts } from "./deviceConnectionAttempts.js";
 
 const HEAD_START_MS = 100;
+const TUNNEL_PREFERENCE_MS = 1500;
 const unstable = (link) => link && (link.app.isClosed?.() || link.recovery.snapshot().recovering);
 
 // The order is a hint, never authority. Only the current, authenticated list
@@ -11,25 +12,43 @@ export function automaticPlan(https, rtc, preferred) {
   if (!https.length) return rtc && { ...rtc, automaticKey: JSON.stringify([rtc.key]) };
   const direct = https.filter((route) => route.source !== "hosted");
   const tunnel = https.find((route) => route.source === "hosted");
-  const order = [preferred, direct[0], rtc, ...direct.slice(1), tunnel];
+  // History only ranks Direct addresses. A previous fallback never jumps
+  // ahead of a ready tunnel on a fresh connection.
+  const order = [direct.find(route => route === preferred), ...direct, tunnel, rtc];
   const automaticRoutes = [...new Set(order.filter(Boolean))];
   const [first] = automaticRoutes;
   const automaticKey = JSON.stringify(automaticRoutes.map((route) => route.key).sort());
   return { ...first, automaticRoutes, automaticKey };
 }
 
+// Start the clock at tunnel launch. WebRTC can authenticate in parallel,
+// but its greeting stays provisional until failure or this shorter deadline.
+function tunnelPreference() {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const timer = setTimeout(release, TUNNEL_PREFERENCE_MS);
+  return { pending, finish() { clearTimeout(timer); release(); } };
+}
+
 // Each provisional path has its own attempt. Only commit(), called immediately
 // after a validated hello and before synchronous adoption, may close its peers.
-export function raceAutomatic(routes, parent, { current, choose, dial }) {
+export function raceAutomatic(routes, parent, { current, choose, dial, prepare }) {
   const owners = createDeviceConnectionAttempts();
   const running = new Map();
   const queue = [...routes];
   let next;
   let winner;
+  let preference;
+  const prepareFallback = async (session, link) => {
+    const greeting = await prepare(session, link);
+    await preference.pending;
+    return greeting;
+  };
   const stop = (route) => {
     const active = running.get(route);
     if (!active) return;
     running.delete(route);
+    if (route.source === "hosted") preference?.finish();
     clearTimeout(active.limit);
     owners.retire(route.key);
     active.controller.abort();
@@ -49,6 +68,7 @@ export function raceAutomatic(routes, parent, { current, choose, dial }) {
       }
       choose(route);
       winner = route;
+      preference?.finish();
       clearTimeout(running.get(route).limit);
       clearTimeout(next);
       for (const other of running.keys()) if (other !== route) stop(other);
@@ -68,7 +88,11 @@ export function raceAutomatic(routes, parent, { current, choose, dial }) {
       const limit = setTimeout(() => failed(route, new Error("Connection timed out")), route.kind === "http" ? 5000 : 20000);
       running.set(route, { controller, limit });
       if (queue.length) next = setTimeout(start, HEAD_START_MS);
-      const candidate = { commit: (link) => commit(route, link), signal: controller.signal };
+      if (route.source === "hosted" && queue.length) preference = tunnelPreference();
+      const candidate = {
+        commit: (link) => commit(route, link), signal: controller.signal,
+        prepare: route.kind === "webrtc" && preference ? prepareFallback : prepare,
+      };
       void owners.forDevice(route.key).connect((child) => dial(route, child, candidate)).then((context) => {
         if (route !== winner) return failed(route, new Error("Missing verified greeting"));
         parent.release(owners);

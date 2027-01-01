@@ -76,8 +76,11 @@ function encryptionLabel(option) {
 
 function encryptionSwitch(checked) {
   return `<button type="button" class="connection-encryption" role="switch"
-    aria-checked="${checked}" aria-describedby="connection-detail-automatic">
-    <span>Only use end-to-end encrypted connections</span>
+    aria-checked="${checked}" aria-labelledby="connection-encryption-label" aria-describedby="connection-encryption-note">
+    <span>
+      <span id="connection-encryption-label">Only use end-to-end encrypted connections</span>
+      <span id="connection-encryption-note">For now, only WebRTC qualifies. This excludes Direct HTTPS (including Tailscale) and tunnels.</span>
+    </span>
     <span class="menu-switch-track" aria-hidden="true"></span>
   </button>`;
 }

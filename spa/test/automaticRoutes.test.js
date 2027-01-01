@@ -26,7 +26,7 @@ function run(routes, delays, current = () => true) {
       // Deliberately ignore cancellation before the final adoption guard.
       await new Promise((resolve) => setTimeout(resolve, Math.abs(delays[key])));
       if (delays[key] < 0) throw new Error("refused");
-      await candidate.prepare?.();
+      await candidate.prepare();
       candidate.commit();
       child.release(key);
       return key;

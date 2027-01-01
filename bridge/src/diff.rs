@@ -18,6 +18,8 @@ pub(crate) use counts::forget_missing_checkouts;
 #[cfg(test)]
 pub(crate) use counts::holds_counts_of;
 pub(crate) use saved::diff_between_saved_commits_bounded;
+#[cfg(all(test, target_os = "linux"))]
+mod read_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

@@ -284,6 +284,52 @@ limits to `min(1, current hard)` and the dump filter to zero. Marker cleanup
 runs even when spawn fails; concurrent ordinary forks use their own thread's
 policy.
 
+### Files the daemon maps, and a bus error's trace
+
+Reading a mapped page past the end of a file raises SIGBUS and ends the
+process, and every agent with it. Agents truncate and rewrite files at any
+moment, so the daemon must not map a file an agent can change (#901). It reads
+them into memory instead: a file that shrinks partway through is then a short
+read, which is an error or a retry for that one view.
+
+libgit2 was the code that did it. Upstream maps working files while a diff
+renders, and packs, their indexes, `packed-refs`, the commit graph and loose
+objects. Every build therefore compiles the copy in `bridge/vendor/libgit2-sys`
+with `NO_MMAP` and never links the machine's own; `bridge/vendor/README.md` has
+the patch. `packed_repository_reads_keep_no_file_mappings` fails if a build
+goes back to mapping.
+
+What the daemon still maps:
+
+| what | why it stays |
+| --- | --- |
+| its own program and shared libraries (the loader, and std's symbolizer when it prints a panic backtrace) | installed files, replaced by rename and not edited in place |
+| the `-shm` file beside each SQLite database in WAL mode | private state, not workspace files. SQLite itself only truncates it while nobody else is connected. Database files are not mapped: `mmap_size` stays 0 |
+
+`bridge/src/fatal_trace/linux.rs` covers what is left. On Linux, `serve` installs a
+SIGBUS handler that writes one line to the bridge's log and then lets the
+signal end the process; it never resumes. Core dumps stay off. The line holds
+numbers only:
+
+    fatal SIGBUS tid=… code=2 addr=0x… base=0x… libc=0x… pc=0x…
+
+- `code` is the kernel's reason. 2 fits a page past the end of a truncated
+  file, but doesn't prove it: other bad mappings give 2 as well. Zero or less
+  means a process sent the signal, and then there is no `addr`.
+- `pc` is the faulting instruction. If it lies in the bridge, subtract `base`
+  and pass the result to `addr2line -Cfie` with the same binary. It may instead
+  lie in libc, in `memcpy` for one: subtract `libc` and use that machine's
+  `libc.so.6` with its debug symbols.
+
+There is no backtrace. The unwinder can take a lock, and a handler stuck on one
+would hold the bridge up and hide the cause. For the same reason the line is
+dropped if stderr is a full pipe or socket. A second SIGBUS at the same moment
+can also end the process before the line is out. A forked child logs nothing.
+
+The handler replaces Rust's own for SIGBUS, which prints a message when a stack
+overflow arrives as one. Rust's SIGSEGV handler, which reports the stack
+overflows Linux normally raises, stays.
+
 Exactly 1 is Linux's recursion sentinel: the kernel aborts a piped dump before
 writing any ELF bytes. For file cores, 1 is below the ELF minimum, so no core
 is written. For pipes the kernel otherwise ignores the size limit and passes

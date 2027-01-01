@@ -54,6 +54,7 @@
 //! by an account before anything is written. `uninstall-service` removes it.
 
 mod daemon_secrets;
+mod fatal_trace;
 mod state_instance_lock;
 
 use std::sync::Arc;
@@ -101,6 +102,7 @@ fn main() {
             None => run_main_runtime(dispatch(command)),
         },
         _ => {
+            fatal_trace::install().unwrap_or_else(|error| exit_startup(error));
             let config = bridge_config();
             // Take ownership before recovery can relaunch a helper that
             // changes state. A lock error defers recovery until startup can

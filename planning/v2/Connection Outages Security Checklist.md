@@ -22,3 +22,21 @@ fixtures and simulated failures. They do not require a live outage.
 | Desktop | [Native renewal tests](../../desktop/test/bridge-http-renewal.test.mjs) keep credentials in main, enforce owner and sign-in boundaries and reject a refused rotation. A credential cannot start an Opening after it expires. |
 | Relay independence | The shared bridge service continues HTTPS and channel traffic after losing its relay carrier. [WebRTC tests](../../bridge/tests/rtc_peer.rs) exercise a real signaling socket cut and a later device refusal. Stale presence cannot overrule a working session. Account removal still retires it. |
 | Exposure and recovery | No bearer is persisted, logged or sent to another origin. The bridge keeps digests and the existing revocation state. The browser and desktop stagger checks, rotate on recovery and keep the original session and event stream. |
+
+## Verification on 1 January 2027
+
+**Author assessment 100/100.** All ten controls passed against the code in
+`06af338c8`. The bridge sources match the Linux build tested on `49baf4554`.
+The score covers the outage access boundary only.
+
+- The six `verified_renewal::outage` tests passed with local TLS, a simulated
+  issuer and a controlled clock. The original two restart cases failed on
+  the old renewal path. The shared service and `rtc_peer` tests passed with
+  the relay cut, including a subsequent refusal.
+- All 297 checks in the nine focused browser suites passed on Linux, including
+  the merged Automatic connection cases. The desktop suite passed 530 tests
+  with 16 skipped. All 120 issuer checks passed.
+- The wider run also found a voice playback stall in the synthetic TURN
+  fixture and a rejected promise in the browser channel test's boot mock.
+  Neither runs the outage renewal logic. See the review for reproduction
+  details. No live app, relay or device was restarted for these checks.

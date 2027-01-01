@@ -22,6 +22,9 @@ use crate::mcp::DoneServer;
 
 use super::{Error, PiRpc};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 pub const PROXY_COMMAND: &str = "internal-pi-rpc-mcp-proxy";
 pub const SERVER_COMMAND: &str = "internal-pi-rpc-mcp-server";
 const PARENT_ENV: &str = "BRIDGE_PI_RPC_MCP_PARENT";

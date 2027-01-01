@@ -1,3 +1,4 @@
+import { loadScopedSync } from "./appChunks.js";
 import { pushFence, pushedSince } from "./pushFence.js";
 import { cachedWriteOf, captureCachedRecord, isCachedWrite, mergeCachedAtomically, mergeCachedRecordsTogether, readCached, readCachedMany } from "./localCache.js";
 
@@ -72,7 +73,7 @@ const unownedRoster = { owns: () => false };
 // live ownership callbacks so a legacy request can lose authority on upgrade.
 async function rosterAuthority(deviceId) {
   if (typeof globalThis.navigator?.locks?.request !== "function") return unownedRoster;
-  const { deviceScopedSyncOwns, wakeScopedSync } = await import("./scopedSyncRuntime.js");
+  const { deviceScopedSyncOwns, wakeScopedSync } = await loadScopedSync();
   return { owns: () => deviceScopedSyncOwns(deviceId),
     wake: () => wakeScopedSync(deviceId, (scope) => scope.kind === "device") };
 }

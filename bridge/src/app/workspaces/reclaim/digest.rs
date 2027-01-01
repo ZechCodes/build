@@ -16,7 +16,7 @@ use crate::reclaim::ReclaimPolicy;
 use crate::tracker::TaskEventKind;
 use jiff::civil::Date;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A project still owed today's digest, with the quiet workspaces it lists.
 pub(super) type OwedDigest = (String, Vec<Quiet>);
@@ -25,14 +25,19 @@ impl AppState {
     /// Send today's digest to every project that has not had it, once the
     /// scan time has come. A project with nothing quiet has had it. A digest
     /// that failed to land is tried again next sweep. True when one landed.
-    pub(super) fn send_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) -> bool {
+    pub(super) fn send_idle_digests(
+        &mut self,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+        failures: &HashMap<String, String>,
+    ) -> bool {
         let Some((day, owed)) = self.owed_idle_digests(now_ms, policy) else {
             return false;
         };
         let mut landed = false;
         for (project_id, workspaces) in owed {
             let sent = !workspaces.is_empty()
-                && self.send_idle_digest(&project_id, &workspaces, now_ms, policy);
+                && self.send_idle_digest(&project_id, &workspaces, now_ms, policy, (day, failures));
             if workspaces.is_empty() || sent {
                 self.idle_digest_sent.insert(project_id, day.to_string());
             }
@@ -68,7 +73,7 @@ impl AppState {
         if owed.is_empty() {
             return None;
         }
-        let mut quiet = self.quiet_workspaces_by_project();
+        let mut quiet = self.quiet_workspaces_by_project(day);
         let owed = owed
             .into_iter()
             .map(|project_id| {
@@ -81,16 +86,28 @@ impl AppState {
 
     /// Every quiet workspace the service measures, by project, as its last
     /// verdict stands.
-    fn quiet_workspaces_by_project(&self) -> BTreeMap<String, Vec<Quiet>> {
+    fn quiet_workspaces_by_project(&self, day: Date) -> BTreeMap<String, Vec<Quiet>> {
         let workspaces: Vec<_> = self
             .measured_workspaces(None)
             .filter(|workspace| self.refuse_archived_project(&workspace.project_id).is_ok())
             .filter_map(|workspace| {
+                if let Some(suspension) = &workspace.suspension {
+                    let suspended_on = suspension.automatic_day.as_deref()?.parse::<Date>().ok()?;
+                    let last = self.idle_digest_sent.get(&workspace.project_id);
+                    return (suspension.wire_status() == "suspended"
+                        && suspended_on <= day
+                        && last.is_none_or(|sent| owed_after(sent, suspended_on)))
+                    .then_some((
+                        workspace,
+                        LifecycleRecord::default(),
+                        Some(suspension.space),
+                    ));
+                }
                 let record = self
                     .workspace_lifecycle
                     .get(&workspace.id)
                     .filter(|record| record.idle)?;
-                Some((workspace, record))
+                Some((workspace, record.clone(), None))
             })
             .collect();
         if workspaces.is_empty() {
@@ -98,7 +115,7 @@ impl AppState {
         }
         let ids: Vec<_> = workspaces
             .iter()
-            .map(|(workspace, _)| workspace.id.as_str())
+            .map(|(workspace, _, _)| workspace.id.as_str())
             .collect();
         let linked = self.store.as_ref().map_or_else(
             || Ok(Default::default()),
@@ -111,7 +128,7 @@ impl AppState {
             },
         );
         let mut quiet: BTreeMap<String, Vec<Quiet>> = BTreeMap::new();
-        for (workspace, record) in workspaces {
+        for (workspace, record, suspended) in workspaces {
             quiet
                 .entry(workspace.project_id.clone())
                 .or_default()
@@ -126,8 +143,9 @@ impl AppState {
                         None,
                         None,
                     ),
-                    record: record.clone(),
                     first: !record.listed_since_quiet(),
+                    record,
+                    suspended,
                 });
         }
         quiet
@@ -141,9 +159,10 @@ impl AppState {
         workspaces: &[Quiet],
         now_ms: i64,
         policy: &ReclaimPolicy,
+        (day, failures): (Date, &HashMap<String, String>),
     ) -> bool {
-        let body = notice::quiet_workspaces(workspaces, policy);
-        if let Err(error) = self.tell_project_agent(project_id, body) {
+        let body = notice::digest_with_outcomes(workspaces, policy, failures);
+        if let Err(error) = self.tell_project_agent(project_id, body, day) {
             eprintln!(
                 "workspace reclaim: tell project {project_id} about quiet workspaces: {error}"
             );
@@ -175,16 +194,38 @@ impl AppState {
         true
     }
 
-    fn tell_project_agent(&mut self, project_id: &str, body: String) -> Result<(), String> {
+    fn tell_project_agent(
+        &mut self,
+        project_id: &str,
+        body: String,
+        day: Date,
+    ) -> Result<(), String> {
         let (entity_id, agent_id) = self.digest_recipient(project_id)?;
-        self.post_from_build_and_wake_as(
-            &entity_id,
-            &agent_id,
-            (notice::PHASE, Some(MessageKind::IdleWorkspaces)),
-            |thread, now| {
-                thread.post_user_from_build(body, now);
-            },
-        )
+        let addressed = self.current_service_agent(&entity_id, &agent_id)?;
+        let address = self.resolve_conversation_address(&entity_id, Some(&agent_id))?;
+        self.guard_conversation_reservation(&address)?;
+        let owner = address.conversation_entity_id;
+        let mut run = self.take_run(&owner)?;
+        let write = run
+            .agents
+            .resolve_mut(Some(&address.conversation_id))
+            .map(|agent| {
+                agent
+                    .thread
+                    .post_user_from_build(body, crate::store::now_rfc3339());
+                agent
+                    .thread
+                    .wake_for_last_message(crate::thread::NoticeWake::settled(&agent_id));
+            });
+        if let Err(error) = write {
+            self.finish_run_mutation(owner, run)?;
+            return Err(error);
+        }
+        let mut days = self.idle_digest_sent.clone();
+        days.insert(project_id.to_owned(), day.to_string());
+        self.finish_idle_workspace_digest(owner, run, &days)?;
+        self.enqueue_build_notice(addressed, notice::PHASE, Some(MessageKind::IdleWorkspaces));
+        Ok(())
     }
 
     /// The project agent a digest goes to. Under exclusive Device it is made

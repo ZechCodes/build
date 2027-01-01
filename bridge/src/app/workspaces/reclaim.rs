@@ -30,6 +30,7 @@
 //! same final deadline bounds the child, checks and moves. The reservation
 //! ends before trash is emptied off the mutex.
 
+mod automatic;
 mod capture;
 mod digest;
 mod explicit;
@@ -123,6 +124,7 @@ struct Quiet {
     record: LifecycleRecord,
     /// No digest has listed it since it went quiet.
     first: bool,
+    suspended: Option<crate::workspace::suspension::Space>,
 }
 
 fn now_ms() -> i64 {
@@ -320,14 +322,15 @@ impl AppState {
     }
 
     pub(in crate::app) fn sweep_idle_digests(
-        state: &AppMutex,
+        state: &Arc<AppMutex>,
         now_ms: i64,
         policy: &ReclaimPolicy,
     ) {
+        let failures = Self::auto_suspend_quiet(state, now_ms, policy);
         LoggedAppLock::lock_planned(state, "workspace.reclaim.digest", |app| {
             app.idle_digest_claims(now_ms, policy)
         })
-        .publish_idle_digests(now_ms, policy);
+        .publish_idle_digests(now_ms, policy, &failures);
     }
 
     /// Drop a quiet workspace's build output, under a reservation, and answer
@@ -807,7 +810,7 @@ impl AppState {
     }
 
     /// The newest message in the workspace's conversation.
-    fn conversation_activity_of(&self, workspace: &Workspace) -> Option<i64> {
+    pub(super) fn conversation_activity_of(&self, workspace: &Workspace) -> Option<i64> {
         self.workspace_conversation_owner(workspace)
             .and_then(|owner| self.session_summary(&owner).last_activity_ms)
     }
@@ -846,7 +849,7 @@ impl AppState {
 
     /// One of the user's terminals open anywhere in the workspace. A shell's
     /// tab lasts exactly as long as its process.
-    fn terminal_open_within(&self, root: &Path) -> bool {
+    pub(super) fn terminal_open_within(&self, root: &Path) -> bool {
         self.session_registry.pending_shell_within(root)
             || self
                 .session_registry
@@ -909,7 +912,7 @@ impl AppState {
         policy: &ReclaimPolicy,
     ) {
         self.settle_measured(measured, now_ms, policy);
-        self.publish_idle_digests(now_ms, policy);
+        self.publish_idle_digests(now_ms, policy, &HashMap::new());
     }
 
     /// Keep what was measured and record each prune on its linked tasks.
@@ -963,8 +966,13 @@ impl AppState {
 
     /// Send each project agent its daily digest once it is due, keeping when
     /// each listed workspace was noticed.
-    fn publish_idle_digests(&mut self, now_ms: i64, policy: &ReclaimPolicy) {
-        if self.send_idle_digests(now_ms, policy) {
+    fn publish_idle_digests(
+        &mut self,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+        failures: &HashMap<String, String>,
+    ) {
+        if self.send_idle_digests(now_ms, policy, failures) {
             self.persist_workspace_lifecycle();
             self.publish_workspace_lifecycle();
         }
@@ -1058,7 +1066,7 @@ fn subject_from_workspace(
             .map(|directory| (directory.path.clone(), directory.branch.clone()))
             .collect(),
         holds,
-        conversation_activity_ms,
+        conversation_activity_ms: conversation_activity_ms.max(workspace.resumed_at_ms),
         previous,
         tasks: tasks.unwrap_or_default(),
     }

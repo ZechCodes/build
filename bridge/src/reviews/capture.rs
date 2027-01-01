@@ -392,6 +392,7 @@ mod tests {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            resumed_at_ms: None,
             suspension: None,
         }
     }

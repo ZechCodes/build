@@ -5,6 +5,7 @@ use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::{ReclaimPolicy, Subject};
 use crate::workspace::suspension::{self, Blocker, Prepared};
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
@@ -33,7 +34,16 @@ struct Probe {
     shared: HashSet<String>,
     rift_root: std::path::PathBuf,
     action: Action,
+    automatic: Option<Automatic>,
     prepared: Mutex<Option<ProbeResult>>,
+}
+
+pub(super) struct Automatic {
+    pub(super) day: String,
+    pub(super) now_ms: i64,
+    pub(super) policy: ReclaimPolicy,
+    pub(super) subject: Subject,
+    pub(super) live_policy: ReclaimPolicy,
 }
 
 struct ProbeResult {
@@ -58,7 +68,7 @@ impl DeferredGitWork for Probe {
 
     fn run(&self, _: &Value) -> Result<Value, String> {
         let mut blockers = Vec::new();
-        let result = suspension::inspect(
+        let mut result = suspension::inspect(
             &self.claim.row,
             &self.claim.boundary,
             &self.shared,
@@ -74,6 +84,19 @@ impl DeferredGitWork for Probe {
             blockers.push(Blocker::workspace(
                 "Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts.",
             ));
+        }
+        if let (Some(automatic), Ok(prepared)) = (&self.automatic, &mut result) {
+            let budget = automatic.policy.budget(self.claim.stop.clone());
+            let fresh = automatic
+                .subject
+                .measure(automatic.now_ms, &automatic.policy, &budget);
+            if fresh.idle {
+                prepared.mark_automatic(automatic.day.clone());
+            } else {
+                blockers.push(Blocker::workspace(
+                    "The workspace is no longer quiet or its activity could not be verified.",
+                ));
+            }
         }
         *self.prepared.lock().unwrap() = Some(ProbeResult {
             prepared: result,
@@ -111,8 +134,11 @@ impl DeferredGitWork for Probe {
             self.claim.release(app);
             return Ok(response(&self.claim.row, prepared.space()).into());
         }
-        let retirements =
-            app.retire_workspace_subtree_sessions(self.claim.boundary.expected_root());
+        let retirements = if self.automatic.is_some() {
+            Vec::new()
+        } else {
+            app.retire_workspace_subtree_sessions(self.claim.boundary.expected_root())
+        };
         Ok(VerbReply::deferred(deferred(
             true,
             Change {
@@ -127,6 +153,28 @@ impl DeferredGitWork for Probe {
 impl Probe {
     fn final_blockers(&self, app: &AppState) -> Vec<Blocker> {
         let mut blockers = app.suspension_blockers(&self.claim.row);
+        if let Some(automatic) = &self.automatic {
+            if app.terminal_open_within(self.claim.boundary.expected_root()) {
+                blockers.push(Blocker::workspace(
+                    "A terminal is open. Close it to allow automatic suspension.",
+                ));
+            }
+            if app
+                .conversation_activity_of(&self.claim.row)
+                .is_some_and(|activity| {
+                    automatic.now_ms.saturating_sub(activity) < automatic.policy.idle_after_ms()
+                })
+            {
+                blockers.push(Blocker::workspace(
+                    "There is new activity in the workspace conversation.",
+                ));
+            }
+            if app.reclaim_policy_now() != automatic.live_policy {
+                blockers.push(Blocker::workspace(
+                    "The quiet-workspace settings changed during inspection.",
+                ));
+            }
+        }
         if !self.claim.lease.live()
             || self
                 .aliases
@@ -263,6 +311,15 @@ impl AppState {
         id: &str,
         action: Action,
     ) -> Result<VerbReply, String> {
+        self.begin_workspace_suspension(id, action, None)
+    }
+
+    pub(super) fn begin_workspace_suspension(
+        &mut self,
+        id: &str,
+        action: Action,
+        automatic: Option<Automatic>,
+    ) -> Result<VerbReply, String> {
         let row = self
             .workspaces
             .get(id)
@@ -311,6 +368,7 @@ impl AppState {
                 shared,
                 rift_root,
                 action,
+                automatic,
                 prepared: Mutex::new(None),
             },
         )))

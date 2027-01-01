@@ -123,6 +123,9 @@ pub struct Workspace {
     /// Only the user can change this removal guard. Older manifests are unlocked.
     #[serde(default)]
     pub locked: bool,
+    /// Restoring a checkout starts a new quiet period, even without a new turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resumed_at_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) suspension: Option<Box<suspension::Suspension>>,
 }
@@ -742,6 +745,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            resumed_at_ms: None,
             suspension: None,
         };
         Ok(workspace)
@@ -1150,6 +1154,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: registry_root.join(".locks").join(&id).is_file(),
+            resumed_at_ms: None,
             suspension: None,
         };
         if let Some(proof) = proof {

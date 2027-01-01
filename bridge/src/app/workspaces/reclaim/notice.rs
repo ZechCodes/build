@@ -11,6 +11,7 @@ use crate::templates::{
     MESSAGE_WORKSPACE_QUIET_PRUNED, MESSAGE_WORKSPACE_QUIET_RECLAIMABLE,
     MESSAGE_WORKSPACE_QUIET_TASK,
 };
+use std::collections::HashMap;
 
 /// The phase a quiet-workspace digest's turn is queued under.
 pub(super) const PHASE: &str = "workspace_idle";
@@ -19,7 +20,11 @@ pub(super) const PHASE: &str = "workspace_idle";
 /// everything a decision needs, the ones the user locked in their own group
 /// with what else holds them, then when the user needs to hear about it and,
 /// if any is not locked, how to decide about those.
-pub(super) fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> String {
+pub(super) fn digest_with_outcomes(
+    workspaces: &[Quiet],
+    policy: &ReclaimPolicy,
+    failures: &HashMap<String, String>,
+) -> String {
     let hours = (policy.idle_after.as_secs() / 3600).to_string();
     let count = workspaces.len().to_string();
     let these = if workspaces.len() == 1 {
@@ -30,15 +35,31 @@ pub(super) fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> 
     let quiet = fill(these, &[("count", count.as_str())]);
     let (locked, unlocked): (Vec<&Quiet>, Vec<&Quiet>) = workspaces
         .iter()
+        .filter(|quiet| quiet.suspended.is_none())
         .partition(|quiet| is_locked(&quiet.record));
     let mut groups = Vec::new();
+    let suspended: Vec<_> = workspaces
+        .iter()
+        .filter_map(|quiet| {
+            let space = quiet.suspended?;
+            let bytes = crate::reclaim::human_bytes(space.freed_bytes);
+            let qualifier = if space.upper_limit { "up to " } else { "" };
+            Some(format!(
+                "- {} (workspace {}): {qualifier}{bytes} freed.",
+                quiet.subject.name, quiet.subject.workspace_id
+            ))
+        })
+        .collect();
+    if !suspended.is_empty() {
+        groups.push(format!("Suspended automatically\n{}\nMessage or assign its agent, or resume it, to bring it back.", suspended.join("\n")));
+    }
     if !unlocked.is_empty() {
-        groups.push(lines(&unlocked));
+        groups.push(lines(&unlocked, failures));
     }
     if !locked.is_empty() {
         groups.push(format!(
             "{MESSAGE_WORKSPACES_QUIET_LOCKED}\n{}",
-            lines(&locked)
+            lines(&locked, failures)
         ));
     }
     let digest = fill(
@@ -56,10 +77,22 @@ pub(super) fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> 
     }
 }
 
-fn lines(workspaces: &[&Quiet]) -> String {
+#[cfg(test)]
+fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> String {
+    digest_with_outcomes(workspaces, policy, &HashMap::new())
+}
+
+fn lines(workspaces: &[&Quiet], failures: &HashMap<String, String>) -> String {
     workspaces
         .iter()
-        .map(|quiet| quiet_workspace_line(&quiet.subject, &quiet.record))
+        .map(|quiet| {
+            let line = quiet_workspace_line(&quiet.subject, &quiet.record);
+            if let Some(reason) = failures.get(&quiet.subject.workspace_id) {
+                format!("{line} Build couldn't suspend automatically: {reason}")
+            } else {
+                line
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -210,6 +243,7 @@ mod tests {
             },
             record,
             first: true,
+            suspended: None,
         }
     }
 

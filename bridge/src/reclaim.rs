@@ -265,7 +265,7 @@ impl ReclaimPolicy {
         .collect()
     }
 
-    fn idle_after_ms(&self) -> i64 {
+    pub(crate) fn idle_after_ms(&self) -> i64 {
         i64::try_from(self.idle_after.as_millis()).unwrap_or(i64::MAX)
     }
 

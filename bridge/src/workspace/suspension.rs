@@ -29,6 +29,8 @@ pub(crate) struct Suspension {
     checkouts: Vec<Checkout>,
     #[serde(default)]
     pub(crate) user_locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) automatic_day: Option<String>,
     pub(crate) space: Space,
 }
 
@@ -297,6 +299,7 @@ pub(crate) fn inspect(
             area_identity: None,
             checkouts,
             user_locked: workspace.locked,
+            automatic_day: None,
             space,
         },
         inventories,
@@ -452,6 +455,10 @@ impl Probe<'_> {
 }
 
 impl Prepared {
+    pub(crate) fn mark_automatic(&mut self, day: String) {
+        self.record.automatic_day = Some(day);
+    }
+
     pub(crate) fn space(&self) -> Space {
         let mut space = self.record.space;
         space.freed_bytes = space.before_bytes.saturating_sub(space.retained_bytes);
@@ -899,7 +906,8 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         checkout.git.unprotect(&record.transaction)?;
     }
     record.remove_area(guard, budget)?;
-    let ready = settled_ready(row);
+    let mut ready = settled_ready(row);
+    ready.resumed_at_ms = i64::try_from(crate::agent::now_ms()).ok();
     publish(guard, &ready)?;
     Ok(ready)
 }

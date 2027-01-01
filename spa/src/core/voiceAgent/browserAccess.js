@@ -1,3 +1,4 @@
+import { loadVoiceSocket } from "../appChunks.js";
 import { voiceProofBrowser } from "../../config.js";
 import { httpFailure } from "../httpEndpoint.js";
 import { voiceSelectionFields } from "./serviceIdentity.js";
@@ -78,7 +79,7 @@ export function createBrowserVoiceAccess({
   }
 
   async function dial(held, { takeover, onEnd, tools, startingMap, readStartingMap, selection, localDebug, ...events }, { signal, isCurrent, release }) {
-    const { openVoiceWebSocket } = await import("./wss.js");
+    const { openVoiceWebSocket } = await loadVoiceSocket();
     if (!isCurrent()) throw httpFailure("scope_ended");
     if (!validTakeover(takeover)) {
       throw httpFailure("takeover_stale");

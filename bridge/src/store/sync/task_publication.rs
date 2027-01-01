@@ -96,12 +96,11 @@ pub(in crate::store) fn collect(
     Ok(())
 }
 
-/// A task is in the inbox while the user follows it, or has a question on it to
-/// answer.
+/// Pinned tasks belong in the Inbox even without a follow or an open question.
 pub(super) fn inbox_projection(conn: &Connection, id: &str) -> Result<Option<Value>, StoreError> {
     let raw: Option<(String, bool, bool, String)> = conn
         .prepare_cached(
-            "SELECT s.record,json_extract(s.record,'$.watched')=1 OR json_extract(s.record,'$.has_pending_asks')=1,q.pending_present,s.project_key
+            "SELECT s.record,json_extract(s.record,'$.inbox_pinned_at') IS NOT NULL OR json_extract(s.record,'$.watched')=1 OR json_extract(s.record,'$.has_pending_asks')=1,q.pending_present,s.project_key
              FROM tracker_task_summaries s JOIN tracker_task_query_sources q ON q.task_id=s.task_id
              WHERE s.task_id=?1",
         )?

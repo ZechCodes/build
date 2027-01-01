@@ -63,7 +63,11 @@
 /* Reserve the folders icon and its gap before sharing the remaining text width. */
 .chat-head-crumbs > .chat-head-project { flex-basis:18px; }
 
-/* The icon controls: the bell, More, and an agent's menu. */
+.iconbtn[data-inbox-pin] svg { display:block; width:16px; height:16px; }
+.iconbtn[data-inbox-pin][aria-pressed=true] { color:var(--accent); }
+.iconbtn[data-inbox-pin][aria-pressed=true] svg { fill:currentColor; }
+
+/* The icon controls: the pin, bell, More, and an agent's menu. */
 :is(.chat-head-actions > .chat-head-menus, .task-chat-bar .task-meta-actions) .iconbtn {
   display:grid; place-items:center; width:var(--chat-head-row); height:var(--chat-head-row); padding:0; }
 :is(.chat-head-actions > .chat-head-menus, .task-chat-bar .task-meta-actions) .iconbtn svg {

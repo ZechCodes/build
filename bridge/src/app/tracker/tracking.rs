@@ -5,7 +5,7 @@
 //! — the notices a change delivers — is [`super::notices`]; this file is only
 //! the membership and the per-agent read.
 
-use super::TaskWrite;
+use super::{StoredAnswer, TaskWrite};
 use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::api::ApiError;
 use crate::app::{require_str, AppState};
@@ -166,6 +166,25 @@ impl AppState {
                 .map_err(ApiError::classify)?,
         };
         Ok(json!({ "task": task, "comment_id": comment_id }))
+    }
+
+    pub(crate) fn set_task_inbox_pin(
+        &mut self,
+        task_id: &str,
+        pinned: bool,
+    ) -> Result<Value, String> {
+        let (project, task) = self.tracker_task(task_id)?;
+        let row = if task.inbox_pinned_at.is_some() == pinned {
+            self.task_json_with_live_identities(&project, &task)?
+        } else {
+            let publication = self
+                .tracker_store()?
+                .save_task_inbox_pin(task, pinned)
+                .stored()?;
+            self.publish_observed_task_rows(&project, &publication);
+            self.observed_task_json(&project, &publication.current)
+        };
+        Ok(json!({ "task": row }))
     }
 
     /// `tasks.snooze` / `tasks.unsnooze`. No event: like reading, it is the

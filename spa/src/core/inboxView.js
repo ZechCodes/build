@@ -1,3 +1,5 @@
+import { loadInboxCreate } from "./appChunks.js";
+import { ChunkUnavailable } from "./loadChunk.js";
 import { loadAlerts } from "./alertStore.js";
 import { createConversationInbox } from "./conversationInbox.js";
 import { followEnvironmentNavigation } from "./environmentNavigation.js";
@@ -279,7 +281,7 @@ export function unmountInboxList() {
   foldRecord = null;
 }
 
-// Keep the task editor and its styles out of the shell until creation is requested.
+// The editor may still be loading when its opener goes away.
 async function openCreateEditor(kind, projectKey, anchor) {
   if (kind === "project") {
     const devices = App.devices.filter(device => accepts(App.deviceFilter, device.id));
@@ -289,14 +291,14 @@ async function openCreateEditor(kind, projectKey, anchor) {
   }
   const owner = conversations;
   try {
-    const { openInboxCreate } = await import("./inboxCreate.js");
+    const { openInboxCreate } = await loadInboxCreate();
     if (owner !== conversations || !anchor.isConnected || anchor.closest("[inert]")) return;
     openInboxCreate(kind, {
       projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
       getProjects: () => projects, deviceId: creationDevice(), navigate: openCreated,
     });
   } catch (error) {
-    notifyError("Could not open the editor", messageOf(error));
+    if (!(error instanceof ChunkUnavailable)) notifyError("Could not open the editor", messageOf(error));
   }
 }
 

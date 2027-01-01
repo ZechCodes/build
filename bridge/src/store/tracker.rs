@@ -204,6 +204,28 @@ impl Store {
         })
     }
 
+    /// Save the user's placement without preparing activity, updating the
+    /// timestamp or delivering a notice. Capture the same version for the board.
+    pub(crate) fn save_task_inbox_pin(
+        &self,
+        mut task: Task,
+        pinned: bool,
+    ) -> Result<super::TrackerTaskPublication, StoreError> {
+        self.in_waiting_on_transaction(|tx| {
+            check_task_row_version(tx, &task)?;
+            if task.inbox_pinned_at.is_some() != pinned {
+                task.inbox_pinned_at = pinned.then(super::inbox_pin_time);
+                write_tracker_task(tx, &task)?;
+            }
+            let saved = require_tracker_task(tx, &task.id)?;
+            Ok(super::TrackerTaskPublication {
+                current: ReadTransaction::new(tx).tracker_task_observation(saved)?,
+                related: Vec::new(),
+                stall_cleared_ancestors: Vec::new(),
+            })
+        })
+    }
+
     /// Append quiet bookkeeping without resaving the task or moving it on the board.
     pub fn append_tracker_task_event(&self, event: &TaskEvent) -> Result<(), StoreError> {
         self.append_tracker_task_events(std::slice::from_ref(event))

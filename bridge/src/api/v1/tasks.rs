@@ -85,6 +85,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("tasks.reopen", tasks_reopen, TaskIdParams, TaskAnswer),
         v1_method!("tasks.watch", tasks_watch, TaskIdParams, TaskAnswer),
         v1_method!("tasks.unwatch", tasks_unwatch, TaskIdParams, TaskAnswer),
+        v1_method!(
+            "tasks.set_inbox_pin",
+            tasks_set_inbox_pin,
+            TasksSetInboxPinParams,
+            TaskAnswer
+        ),
         v1_method!("tasks.snooze", tasks_snooze, TasksSnoozeParams, TaskAnswer),
         v1_method!("tasks.unsnooze", tasks_unsnooze, TaskIdParams, TaskAnswer),
         v1_method!(
@@ -127,6 +133,13 @@ pub struct ProjectIdParams {
 pub struct TaskIdParams {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TasksSetInboxPinParams {
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub task_id: String,
+    pub pinned: bool,
 }
 
 /// `tasks.snooze`, since 3.62.0. `until` must be named: a future RFC3339 time,
@@ -996,6 +1009,9 @@ pub struct TaskView {
     /// Since 3.50.0. When Build marked this open task stalled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
+    /// Since 3.92.0 (`inbox.pin`). Omitted when unpinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1333,6 +1349,9 @@ pub struct TaskSummaryReviewView {
 pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
+    /// Since 3.92.0 (`inbox.pin`). Omitted when unpinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2027,6 +2046,13 @@ fn tasks_watch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAn
 
 fn tasks_unwatch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAnswer>, ApiError> {
     answer(app.tasks_unwatch(&params.wire())).map_err(refine)
+}
+
+fn tasks_set_inbox_pin(
+    app: &mut AppState,
+    params: TasksSetInboxPinParams,
+) -> Result<Answer<TaskAnswer>, ApiError> {
+    answer(app.set_task_inbox_pin(&params.task_id, params.pinned)).map_err(refine)
 }
 
 fn tasks_snooze(

@@ -230,6 +230,7 @@ import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
 import { wireAnswerJumps } from "./alertReplies.js";
 import { STARTING_LEVEL } from "./attentionLevel.js";
 import { followDeviceLevels } from "./deviceLevels.js";
+import { followInboxPin, syncInboxPinButton } from "./inboxPinControl.js";
 import { levelBellHtml, mountLevelBell } from "./levelBell.js";
 import { levelFieldHtml, levelParam, mountLevelField } from "./levelField.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
@@ -1647,12 +1648,13 @@ function mountRailOnContext(host, context, swap) {
     return watchState ? { ...agent, watched: watchState.watching } : agent;
   });
   const onDevice = followDeviceLevels(context.deviceId, () => paintLevelBell());
-  /** The conversation a level is picked for, on a device that keeps levels. */
-  const levelPlace = (agent) => (agent && entity.entityId && keepsAlerts(context.deviceId) ? {
+  /** The address shared by the Inbox pin and notification level. */
+  const agentPlace = (agent) => (agent && entity.entityId ? {
     deviceId: context.deviceId, entityId: entity.entityId, agentId: agent.id,
     workspaceId: context.kind === "project" ? null : entity.entityId,
     threadId: controllerForAgent(agent)?.identity.threadId,
   } : null);
+  const levelPlace = (agent) => keepsAlerts(context.deviceId) ? agentPlace(agent) : null;
   const atShownLevel = (agent) => {
     const level = shownLevel({ deviceId: context.deviceId, agentId: agent.id }, agent);
     return { ...agent, level, watched: level !== "muted" };
@@ -4521,7 +4523,15 @@ function mountRailOnContext(host, context, swap) {
     levelBell.update(levelInFocus(), watchInFocus());
   };
 
+  const paintInboxPin = () => {
+    const region = standing() && host.querySelector(HEAD_MENUS_SELECTOR);
+    if (!region) return;
+    const agent = settledAgentInFocus();
+    syncInboxPinButton(region, agentPlace(agent), agent);
+  };
+
   const paintHeadMenus = () => {
+    paintInboxPin();
     paintLevelBell();
     paintSurfaceMenu();
   };
@@ -5296,6 +5306,7 @@ function mountRailOnContext(host, context, swap) {
     if (!firstPaintDone) return;
     paint();
   };
+  const stopFollowingPins = followInboxPin(context.deviceId, paintInboxPin);
   const stopFollowingLevels = onLevelPicked((place) => {
     if (place.deviceId !== context.deviceId || place.agentId !== selectedId || !firstPaintDone) return;
     repaintStrip();
@@ -5432,6 +5443,7 @@ function mountRailOnContext(host, context, swap) {
     unsubscribeFeed();
     stopFollowingAlerts();
     stopAnswerJumps();
+    stopFollowingPins();
     stopFollowingLevels();
     unsubscribeReferenceIndex();
     stopFollowingDevices();

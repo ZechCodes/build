@@ -46,6 +46,7 @@
       "connections_setup",
       "conversation_complete",
       "conversation_reset",
+      "conversation_set_inbox_pin",
       "conversation_set_level",
       "conversation_settings",
       "conversation_snooze",
@@ -181,6 +182,7 @@
       "tasks_review_snapshot",
       "tasks_review_update",
       "tasks_secretDetail",
+      "tasks_set_inbox_pin",
       "tasks_set_level",
       "tasks_snooze",
       "tasks_unsnooze",
@@ -837,6 +839,26 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ConversationResetParams",
         "result": "ConversationReset"
+      }
+    },
+    {
+      "method": "conversation.set_inbox_pin",
+      "operationId": "conversation_set_inbox_pin",
+      "verb": "PUT",
+      "path": "/v1/entities/{entity_id}/conversation-inbox-pin",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "ConversationSetInboxPinParams",
+        "result": "ConversationInboxPin"
       }
     },
     {
@@ -3481,6 +3503,26 @@
         "source": "bridge/src/api/v1/tasks.rs",
         "params": "TasksSecretDetailParams",
         "result": "TaskSecretDetail"
+      }
+    },
+    {
+      "method": "tasks.set_inbox_pin",
+      "operationId": "tasks_set_inbox_pin",
+      "verb": "PUT",
+      "path": "/v1/tasks/{task_id}/inbox-pin",
+      "pathParams": [
+        "task_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TasksSetInboxPinParams",
+        "result": "TaskAnswer"
       }
     },
     {

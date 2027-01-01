@@ -98,9 +98,11 @@ const workspacePayload = () => ({
 });
 
 let settingsAsked;
+const pinRequest = vi.fn(({ agent_id, pinned }) => ({ agent_id, inbox_pinned_at: pinned ? new Date().toISOString() : null }));
 
 let answerLevel, refuseLevel; // let the device answer a pick, or refuse it
 const machineCall = async (method, params) => {
+  if (method === "conversation.set_inbox_pin") return pinRequest(params);
   if (method === "conversation.settings") {
     settingsAsked.push(params);
     return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000 };
@@ -214,6 +216,27 @@ describe("the sections of the conversation's menu", () => {
     expect(groupNamed("Show")).toBe(null);
     expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Detail", "Compact at"]);
   });
+});
+
+it("gives the selected agent a distinct Inbox pin beside the conversation menu", async () => {
+  const { rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js");
+  const pin = () => panel().querySelector(".rail-head [data-inbox-pin]");
+  await mountWorkspaceRail();
+  expect(pin()).toBeNull();
+  await greetBridge(async () => ({ push_events: true, api_version: "3.92.0", capabilities: ["inbox.pin"] }), { deviceId: DEVICE_ID });
+  await vi.waitFor(() => expect(pin()?.getAttribute("aria-pressed")).toBe("false"));
+  expect(pin().querySelector("svg").innerHTML).not.toBe(panel().querySelector(".pinbtn svg").innerHTML);
+  pin().click();
+  expect(pin().getAttribute("aria-label")).toBe("Unpin from Inbox");
+  await vi.waitFor(() => expect(pinRequest).toHaveBeenCalledWith(expect.objectContaining({
+    entity_id: WORKSPACE_OWNER, agent_id: "wa-1", pinned: true,
+  })));
+  await flush();
+  expect(pin().getAttribute("aria-pressed")).toBe("true");
+  await writeRailWorkItem(workspacePayload(), { deviceId: DEVICE_ID });
+  await vi.waitFor(() => expect(pin().title).toBe("Pin to Inbox"));
+  await rememberDeviceMethodSupport(DEVICE_ID, []);
+  await vi.waitFor(() => expect(pin()).toBeNull());
 });
 
 describe("the bell of the open conversation (#575)", () => {

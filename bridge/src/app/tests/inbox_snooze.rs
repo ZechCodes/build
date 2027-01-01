@@ -20,7 +20,7 @@ const ONE: OffsetDateTime = datetime!(2026-08-01 13:00 UTC);
 const UNTIL_ONE: &str = "2026-08-01T13:00:00Z";
 
 /// A bridge started on `root`'s files, in the order `main` restores them.
-fn booted(root: &Path) -> AppState {
+pub(super) fn booted(root: &Path) -> AppState {
     listening(rooted(root))
         .with_config(root.join("config.json"))
         .unwrap()
@@ -32,19 +32,19 @@ fn clock(state: &AppState, at: OffsetDateTime) {
     state.device_signals.snoozes().freeze_at(at);
 }
 
-fn ok(state: &mut AppState, method: &str, params: Value) -> Value {
+pub(super) fn ok(state: &mut AppState, method: &str, params: Value) -> Value {
     let reply = state.handle(req(method, params));
     assert_eq!(reply["ok"], true, "{method}: {reply:?}");
     reply["result"].clone()
 }
 
-fn refused(state: &mut AppState, method: &str, params: Value) -> String {
+pub(super) fn refused(state: &mut AppState, method: &str, params: Value) -> String {
     let reply = state.handle(req(method, params));
     assert_eq!(reply["ok"], false, "{method}: {reply:?}");
     reply["error_code"].as_str().unwrap_or("").to_string()
 }
 
-fn listed(state: &mut AppState, owner: &str, agent: &str) -> Value {
+pub(super) fn listed(state: &mut AppState, owner: &str, agent: &str) -> Value {
     let roster = agent_roster(state, json!({ "entity_id": owner }));
     let agents = roster["result"]["agents"].as_array().unwrap();
     agents
@@ -333,7 +333,7 @@ fn ending_a_chat_dates_it_until_the_next_message_and_leaves_the_rest_alone() {
 }
 
 /// `agent` as a client with an empty cache first reads it, from the board.
-fn on_the_board(state: &mut AppState, agent: &str) -> Value {
+pub(super) fn on_the_board(state: &mut AppState, agent: &str) -> Value {
     let board = ok(state, "board.list", json!({}));
     let rows = board["items"].as_array().unwrap();
     rows.iter()

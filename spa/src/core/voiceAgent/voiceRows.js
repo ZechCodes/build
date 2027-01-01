@@ -5,7 +5,8 @@ import { taskConversationKey } from "../inboxConversations.js";
 import { displayText } from "./displayText.js";
 import { listedRequest } from "./requestText.js";
 
-const PROJECT_AGENT = "Project agent";
+const PROJECT_AGENT = "Project Builder";
+const LEGACY_PROJECT_AGENT = "Project agent";
 const STARTED = new Set(["in_progress", "in_review"]);
 
 const joined = (...parts) => parts.filter(Boolean).join(" · ");
@@ -50,10 +51,11 @@ const agentStatus = ({ done, working }) => done ? "ended" : working ? "working" 
 function projectAgentWords({ project, device, context }) {
   // The short role forms work as addresses. Including them in fuzzy
   // suggestions would rank “Kettle Recipes agent” ahead of “Recipe tester”.
-  const exactAliases = [`${project} agent`, `${project}'s project agent`];
-  const aliases = [PROJECT_AGENT,
-    `${PROJECT_AGENT} for ${project}`, `${project} ${PROJECT_AGENT}`, `${PROJECT_AGENT} for ${project} on ${device}`];
-  return { role: "project agent", context: joined(context, PROJECT_AGENT), aliases, exactAliases };
+  const exactAliases = [`${project} builder`, `${project} agent`, `${project} bot`,
+    `${project}'s project builder`, `${project}'s project agent`];
+  const aliases = [PROJECT_AGENT, LEGACY_PROJECT_AGENT].flatMap((role) =>
+    [role, `${role} for ${project}`, `${project} ${role}`, `${role} for ${project} on ${device}`]);
+  return { role: PROJECT_AGENT, context: joined(context, PROJECT_AGENT), aliases, exactAliases };
 }
 
 /** Tell apart rows that would otherwise read the same, by what else is known of them. */
@@ -110,8 +112,8 @@ export function placedRows(sources, { devices, projects, environments, taskLists
 }
 
 const NAME_BYTES = 120;
-// The bridge accepts 200 bytes of project name, plus the generated " Bot".
-const PROJECT_AGENT_BYTES = 204;
+// The bridge accepts 200 bytes of project name, plus the generated " Builder".
+const PROJECT_AGENT_BYTES = 208;
 const PLACE_BYTES = 64;
 export const voiceRowName = row => displayText(row.name, (row.chat ?? row.target)?.projectAgent ? PROJECT_AGENT_BYTES : NAME_BYTES);
 

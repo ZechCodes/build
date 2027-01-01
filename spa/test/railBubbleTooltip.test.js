@@ -199,7 +199,7 @@ describe("the workspace strip's recorded project coordinator", () => {
 
   it.each([null, "missing-pin"])("never paints a worker as coordinator for recorded pin %j", (pin) => {
     const text = showProjectBubble({ entity_id: "project-owner", pinned_agent_id: pin, agents: [worker] });
-    expect(text).toContain("Project agent");
+    expect(text).toContain("Project Builder");
     expect(text).not.toContain("Worker topic");
     expect(text).not.toContain("Worker name");
   });

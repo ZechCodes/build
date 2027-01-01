@@ -7,6 +7,7 @@ import { dismissAllNotices } from "../src/core/notify.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { ANSWER_BYTES, bytesAsRead } from "../src/core/voiceAgent/listAnswers.js";
+import { publicRow } from "../src/core/voiceAgent/voiceRows.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
 import { ownRequests, steadyCall } from "./voiceRequest.js";
@@ -271,7 +272,7 @@ it("says who is working, on what and where", async () => {
   const call = await voice();
   const { rows, total } = await call("list_agents", { status: "working" });
   expect(total).toBe(1);
-  expect(rows[0]).toMatchObject({ name: "Harbor Site Bot", status: "working", task: "#11 Fix the ferry times",
+  expect(rows[0]).toMatchObject({ name: "Harbor Site Builder", status: "working", task: "#11 Fix the ferry times",
     project: "Harbor Site", environment: "Harbor", device: "The Beast" });
 });
 
@@ -302,8 +303,29 @@ it("tells every project agent apart, and sends to the one that was named", async
   expect(new Set(rows.map(({ project, device }) => `${project} ${device}`)).size).toBe(6);
   expect(new Set(rows.map(({ id }) => id)).size).toBe(6);
   expect(await call("send_instruction", { agent: "Project agent for Relay Tools", text: "Run the tests" }))
-    .toEqual({ status: "delivered", sent_to: { agent: "Relay Tools Bot", project: "Relay Tools", device: "Goblin" } });
+    .toEqual({ status: "delivered", sent_to: { agent: "Relay Tools Builder", project: "Relay Tools", device: "Goblin" } });
   expect(world.sent).toEqual([{ agent: "agent-relay", body: "Run the tests" }]);
+});
+
+it.each(["project builder", "Trailhead builder", "project agent", "Trailhead agent", "Trailhead bot"])(
+  "hears %s for the Project Builder", async (agent) => {
+    const [project] = world.account.feed.projects;
+    project.name = "Trailhead";
+    world.account.feed.projects = [project];
+    const call = await voice();
+    expect(await call("send_instruction", { agent, text: "Check the base" })).toEqual({
+      status: "delivered", sent_to: { agent: "Trailhead Builder", project: "Trailhead", device: "The Beast" },
+    });
+    expect(world.sent).toEqual([{ agent: "agent-harbor", body: "Check the base" }]);
+  },
+);
+
+it("keeps the Builder suffix on the longest coordinator and assignee names", () => {
+  const name = `${"é".repeat(100)} Builder`;
+  const ids = { of: () => "voice-id" };
+  const agent = { kind: "agent", name, target: { projectAgent: true } };
+  expect(publicRow(agent, ids).name).toBe(name);
+  expect(publicRow({ kind: "task", assignee: name }, ids).assignee).toBe(name);
 });
 
 it("asks which when a name fits several agents, and acts on the ID chosen", async () => {
@@ -357,7 +379,7 @@ it("sends to the chat on screen, right after the page changed", async () => {
   const call = await voice();
   openChat("lantern");
   await new Promise((done) => { setTimeout(done, 5); });
-  expect((await call("get_context")).agent).toMatchObject({ name: "Lantern Notes Bot" });
+  expect((await call("get_context")).agent).toMatchObject({ name: "Lantern Notes Builder" });
   expect(await call("send_instruction", { agent: "this agent", text: "Run the tests" })).toMatchObject({ sent_to: { project: "Lantern Notes" } });
   expect(world.sent).toEqual([{ agent: "agent-lantern", body: "Run the tests" }]);
 });

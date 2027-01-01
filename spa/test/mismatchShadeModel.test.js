@@ -149,13 +149,13 @@ describe("the shade", () => {
     const model = shade({ side: "page", place: PAY, chat: agentChat(writer) });
     expect(model.covers).toBe("chat");
     expect(model.note).toBe("Move back to writer");
-    expect(kinds(model)).toEqual(["Project agent", "Workspace agent", "Agent"]);
-    expect(named(model, "Project agent").row).toBe(coordinator);
+    expect(kinds(model)).toEqual(["Project Builder", "Workspace agent", "Agent"]);
+    expect(named(model, "Project Builder").row).toBe(coordinator);
     // The one most recently heard from, never a finished one ahead of it.
     expect(named(model, "Workspace agent").row).toBe(checker);
   });
   it("offers a workspace agent only on a workspace, and a project agent only where one is known", () => {
-    expect(kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor) }))).toEqual(["Project agent", "Agent"]);
+    expect(kinds(shade({ side: "page", place: BUILD, chat: agentChat(editor) }))).toEqual(["Project Builder", "Agent"]);
     expect(kinds(shade({ side: "page", place: SITE, chat: agentChat(builder) }))).toEqual(["Agent"]);
   });
   it("names an open task by its number and title", () => {

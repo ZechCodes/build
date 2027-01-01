@@ -130,14 +130,14 @@ it("reopens an installed phone app on the chat and remembers closing its floatin
     await fresh.getByRole("button", { name: "Close chat" }).tap();
     await fresh.reload();
     const [title, label, artwork] = await boot(fresh, basePath, { closed: true });
-    expect(title).toMatch(/^Open the chat with Build Bot(,|$)/);
+    expect(title).toMatch(/^Open the chat with Build Builder(,|$)/);
     expect(label).toBe(title);
     const icon = await fresh.locator("#inbox-open svg").elementHandle();
     expect(artwork).toBe(await icon.evaluate(svg => svg.outerHTML));
     expect(await icon.evaluate(svg => {
       window.__layoutModules.attention.publishInboxAttentionCount(3);
       return svg.closest("button")?.getAttribute("aria-label");
-    })).toBe("Open the chat with Build Bot, 3 unread notifications");
+    })).toBe("Open the chat with Build Builder, 3 unread notifications");
     expect(await fresh.locator("#side-panel").getAttribute("inert")).not.toBeNull();
     await fresh.locator("#inbox-open").tap();
     await message(fresh).waitFor();

@@ -148,7 +148,7 @@ const agentChoice = (kind, row) => row && { act: AGENT_CHOICE, kind, name: row.n
 /** The project's own agent. A roster from before pins names it by being alone. */
 function projectAgentChoice({ place, rows }) {
   const agents = rows.filter((row) => row.projectKey === place.projectKey && !row.workspaceId);
-  return agentChoice("Project agent", agents.find((row) => row.pinned) || (agents.length === 1 ? agents[0] : null));
+  return agentChoice("Project Builder", agents.find((row) => row.pinned) || (agents.length === 1 ? agents[0] : null));
 }
 
 const liveThenRecent = (left, right) =>

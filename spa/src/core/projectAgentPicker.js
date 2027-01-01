@@ -66,12 +66,12 @@ function dynamicOverrideHarness(choice, fallback) {
 
 function pickerHtml(id) {
   return `<div class="project-agent-picker">
-    <span id="${id}-label" class="create-label project-agent-picker-label">Project agent</span>
+    <span id="${id}-label" class="create-label project-agent-picker-label">Project Builder</span>
     <button type="button" class="project-agent-picker-trigger" aria-expanded="false" aria-controls="${id}-popup" aria-labelledby="${id}-label ${id}-value">
       <span id="${id}-value" class="project-agent-picker-value"></span>
       <span class="project-agent-picker-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
     </button>
-    <div id="${id}-popup" class="project-agent-picker-popup" role="group" aria-label="Project agent choices" hidden></div>
+    <div id="${id}-popup" class="project-agent-picker-popup" role="group" aria-label="Project Builder choices" hidden></div>
   </div>`;
 }
 

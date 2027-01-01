@@ -114,7 +114,7 @@ it("keeps the project badge and distinguishes a review column from live work", a
   host.querySelector('[data-dashboard-tab="active"]').click();
   const detail = id => host.querySelector(`[data-task="${id}"] .task-dashboard-detail`);
   await awaitPaint(() => expect(detail("parent")?.textContent).toBe("Sub-task #3 · In review"));
-  expect(detail("work").textContent).toBe("Working · Agent Build Bot");
+  expect(detail("work").textContent).toBe("Working · Agent Build Builder");
   expect(detail("work").querySelector(".task-avatar[aria-hidden=true] .identity-badge")).not.toBeNull();
 });
 

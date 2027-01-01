@@ -1,4 +1,4 @@
-//! Native Pi through Build's real frame handler, durable chat and scoped MCP.
+//! Pi through Build's real frame handler, durable chat and scoped MCP.
 
 #![cfg(target_os = "linux")]
 
@@ -65,6 +65,12 @@ fn production_discovers_pi_and_resumes_chat() {
     run_in_clean_home("production");
 }
 
+#[test]
+#[ignore = "requires BUILD_TEST_PI_NODE_PREFIX with npm's bin/pi and a native bin/node"]
+fn production_npm_pi_uses_node_and_resumes_chat() {
+    run_in_clean_home("production-node");
+}
+
 fn run_in_clean_home(scenario: &str) {
     let root = tempfile::Builder::new()
         .prefix(PREFIX)
@@ -93,7 +99,13 @@ fn run_in_clean_home(scenario: &str) {
         .env("PI_OFFLINE", "1")
         .env("PI_TELEMETRY_DISABLED", "1")
         .env("BRIDGE_OPENCODE_BIN", "off");
-    if scenario != "production" {
+    if scenario == "production-node" {
+        let prefix = std::env::var_os("BUILD_TEST_PI_NODE_PREFIX").expect("npm prefix");
+        let bin = std::fs::canonicalize(Path::new(&prefix).join("bin")).unwrap();
+        let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+            .unwrap();
+        child.env("PATH", path).env("BRIDGE_PI_BIN", bin.join("pi"));
+    } else if scenario != "production" {
         let native =
             std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path"))
                 .unwrap();
@@ -119,7 +131,12 @@ fn native_pi_sessions_child() {
         .map(PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
     if scenario == "production" {
-        return production(&root, &exe);
+        return production(&root, &exe, None);
+    }
+    if scenario == "production-node" {
+        let pi = PathBuf::from(std::env::var_os("BRIDGE_PI_BIN").unwrap());
+        let node = pi.with_file_name("node").canonicalize().unwrap();
+        return production(&root, &exe, Some(&node));
     }
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
@@ -160,7 +177,16 @@ fn fresh_child_home() -> PathBuf {
     home
 }
 
-fn production(root: &Path, exe: &Path) {
+fn assert_node_session(root: &Path, node: &Path) {
+    // The real RPC extension records the runtime of the session that has
+    // Build's MCP proxy. A fallback to a native Pi cannot satisfy this.
+    let marker = root.join("rpc-executable");
+    let executable = std::fs::read_to_string(&marker).unwrap();
+    assert_eq!(Path::new(&executable).canonicalize().unwrap(), node);
+    std::fs::remove_file(marker).unwrap();
+}
+
+fn production(root: &Path, exe: &Path, node: Option<&Path>) {
     let provider = Provider::start();
     let repo = init_repo(root);
     configure(root, &repo, &provider.address);
@@ -183,7 +209,12 @@ fn production(root: &Path, exe: &Path) {
     let owner = coordinator["run_id"].as_str().unwrap().to_owned();
     let agent = create_worker_through_mcp(&bridge, &provider, &owner);
     first_turn(&bridge, &provider, root, &repo, &owner, &agent);
-    eprintln!("Production Pi discovered on /usr/bin:/bin, created a worker through MCP and received {MCP_REPLY}");
+    if let Some(node) = node {
+        assert_node_session(root, node);
+        eprintln!("Production npm Pi ran under Node, created a worker through MCP and received {MCP_REPLY}");
+    } else {
+        eprintln!("Production Pi discovered on /usr/bin:/bin, created a worker through MCP and received {MCP_REPLY}");
+    }
 
     const NEXT: &str = "mock/next-model";
     bridge.ok(
@@ -203,6 +234,9 @@ fn production(root: &Path, exe: &Path) {
     let bridge = boot();
     resume_turn(&bridge, &provider, root, &owner, &agent, &session, NEXT);
     assert_eq!(provider.first(FOLLOWUP).model, "next-model");
+    if let Some(node) = node {
+        assert_node_session(root, node);
+    }
     eprintln!("Production Pi resumed the same session with history and {NEXT} after restart");
     shutdown_bridge(bridge, root);
 }

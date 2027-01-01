@@ -54,6 +54,7 @@ export default function (pi) {
   });
 
   if (!process.env.BUILD_PI_RPC_PROXY) return;
+  mark("rpc-executable", process.execPath);
   let clearRequested = false;
   const observeCommand = records((command) => {
     if (command.type === "prompt" && command.message?.trim() === "/mcp") {

@@ -813,9 +813,7 @@ impl Store {
 /// fixed-width so clients can compare even same-millisecond pins as strings.
 pub(crate) fn inbox_pin_time() -> String {
     time::OffsetDateTime::now_utc()
-        .format(time::macros::format_description!(
-            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:9]Z"
-        ))
+        .format(&time::format_description::well_known::Iso8601::DEFAULT)
         .expect("UTC pin time formats as RFC 3339")
 }
 

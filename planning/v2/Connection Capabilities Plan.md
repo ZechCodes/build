@@ -6,7 +6,7 @@ Give each device one picker. The bridge offers routes, the account grants access
 
 ## Connection decisions
 
-1. **Automatic.** Try the owner's Direct HTTPS addresses first, then personal WebRTC, then Build WebRTC. Require an explicit choice for every tunnel.
+1. **Automatic.** Include ready Direct HTTPS, WebRTC and existing Build tunnels. The optional encrypted-only switch filters routes before dialing (#968).
 2. **Build TURN.** The Invite preview allowance is **10 GB of TURN egress per account per UTC month** across all devices. Observe and compare with Cloudflare before enforcement.
 3. **Build tunnels.** The Invite preview allowance is **3 hosted tunnels per account**. Keep existing assignments. The proposed idle release policy follows. After 30 days without a client and a week's notice, release the provider tunnel, reserve the hostname and recreate on demand.
 
@@ -27,10 +27,10 @@ Under **Devices & keys → device → Connection**, show the saved choice, avail
 | My tunnel | Bridge | HTTPS tunnel | Ready | The TLS terminator can read and change traffic. Name it when known. |
 | Build HTTPS tunnel | Account | HTTPS tunnel | Set up | Cloudflare can read or change requests, responses, bearer headers and terminal bytes. |
 
-**Automatic** tries eligible Direct HTTPS addresses in saved order, then bridge WebRTC profiles in saved order, then Build WebRTC. Direct avoids signaling and paid relay use. Own ICE settings precede Build's so the owner's servers get first try. Bound each attempt, skip unavailable routes and back off after a round. Show whether WebRTC actually went direct or used TURN. Peers may learn each other's IPs.
+**Automatic** uses the [current app policy](../../ARCHITECTURE.md#connection-state-machine). A future release can also offer bridge WebRTC profiles. Direct avoids signaling and paid relay use. Own ICE settings precede Build's so the owner's servers get first try. Bound each attempt, skip unavailable routes and back off after a round. Show whether WebRTC actually went direct or used TURN. Peers may learn each other's IPs.
 
 - Adding Direct HTTPS in the app or CLI shows the address, who can read traffic and its inclusion in Automatic. Save that consent with the pairing, option, exact origin and termination declaration so a new phone can use the only route immediately. A routine certificate renewal preserves consent. Changing the address or trust terms requires a fresh disclosure. A certificate alone cannot establish who terminates TLS.
-- Treat third-party and unknown termination as a tunnel, including legacy personal URLs until the owner confirms direct termination. **Automatic never probes, provisions, wakes or uses a tunnel.** If only tunnels remain, ask the user to pick one. Explain who can read code, prompts and terminal traffic before saving the pick. Bind it to origin, pairing, operator and disclosure revision. A promotion notice conveys no consent.
+- Treat third-party and unknown termination as a tunnel, including legacy personal URLs until the owner confirms direct termination. Automatic can use an existing, ready Build tunnel unless encrypted-only is on. It never provisions or wakes a tunnel. Personal and unknown routes still require a pin. Resolve notice for existing users before production (#968). Explain who can read code, prompts and terminal traffic before saving the pick. Bind it to origin, pairing, operator and disclosure revision. A promotion notice conveys no consent.
 - A specific pick retries only that option. If unavailable, preserve the choice and offer Retry, Choose another and Automatic. On switch cancel stale attempts and fence late pushes. Require a verified greeting before resubscribing. Terminals, files, wake and voice follow the same selection. Require supported WSS on HTTPS or show an update reason. Never replay uncertain actions or terminal input. See [connection recovery](../../ARCHITECTURE.md#connection-state-machine).
 
 ### One contract
@@ -98,7 +98,7 @@ Separate admission, device approval, signaling, `build_webrtc` and `build_tunnel
 | Population | Rollout |
 | --- | --- |
 | Active redeemed invite | WebRTC by default. The issuer switch `BUILD_INVITE_TUNNELS=1` adds setup on a compatible Linux bridge after capacity approval. The switch defaults off. No new grant creates a tunnel or disables WebRTC. |
-| Existing `tunnel_access=true` member | Grant both. Preserve assignments, generations, hostnames and personal addresses. Require a deliberate tunnel pick on upgrade. |
+| Existing `tunnel_access=true` member | Grant both. Preserve assignments, generations, hostnames and personal addresses. Review existing-user notice before production (#968). |
 | Existing `tunnel_access=false` member | Preserve WebRTC. Migration records a tunnel denial on existing false policy rows, including ambiguous ones. A missing policy row can inherit the invite default. A previous legacy withdrawal stays denied. |
 | Active Skrift administrator without invite | Preserve existing access and grants explicitly. Build `account_type` confers neither. |
 | Never invited | No grants. No app access until the final bridge-only stage. |
@@ -116,7 +116,7 @@ rollback boundary](../../skriftapp/README.md#independent-grants-rollout).
 | Older issuer, any bridge | The issuer ignores the extra claim in the signed proof. Legacy response headers and HTTPS acknowledgement enforce bootstrap. |
 | Current issuer, older bridge | Missing or malformed support restores the old WebRTC rule on the next valid claim. Preserve any existing assignment. A pairing that once required explicit setup keeps that restriction. |
 | Current issuer and bridge, older app | Stable legacy `transport.rtc_allowed`, origin, source and promotion disclosure. An older app does not see a reason to leave its tunnel. |
-| Current issuer, bridge and picker | A signed `independent_rtc: true` final claim enables the pairing's additive `transport.build_webrtc`. Automatic can use Direct HTTPS and WebRTC. A saved pin stays pinned. Each tunnel requires a separate choice. |
+| Current issuer, bridge and picker | A signed `independent_rtc: true` final claim enables the pairing's additive `transport.build_webrtc`. Automatic can also use an existing Build tunnel under #968. A saved pin stays pinned. |
 | Released relay | Admission and 60-second rechecks use the internal `rtc_allowed` decision. Upgrade the relay before using independent withdrawals. |
 | Upgraded relay | Also recheck each new session between owned sockets. Share concurrent checks, keep the last approval on delay or outage, and retire that connection even on late refusal. Accept legacy device replies. No change to the relay wire format. |
 

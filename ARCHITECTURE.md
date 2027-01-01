@@ -11683,7 +11683,8 @@ terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [pairing decision](#independent-connection-grants)
 `transport.build_webrtc` takes precedence when present. If absent, the picker
 uses `transport.rtc_allowed`. A saved choice remains pinned. A new independent
-listing alone never imports a tunnel as the default.
+listing can make an already assigned Build HTTPS tunnel eligible for Automatic.
+It never pins that tunnel or reserves a slot.
 The device listing also includes per-address HTTPS registrations. Only an
 explicit direct termination declaration on a current registration can create
 a Direct HTTPS option. Unknown termination still requires tunnel consent.
@@ -11719,16 +11720,38 @@ ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try only registrations marked Direct and policy-allowed WebRTC. If neither is available, offer the picker. Tunnels, added URLs and unknown termination always require a choice. |
+| Automatic | Try ready Direct HTTPS registrations, policy-allowed WebRTC and the current ready Build HTTPS tunnel. Personal HTTPS, manually added URLs and unknown termination still require a specific choice. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
 | Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
 | First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto a tunnel. |
+| New client, new pairing or later tunnel assignment | Default to Automatic on a new pairing. A later assignment can join a future dial without replacing a live eligible winner. |
+
+**Only use end-to-end encrypted connections** is off by default. The switch
+chooses restricted Automatic in one write, including from a pin. Its distinct
+stored ID `automatic-e2ee` makes the preceding reader block an unknown choice.
+The switch applies to this account and device pairing on this client. Explicit
+pins replace Automatic. During choice restoration the app withholds unmarked
+routes. `automaticEligible` filters the authenticated offers before looking up
+history, scheduling attempts or probing a route. A switch off a disallowed
+route retires the old session. Reconnect, wake and HTTP recovery use the same
+selection. An empty restricted plan blocks with a message in the picker.
+
+WebRTC qualifies even when TURN relays the traffic. The Cloudflare tunnel
+never qualifies. Today's Direct registrations declare termination but do not
+carry a separate owner assurance bound to the current address and key. The
+app treats them as unmarked, including Tailscale names. No URL, certificate
+name or local hint supplies that assurance.
+
+**Open before production (#968).** The dev picker and setup dialog explain
+that Cloudflare can read or change tunnel traffic. Older setup promised a
+separate choice and some account grants required no setup at all. Decide how
+existing users learn of the change before their first Automatic tunnel dial,
+including a losing race. A ready assignment and a promotion notice prove no
+consent. Add any required gate to `automaticEligible` before release.
 
 Automatic remembers the last successful eligible option for each account, device
-and pairing generation. Otherwise the first Direct address goes first. After
-100 ms, start WebRTC if available, then stagger remaining Direct addresses by
-100 ms. Advance immediately after failure. Each attempt owns provisional
+and pairing generation. The scheduling table in `automaticRoutes.js` staggers
+starts by 100 ms and advances immediately after failure. Each attempt owns provisional
 resources until a supported, authenticated `session.hello` wins. Cancel the
 other dials before adoption. An origin excluded by the current document policy
 is skipped without navigation. Run the controlled first and repeat timing

@@ -100,19 +100,15 @@ index 490313e31..2bb4f25a6 100644
              trace!(
                  "drop message from {:?} to {:?} before ICE connection is connected",
 diff --git a/rtc/src/peer_connection/handler/mod.rs b/rtc/src/peer_connection/handler/mod.rs
-index 72661c325..b0c665c59 100644
+index 72661c325..dc3f67ec8 100644
 --- a/rtc/src/peer_connection/handler/mod.rs
 +++ b/rtc/src/peer_connection/handler/mod.rs
-@@ -267,6 +267,12 @@ where
+@@ -267,6 +267,8 @@ where
      }
  
      fn handle_write(&mut self, msg: RTCMessage) -> Result<(), Self::Error> {
-+        // Once the retained tuple expires there is no path to accept new
-+        // application writes. Surface this before the async pipeline takes them.
-+        let ice = self.ice_transport();
-+        if ice.generation != 0 && ice.selected_path().is_none() && ice.handoff().is_none() {
-+            return Err(Error::Other("ICE replacement has no nominated path".into()));
-+        }
++        // An established data channel can enqueue while ICE has no path.
++        // SCTP retains unacknowledged bytes and retransmits after nomination.
          let rtc_message_internal = match msg {
              RTCMessage::DataChannelMessage(data_channel_id, data_channel_message) => {
                  RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {

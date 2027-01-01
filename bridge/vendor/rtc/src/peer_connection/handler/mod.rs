@@ -267,12 +267,8 @@ where
     }
 
     fn handle_write(&mut self, msg: RTCMessage) -> Result<(), Self::Error> {
-        // Once the retained tuple expires there is no path to accept new
-        // application writes. Surface this before the async pipeline takes them.
-        let ice = self.ice_transport();
-        if ice.generation != 0 && ice.selected_path().is_none() && ice.handoff().is_none() {
-            return Err(Error::Other("ICE replacement has no nominated path".into()));
-        }
+        // An established data channel can enqueue while ICE has no path.
+        // SCTP retains unacknowledged bytes and retransmits after nomination.
         let rtc_message_internal = match msg {
             RTCMessage::DataChannelMessage(data_channel_id, data_channel_message) => {
                 RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {

@@ -45,9 +45,17 @@ up to 15 seconds while the replacement gathers and checks. DNS runs
 alongside packet I/O. A failed bind leaves that socket in service. Repeated
 checks never extend the deadline. Nomination moves writes immediately and
 the driver keeps reading delayed packets on the old tuple until its deadline.
-Without a usable path the caller gets a write error. Final close and retirement
-attempt a zero-lifetime Refresh. A release can fail, so expiration and
-explicit revocation still matter. Legacy peers keep their gathering policy.
+Duplicate answers for a generation share a gather. A changed server list
+supersedes a pending lookup even when the ICE credentials stay the same.
+A failed bind waits for the browser's next ICE restart to retry.
+
+While no path is nominated, packet writes fail. Established ordered data
+channels still enqueue into SCTP under the usual send buffer limit. SCTP
+retransmits after nomination, including a delayed packet dropped from two
+renewals back. The bridge's app stall watch still closes after 20 seconds
+without progress on outstanding bytes. Final close and retirement attempt
+a zero-lifetime Refresh. A release can fail, so expiration and explicit
+revocation still matter. Legacy peers keep their gathering policy.
 
 The two `*-turn-renewal.patch` files apply last, one per crate. The local
 `turn_renewal` tests cover nomination, authenticated Allocate, retirement,

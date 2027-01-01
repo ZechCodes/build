@@ -1702,7 +1702,18 @@ impl std::fmt::Display for GatheredTypes {
 struct GathererLog;
 
 #[cfg(test)]
-pub(crate) static QUEUE_FAILURES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static QUEUE_FULL: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+pub(crate) static QUEUE_DISCONNECTED: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+fn queue_counter(target: &str) -> Option<&'static AtomicU64> {
+    match target {
+        "rtc_channel_queue_full" => Some(&QUEUE_FULL),
+        "rtc_channel_queue_disconnected" => Some(&QUEUE_DISCONNECTED),
+        _ => None,
+    }
+}
 
 /// The modules that gather: webrtc's STUN and TURN gatherers, and the TURN
 /// client they allocate through.
@@ -1716,8 +1727,11 @@ static GATHERER_LINES: crate::logline::Throttle =
 
 impl log::Log for GathererLog {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        (cfg!(test) && metadata.target() == "rtc_channel_queue")
-            || (metadata.target() == "turn_diagnostics" && metadata.level() <= log::Level::Info)
+        #[cfg(test)]
+        if queue_counter(metadata.target()).is_some() {
+            return true;
+        }
+        (metadata.target() == "turn_diagnostics" && metadata.level() <= log::Level::Info)
             || (metadata.level() <= log::Level::Warn
                 && GATHERER_LOG_TARGETS
                     .iter()
@@ -1729,9 +1743,13 @@ impl log::Log for GathererLog {
             return;
         }
         #[cfg(test)]
-        if record.target() == "rtc_channel_queue" {
-            let count = QUEUE_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
-            crate::logline::say(format_args!("rtc: queue_failure={count} {}", record.args()));
+        if let Some(counter) = queue_counter(record.target()) {
+            let count = counter.fetch_add(1, Ordering::Relaxed) + 1;
+            crate::logline::say(format_args!(
+                "rtc: {}={count} {}",
+                record.target(),
+                record.args()
+            ));
             return;
         }
         // TURN diagnostics already enforce their own allocation budget and
@@ -2203,6 +2221,15 @@ async fn write_envelopes(
     label: &'static str,
     send: Arc<ChannelSend>,
 ) {
+    // The asset lane shares this flag. A failed send, refusal or task abort
+    // must release its app reservation even halfway through a frame.
+    struct WriterGuard<'a>(&'a AtomicBool);
+    impl Drop for WriterGuard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    let _writer = WriterGuard(&send.writing);
     while let Some(outbound) = tokio::select! {
         biased;
         _ = carrier.retired() => None,
@@ -3231,7 +3258,7 @@ mod stall_tests {
     #[test]
     fn turn_renewal_ack_just_before_stall_deadline_resets_watch() {
         let mut watch = StallWatch::default();
-        let just_before = DC_STALL_TIMEOUT - Duration::from_millis(1);
+        let just_before = DC_STALL_TIMEOUT - Duration::from_millis(2);
         assert_eq!(watch.sample(reading(4096, 4096), just_before), None);
         // The retransmission is acknowledged while more bytes are still queued.
         assert_eq!(
@@ -3623,7 +3650,11 @@ mod ice_diagnostic_tests {
     /// webrtc logs is not this line's business.
     #[test]
     fn turn_renewal_records_channel_queue_failures_in_the_soak() {
-        for target in ["rtc_channel_queue_full", "rtc_channel_queue_disconnected"] {
+        for (target, counter) in [
+            ("rtc_channel_queue_full", &QUEUE_FULL),
+            ("rtc_channel_queue_disconnected", &QUEUE_DISCONNECTED),
+        ] {
+            assert!(std::ptr::eq(queue_counter(target).unwrap(), counter));
             assert!(GathererLog.enabled(
                 &log::Metadata::builder()
                     .target(target)

@@ -492,25 +492,29 @@ fn turn_renewal_supersedes_pending_gather_in_same_generation() {
                 }])
                 .build();
             b.completed.recv().await.unwrap();
+            let (started, release) = crate::runtime::TokioRuntime::delayed_lookup();
             b.peer.set_configuration(pending).await.unwrap();
             negotiate(&a, &b, true).await;
             let from_a = a.gathered(host).await;
-            rt.sleep(Duration::from_millis(80)).await;
+            started.notified().await;
             // A duplicate answer must not complete the still-pending lookup.
             negotiate(&a, &b, false).await;
-            rt.sleep(Duration::from_millis(80)).await;
-            let premature = b.completed.try_recv().is_ok();
+            b.send(&a, "while DNS is paused").await;
+            assert!(
+                b.completed.try_recv().is_err(),
+                "duplicate gather completed before DNS"
+            );
             b.peer.set_configuration(empty).await.unwrap();
             negotiate(&a, &b, false).await;
             b.completed.recv().await.unwrap();
             let from_b = b.gathered(host).await;
+            release.notify_one();
             b.peer.add_ice_candidate(from_a).await.unwrap();
             a.peer.add_ice_candidate(from_b).await.unwrap();
             b.wait_for_nomination().await;
             a.wait_for_nomination().await;
             b.send(&a, "same credentials").await;
-            rt.sleep(Duration::from_millis(1200)).await;
-            assert!(!premature, "duplicate gather completed before DNS");
+            rt.sleep(Duration::from_millis(100)).await;
             assert!(b.completed.try_recv().is_err(), "gather finished twice");
             assert_eq!(
                 server.recv_from(&mut [0; 1024]).unwrap_err().kind(),

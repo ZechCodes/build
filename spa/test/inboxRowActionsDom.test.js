@@ -335,3 +335,94 @@ describe("levels", () => {
     await vi.waitFor(() => expect(sent("conversation.set_level")).toHaveLength(1), WAIT);
   });
 });
+
+describe("Inbox pins", () => {
+  const pinTime = "2026-09-24T11:49:01.123456789Z";
+  const hello = { ...GREETING, api_version: "3.91.0", capabilities: [...GREETING.capabilities, "inbox.pin"] };
+
+  it("projects a pending task pin, then caches both answers without changing activity or unread", async () => {
+    const reply = Promise.withResolvers();
+    answers["tasks.set_inbox_pin"] = ({ pinned }) => pinned ? reply.promise : Promise.resolve({ task: TASK });
+    await boot({ hello });
+    await choose(TASK_KEY, "pin");
+    await vi.waitFor(() => expect(sent("tasks.set_inbox_pin")).toEqual([{ task_id: TASK.id, pinned: true }]), WAIT);
+    expect(button(TASK_KEY, "unpin")).toBeTruthy();
+    expect((await cachedTask()).inbox_pinned_at).toBeFalsy();
+    reply.resolve({ task: { ...TASK, inbox_pinned_at: pinTime } });
+    await vi.waitFor(async () => expect((await cachedTask()).inbox_pinned_at).toBe(pinTime), WAIT);
+    await choose(TASK_KEY, "unpin");
+    await vi.waitFor(async () => expect((await cachedTask()).inbox_pinned_at).toBeFalsy(), WAIT);
+    expect(sent("tasks.set_inbox_pin").at(-1)).toEqual({ task_id: TASK.id, pinned: false });
+    expect(await cachedTask()).toMatchObject({ updated_at: TASK.updated_at, unread_count: 2 });
+    expect(unreadTotal).toBe(5);
+  });
+
+  it("preserves the exact bridge time and serializes a quick reversal without losing its preview", async () => {
+    const first = Promise.withResolvers();
+    answers["conversation.set_inbox_pin"] = ({ pinned }) => pinned ? first.promise : Promise.resolve({ agent_id: AGENT });
+    await boot({ hello, agent: agentFact({ thread_id: "new-chat" }) });
+    await choose(AGENT_KEY, "pin");
+    await vi.waitFor(() => expect(sent("conversation.set_inbox_pin")).toHaveLength(1), WAIT);
+    await choose(AGENT_KEY, "unpin");
+    expect(button(AGENT_KEY, "pin")).toBeTruthy();
+    expect(sent("conversation.set_inbox_pin")).toHaveLength(1);
+    first.resolve({ agent_id: AGENT, inbox_pinned_at: pinTime });
+    await vi.waitFor(() => expect(sent("conversation.set_inbox_pin")).toEqual([true, false].map(pinned => ({
+      entity_id: RUN, agent_id: AGENT, thread_id: "new-chat", pinned,
+    }))), WAIT);
+    await vi.waitFor(async () => expect((await cachedAgent()).inbox_pinned_at).toBeUndefined(), WAIT);
+    expect(unreadTotal).toBe(5);
+  });
+
+  it("follows another client's chat pin and keeps its newer push over a delayed answer", async () => {
+    const reply = Promise.withResolvers();
+    answers["conversation.set_inbox_pin"] = () => reply.promise;
+    await boot({ hello });
+    await landAgent(agentFact({ inbox_pinned_at: pinTime }));
+    await choose(AGENT_KEY, "unpin");
+    await vi.waitFor(() => expect(sent("conversation.set_inbox_pin")).toEqual([
+      { entity_id: RUN, agent_id: AGENT, pinned: false },
+    ]), WAIT);
+    expect(button(AGENT_KEY, "pin")).toBeTruthy();
+    await landAgent(agentFact({ inbox_pinned_at: pinTime, name: "Newer" }));
+    reply.resolve({ agent_id: AGENT });
+    await vi.waitFor(() => expect(button(AGENT_KEY, "unpin")).toBeTruthy(), WAIT);
+    expect(await cachedAgent()).toEqual(agentFact({ inbox_pinned_at: pinTime, name: "Newer" }));
+  });
+
+  it("keeps the cached pin offline and rolls back a refused press", async () => {
+    await boot({ hello, agent: agentFact({ inbox_pinned_at: pinTime }) });
+    modules.contexts.setContextOffline(DEVICE, { offline: true });
+    await choose(AGENT_KEY, "unpin");
+    await vi.waitFor(() => expect(notices()).toContain("Could not unpin"), WAIT);
+    expect(sent("conversation.set_inbox_pin")).toEqual([]);
+    expect(button(AGENT_KEY, "unpin")).toBeTruthy();
+    expect(await cachedAgent()).toEqual(agentFact({ inbox_pinned_at: pinTime }));
+  });
+
+  it("brings back all unread bubbles in place at the snooze deadline, without a read or write", async () => {
+    const pin = { inbox_pinned_at: pinTime, snooze: until(60_000) };
+    await boot({ hello, agent: agentFact(pin), task: { ...TASK, ...pin } });
+    const keys = [AGENT_KEY, TASK_KEY];
+    const order = () => [...document.querySelectorAll('[data-inbox-group="pinned"] .conversation-row')].map(row => row.dataset.key);
+    const before = order();
+    expect(before).toEqual(keys);
+    await landAgent(agentFact({ ...pin, unread_count: 7 }));
+    await vi.waitFor(() => expect(unreadTotal).toBe(0), WAIT);
+    for (const key of keys) expect(rowFor(key).textContent).toContain("zzz");
+    const calls = call.mock.calls.length;
+    vi.setSystemTime(NOW + 60_000);
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.waitFor(() => expect(unreadTotal).toBe(9), WAIT);
+    expect(order()).toEqual(before);
+    for (const key of keys) expect(rowFor(key).querySelector(".conversation-count")).toBeTruthy();
+    expect(call.mock.calls.length).toBe(calls);
+    expect((await cachedAgent()).unread_count).toBe(7);
+    expect((await cachedTask()).unread_count).toBe(2);
+  });
+
+  it("offers no pin on older devices", async () => {
+    await boot({ hello: { ...hello, api_version: "3.90.0" } });
+    for (const key of [TASK_KEY, AGENT_KEY]) expect(shownActions(key)).not.toContain("pin");
+  });
+});

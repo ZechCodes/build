@@ -87,6 +87,17 @@ If the certificate command requires administrator access, run just that
 command with `sudo`. Then run `sudo chown "$(id -u)" cert.pem key.pem`
 and `chmod 600 key.pem`. The bridge user must own the key.
 
+### If you use a private certificate authority
+
+For a certificate issued by your own certificate authority (CA), append
+`--ca /absolute/path/to/root-ca.pem` to the `connections test`,
+`connections add` or `connections profile add` command below. Use the
+CA’s public certificate in PEM format. Keep its private key private.
+
+The flag lets the bridge verify its own certificate.
+Each browser or phone must also trust that CA before it can connect.
+A successful bridge test only checks trust on the bridge computer.
+
 ## Save the address on the bridge
 
 Run these commands on the bridge machine as the bridge user. Replace the

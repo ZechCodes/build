@@ -18,6 +18,7 @@ export const INPUT_SOURCES = {
   "core/compose.js": "compose",
   "core/composeView.js": "compose",
   "core/composer.js": "new conversation / task comment",
+  "core/createProjectForm.js": "createProject.test.js / project name and environment",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceFolders.js": "new environment / workspace advanced folders",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",

@@ -108,7 +108,7 @@ describe('workspace wizard pages',()=>{
     await open({ projectOnly:true });
     expect(dialog().querySelector('#create-work-input').value).toBe('');
     expect(dialog().querySelector('[data-kind="project"]')).toBeNull();
-    clickTarget('environment');
+    expect(dialog().querySelector('#create-project-environment').value).toBe('d1/e1');
     name('Project draft');
     await opened.detach();
 
@@ -119,7 +119,7 @@ describe('workspace wizard pages',()=>{
 
     await open({ projectOnly:true });
     expect(dialog().querySelector('#create-work-input').value).toBe('Project draft');
-    expect(dialog().querySelector('[data-kind="environment"]').getAttribute('aria-pressed')).toBe('true');
+    expect(dialog().querySelector('#create-project-environment').value).toBe('d1/e1');
   });
 
   it.each([true, false])('recovers only the matching creation intent with projectOnly=%s', async projectOnly => {
@@ -435,10 +435,11 @@ describe('New project', () => {
     mocks.read.mockResolvedValue({...snapshot(),features:{d1:{createProject:true,projectOnly:true,addedSources:true}}});
     const navigate=vi.fn();
     await open({projectOnly:true,navigate});
-    clickTarget('environment');
     name('Release');
     expect(dialog().querySelector('[data-branch-preview], #create-work-isolation')).toBeNull();
-    expect(dialog().querySelector('#create-advanced-body').textContent).not.toMatch(/workspace/i);
+    expect(dialog().querySelector('details, #create-workspace-search, [data-create-target]')).toBeNull();
+    expect(dialog().textContent).toMatch(/offline/i);
+    expect(dialog().querySelector('#create-project-environment').classList.contains('create-picker')).toBe(false);
     expect(dialog().textContent).not.toMatch(/workspace|Creates a new task board/i);
     expect(dialog().querySelector('[data-create-go]').textContent).toBe('Create project');
     dialog().querySelector('[data-create-go]').click();
@@ -452,8 +453,7 @@ describe('New project', () => {
   });
   it('announces a first workspace before submitting on an older device', async () => {
     await open({projectOnly:true});
-    expect(dialog().querySelector('[data-branch-preview]')).toBeNull();
-    clickTarget('environment');
+    expect(dialog().textContent).toMatch(/update.*bridge/i);
     expect(dialog().querySelector('[data-create-go]').textContent).toBe('Create project and workspace');
     expect(dialog().querySelector('#create-work-isolation')).not.toBeNull();
     dialog().querySelector('[data-create-go]').click();
@@ -464,6 +464,7 @@ describe('New project', () => {
 
 it('resets the project agent to the chosen device and submits only its override', async () => {
   const current=snapshot();
+  current.devices[0].status="online";
   current.environments.push({id:'e2',name:'Mobile',deviceId:'d2',sources:[{path:'/code/mobile'}]});
   const features={createProject:true,projectOnly:true};
   const options=(provider,model,label)=>({
@@ -473,17 +474,17 @@ it('resets the project agent to the chosen device and submits only its override'
   const agentOptions={d1:options('codex','astra','Astra'),d2:options('claude_adk','sonnet','Sonnet')};
   mocks.read.mockResolvedValue({...current,features:{d1:features,d2:features},agentOptions});
   await open({projectOnly:true});
-  const select=label=>[...dialog().querySelectorAll('[data-kind="environment"]')].find(row=>row.textContent.includes(label)).click();
+  const select=key=>{const menu=dialog().querySelector('#create-project-environment');menu.value=key;menu.dispatchEvent(new Event('change'));};
   const trigger=()=>dialog().querySelector('[data-project-agent-picker] [aria-expanded]');
   const override=()=>{
     trigger().click();
     dialog().querySelector('[data-agent-picker-model="other"]').click();
     expect(trigger().textContent).toContain('Other');
   };
-  select('Platform');
+  select('d1/e1');
   expect(trigger().textContent).toContain('Astra');
   override();
-  select('Mobile');
+  select('d2/e2');
   expect(trigger().textContent).toContain('Sonnet');
   override();
   name('Mobile release');
@@ -491,4 +492,64 @@ it('resets the project agent to the chosen device and submits only its override'
   await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
   expect(mocks.submit.mock.calls[0][0]).toMatchObject({projectAgent:{provider:'claude_adk',model:'other'},withoutWorkspace:true});
   expect(agentOptions.d2.settings.project_agent.model).toBe('sonnet');
+});
+
+it("requires a new choice when the selected model disappears from the device", async () => {
+  const current=snapshot();
+  current.devices[0].status="online";
+  current.features={d1:{createProject:true,projectOnly:true}};
+  const models=[{id:"a",label:"Alpha"},{id:"b",label:"Beta"}];
+  const options={settings:{project_agent:{provider:"claude_adk",model:"a"}},catalog:{providers:[{id:"claude_adk",models}]}};
+  mocks.read.mockResolvedValue({...current,agentOptions:{d1:options}});
+  await open({projectOnly:true});
+  const trigger=()=>dialog().querySelector(".project-agent-picker-trigger");
+  trigger().click();
+  dialog().querySelector('[data-agent-picker-model="b"]').click();
+  const updated=structuredClone(options);
+  updated.catalog.providers[0].models.pop();
+  mocks.read.mockResolvedValue({...current,agentOptions:{d1:updated}});
+  mocks.follow();
+  await vi.waitFor(()=>expect(dialog().textContent).toMatch(/no longer available/i));
+  dialog().querySelector('[data-create-go]').click();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  trigger().click();
+  dialog().querySelector('[data-agent-picker-model="a"]').click();
+  dialog().querySelector('[data-create-go]').click();
+  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+  expect(mocks.submit.mock.calls[0][0].projectAgent).toEqual({provider:"claude_adk",model:"a"});
+});
+
+it("does not submit an environment that disappeared while the form was open", async () => {
+  const current=snapshot();
+  current.devices[0].status="online";
+  mocks.read.mockResolvedValue(current);
+  await open({projectOnly:true});
+  name("Existing draft");
+  mocks.read.mockResolvedValue({...current,environments:[{...current.environments[0],id:"e3",name:"Docs"}]});
+  mocks.follow();
+  const menu=dialog().querySelector("#create-project-environment");
+  await vi.waitFor(()=>expect(menu.textContent).toContain("Docs"));
+  expect(menu.selectedOptions[0].textContent).toMatch(/Platform.*unavailable/i);
+  dialog().querySelector("[data-create-go]").click();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  menu.value="d1/e3";
+  menu.dispatchEvent(new Event("change"));
+  dialog().querySelector("[data-create-go]").click();
+  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+  expect(mocks.submit.mock.calls[0][0]).toMatchObject({target:{id:"e3"},name:"Existing draft"});
+});
+
+it("restores the project agent after a device comes online without replacing the folder list", async () => {
+  const current=snapshot();
+  current.features={d1:{createProject:true,projectOnly:true,addedSources:true}};
+  mocks.read.mockResolvedValue(current);
+  await open({projectOnly:true});
+  const folders=dialog().querySelector("[data-folder-drafts]");
+  expect(dialog().textContent).toMatch(/offline/i);
+  const devices=current.devices.map(device=>({...device,status:"online"}));
+  mocks.read.mockResolvedValue({...current,devices});
+  mocks.follow();
+  await vi.waitFor(()=>expect(dialog().querySelector(".project-agent-picker-trigger")).not.toBeNull());
+  expect(dialog().querySelectorAll("[data-folder-drafts]")).toHaveLength(1);
+  expect(dialog().querySelector("[data-folder-drafts]")).toBe(folders);
 });

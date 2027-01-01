@@ -1,8 +1,8 @@
 .route-row, .wave { display: none; }
 
-/* The next four chapters share the morning stage and its moving daylight.
+/* The next three chapters share the morning stage and its moving daylight.
    Outside this opt-in the same elements flow normally in document order. */
-[data-motion] :is(.walk, .conversation, .bench, .code) {
+[data-motion] :is(.walk, .bench, .code) {
   display: block;
   position: absolute;
   inset: 0;
@@ -122,13 +122,19 @@
   clip-path: inset(0 0 calc(74% * (1 - var(--sent))) 0);
 }
 
-/* Concentric sound fronts give way to a wave of mint glass, with one
-   speaker in focus. All four transcript lines stay in the reading order. */
+/* Keep the conversation in reading order as the speaker changes. */
+.voice-demo[data-motion] { height: 225svh; }
 [data-motion] .conversation {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  background: linear-gradient(#f9ffff 0%, #f7fcfff0 36%, #ebf9ffa1 62%, #f1fcff44 80%, #fff);
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: clip;
+  padding: 0;
+  background: linear-gradient(white, #f7fcfff0 36%, #ebf9ffa1 62%, #f1fcff44 80%, white),
+              var(--atrium) center / cover;
 }
 [data-motion] .voice-intro { gap: 6vw; }
 [data-motion] .voice-intro h2 { font-size: min(5.85vw, 9svh); }
@@ -141,6 +147,7 @@
   width: min(37vw, 55svh);
 }
 [data-motion] .voice { width: 100%; }
+[data-motion] .sound::before { height: auto; }
 [data-motion] .sound::after { display: none; }
 [data-motion] .wave {
   display: flex;
@@ -283,24 +290,6 @@
   [data-motion] .changes:not([data-manual]) .merged::after { inset: 42% 4% 47%; }
 }
 
-[data-motion] .signal {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  height: 53vmin;
-  aspect-ratio: 1;
-  pointer-events: none;
-  z-index: 4;
-}
-.signal i {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 2px solid #fff;
-  box-shadow: inset 0 0 0 4px #acfff899, inset 1px 1px 0 5px #008e9770, 0 2px 3px #158ba996, 0 0 18px #fff;
-  background: radial-gradient(closest-side, transparent 86%, #c0fff744 93%, #b3f8fe55 96%, #ffffffe0 98%, #acf5d9a6 99%);
-}
 @media (max-width: 760px) {
   [data-motion] .workspace { transform-origin: center bottom; }
 }

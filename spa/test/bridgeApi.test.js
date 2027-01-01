@@ -140,6 +140,7 @@ describe("adapter selection", () => {
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: true, reset: false },
       github: { repos: false },
+      icons: { v1: false },
       inbox: { messageFacts: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },

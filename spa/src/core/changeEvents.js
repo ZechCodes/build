@@ -74,6 +74,7 @@ import { projectLibraryChangedOn } from "./projectPages/events.js";
 import { rememberWebhookSupport } from "./webhookCache.js";
 import { rememberAlertSupport } from "./alertCache.js";
 import { alertsChangedOn } from "./alertEvents.js";
+import { iconsChangedOn } from "./iconEvents.js";
 import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 import { rememberNeedsYouRule } from "./needsYouRule.js";
 import { rememberBranchDelete } from "./branchDeleteSupport.js";
@@ -1120,6 +1121,10 @@ const DEVICE_EVENTS = new Map([
   ["writes.progress", dispatchWriteConfirmation],
   ["bridge.update_status", (payload, deviceId) => {
     void rememberBridgeUpdateStatus(deviceId, updateStatusPayload(payload));
+  }],
+  ["icons.changed", (_payload, deviceId) => {
+    const state = bridgeFor(deviceId);
+    if (state?.current() && state.adapter?.capabilities.icons?.v1) iconsChangedOn(deviceId);
   }],
   ["models.changed", (_payload, deviceId) => modelsChangedOn(deviceId)],
   ["harnesses.changed", ({ revision }, deviceId) => harnessesChangedOn(deviceId, revision)],

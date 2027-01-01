@@ -6,6 +6,7 @@
 //! same app-mutex critical section, so terminal verbs can read a tab's
 //! handles without joining the scope table's queue.
 use super::{Tab, TabKey, TerminalCleanupCandidate};
+use crate::app::device_metrics::WorkingTurns;
 use crate::app::runtime::sessions::TabRole;
 use crate::app::runtime::terminals::{TabAttachment, TabFacts};
 use crate::harness::AgentSession;
@@ -47,6 +48,13 @@ impl PublishedTab {
             screen: tab.screen.clone(),
             live: tab.live,
         }
+    }
+
+    fn live_instance(&self) -> Option<&str> {
+        self.session_instance
+            .as_ref()
+            .filter(|_| self.live && self.role.agent().is_some())
+            .map(|instance| instance.id.as_str())
     }
 
     /// The same two conjuncts as [`Tab::session_is_live`].
@@ -157,36 +165,53 @@ impl TabSnapshot {
 /// The published tab index. Writers hold the app mutex, so a load-modify-
 /// store needs no compare-and-swap: there is never a second writer.
 #[derive(Clone)]
-pub(in crate::app) struct TabIndex(Arc<ArcSwap<TabSnapshot>>);
+pub(in crate::app) struct TabIndex {
+    root: Arc<ArcSwap<TabSnapshot>>,
+    working: WorkingTurns,
+}
 
 impl Default for TabIndex {
     fn default() -> Self {
-        Self(Arc::new(ArcSwap::from_pointee(TabSnapshot::default())))
+        Self {
+            root: Arc::new(ArcSwap::from_pointee(TabSnapshot::default())),
+            working: WorkingTurns::default(),
+        }
     }
 }
 
 impl TabIndex {
     pub(in crate::app) fn load(&self) -> Arc<TabSnapshot> {
-        self.0.load_full()
+        self.root.load_full()
     }
 
-    fn update(&self, change: impl FnOnce(&mut TabSnapshot)) {
-        let mut next = TabSnapshot::clone(&self.0.load());
-        change(&mut next);
-        self.0.store(Arc::new(next));
+    pub(in crate::app) fn working_turns(&self) -> &WorkingTurns {
+        &self.working
+    }
+
+    fn update<R>(&self, change: impl FnOnce(&mut TabSnapshot) -> R) -> R {
+        let mut next = TabSnapshot::clone(&self.root.load());
+        let result = change(&mut next);
+        self.root.store(Arc::new(next));
+        result
     }
 
     fn put(&self, key: &TabKey, tab: &Tab) {
         let published = Arc::new(PublishedTab::of(tab));
-        self.update(|snapshot| {
-            snapshot.tabs.insert(key.clone(), published);
-        });
+        let previous =
+            self.update(|snapshot| snapshot.tabs.insert(key.clone(), Arc::clone(&published)));
+        let instance = published.live_instance();
+        if previous.as_deref().and_then(PublishedTab::live_instance) != instance {
+            self.working.register(key, instance);
+        }
     }
 
     fn forget(&self, key: &TabKey) {
         self.update(|snapshot| {
             snapshot.tabs.remove(key);
         });
+        if key.is_agent() {
+            self.working.register(key, None);
+        }
     }
 
     pub(super) fn publish_waiting(&self, waiting: &HashMap<TabKey, ScreenHandle>) {

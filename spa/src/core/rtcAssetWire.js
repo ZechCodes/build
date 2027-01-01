@@ -1,12 +1,15 @@
-// Binary asset records on one authenticated WebRTC peer. All fields after the
-// nonce are authenticated, including the channel and direction discriminator.
+// Binary asset records on one authenticated WebRTC peer. They start sealed, so
+// the bind that ties this channel to its session is authenticated. A bridge that
+// offers it then carries every later record as it is, under DTLS alone.
 export const ASSET_CHANNEL = Object.freeze(["assets", 3]);
 export const ASSET_FRAME_MAX = 16 * 1024;
 export const ASSET_DATA_MAX = 16_000;
+export const ASSET_CLEAR_PROTOCOL = "dtls-binary-v1";
 export const ASSET_CREDIT_MAX = 8;
 const CONTROL_MAX = 8 * 1024;
 const HEADER = 34;
 const SECRETBOX_OVERHEAD = 40;
+const CLEAR = Object.freeze({ overhead: 0, seal: (bytes) => bytes, open: (bytes) => bytes });
 const MAGIC = 0x42415331; // BAS1
 const CONTROL = 0;
 const DATA = 1;
@@ -42,6 +45,7 @@ export function createAssetWire({ client, binding, seal, open }) {
   const incoming = client ? 2 : 1;
   let sent = 0n;
   let heard = 0n;
+  let records = { overhead: SECRETBOX_OVERHEAD, seal, open };
   const record = (kind, id, body) => {
     if (!Number.isInteger(id) || id < 0 || id > UINT32_MAX) throw invalid();
     const bytes = new Uint8Array(HEADER + body.length);
@@ -53,9 +57,11 @@ export function createAssetWire({ client, binding, seal, open }) {
     view.setBigUint64(22, ++sent);
     view.setUint32(30, id);
     bytes.set(body, HEADER);
-    return seal(bytes);
+    return records.seal(bytes);
   };
   return {
+    /** Leave the payload layer behind, both ways, from the next record on. */
+    goClear() { records = CLEAR; },
     control(id, control) {
       const body = encoder.encode(JSON.stringify(control));
       if (body.length > CONTROL_MAX) throw invalid();
@@ -70,8 +76,8 @@ export function createAssetWire({ client, binding, seal, open }) {
       return record(DATA, id, body);
     },
     async receive(packet) {
-      if (packet.length > ASSET_FRAME_MAX || packet.length < HEADER + SECRETBOX_OVERHEAD) throw invalid();
-      const bytes = await open(packet);
+      if (packet.length > ASSET_FRAME_MAX || packet.length < HEADER + records.overhead) throw invalid();
+      const bytes = await records.open(packet);
       const decoded = readBody(checkedHeader(bytes, token, incoming, heard + 1n));
       heard += 1n;
       return decoded;

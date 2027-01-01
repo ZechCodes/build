@@ -347,6 +347,9 @@ async fn relay_to_stdout(
                 Ok(frame) => json!({ "session": session_id, "frame": frame.payload }),
                 Err(error) => json!({ "session": session_id, "error": error.to_string() }),
             },
+            OutboundEnvelope::Clear { .. } | OutboundEnvelope::Control { .. } => {
+                json!({ "session": session_id, "error": "clear traffic on a sealed wire" })
+            }
         });
     }
 }

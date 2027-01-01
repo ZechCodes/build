@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::rtc::voice::wire::VoiceWire;
 use crate::transport;
 
 const EPOCH: &str = "epoch-1";
@@ -225,7 +226,9 @@ fn unknown_fields_and_domains_do_not_read() {
     let codec = VoiceCodec::for_test("s-1", &key, "device-1");
     let reads = |payload| {
         let envelope = crate::carrier::testing::client_request(&key, "s-1", "data", payload);
-        read(&codec, &serde_json::to_string(&envelope).unwrap()).is_some()
+        VoiceWire::default()
+            .read(&codec, &serde_json::to_string(&envelope).unwrap())
+            .is_some()
     };
     assert!(reads(
         json!({"domain": "voice_begin_v1", "attempt": ATTEMPT})

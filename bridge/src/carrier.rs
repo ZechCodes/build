@@ -30,6 +30,7 @@ use crate::transport::{self, Envelope, Frame, KeyPairB64, OuterFields, SessionIn
 use crate::transport_ledger::{StderrLedger, TransportEvent, TransportLedger};
 
 pub(crate) mod asset_cipher;
+pub(crate) mod clear;
 #[cfg(test)]
 mod epoch_tests;
 #[cfg(test)]
@@ -57,9 +58,10 @@ use crate::execution::sql;
 /// DataChannel sends the envelope JSON directly, and both send an accept as
 /// `session_accept_message`.
 ///
-/// Two variants and no third: everything else a client asks for is a frame,
-/// and everything a wire needs to say for itself is that wire's own business
-/// (the relay's heartbeat never reaches here).
+/// A clear channel's two are its own: frames DTLS alone encrypts, and the
+/// controls that bind them to a session. No other wire takes either. Everything
+/// else a wire needs to say for itself is that wire's own business (the relay's
+/// heartbeat never reaches here).
 #[derive(Debug, Clone)]
 pub enum OutboundEnvelope {
     /// An encrypted frame. The session it is bound for is the envelope's own —
@@ -73,6 +75,22 @@ pub enum OutboundEnvelope {
         session_id: String,
         envelope: Envelope,
     },
+    /// One payload for a clear channel, under the binding its sender was built
+    /// for. The channel's writer numbers it, and drops it once another binding
+    /// has replaced that one.
+    Clear {
+        session_id: String,
+        binding_id: Arc<str>,
+        payload: Value,
+        unsent: Unsent,
+    },
+    /// A challenge or acknowledgment for a clear channel. `binds` names the
+    /// binding everything after an acknowledgment belongs to.
+    Control {
+        session_id: String,
+        message: Value,
+        binds: Option<Arc<str>>,
+    },
 }
 
 /// Local accounting travels with the encrypted frame, including while the
@@ -82,7 +100,24 @@ pub enum OutboundEnvelope {
 pub struct QueuedFrame {
     envelope: Envelope,
     #[serde(skip)]
-    _unsent: Option<Arc<QueueCharge>>,
+    unsent: Unsent,
+}
+
+/// What a frame still counts against its terminal's budget. Whoever writes the
+/// frame keeps this until the last of it is sent: the count ends when nothing
+/// holds it. Empty for everything that no budget limits.
+#[derive(Debug, Clone, Default)]
+pub struct Unsent {
+    _charge: Option<Arc<QueueCharge>>,
+}
+
+impl Unsent {
+    /// `bytes` of `queue`, or why they do not fit it.
+    fn reserve(queue: &Arc<TerminalQueue>, bytes: usize) -> Result<Self, DeliveryError> {
+        Ok(Self {
+            _charge: Some(Arc::new(queue.reserve(bytes)?)),
+        })
+    }
 }
 
 impl std::ops::Deref for QueuedFrame {
@@ -103,7 +138,7 @@ impl OutboundEnvelope {
         mut envelope: Envelope,
         queue: Option<&Arc<TerminalQueue>>,
     ) -> Result<Self, DeliveryError> {
-        let permit = if let Some(queue) = queue {
+        let unsent = if let Some(queue) = queue {
             // Base64 needs no JSON escaping. Measure only the small header
             // with serde, without copying or scanning the entire ciphertext.
             let ciphertext = std::mem::take(&mut envelope.ciphertext);
@@ -111,30 +146,58 @@ impl OutboundEnvelope {
                 serde_json::to_vec(&envelope).map_err(|_| DeliveryError::InvalidPayload)?;
             let bytes = header.len() + ciphertext.len();
             envelope.ciphertext = ciphertext;
-            Some(Arc::new(queue.reserve(bytes)?))
+            Unsent::reserve(queue, bytes)?
         } else {
-            None
+            Unsent::default()
         };
-        Ok(Self::Frame(QueuedFrame {
-            envelope,
-            _unsent: permit,
-        }))
+        Ok(Self::Frame(QueuedFrame { envelope, unsent }))
+    }
+
+    /// The writer's hold on what this counts for. Taken before the frame is
+    /// turned into text, and dropped after the last of that text is sent.
+    pub(crate) fn unsent(&self) -> Unsent {
+        match self {
+            Self::Frame(frame) => frame.unsent.clone(),
+            Self::Clear { unsent, .. } => unsent.clone(),
+            Self::SessionAccept { .. } | Self::Control { .. } => Unsent::default(),
+        }
     }
 
     pub fn session_id(&self) -> &str {
         match self {
             OutboundEnvelope::Frame(envelope) => &envelope.session_id,
-            OutboundEnvelope::SessionAccept { session_id, .. } => session_id,
+            OutboundEnvelope::SessionAccept { session_id, .. }
+            | OutboundEnvelope::Clear { session_id, .. }
+            | OutboundEnvelope::Control { session_id, .. } => session_id,
         }
     }
 
-    /// The envelope either variant carries. Test-only: a writer matches on the
+    /// How many bytes this takes on the wire, before it is split.
+    #[cfg(test)]
+    pub(crate) fn wire_bytes(&self) -> usize {
+        match self {
+            OutboundEnvelope::Clear {
+                binding_id,
+                payload,
+                ..
+            } => crate::rtc::binding::ClearCodec::new(binding_id)
+                .and_then(|mut codec| codec.encode_text("data", payload.clone()))
+                .expect("a clear frame is written")
+                .len(),
+            sealed => serde_json::to_vec(sealed.envelope()).unwrap().len(),
+        }
+    }
+
+    /// The envelope a sealed variant carries. Test-only: a writer matches on the
     /// variant, because what it does with the envelope depends on which it is.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn envelope(&self) -> &Envelope {
         match self {
             OutboundEnvelope::Frame(envelope) => envelope,
             OutboundEnvelope::SessionAccept { envelope, .. } => envelope,
+            OutboundEnvelope::Clear { .. } | OutboundEnvelope::Control { .. } => {
+                panic!("a clear channel carries no envelope")
+            }
         }
     }
 }
@@ -231,6 +294,9 @@ impl SessionSender {
 
     #[cfg(any(test, feature = "testing"))]
     pub fn decrypt_push(session_key: &str, outbound: &OutboundEnvelope) -> Value {
+        if let OutboundEnvelope::Clear { payload, .. } = outbound {
+            return payload.clone();
+        }
         transport::decrypt_envelope(session_key, outbound.envelope())
             .expect("push decrypts with the session key")
             .payload
@@ -255,6 +321,8 @@ pub enum CarrierError {
     KeyMismatch(String),
     #[error("session opening does not match the authenticated relay identity")]
     OpeningAuthorityMismatch,
+    #[error("a clear channel carries no sealed frames")]
+    SealedOnClearChannel,
     #[error("transport error: {0}")]
     Transport(#[from] transport::TransportError),
 }
@@ -378,6 +446,8 @@ enum CarrierKind {
 pub(crate) struct CarrierHandle {
     id: CarrierId,
     kind: CarrierKind,
+    /// Whether this wire carries clear frames, and so no sealed ones.
+    clear: bool,
     out: mpsc::UnboundedSender<OutboundEnvelope>,
     released: Arc<AtomicBool>,
     retired: Arc<tokio::sync::Notify>,
@@ -409,6 +479,13 @@ impl CarrierHandle {
         Self::open_as(CarrierKind::Channel)
     }
 
+    fn takes_sealed(&self) -> Result<(), CarrierError> {
+        if self.clear {
+            return Err(CarrierError::SealedOnClearChannel);
+        }
+        Ok(())
+    }
+
     fn open_as(kind: CarrierKind) -> (Self, mpsc::UnboundedReceiver<OutboundEnvelope>) {
         static NEXT_CARRIER_ID: AtomicU64 = AtomicU64::new(1);
         let (out, envelopes) = mpsc::unbounded_channel();
@@ -416,6 +493,7 @@ impl CarrierHandle {
             CarrierHandle {
                 id: CarrierId(NEXT_CARRIER_ID.fetch_add(1, Ordering::Relaxed)),
                 kind,
+                clear: false,
                 out,
                 released: Arc::new(AtomicBool::new(false)),
                 retired: Arc::default(),
@@ -442,6 +520,8 @@ struct OpenSession {
 
 struct CarrierBinding {
     kind: CarrierKind,
+    /// The proven binding that carries this session on a clear channel.
+    clear: Option<Arc<str>>,
     open: Arc<AtomicBool>,
     reply_gate: Arc<Mutex<()>>,
 }
@@ -450,6 +530,7 @@ impl CarrierBinding {
     fn new(kind: CarrierKind) -> Self {
         Self {
             kind,
+            clear: None,
             open: Arc::new(AtomicBool::new(true)),
             reply_gate: Arc::new(Mutex::new(())),
         }
@@ -468,12 +549,11 @@ impl OpenSession {
         carrier: &CarrierHandle,
         binding: &CarrierBinding,
     ) -> SessionSender {
-        SessionSender::keyed(
-            session_id,
-            self.key.clone(),
-            carrier.out.clone(),
-            self.still_open.clone(),
-        )
+        let (out, opening) = (carrier.out.clone(), self.still_open.clone());
+        match &binding.clear {
+            Some(bound) => SessionSender::clear(session_id, bound.clone(), out, opening),
+            None => SessionSender::keyed(session_id, self.key.clone(), out, opening),
+        }
         .with_verified_relay_device(self.verified_device.clone())
         .on_carrier(carrier, binding)
     }
@@ -583,6 +663,7 @@ impl SessionRegistry {
         carrier: &CarrierHandle,
         verified_device: Option<&str>,
     ) -> Result<(), CarrierError> {
+        carrier.takes_sealed()?;
         let mut sessions = self.sessions.lock().unwrap();
         if carrier.released.load(Ordering::SeqCst) {
             return Err(CarrierError::UnknownSession(session_id.to_string()));
@@ -643,6 +724,7 @@ impl SessionRegistry {
         envelope: &Envelope,
         carrier: &CarrierHandle,
     ) -> Result<(Frame, SessionSender, bool), CarrierError> {
+        carrier.takes_sealed()?;
         let mut sessions = self.sessions.lock().unwrap();
         if carrier.released.load(Ordering::SeqCst) {
             return Err(CarrierError::UnknownSession(envelope.session_id.clone()));
@@ -1004,6 +1086,20 @@ impl FrameIntake {
     ) -> Result<(), CarrierError> {
         let arrived = WaitTimer::start();
         let (frame, sender, oversized) = self.registry.admit(&envelope, carrier)?;
+        self.accept_admitted(frame, sender, oversized, carrier, arrived)
+            .await
+    }
+
+    /// Everything after a frame's sender is known, whichever way its wire
+    /// proved that.
+    async fn accept_admitted(
+        &self,
+        frame: Frame,
+        sender: SessionSender,
+        oversized: bool,
+        carrier: &CarrierHandle,
+        arrived: WaitTimer,
+    ) -> Result<(), CarrierError> {
         #[cfg(test)]
         {
             let clock = &self.dispatcher.handler().clock;
@@ -1015,8 +1111,8 @@ impl FrameIntake {
             return Ok(());
         }
         if frame.frame_type == transport::CLOSE_FRAME_TYPE {
-            crate::rtc::diagnostic(&envelope.session_id, "client_close_frame");
-            self.close_ended(self.registry.end(&envelope.session_id));
+            crate::rtc::diagnostic(sender.session_id(), "client_close_frame");
+            self.close_ended(self.registry.end(sender.session_id()));
             return Ok(());
         }
         if carrier.kind == CarrierKind::Relay && !is_signaling(&frame) {
@@ -1025,7 +1121,7 @@ impl FrameIntake {
         }
         if let Some(pong) = pong_for(&frame) {
             sender.push(pong);
-            self.registry.ledger.pinged(&envelope.session_id);
+            self.registry.ledger.pinged(sender.session_id());
             return Ok(());
         }
         if let Err(error) = self
@@ -1901,7 +1997,7 @@ mod intake_tests {
                 session_id,
                 envelope,
             } => (session_id, envelope),
-            OutboundEnvelope::Frame(_) => panic!("the carrier was handed a frame, not an accept"),
+            other => panic!("the carrier was handed {other:?}, not an accept"),
         }
     }
 

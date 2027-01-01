@@ -47,6 +47,9 @@ use crate::carrier::{self, CarrierHandle, FrameIntake, Opening, OutboundEnvelope
 use crate::device_authority::{DeviceAuthority, HeldPeer, Watching};
 use crate::transport_ledger::{TransportEvent, TransportLedger, TransportPath};
 use crate::voice::VoiceService;
+use binding::{ChannelRole, ControlTag, OfferBinding};
+pub use clear::Answer;
+use clear::{ChannelText, ClearChannel, ClearPeer};
 use voice::{PeerVoice, VoiceChannel};
 
 /// Content-free lifecycle events share a wall clock with browser diagnostics.
@@ -66,6 +69,9 @@ mod backpressure_tests;
 pub mod binding;
 mod checks;
 pub(crate) mod chunk;
+mod clear;
+#[cfg(test)]
+mod clear_tests;
 pub(crate) mod client_hint;
 pub mod early_ice;
 mod mdns;
@@ -156,6 +162,31 @@ pub trait SessionPeer: Send + Sync {
         ice_servers: &[Value],
         signaling: SessionSender,
     ) -> Result<String, RtcError>;
+
+    /// [`answer`](Self::answer) an offer that asked to drop the payload layer.
+    /// A peer that cannot answers sealed, which every client still takes.
+    async fn answer_bound(
+        &self,
+        offer_sdp: &str,
+        ice_servers: &[Value],
+        signaling: SessionSender,
+        _offer: Option<OfferBinding>,
+    ) -> Result<Answer, RtcError> {
+        self.answer(offer_sdp, ice_servers, signaling)
+            .await
+            .map(Answer::sealed)
+    }
+
+    /// Whether a candidate tagged `tag` belongs to this peer's current
+    /// negotiation. Only a clear peer's controls are tagged.
+    fn takes_candidate(&self, _tag: Option<&ControlTag>) -> bool {
+        true
+    }
+
+    /// Whether a close tagged `tag` may take this peer down.
+    fn takes_close(&self, _tag: Option<&ControlTag>) -> bool {
+        true
+    }
 
     async fn add_remote_candidate(&self, candidate: Value) -> Result<(), RtcError>;
 
@@ -339,21 +370,34 @@ impl SessionPeers {
         ice_servers: &[Value],
         signaling: SessionSender,
     ) -> Result<String, RtcError> {
-        self.offer_with_client(offer_sdp, ice_servers, signaling, None)
+        self.offer_with_client(offer_sdp, ice_servers, signaling, None, None)
+            .map(|answer| answer.sdp)
     }
 
+    /// [`offer`](Self::offer) with what the client said about itself and its
+    /// payloads. An opening that has negotiated clear payloads never negotiates
+    /// sealed ones again, and begins each negotiation once: an offer that was
+    /// stripped or replayed is refused here, before it reaches a peer.
     pub fn offer_with_client(
         &self,
         offer_sdp: &str,
         ice_servers: &[Value],
         signaling: SessionSender,
         client_hint: Option<uuid::Uuid>,
-    ) -> Result<String, RtcError> {
+        binding: Option<OfferBinding>,
+    ) -> Result<Answer, RtcError> {
+        let binding = claimed(binding, &signaling)?;
         // A peer closed as superseded while this offer rode it has already
         // left the map, so answering again builds a fresh registered peer.
-        match self.answer_once(offer_sdp, ice_servers, signaling.clone(), client_hint) {
+        match self.answer_once(
+            offer_sdp,
+            ice_servers,
+            signaling.clone(),
+            client_hint,
+            binding.clone(),
+        ) {
             Err(RtcError::Retired(_)) => {
-                self.answer_once(offer_sdp, ice_servers, signaling, client_hint)
+                self.answer_once(offer_sdp, ice_servers, signaling, client_hint, binding)
             }
             answered => answered,
         }
@@ -365,20 +409,22 @@ impl SessionPeers {
         ice_servers: &[Value],
         signaling: SessionSender,
         client_hint: Option<uuid::Uuid>,
-    ) -> Result<String, RtcError> {
+        binding: Option<OfferBinding>,
+    ) -> Result<Answer, RtcError> {
         let session_id = signaling.session_id().to_string();
         let opening = signaling.opening();
         if !opening.is_open() {
             return Err(RtcError::Ended(session_id));
         }
         let client_hint = opening.bind_client_hint(client_hint);
+        self.replace_abandoned(&session_id, &opening, binding.as_ref());
         let (peer, opened_by_this_offer) =
             self.riding_or_opened(&session_id, &opening, client_hint)?;
         peer.bind_client_hint(client_hint);
         // A first offer is a newer session, and a later one may bind the hint.
         // The peer this offer answers through is not this offer's to close.
         self.close_superseded(Some(&session_id));
-        match self.awaited(peer.answer(offer_sdp, ice_servers, signaling)) {
+        match self.awaited(peer.answer_bound(offer_sdp, ice_servers, signaling, binding)) {
             Ok(answer) => Ok(answer),
             // That peer is gone already, and one the session has by now is a
             // later offer's.
@@ -394,12 +440,46 @@ impl SessionPeers {
         }
     }
 
+    /// A clear offer that names no peer is a client starting over with a new
+    /// one: its certificate and nonce are new, so the peer it left behind could
+    /// only refuse it.
+    fn replace_abandoned(
+        &self,
+        session_id: &str,
+        opening: &Opening,
+        binding: Option<&OfferBinding>,
+    ) {
+        let starts_over = binding.is_some_and(|offer| {
+            offer.peer_token.is_none() && opening.is_latest_negotiation(offer.negotiation)
+        });
+        if !starts_over {
+            return;
+        }
+        if let Some(abandoned) = self.take(session_id, opening) {
+            diagnostic(session_id, "abandoned_peer_closed");
+            self.awaited(abandoned.close());
+        }
+    }
+
     /// Trickle one of the browser's candidates to the peer this session is
     /// negotiating over. A candidate for a session that never offered, or
     /// from an opening whose peer this is not, is refused rather than
     /// answered by opening a peer nobody negotiated.
     pub fn candidate(&self, signaling: &SessionSender, candidate: Value) -> Result<(), RtcError> {
+        self.tagged_candidate(signaling, candidate, None)
+    }
+
+    /// [`candidate`](Self::candidate), for the negotiation `tag` names.
+    pub fn tagged_candidate(
+        &self,
+        signaling: &SessionSender,
+        candidate: Value,
+        tag: Option<&ControlTag>,
+    ) -> Result<(), RtcError> {
         let peer = self.peer_of(signaling)?;
+        if !peer.takes_candidate(tag) {
+            return Err(stale_control());
+        }
         self.awaited(peer.add_remote_candidate(candidate))
     }
 
@@ -408,6 +488,16 @@ impl SessionPeers {
     /// sender's own opening: a close that ran late, after the id was opened
     /// again, must not take the new opening's peer with it.
     pub fn close(&self, signaling: &SessionSender) -> Result<(), RtcError> {
+        self.tagged_close(signaling, None)
+    }
+
+    /// [`close`](Self::close) the peer `tag` names: a close that ran late never
+    /// takes the peer a later negotiation opened.
+    pub fn tagged_close(
+        &self,
+        signaling: &SessionSender,
+        tag: Option<&ControlTag>,
+    ) -> Result<(), RtcError> {
         let session_id = signaling.session_id();
         diagnostic(session_id, "close_requested");
         let opening = signaling.opening();
@@ -415,7 +505,7 @@ impl SessionPeers {
             return Err(RtcError::Ended(session_id.to_string()));
         }
         let peer = self
-            .take(session_id, &opening)
+            .take_if(session_id, &opening, |peer| peer.takes_close(tag))?
             .ok_or_else(|| RtcError::NoPeer(session_id.to_string()))?;
         self.awaited(peer.close());
         Ok(())
@@ -722,13 +812,27 @@ impl SessionPeers {
     /// peer stops being the session's, so an answer still in flight cannot
     /// put a closed one back.
     fn take(&self, session_id: &str, opening: &Opening) -> Option<Arc<dyn SessionPeer>> {
+        self.take_if(session_id, opening, |_| true).ok().flatten()
+    }
+
+    /// [`take`](Self::take) it only if `may` says so, decided under the lock
+    /// that registers a successor.
+    fn take_if(
+        &self,
+        session_id: &str,
+        opening: &Opening,
+        may: impl FnOnce(&dyn SessionPeer) -> bool,
+    ) -> Result<Option<Arc<dyn SessionPeer>>, RtcError> {
         let peers = &mut self.peers.lock().unwrap().live;
         match peers.get(session_id) {
             Some((riding, peer, _)) if riding.is(opening) => {
+                if !may(peer.as_ref()) {
+                    return Err(stale_control());
+                }
                 peer.retire_features();
-                peers.remove(session_id).map(|(_, peer, _)| peer)
+                Ok(peers.remove(session_id).map(|(_, peer, _)| peer))
             }
-            _ => None,
+            _ => Ok(None),
         }
     }
 
@@ -737,6 +841,29 @@ impl SessionPeers {
     pub fn count(&self) -> usize {
         self.peers.lock().unwrap().live.len()
     }
+}
+
+fn stale_control() -> RtcError {
+    RtcError::Refused("that was for an earlier connection".into())
+}
+
+/// Spend this offer's negotiation. A session no rendezvous vouched for has
+/// nothing to bind a channel to, so its offer is answered sealed.
+fn claimed(
+    offer: Option<OfferBinding>,
+    signaling: &SessionSender,
+) -> Result<Option<OfferBinding>, RtcError> {
+    let opening = signaling.opening();
+    let Some(offer) = offer.filter(|_| signaling.verified_device().is_some()) else {
+        return match opening.has_negotiated() {
+            true => Err(RtcError::Refused("the payload protocol changed".into())),
+            false => Ok(None),
+        };
+    };
+    if !opening.begin_negotiation(offer.negotiation) {
+        return Err(RtcError::Refused("that offer was already answered".into()));
+    }
+    Ok(Some(offer))
 }
 
 /// Whether an open session presenting `opening`'s hint began after it. Hint
@@ -768,7 +895,18 @@ impl SessionPeerFactory for NoPeerFactory {
 /// Send one of the bridge's own candidates to the browser — the one place the
 /// shape of that push is written. False once the carrier it was given is gone.
 pub fn trickle_candidate(signaling: &SessionSender, candidate: Value) -> bool {
-    signaling.push(json!({ "type": "rtc.ice", "candidate": candidate }))
+    signaling.push(candidate_push(candidate, None))
+}
+
+/// A clear peer's candidates say which negotiation they belong to, because its
+/// client refuses one that does not.
+fn candidate_push(candidate: Value, tag: Option<ControlTag>) -> Value {
+    let mut push = json!({ "type": "rtc.ice", "candidate": candidate });
+    if let Some(tag) = tag {
+        push["peer_token"] = json!(tag.peer_token);
+        push["negotiation"] = json!(tag.negotiation);
+    }
+    push
 }
 
 /// How many reactor threads carry every peer's driver between them. Two: a
@@ -812,6 +950,9 @@ const DC_STALL_POLL: Duration = Duration::from_secs(2);
 /// They mirror today's two relay sockets: SCTP streams are independent, so a
 /// terminal flood does not head-of-line block an RPC reply.
 pub(crate) const NEGOTIATED_CHANNELS: [(&str, u16); 2] = [("app", 0), ("term", 1)];
+
+/// What each of [`NEGOTIATED_CHANNELS`] must prove on a clear peer.
+const CHANNEL_ROLES: [ChannelRole; 2] = [ChannelRole::App, ChannelRole::Term];
 
 /// How one of [`NEGOTIATED_CHANNELS`] is created, on whichever side is
 /// creating it: ordered, and negotiated on the id both sides already agreed.
@@ -937,6 +1078,7 @@ impl SessionPeerFactory for WebrtcPeerFactory {
             peer_voice: Mutex::default(),
             peer_assets: Mutex::default(),
             negotiation: Arc::new(tokio::sync::Mutex::new(None)),
+            payloads: OnceLock::new(),
             ice: Arc::default(),
         }))
     }
@@ -956,6 +1098,9 @@ struct WebrtcPeer {
     peer_voice: Mutex<Option<Arc<PeerVoice>>>,
     peer_assets: Mutex<Option<Arc<assets::PeerAssets>>>,
     negotiation: Arc<tokio::sync::Mutex<Option<Negotiation>>>,
+    /// What the first offer agreed about payloads, for this peer's whole life:
+    /// clear under that agreement, or `None` for sealed.
+    payloads: OnceLock<Option<Arc<ClearPeer>>>,
     ice: Arc<IceHealth>,
 }
 
@@ -1108,99 +1253,28 @@ impl SessionPeer for WebrtcPeer {
         ice_servers: &[Value],
         signaling: SessionSender,
     ) -> Result<String, RtcError> {
-        let allowed: Vec<RTCIceServer> = self
-            .policy
-            .allowed_ice_servers(ice_servers)
-            .iter()
-            .map(offered_server)
-            .collect();
-        diagnostic(
-            &self.session_id,
-            &configured_servers(ice_servers.len(), &allowed),
-        );
-        let configuration = RTCConfigurationBuilder::new()
-            .with_ice_servers(allowed)
-            .build();
-        let mut negotiation = self.negotiation.lock().await;
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(RtcError::Closed(self.session_id.clone()));
-        }
-        if self.ice.retired.load(Ordering::SeqCst) {
-            return Err(RtcError::Retired(self.session_id.clone()));
-        }
-        let renewable_turn = signaling.opening().renewable_turn();
-        self.signaling.hold(signaling);
-        let connection = match negotiation.as_ref() {
-            Some(open) => {
-                open.connection
-                    .set_configuration(configuration.clone())
-                    .await?;
-                open.connection.clone()
-            }
-            None => {
-                let opened = self.connect(configuration.clone(), renewable_turn).await?;
-                let connection = opened.connection.clone();
-                *negotiation = Some(opened);
-                connection
-            }
-        };
-        let allowed_offer = self.policy.allowed_offer(offer_sdp);
-        let (offer, deferred) = remote::without_mdns(&allowed_offer);
-        let offer = RTCSessionDescription::offer(offer)?;
-        let previous_stats = connection
-            .get_stats(std::time::Instant::now(), StatsSelector::None)
-            .await;
-        let restarting = self
-            .remote
-            .begin_with_stats(&allowed_offer, Some(&previous_stats))
-            .await;
-        let generation = self.remote.generation().await;
-        self.signaling
-            .generation
-            .store(generation, Ordering::SeqCst);
-        diagnostic(
-            &self.session_id,
-            &format!(
-                "opening={} generation={generation}",
-                self.signaling.opening_id.get().unwrap()
-            ),
-        );
-        let stable = connection.pending_remote_description().await.is_none();
-        let applied = connection.set_remote_description(offer).await;
-        if stable && connection.pending_remote_description().await.is_some() {
-            // The core left stable, so it queued a have-remote-offer event,
-            // whether or not the rest of the offer applied.
-            if let Some(open) = negotiation.as_mut() {
-                open.offers_queued += 1;
-            }
-            if applied.is_err() {
-                // A refused description does not wake the driver, and a failed
-                // core has no timer that would, so the close waiting on this
-                // event would wait for unrelated activity or the driver's
-                // day-long fallback. Any driver event makes it drain; the
-                // configuration is the one just applied.
-                let _ = connection.set_configuration(configuration).await;
-            }
-        }
-        applied?;
-        self.remote.accept_offer(&allowed_offer).await;
-        if restarting {
-            self.intake
-                .ledger()
-                .record(&self.session_id, TransportEvent::IceRestart);
-        }
-        self.remote.observe_offer(&allowed_offer).await;
-        let answer = connection.create_answer(None).await?;
-        let sdp = answer.sdp.clone();
-        connection.set_local_description(answer).await?;
-        // Before the answer goes back, because the browser may trickle — and
-        // this peer may gather — the moment it lands.
-        self.signaling.answered(&sdp);
-        let target = Arc::new(remote::PeerTarget(connection));
-        for candidate in deferred {
-            self.remote.add(target.clone(), candidate).await?;
-        }
-        Ok(sdp)
+        self.negotiate(offer_sdp, ice_servers, signaling, None)
+            .await
+            .map(|answer| answer.sdp)
+    }
+
+    async fn answer_bound(
+        &self,
+        offer_sdp: &str,
+        ice_servers: &[Value],
+        signaling: SessionSender,
+        offer: Option<OfferBinding>,
+    ) -> Result<Answer, RtcError> {
+        self.negotiate(offer_sdp, ice_servers, signaling, offer)
+            .await
+    }
+
+    fn takes_candidate(&self, tag: Option<&ControlTag>) -> bool {
+        self.clear_peer().is_none_or(|peer| peer.is_current(tag))
+    }
+
+    fn takes_close(&self, tag: Option<&ControlTag>) -> bool {
+        self.clear_peer().is_none_or(|peer| peer.may_close(tag))
     }
 
     async fn add_remote_candidate(&self, candidate: Value) -> Result<(), RtcError> {
@@ -1233,6 +1307,149 @@ impl SessionPeer for WebrtcPeer {
 }
 
 impl WebrtcPeer {
+    fn clear_peer(&self) -> Option<&Arc<ClearPeer>> {
+        self.payloads.get()?.as_ref()
+    }
+
+    /// What this offer's payloads travel as. The first offer decides, and a
+    /// later one only ever continues: anything else is refused before the
+    /// connection hears of it. `applied` is the offer as the connection will
+    /// take it, which must name the certificate the client signed for.
+    fn agree(
+        &self,
+        binding: Option<OfferBinding>,
+        offer_sdp: &str,
+        applied: &str,
+        signaling: &SessionSender,
+    ) -> Result<Option<(Arc<ClearPeer>, OfferBinding)>, RtcError> {
+        let changed = || RtcError::Refused("the payload protocol changed".into());
+        let Some(offer) = binding else {
+            return match self.payloads.get_or_init(|| None) {
+                None => Ok(None),
+                Some(_) => Err(changed()),
+            };
+        };
+        let offered = binding::fingerprint(offer_sdp).map_err(clear::refused)?;
+        if binding::fingerprint(applied).map_err(clear::refused)? != offered {
+            return Err(RtcError::Refused("the offer's certificate changed".into()));
+        }
+        let peer = match self.payloads.get() {
+            None if offer.peer_token.is_none() => {
+                let first = ClearPeer::first(&offer, signaling).ok_or_else(changed)?;
+                let first = Arc::new(first);
+                let _ = self.payloads.set(Some(first.clone()));
+                first
+            }
+            Some(Some(peer)) if peer.continued_by(&offer, offer_sdp) => {
+                peer.begin(offer.negotiation);
+                peer.clone()
+            }
+            _ => return Err(changed()),
+        };
+        Ok(Some((peer, offer)))
+    }
+
+    /// The connection this session negotiates, opened by its first offer and
+    /// given the latest configuration by every later one.
+    async fn connection_for(
+        &self,
+        negotiation: &mut Option<Negotiation>,
+        configuration: &RTCConfiguration,
+        renewable_turn: bool,
+    ) -> Result<Arc<dyn PeerConnection>, RtcError> {
+        if let Some(open) = negotiation {
+            open.connection
+                .set_configuration(configuration.clone())
+                .await?;
+            return Ok(open.connection.clone());
+        }
+        let opened = self.connect(configuration.clone(), renewable_turn).await?;
+        let connection = opened.connection.clone();
+        *negotiation = Some(opened);
+        Ok(connection)
+    }
+
+    /// Answer one offer, first or restart, under the lock that orders them.
+    async fn negotiate(
+        &self,
+        offer_sdp: &str,
+        ice_servers: &[Value],
+        signaling: SessionSender,
+        binding: Option<OfferBinding>,
+    ) -> Result<Answer, RtcError> {
+        let allowed: Vec<RTCIceServer> = self
+            .policy
+            .allowed_ice_servers(ice_servers)
+            .iter()
+            .map(offered_server)
+            .collect();
+        diagnostic(
+            &self.session_id,
+            &configured_servers(ice_servers.len(), &allowed),
+        );
+        let configuration = RTCConfigurationBuilder::new()
+            .with_ice_servers(allowed)
+            .build();
+        let mut negotiation = self.negotiation.lock().await;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RtcError::Closed(self.session_id.clone()));
+        }
+        if self.ice.retired.load(Ordering::SeqCst) {
+            return Err(RtcError::Retired(self.session_id.clone()));
+        }
+        let allowed_offer = self.policy.allowed_offer(offer_sdp);
+        let (offer, deferred) = remote::without_mdns(&allowed_offer);
+        let clear = self.agree(binding, offer_sdp, &offer, &signaling)?;
+        let renewable_turn = signaling.opening().renewable_turn();
+        self.signaling
+            .hold(signaling, clear.as_ref().map(|(peer, _)| peer.tag()));
+        let connection = self
+            .connection_for(&mut negotiation, &configuration, renewable_turn)
+            .await?;
+        let offer = RTCSessionDescription::offer(offer)?;
+        let previous_stats = connection
+            .get_stats(std::time::Instant::now(), StatsSelector::None)
+            .await;
+        let restarting = self
+            .remote
+            .begin_with_stats(&allowed_offer, Some(&previous_stats))
+            .await;
+        let generation = self.remote.generation().await;
+        self.signaling
+            .generation
+            .store(generation, Ordering::SeqCst);
+        diagnostic(
+            &self.session_id,
+            &format!(
+                "opening={} generation={generation}",
+                self.signaling.opening_id.get().unwrap()
+            ),
+        );
+        apply_offer(&mut negotiation, &connection, offer, configuration).await?;
+        self.remote.accept_offer(&allowed_offer).await;
+        if restarting {
+            self.intake
+                .ledger()
+                .record(&self.session_id, TransportEvent::IceRestart);
+        }
+        self.remote.observe_offer(&allowed_offer).await;
+        let answer = connection.create_answer(None).await?;
+        let sdp = answer.sdp.clone();
+        // Before the answer is applied, because channels can open from then on.
+        let binding = clear
+            .map(|(peer, offer)| peer.answered(&offer, offer_sdp, &sdp))
+            .transpose()?;
+        connection.set_local_description(answer).await?;
+        // Before the answer goes back, because the browser may trickle — and
+        // this peer may gather — the moment it lands.
+        self.signaling.answered(&sdp);
+        let target = Arc::new(remote::PeerTarget(connection));
+        for candidate in deferred {
+            self.remote.add(target.clone(), candidate).await?;
+        }
+        Ok(Answer { sdp, binding })
+    }
+
     fn peer_voice(&self) -> Option<Arc<PeerVoice>> {
         self.peer_voice.lock().unwrap().clone()
     }
@@ -1320,7 +1537,7 @@ impl WebrtcPeer {
         ));
         let mut carriers = Vec::new();
         let mut app = None;
-        for (label, id) in NEGOTIATED_CHANNELS {
+        for (role, (label, id)) in CHANNEL_ROLES.into_iter().zip(NEGOTIATED_CHANNELS) {
             let channel = connection
                 .create_data_channel(label, Some(negotiated_channel(id)))
                 .await?;
@@ -1329,6 +1546,7 @@ impl WebrtcPeer {
                 self.intake.clone(),
                 self.session_id.clone(),
                 label,
+                self.clear_peer().map(|peer| (peer.clone(), role)),
             );
             let carrier = carried.handle.clone();
             if label == "app" {
@@ -1419,6 +1637,8 @@ impl WebrtcPeer {
 struct Trickling {
     signaling: Mutex<Option<SessionSender>>,
     bundle_mid: Mutex<Option<String>>,
+    /// The clear negotiation the candidates belong to, if it is one.
+    tag: Mutex<Option<ControlTag>>,
     diagnostic_channels: Mutex<Vec<(Arc<FrameIntake>, CarrierHandle)>>,
     channels_retired: AtomicBool,
     opening_id: OnceLock<String>,
@@ -1466,7 +1686,8 @@ impl Trickling {
         self.signaling.lock().unwrap().clone()
     }
 
-    fn hold(&self, signaling: SessionSender) {
+    fn hold(&self, signaling: SessionSender, tag: Option<ControlTag>) {
+        *self.tag.lock().unwrap() = tag;
         self.opening_id
             .get_or_init(|| signaling.opening().diagnostic_id().to_string());
         self.opening_key
@@ -1515,7 +1736,9 @@ impl Trickling {
         let signaling = self.signaling.lock().unwrap().clone();
         let mid = self.bundle_mid.lock().unwrap().clone();
         if let Some(signaling) = signaling {
-            trickle_candidate(&signaling, placed_in_bundle(candidate, mid.as_deref()));
+            let tag = self.tag.lock().unwrap().clone();
+            let candidate = placed_in_bundle(candidate, mid.as_deref());
+            signaling.push(candidate_push(candidate, tag));
         }
     }
 }
@@ -2033,8 +2256,21 @@ impl DataChannelCarrier {
         intake: Arc<FrameIntake>,
         session_id: String,
         label: &'static str,
+        clear: Option<(Arc<ClearPeer>, ChannelRole)>,
     ) -> Self {
-        let (carrier, envelopes) = CarrierHandle::open_channel();
+        let text = ChannelText::of(clear.is_some());
+        let (carrier, envelopes) = match clear {
+            Some(_) => CarrierHandle::open_clear_channel(),
+            None => CarrierHandle::open_channel(),
+        };
+        let riding = RidingChannel {
+            intake,
+            carrier: carrier.clone(),
+        };
+        let reader: Box<dyn ChannelReader> = match clear {
+            Some((peer, role)) => Box::new(ClearChannel::new(riding, peer, role)),
+            None => Box::new(riding),
+        };
         let send = Arc::new(ChannelSend::default());
         DataChannelCarrier {
             handle: carrier.clone(),
@@ -2046,6 +2282,7 @@ impl DataChannelCarrier {
                 session_id.clone(),
                 label,
                 send.clone(),
+                text,
             )),
             stall: watches_for_stalls(label).then(|| {
                 tokio::spawn(watch_for_stall(
@@ -2056,7 +2293,7 @@ impl DataChannelCarrier {
                 ))
             }),
             reader: tokio::spawn(pump_channel_events(
-                channel, intake, carrier, session_id, label, send,
+                channel, reader, carrier, session_id, label, send,
             )),
         }
     }
@@ -2220,6 +2457,7 @@ async fn write_envelopes(
     session_id: String,
     label: &'static str,
     send: Arc<ChannelSend>,
+    mut text: ChannelText,
 ) {
     // The asset lane shares this flag. A failed send, refusal or task abort
     // must release its app reservation even halfway through a frame.
@@ -2235,7 +2473,10 @@ async fn write_envelopes(
         _ = carrier.retired() => None,
         frame = envelopes.recv() => frame,
     } {
-        let Some(json) = as_channel_text(&outbound) else {
+        // Held to the end of this pass: the frame is unsent until its last
+        // message is, and turning it into text consumes it.
+        let _unsent = outbound.unsent();
+        let Some(json) = text.write(outbound) else {
             continue;
         };
         send.writing.store(true, Ordering::Release);
@@ -2271,94 +2512,135 @@ async fn write_envelopes(
     }
 }
 
-/// What one outbound goes onto a channel as: a frame is the envelope itself —
-/// the channel adds no wrapper — and an accept is the same
-/// `{"type":"session_accept",…}` object the relay sends, so a session minted
-/// over a channel (a future direct-network rendezvous) reads the one shape.
-fn as_channel_text(outbound: &OutboundEnvelope) -> Option<String> {
-    match outbound {
-        OutboundEnvelope::Frame(envelope) => serde_json::to_string(envelope).ok(),
-        OutboundEnvelope::SessionAccept {
-            session_id,
-            envelope,
-        } => Some(carrier::session_accept_message(session_id, envelope).to_string()),
+/// What one negotiated channel's messages mean. An error is the word for why
+/// the channel cannot go on, and is always fatal to it.
+#[async_trait]
+trait ChannelReader: Send + Sync {
+    /// The wire came up.
+    fn opened(&mut self) -> Result<(), &'static str>;
+
+    async fn accept(
+        &mut self,
+        reassembler: &mut chunk::Reassembler,
+        message: &[u8],
+    ) -> Result<(), &'static str>;
+
+    /// When the channel has waited too long for its client to prove itself.
+    fn deadline(&self) -> Option<tokio::time::Instant>;
+}
+
+/// Take a remote offer, counting the event the core queues for it.
+async fn apply_offer(
+    negotiation: &mut Option<Negotiation>,
+    connection: &Arc<dyn PeerConnection>,
+    offer: RTCSessionDescription,
+    configuration: RTCConfiguration,
+) -> Result<(), RtcError> {
+    let stable = connection.pending_remote_description().await.is_none();
+    let applied = connection.set_remote_description(offer).await;
+    if stable && connection.pending_remote_description().await.is_some() {
+        // The core left stable, so it queued a have-remote-offer event,
+        // whether or not the rest of the offer applied.
+        if let Some(open) = negotiation.as_mut() {
+            open.offers_queued += 1;
+        }
+        if applied.is_err() {
+            // A refused description does not wake the driver, and a failed
+            // core has no timer that would, so the close waiting on this
+            // event would wait for unrelated activity or the driver's
+            // day-long fallback. Any driver event makes it drain; the
+            // configuration is the one just applied.
+            let _ = connection.set_configuration(configuration).await;
+        }
     }
+    applied?;
+    Ok(())
 }
 
 /// The channel's inbound half: what the wire says happened, in the wire's own
-/// vocabulary. A message goes to the carrier that rides this channel; a
-/// reassembly it cannot finish closes the channel, because the parts carry no
-/// way to ask for the missing one again.
+/// vocabulary. A message goes to the carrier that rides this channel; one that
+/// carrier cannot go on from closes the channel.
 async fn pump_channel_events(
     channel: Arc<dyn DataChannel>,
-    intake: Arc<FrameIntake>,
+    mut reader: Box<dyn ChannelReader>,
     carrier: CarrierHandle,
     session_id: String,
     label: &'static str,
     send: Arc<ChannelSend>,
 ) {
-    let riding = RidingChannel { intake, carrier };
     let mut reassembler = chunk::Reassembler::default();
-    while let Some(event) = tokio::select! {
-        biased;
-        _ = riding.carrier.retired() => None,
-        event = channel.poll() => event,
-    } {
-        match event {
-            DataChannelEvent::OnOpen => {
+    loop {
+        let handled = match next_event(channel.as_ref(), &carrier, reader.deadline()).await {
+            Err(expired) => Err(expired),
+            Ok(None) => break,
+            Ok(Some(DataChannelEvent::OnOpen)) => {
                 // The one place that knows when the wire actually came up, which
                 // is what "how long had it been open" is measured from.
                 let _ = send.opened_at.set(Instant::now());
                 diagnostic(&session_id, &format!("channel={label} opened"));
+                reader.opened()
             }
-            DataChannelEvent::OnMessage(message) => {
-                if !accept_channel_message(
+            Ok(Some(DataChannelEvent::OnMessage(message))) => {
+                accept_while_open(
                     channel.as_ref(),
-                    &riding,
+                    &carrier,
+                    reader.as_mut(),
                     &mut reassembler,
                     &message.data,
-                    &session_id,
-                    label,
                 )
                 .await
-                {
-                    break;
-                }
             }
-            DataChannelEvent::OnClose => {
+            Ok(Some(DataChannelEvent::OnClose)) => {
                 diagnostic(&session_id, &format!("channel={label} closed"));
                 break;
             }
-            _ => {}
+            Ok(Some(_)) => Ok(()),
+        };
+        if let Err(reason) = handled {
+            diagnostic(&session_id, &format!("channel={label} {reason}"));
+            let _ = channel.close().await;
+            break;
         }
     }
     diagnostic(&session_id, &format!("channel={label} reader_ended"));
 }
 
-async fn accept_channel_message(
+/// The channel's next event, unless its client had until `deadline` to say
+/// something and did not. A retired carrier has no further events, whatever the
+/// channel still holds.
+async fn next_event(
     channel: &dyn DataChannel,
-    riding: &RidingChannel,
+    carrier: &CarrierHandle,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<Option<DataChannelEvent>, &'static str> {
+    let expired = async {
+        match deadline {
+            Some(deadline) => tokio::time::sleep_until(deadline).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = carrier.retired() => Ok(None),
+        _ = expired => Err("bind_timed_out"),
+        event = channel.poll() => Ok(event),
+    }
+}
+
+async fn accept_while_open(
+    channel: &dyn DataChannel,
+    carrier: &CarrierHandle,
+    reader: &mut dyn ChannelReader,
     reassembler: &mut chunk::Reassembler,
     message: &[u8],
-    session_id: &str,
-    label: &str,
-) -> bool {
+) -> Result<(), &'static str> {
     // Poll the independent native state only while intake is parked. Polling
     // the event stream here would read past the backpressured ordered frame.
-    let accepted = tokio::select! {
+    tokio::select! {
         biased;
-        _ = riding.carrier.retired() => None,
-        accepted = riding.accept(reassembler, message) => Some(accepted),
-        _ = channel_closed(channel) => None,
-    };
-    match accepted {
-        Some(Ok(())) => true,
-        None => false,
-        Some(Err(_)) => {
-            diagnostic(session_id, &format!("channel={label} reassembly_failed"));
-            let _ = channel.close().await;
-            false
-        }
+        _ = carrier.retired() => Err("retired_while_parked"),
+        accepted = reader.accept(reassembler, message) => accepted,
+        _ = channel_closed(channel) => Err("closed_while_parked"),
     }
 }
 
@@ -2383,7 +2665,16 @@ struct RidingChannel {
     carrier: CarrierHandle,
 }
 
-impl RidingChannel {
+#[async_trait]
+impl ChannelReader for RidingChannel {
+    fn opened(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    fn deadline(&self) -> Option<tokio::time::Instant> {
+        None
+    }
+
     /// One message off this channel, as far as it goes: the text of a part or
     /// of a whole envelope, then the reassembly it completes, then the intake,
     /// which owns what a frame means. A message that is not an envelope this
@@ -2391,14 +2682,14 @@ impl RidingChannel {
     /// reassembly that cannot be finished comes back as an error, and that one
     /// is fatal to the channel.
     async fn accept(
-        &self,
+        &mut self,
         reassembler: &mut chunk::Reassembler,
         message: &[u8],
-    ) -> Result<(), chunk::ChunkError> {
+    ) -> Result<(), &'static str> {
         let Ok(text) = std::str::from_utf8(message) else {
             return Ok(());
         };
-        let Some(envelope_json) = reassembler.accept(text)? else {
+        let Some(envelope_json) = reassembler.accept(text).map_err(|_| "reassembly_failed")? else {
             return Ok(());
         };
         let Ok(envelope) = serde_json::from_str(&envelope_json) else {
@@ -2728,7 +3019,7 @@ mod opening_fence_tests {
             let sender = sender.clone();
             blocking(move || {
                 peers
-                    .offer_with_client("v=0", &[], sender.clone(), hint)
+                    .offer_with_client("v=0", &[], sender.clone(), hint, None)
                     .unwrap();
                 peers.close(&sender).unwrap();
             })
@@ -2736,7 +3027,7 @@ mod opening_fence_tests {
         }
         sender.opening_ended();
         let replacement = SessionSender::detached("hint-session");
-        blocking(move || peers.offer_with_client("v=0", &[], replacement, Some(next)))
+        blocking(move || peers.offer_with_client("v=0", &[], replacement, Some(next), None))
             .await
             .unwrap();
         assert_eq!(
@@ -2929,7 +3220,9 @@ mod channel_writer_tests {
     fn a_frame_goes_onto_the_channel_as_the_envelope_itself() {
         let outbound = OutboundEnvelope::new(envelope("s-1"));
 
-        let text = as_channel_text(&outbound).expect("the channel carries it");
+        let text = ChannelText::of(false)
+            .write(outbound.clone())
+            .expect("the channel carries it");
 
         assert_eq!(
             serde_json::from_str::<Value>(&text).unwrap(),
@@ -2947,7 +3240,9 @@ mod channel_writer_tests {
             envelope: envelope("s-1"),
         };
 
-        let text = as_channel_text(&outbound).expect("the channel carries it");
+        let text = ChannelText::of(false)
+            .write(outbound.clone())
+            .expect("the channel carries it");
 
         let wire: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(wire["type"], "session_accept");
@@ -3015,7 +3310,7 @@ mod trickle_tests {
                 .find(|candidate| candidate["candidate"] == name)
                 .expect("the candidate was pushed")
         };
-        peer.signaling.hold(signaling.clone());
+        peer.signaling.hold(signaling.clone(), None);
 
         let early = trickled("before the answer");
         assert_eq!(early["sdpMid"], Value::Null, "{early}");
@@ -3085,6 +3380,7 @@ mod trickle_tests {
             voice: None,
             peer_voice: Mutex::default(),
             peer_assets: Mutex::default(),
+            payloads: OnceLock::new(),
         };
         assert!(!outgoing.is_closed());
         peer.close().await;
@@ -3405,6 +3701,7 @@ mod ice_diagnostic_tests {
             voice: None,
             peer_voice: Mutex::default(),
             peer_assets: Mutex::default(),
+            payloads: OnceLock::new(),
         };
         let signaling = SessionSender::detached("accepted-retry");
         let mut browser = RTCPeerConnectionBuilder::new().build().unwrap();
@@ -3577,16 +3874,16 @@ mod ice_diagnostic_tests {
         use std::hash::BuildHasher;
         let sender = SessionSender::detached("same-session");
         let first = Trickling::default();
-        first.hold(sender.clone());
+        first.hold(sender.clone(), None);
         let recreated = Trickling::default();
-        recreated.hold(sender);
+        recreated.hold(sender, None);
         let endpoint = "192.0.2.1:5000";
         assert_eq!(
             first.opening_key.get().unwrap().hash_one(endpoint),
             recreated.opening_key.get().unwrap().hash_one(endpoint)
         );
         let replacement = Trickling::default();
-        replacement.hold(SessionSender::detached("same-session"));
+        replacement.hold(SessionSender::detached("same-session"), None);
         assert_ne!(first.opening_id.get(), replacement.opening_id.get());
         assert_ne!(
             first.opening_key.get().unwrap().hash_one(endpoint),

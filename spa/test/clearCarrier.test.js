@@ -78,6 +78,16 @@ describe("verified clear carrier RPC", () => {
     rpc.close();
   });
 
+  it("never sends half a character, which the bridge would close the channel over", async () => {
+    const { rpc, channel } = setup();
+    const pending = rpc.call("thread.post", { body: `typed \ud83d${"x".repeat(CHUNK_BYTES)}` });
+    pending.catch(() => {});
+    await vi.waitFor(() => expect(written(channel)).toHaveLength(1));
+    expect(channel.sent.join("")).not.toMatch(/ud83d/);
+    expect(written(channel)[0].payload.params.body.startsWith("typed \ufffdx")).toBe(true);
+    rpc.close();
+  });
+
   it("keeps relay signaling on the explicit encrypted path", async () => {
     const { rpc, transport } = setup();
     const socket = new Channel();

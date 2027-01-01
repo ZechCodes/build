@@ -19,7 +19,7 @@ use crate::app::AppState;
 use crate::carrier::testing::{client_request, session_init, within_patience, DEVICE_ID, PATIENCE};
 use crate::carrier::{CarrierHandle, FrameIntake};
 use crate::harness::HarnessContext;
-use crate::rtc::binding::fresh_token;
+use crate::rtc::binding::{fresh_token, ClearCodec};
 use crate::rtc::testing::{
     browser_peer_with, BrowserChannel, BrowserIce, BrowserPeer, RelaySignaling,
 };
@@ -257,6 +257,11 @@ struct Talker {
     relay: Relay,
     peer: BrowserPeer,
     voice: BrowserChannel,
+    /// Asks for plain frames in each proof, as a current app does.
+    asks_for_plain: bool,
+    /// Each half under DTLS alone, from the proof or its answer to an end.
+    speaks: std::sync::Mutex<Option<ClearCodec>>,
+    hears: Option<ClearCodec>,
 }
 
 impl Talker {
@@ -270,6 +275,33 @@ impl Talker {
             relay,
             peer,
             voice,
+            asks_for_plain: false,
+            speaks: Default::default(),
+            hears: None,
+        }
+    }
+
+    fn plainly(mut self) -> Self {
+        self.asks_for_plain = true;
+        self
+    }
+
+    /// `payload` in the form this half of the channel is in.
+    async fn send(&self, payload: Value) {
+        let ends = payload["domain"] == "voice_end_v1";
+        let plain = {
+            let mut speaks = self.speaks.lock().unwrap();
+            let text = speaks
+                .as_mut()
+                .map(|codec| codec.encode_text("data", payload.clone()).unwrap());
+            if ends || payload["payload_protocol"] == CLEAR_PROTOCOL {
+                *speaks = (!ends).then(|| codec_of(&payload["challenge"]));
+            }
+            text
+        };
+        match plain {
+            Some(text) => self.voice.send_whole(&text).await,
+            None => self.voice.send_payload(payload).await,
         }
     }
 
@@ -287,12 +319,40 @@ impl Talker {
     }
 
     async fn heard(&mut self) -> Value {
-        within_patience(self.voice.next_payload()).await
+        loop {
+            let message = match self.hears.as_mut() {
+                Some(codec) => {
+                    let text = within_patience(self.voice.next_text()).await;
+                    let frame = serde_json::from_str(&text).expect("a plain frame");
+                    codec.admit(frame).expect("the next one").payload
+                }
+                None => within_patience(self.voice.next_payload()).await,
+            };
+            match message["domain"].as_str() {
+                Some("voice_accepted_v1") => {
+                    let speaks = self.speaks.lock().unwrap();
+                    let challenge = speaks.as_ref().expect("it asked").binding_id();
+                    self.hears = Some(codec_of(&json!(challenge)));
+                    continue;
+                }
+                Some("voice_end_v1") => self.take_end(&message).await,
+                _ => {}
+            }
+            return message;
+        }
+    }
+
+    /// A client still in plain frames answers the bridge's end with its own.
+    async fn take_end(&mut self, message: &Value) {
+        self.hears = None;
+        let owes_end = self.speaks.lock().unwrap().is_some();
+        if owes_end {
+            self.stop(message["attempt"].as_str().unwrap()).await;
+        }
     }
 
     async fn challenged(&mut self, attempt: &str) -> Value {
-        self.voice
-            .send_payload(json!({"domain": "voice_begin_v1", "attempt": attempt}))
+        self.send(json!({"domain": "voice_begin_v1", "attempt": attempt}))
             .await;
         let challenge = self.heard().await;
         assert_eq!(challenge["domain"], "voice_challenge_v1", "{challenge}");
@@ -301,7 +361,7 @@ impl Talker {
     }
 
     fn proof(&self, challenge: &Value) -> Value {
-        json!({
+        let mut proof = json!({
             "domain": "voice_proof_v1",
             "role": "voice",
             "device_id": DEVICE_ID,
@@ -310,7 +370,11 @@ impl Talker {
             "attempt": challenge["attempt"],
             "challenge": challenge["challenge"],
             "peer": challenge["peer"],
-        })
+        });
+        if self.asks_for_plain {
+            proof["payload_protocol"] = json!(CLEAR_PROTOCOL);
+        }
+        proof
     }
 
     /// Prove one attempt and read to the voice protocol's own opening frame.
@@ -336,7 +400,7 @@ impl Talker {
         if let Some(row) = row {
             choose(&mut proof, row);
         }
-        self.voice.send_payload(proof).await;
+        self.send(proof).await;
         let created = self.frame(&attempt).await;
         assert_eq!(created["kind"], "session.created", "{created}");
         Conversation {
@@ -361,8 +425,7 @@ impl Talker {
     }
 
     async fn pong(&self, attempt: &str) {
-        self.voice
-            .send_payload(json!({"domain": "voice_pong_v1", "attempt": attempt}))
+        self.send(json!({"domain": "voice_pong_v1", "attempt": attempt}))
             .await;
     }
 
@@ -388,18 +451,16 @@ impl Talker {
     }
 
     async fn send_frame(&self, conversation: &Conversation, frame: Value) {
-        self.voice
-            .send_payload(json!({
-                "domain": "voice_frame_v1",
-                "attempt": conversation.attempt,
-                "frame": frame.to_string(),
-            }))
-            .await;
+        self.send(json!({
+            "domain": "voice_frame_v1",
+            "attempt": conversation.attempt,
+            "frame": frame.to_string(),
+        }))
+        .await;
     }
 
     async fn stop(&self, attempt: &str) {
-        self.voice
-            .send_payload(json!({"domain": "voice_end_v1", "attempt": attempt}))
+        self.send(json!({"domain": "voice_end_v1", "attempt": attempt}))
             .await;
     }
 
@@ -424,6 +485,10 @@ impl Talker {
             assert_eq!(answered["ok"], true, "{answered}");
         }
     }
+}
+
+fn codec_of(challenge: &Value) -> ClearCodec {
+    ClearCodec::new(challenge.as_str().unwrap()).unwrap()
 }
 
 fn choose(proof: &mut Value, row: &Value) {
@@ -729,7 +794,7 @@ async fn a_peer_proof_cannot_follow_an_adapter_swap_at_the_same_endpoint() {
         &bridge.state.path().join("voice.d/desk.json"),
         json!({"version":1,"name":"Test voice","adapter":"build","port":port}),
     );
-    talker.voice.send_payload(proof).await;
+    talker.send(proof).await;
     assert_eq!(
         talker.heard().await,
         json!({
@@ -761,7 +826,7 @@ async fn a_new_peer_greeting_cannot_retarget_a_pending_legacy_proof() {
     assert_eq!(list["result"]["services"][0]["name"], "New");
     let greeting = talker.peer.app.call("session.hello", json!({})).await;
     assert_eq!(greeting["result"]["voice"]["model"], "New");
-    talker.voice.send_payload(talker.proof(&challenge)).await;
+    talker.send(talker.proof(&challenge)).await;
     assert_eq!(
         talker.heard().await,
         json!({
@@ -781,7 +846,7 @@ async fn refuse_peer_start(talker: &mut Talker, row: Option<&Value>) -> Value {
     if let Some(row) = row {
         choose(&mut proof, row);
     }
-    talker.voice.send_payload(proof).await;
+    talker.send(proof).await;
     let refused = talker.heard().await;
     assert_eq!(refused["domain"], "voice_end_v1", "{refused}");
     assert_eq!(refused["attempt"], attempt);
@@ -830,6 +895,94 @@ async fn an_update_is_spoken_and_calls_after_it_are_marked_until_the_user_speaks
     assert_eq!(marks, [Some(json!(true)), Some(json!(true)), None, None]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_asks_for_it_is_spoken_under_dtls_alone() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-plain").await.plainly();
+    for marker in [41, 42] {
+        holds_a_conversation(&mut bridge, &mut talker, marker).await;
+    }
+    talker.app_and_terminal_still_answer().await;
+    talker.asks_for_plain = false;
+    holds_a_conversation(&mut bridge, &mut talker, 43).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_plain_talker_is_refused_and_can_ask_again() {
+    let mut bridge = Bridge::start().await;
+    let mut first = bridge.talker("s-plain-holder").await.plainly();
+    let mut second = bridge.talker("s-plain-waiter").await.plainly();
+    let held = first.conversing().await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+    assert_eq!(refuse_peer_start(&mut second, None).await, "busy");
+    first.end(&held.attempt).await;
+    bridge.idle().await;
+    holds_a_conversation(&mut bridge, &mut second, 44).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_proof_starts_no_plain_session() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-plain-replay").await.plainly();
+    let attempt = fresh_token();
+    let challenge = talker.challenged(&attempt).await;
+    let proof = talker.proof(&challenge);
+    talker.send(proof.clone()).await;
+    talker.frame(&attempt).await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+    talker.end(&attempt).await;
+    bridge.idle().await;
+
+    talker.send(proof).await;
+    assert_eq!(
+        talker.heard().await,
+        json!({"domain": "voice_end_v1", "attempt": attempt})
+    );
+    assert!(!bridge.voice.is_busy());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proof_from_another_peer_starts_no_plain_session() {
+    let bridge = Bridge::start().await;
+    let mut first = bridge.talker("s-plain-first").await.plainly();
+    let mut second = bridge.talker("s-plain-second").await.plainly();
+    let attempt = fresh_token();
+    let elsewhere = first.challenged(&attempt).await;
+    second.challenged(&attempt).await;
+    second.send(second.proof(&elsewhere)).await;
+    assert_eq!(second.heard().await["domain"], "voice_end_v1");
+    assert!(!bridge.voice.is_busy());
+}
+
+/// The challenge came sealed, so a frame that names it still proves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_message_before_the_proof_closes_voice_alone() {
+    let bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-plain-early").await.plainly();
+    let challenge = talker.challenged(&fresh_token()).await;
+    let proof = talker.proof(&challenge);
+    let unsealed = codec_of(&challenge["challenge"])
+        .encode_text("data", proof)
+        .unwrap();
+    talker.voice.send_whole(&unsealed).await;
+    assert!(talker.voice.closed_after_draining().await);
+    assert!(!bridge.voice.is_busy());
+    talker.app_and_terminal_still_answer().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sealed_message_in_a_plain_session_closes_voice_alone() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-plain-mixed").await.plainly();
+    let conversation = talker.conversing().await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+    let pong = json!({"domain": "voice_pong_v1", "attempt": conversation.attempt});
+    talker.voice.send_payload(pong).await;
+    assert!(talker.voice.closed_after_draining().await);
+    bridge.idle().await;
+    talker.app_and_terminal_still_answer().await;
+}
+
 /// `voice_tickets/tests.rs` has the same test over HTTPS.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_is_told_of_ignored_speech_once_it_takes_notices() {
@@ -866,13 +1019,13 @@ async fn a_replayed_proof_is_refused_and_starts_nothing() {
     let attempt = fresh_token();
     let challenge = talker.challenged(&attempt).await;
     let proof = talker.proof(&challenge);
-    talker.voice.send_payload(proof.clone()).await;
+    talker.send(proof.clone()).await;
     talker.frame(&attempt).await;
     let _provider = within_patience(bridge.providers.recv()).await;
     talker.end(&attempt).await;
     bridge.idle().await;
 
-    talker.voice.send_payload(proof).await;
+    talker.send(proof).await;
     let refused = talker.heard().await;
     assert_eq!(
         refused,
@@ -890,7 +1043,7 @@ async fn a_proof_from_another_peer_does_not_fit_this_one() {
     let elsewhere = first.challenged(&attempt).await;
     second.challenged(&attempt).await;
     let borrowed = second.proof(&elsewhere);
-    second.voice.send_payload(borrowed).await;
+    second.send(borrowed).await;
     assert_eq!(second.heard().await["domain"], "voice_end_v1");
     assert!(!bridge.voice.is_busy());
 }
@@ -905,7 +1058,7 @@ async fn the_one_voice_slot_is_shared_and_a_second_talker_hears_busy() {
 
     let attempt = fresh_token();
     let challenge = second.challenged(&attempt).await;
-    second.voice.send_payload(second.proof(&challenge)).await;
+    second.send(second.proof(&challenge)).await;
     assert_eq!(
         second.heard().await,
         json!({"domain": "voice_end_v1", "attempt": attempt, "code": "busy"})
@@ -961,7 +1114,7 @@ async fn a_challenge_from_the_replaced_peer_does_not_fit_its_replacement() {
     talker.hang_up().await;
     let mut talker = talker.replaced().await;
     talker.challenged(&attempt).await;
-    talker.voice.send_payload(talker.proof(&stale)).await;
+    talker.send(talker.proof(&stale)).await;
     assert_eq!(talker.heard().await["domain"], "voice_end_v1");
     assert!(!bridge.voice.is_busy());
 }

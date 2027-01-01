@@ -409,7 +409,10 @@ fn spawn_writer(
                     None => break,
                 },
                 outbound = envelopes_rx.recv() => match outbound {
-                    Some(outbound) => as_relay_wire_message(&outbound),
+                    Some(outbound) => match as_relay_wire_message(&outbound) {
+                        Some(message) => message,
+                        None => continue,
+                    },
                     None => break,
                 },
             };
@@ -603,6 +606,12 @@ pub(crate) mod testing {
                     Ok(OutboundEnvelope::SessionAccept { .. })
                 )
         }
+
+        pub(crate) fn close(&self, session_id: &str) {
+            self.connection
+                .intake
+                .close_session(session_id, &self.connection.carrier);
+        }
     }
 }
 
@@ -631,7 +640,8 @@ fn spawn_heartbeat(
     })
 }
 
-fn as_relay_wire_message(outbound: &OutboundEnvelope) -> Message {
+/// Nothing for what only a clear channel carries: this wire seals everything.
+fn as_relay_wire_message(outbound: &OutboundEnvelope) -> Option<Message> {
     let wire = match outbound {
         OutboundEnvelope::Frame(envelope) => json!({
             "type": "e2ee_envelope",
@@ -642,8 +652,9 @@ fn as_relay_wire_message(outbound: &OutboundEnvelope) -> Message {
             session_id,
             envelope,
         } => carrier::session_accept_message(session_id, envelope),
+        OutboundEnvelope::Clear { .. } | OutboundEnvelope::Control { .. } => return None,
     };
-    Message::Text(wire.to_string())
+    Some(Message::Text(wire.to_string()))
 }
 
 fn field_str(msg: &Value, key: &str) -> Result<String, RelayError> {
@@ -679,7 +690,7 @@ mod writer_tests {
             ciphertext: "Y2lwaGVy".into(),
         });
 
-        let Message::Text(text) = as_relay_wire_message(&outbound) else {
+        let Some(Message::Text(text)) = as_relay_wire_message(&outbound) else {
             panic!("the relay carries text frames");
         };
         let wire: Value = serde_json::from_str(&text).expect("the wrapper is JSON");
@@ -707,7 +718,7 @@ mod writer_tests {
             },
         };
 
-        let Message::Text(text) = as_relay_wire_message(&outbound) else {
+        let Some(Message::Text(text)) = as_relay_wire_message(&outbound) else {
             panic!("the relay carries text frames");
         };
         let wire: Value = serde_json::from_str(&text).expect("the accept is JSON");

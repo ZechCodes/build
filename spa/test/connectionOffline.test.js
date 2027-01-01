@@ -2756,6 +2756,41 @@ describe("explicit HTTP selection with independent relay presence", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it.each(["refused", "stalled", "lost"])("keeps WebRTC when Automatic HTTPS is %s on a known device", async (failure) => {
+    const id = "dev-a";
+    const fixture = serveHttpStream();
+    const direct = { key: "home", kind: "http", source: "direct", wssOnly: true };
+    http.resolved.set(id, automaticPlan([direct], { kind: "webrtc", key: "webrtc" }));
+    knownDeviceContext(id);
+    // Match the real session's pause check before the provisional greeting.
+    greetings.set(id, () => {
+      const { isPaused } = openedFor(id).at(-1);
+      if (isPaused("session.hello")) throw new Error("device offline");
+      expect(isPaused("board.list")).toBe(true);
+      return {};
+    });
+    if (failure === "lost") {
+      await connectDevice(id);
+      expect(contextFor(id).session.transport).toBe("http");
+      fixture.offline();
+      goOffline(id);
+    } else {
+      if (failure === "stalled") fixture.stallNext("POST", "/v1/sessions");
+      else fixture.offline();
+      void connectDevice(id).catch(() => {});
+    }
+    await vi.advanceTimersByTimeAsync(250);
+    const rtc = lastSession(id);
+    expect(rtc).toBeDefined();
+    expect(rtc.closed).toBe(false);
+    expect(contextFor(id).session).toBe(rtc);
+    expect(canAnswer(contextFor(id))).toBe(true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(contextFor(id).session).toBe(rtc);
+    expect(wire.openPeerLink).toHaveBeenCalledOnce();
+    expect(http.open.mock.calls.every(([, , options]) => options.selection.source === "direct")).toBe(true);
+  });
+
   it.each(["none", "stalled", "reachable"])("measures usable first and repeat sessions with %s home", async (home) => {
     // Set BUILD_ROUTE_TIMINGS=1 to measure the same fixture on the wall clock.
     const measure = process.env.BUILD_ROUTE_TIMINGS === "1";

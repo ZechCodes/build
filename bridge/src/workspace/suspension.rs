@@ -806,12 +806,13 @@ fn finish_suspend(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget
         Ok(freed) => {
             record.space.freed_bytes = freed;
             if let Err(error) = publish(guard, &row) {
-                tracing::warn!(workspace = %row.id, %error, "Suspension space accounting could not be published");
+                eprintln!(
+                    "{}: suspension space accounting could not be published: {error}",
+                    row.id
+                );
             }
         }
-        Err(error) => {
-            tracing::warn!(workspace = %row.id, %error, "Suspension discard cleanup will retry")
-        }
+        Err(error) => eprintln!("{}: suspension discard cleanup will retry: {error}", row.id),
     }
     row
 }

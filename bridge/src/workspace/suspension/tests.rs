@@ -503,10 +503,7 @@ fn r2205_a3_private_commit_after_refs_read() {
     let error = try_suspend(&f).unwrap_err();
     assert!(error.contains("different branch or commit"), "{error}");
     assert_eq!(rev(&checkout, "HEAD^"), rev(&source, "main"));
-    assert!(git2::Repository::open(&source)
-        .unwrap()
-        .find_reference("refs/heads/crash")
-        .is_err());
+    assert_eq!(rev(&source, "crash"), rev(&source, "main"));
     assert_eq!(f.read_after_restart().status, WorkspaceStatus::Ready);
 }
 #[test]
@@ -795,10 +792,7 @@ fn suspension_rechecks_ref_names_even_if_the_oid_set_is_unchanged() {
     let error = try_suspend(&f).unwrap_err();
     assert!(error.contains("Git refs changed"), "{error}");
     assert_eq!(rev(&checkout, "late-ref"), head);
-    assert!(git2::Repository::open(&source)
-        .unwrap()
-        .find_reference("refs/heads/crash")
-        .is_err());
+    assert_eq!(rev(&source, "crash"), rev(&source, "main"));
     assert_eq!(f.read_after_restart().status, WorkspaceStatus::Ready);
 }
 

@@ -87,6 +87,7 @@ impl VerifierInner {
         let expected = self.signer.as_ref();
         if binding.issuer != expected.issuer()
             || binding.device_id != expected.device_id()
+            || response.option_id.as_deref() != expected.option_id()
             || binding.origin != expected.origin()
             || binding.endpoint_epoch != expected.endpoint_epoch()
         {
@@ -123,6 +124,7 @@ struct IntrospectionResponse {
     account_id: Option<String>,
     device_id: Option<String>,
     origin: Option<String>,
+    option_id: Option<String>,
     endpoint_epoch: Option<String>,
     authorization_epoch: Option<u64>,
     family_id: Option<String>,

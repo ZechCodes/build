@@ -11,6 +11,7 @@ use super::discovery::{CanonicalOrigin, DeviceProofSigner, EndpointRegistrar, Pr
 use super::endpoint_state::{EndpointPolicy, EndpointRecord};
 use super::policy::HttpPolicy;
 use super::runtime::{self, HttpRuntime};
+#[cfg(test)]
 use super::settings::HttpSettings;
 use crate::execution::ExecutionService;
 use crate::identity::StoredIdentity;
@@ -64,7 +65,10 @@ struct PreparedHttp {
 
 fn restart_invocation(state_path: &Path) -> Option<String> {
     if cfg!(target_os = "macos") {
-        super::endpoint_restart::publish_live_invocation(state_path).ok()
+        static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = PUBLISH.lock().ok()?;
+        super::endpoint_restart::active_invocation(state_path, std::process::id())
+            .or_else(|| super::endpoint_restart::publish_live_invocation(state_path).ok())
     } else {
         std::env::var("INVOCATION_ID").ok()
     }
@@ -150,6 +154,12 @@ pub(super) fn endpoint_signer(
     )
     .map_err(|error| error.to_string())?;
     signer.set_assignment_generation(record.policy.assignment_generation);
+    signer
+        .set_option(
+            record.policy.option_id.clone(),
+            record.policy.direct_termination,
+        )
+        .map_err(|error| error.to_string())?;
     Ok(Arc::new(signer))
 }
 
@@ -284,6 +294,8 @@ mod tests {
                 allowed_origins: vec!["https://account.example".into()],
                 certificate_fingerprint: "certificate".into(),
                 assignment_generation: None,
+                option_id: None,
+                direct_termination: false,
             },
             endpoint_epoch: "desired".into(),
             enabled: true,

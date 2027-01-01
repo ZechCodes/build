@@ -356,3 +356,41 @@ export async function buildCloseFrame({ sessionKeyB64, sessionId, routeTo, sende
     nonceB64
   });
 }
+
+// One ephemeral signing key and one reply key per operation. Only the
+// commitment goes to the issuer. A readable HTTPS edge sees neither the
+// authorization nor the settings and cannot manufacture a successful reply.
+export async function authorizeConnectionSetup({deviceId, generation, transportKey, nonce, request, approve}) {
+  const sodium = await ensureReady();
+  const bridge = fromBase64(transportKey.replace(/=+$/, ""));
+  const signing = sodium.crypto_sign_keypair();
+  const reply = sodium.crypto_box_keypair();
+  const dispose = () => sodium.memzero(reply.privateKey);
+  try {
+    const raw = canonicalJsonBytes([
+      "build.connection-setup.v1", deviceId, generation, nonce,
+      toBase64(signing.publicKey), toBase64(reply.publicKey), request,
+    ]);
+    if (raw.length > 4096) throw new Error("Request too large");
+    const digest = sodium.to_hex(new Uint8Array(await crypto.subtle.digest("SHA-256", raw)));
+    const signature = toBase64(sodium.crypto_sign_detached(raw, signing.privateKey));
+    const { challenge_id, token } = await approve(digest);
+    const message = canonicalJsonBytes({ challenge_id, token, payload: toBase64(raw), signature });
+    const sealed = toBase64(sodium.crypto_box_seal(message, bridge));
+    return {
+      sealed, dispose,
+      open(encoded) {
+        const bytes = fromBase64(encoded);
+        const plain = sodium.crypto_box_open_easy(bytes.subarray(24), bytes.subarray(0, 24), bridge, reply.privateKey);
+        const answer = JSON.parse(sodium.to_string(plain));
+        if (answer.digest !== digest || !answer.result) throw new Error("Unverified setup result");
+        return answer.result;
+      },
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  } finally {
+    sodium.memzero(signing.privateKey);
+  }
+}

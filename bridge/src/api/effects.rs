@@ -180,6 +180,7 @@ const WRITE_METHODS: &[&str] = &[
     "capture.reroute",
     "changes.subscribe",
     "changes.unsubscribe",
+    "connections.setup",
     "conversation.complete",
     "conversation.reset",
     "conversation.set_level",

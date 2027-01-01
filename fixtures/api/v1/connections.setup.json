@@ -1,0 +1,7 @@
+{
+  "method": "connections.setup",
+  "since": "3.90.0",
+  "params": { "phase": "challenge" },
+  "result": { "nonce": "fresh-challenge" },
+  "errors": ["unavailable", "invalid_params"]
+}

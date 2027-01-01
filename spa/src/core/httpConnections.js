@@ -11,6 +11,7 @@ import { openSavedBrowserGrant } from "./httpBrowserRecovery.js";
 import { createDesktopHttpEndpoint, desktopHttpValue } from "./httpDesktopEndpoint.js";
 import { createHttpRoutes } from "./httpRoutes.js";
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
+import { optionBinding } from "./registeredHttps.js";
 import { choiceForOption, connectionOptions } from "./deviceTransportSelection.js";
 import { automatic, createConnectionChoices, pairingOf } from "./connectionChoices.js";
 export { onConnectionChoicesChanged } from "./connectionChoices.js";
@@ -327,7 +328,7 @@ export function discardHttpDiscovery(identity) {
 function projectedPreference(held, deviceId, selection) {
   const saved = held.projected.get(deviceId);
   if (saved?.key === selection.key) return saved.preference;
-  const preference = { deviceId, origin: selection.origin, fingerprint: selection.fingerprint };
+  const preference = { deviceId, origin: selection.origin, fingerprint: selection.fingerprint, ...optionBinding(selection) };
   held.projected.set(deviceId, { key: selection.key, preference });
   return preference;
 }
@@ -346,7 +347,7 @@ export async function httpEndpointFor(deviceId, isCurrent, selection = deviceTra
     && activePreference() === preference;
   const remember = async (identity) => {
     if (!current()) throw httpFailure("scope_ended");
-    if (!sameHttpDevice(preference, identity)) throw httpFailure("wrong_bridge");
+    if (!matchesOption(identity, preference) || !sameHttpDevice(preference, identity)) throw httpFailure("wrong_bridge");
     if (matchesPreference(identity, preference) && !(identity.fingerprint && !preference.fingerprint)) return;
     const next = projected ? rememberProjectedGrant(held, selection, identity)
       : await held.preferences.rememberAuthority(preference, identity, current);
@@ -357,7 +358,7 @@ export async function httpEndpointFor(deviceId, isCurrent, selection = deviceTra
 }
 
 function rememberProjectedGrant(held, selection, { deviceId, origin, fingerprint, familyId, endpointEpoch }) {
-  const preference = { deviceId, origin, fingerprint, familyId, endpointEpoch };
+  const preference = { deviceId, origin, fingerprint, familyId, endpointEpoch, ...optionBinding(selection) };
   held.projected.set(deviceId, { key: selection.key, preference });
   return preference;
 }
@@ -391,18 +392,24 @@ async function openHttpEndpoint(held, preference, current, remember, latestPrefe
   return endpoint;
 }
 
+const matchesOption = (identity, preference) => !preference.optionId || (
+  (identity.optionId ?? "legacy") === preference.optionId && identity.endpointEpoch === preference.endpointEpoch
+);
+
 const matchesPreference = (identity, preference) => identity && sameHttpDevice(preference, identity)
+  && matchesOption(identity, preference)
   && identity.familyId === preference.familyId && identity.endpointEpoch === preference.endpointEpoch;
 
-async function nativeSavedIdentity(api, { deviceId, origin, endpointEpoch, familyId, fingerprint }, current, wssOnly) {
+async function nativeSavedIdentity(api, preference, current, wssOnly) {
+  const { deviceId, origin, endpointEpoch, familyId, fingerprint, optionId } = preference;
   const pin = fingerprint && { fingerprint };
   if (familyId) {
-    const result = await api.resume({ deviceId, origin, endpointEpoch, familyId, ...pin });
+    const result = await api.resume({ deviceId, origin, endpointEpoch, familyId, ...pin, ...(optionId && { optionId }) });
     if (result?.error?.code !== "unauthorized") return desktopHttpValue(result);
   }
   if (!current()) throw httpFailure("scope_ended");
   if (!api.discoverSaved) throw httpFailure(wssOnly ? "desktop_update_required" : "incompatible_transport");
-  return desktopHttpValue(await api.discoverSaved(origin, { deviceId, ...pin }));
+  return desktopHttpValue(await api.discoverSaved(origin, { deviceId, ...pin, ...optionBinding(preference) }));
 }
 
 async function nativeEndpoint(api, ready, preference, current, remember, wssOnly) {

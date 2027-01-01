@@ -8,7 +8,16 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.80.0.
+Wire 3.90.0.
+
+### Before you update
+
+- Deploy the Build app and issuer with support for multiple HTTPS addresses
+  before rolling out this bridge in production. Each address created with
+  `build-bridge connections add` now has its own registration ID. Older
+  issuers refuse these named registrations, so new addresses will stay
+  unavailable until the issuer is updated. Existing single-address
+  registrations keep their original slot (#928).
 
 ### Added
 

@@ -12,7 +12,7 @@ from litestar.response import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp import bridge_http_auth as auth
-from buildapp import hosted_tunnel_claim
+from buildapp import connection_setup, hosted_tunnel_claim
 from buildapp.clock import utc_now
 from buildapp.desktop_auth import (
     bridge_http_client_binding,
@@ -110,6 +110,29 @@ class BridgeHttpController(Controller):
     dependencies = {
         "public_base_url": Provide(provide_public_base_url, sync_to_thread=False)
     }
+
+    @post("/api/devices/{device_id:uuid}/connection-setup", guards=[build_auth_guard])
+    async def approve_setup(
+        self, device_id: UUID, request: Request, db_session: AsyncSession
+    ) -> Response:
+        data = await fields(request, ("pairing_generation", "digest"), 512)
+        approval = await connection_setup.issue(
+            db_session, device_id, require_user(request), bridge_http_client_binding(request),
+            data["pairing_generation"], data["digest"], utc_now(),
+        )
+        await db_session.commit()
+        return response(approval)
+
+    @post("/api/devices/{device_id:uuid}/connection-setup/consume")
+    async def consume_setup(
+        self, device_id: UUID, request: Request, db_session: AsyncSession, public_base_url: str
+    ) -> Response:
+        data = await fields(request, ("proof",), 4096)
+        await connection_setup.consume(
+            db_session, device_id, data["proof"], public_base_url, utc_now()
+        )
+        await db_session.commit()
+        return response({"approved": True}, 200)
 
     @post("/api/devices/{device_id:uuid}/hosted-tunnel/challenge")
     async def hosted_challenge(

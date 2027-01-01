@@ -249,7 +249,7 @@ async fn live_read_failure(mode: OriginMode) {
     fs::write(&path, b"{").unwrap();
     let startup = live::Selection::from_settings(Connections::load(root.path()));
     assert_eq!(startup.mode, OriginMode::Personal);
-    assert!(startup.direct.is_none());
+    assert!(startup.direct.is_empty());
     assert!(timeout(Duration::from_secs(5), &mut change).await.is_err());
     fs::remove_file(&path).unwrap();
     assert!(timeout(Duration::from_secs(3), &mut change).await.is_err());
@@ -261,7 +261,7 @@ async fn live_read_failure(mode: OriginMode) {
     saved.commit(root.path()).unwrap();
     let next = timeout(Duration::from_secs(5), change).await.unwrap();
     assert_eq!(next.mode, OriginMode::Personal);
-    assert!(next.direct.is_none());
+    assert!(next.direct.is_empty());
 }
 
 #[test]

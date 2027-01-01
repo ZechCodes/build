@@ -154,7 +154,9 @@ export function parseEvent(event) {
  *  greeting outside this major, claims nothing. */
 function namesOf(greeting, version) {
   if (typeof greeting?.api_version !== "string" || !satisfies(version, range)) return new Set();
-  return new Set(Array.isArray(greeting.capabilities) ? greeting.capabilities : []);
+  const names = new Set(Array.isArray(greeting.capabilities) ? greeting.capabilities : []);
+  if (!satisfies(version, ">=3.90.0 <4.0.0")) names.delete("connections.setup");
+  return names;
 }
 
 /** Implementation support. HTTP Openings also require the matching descriptor. */
@@ -214,6 +216,7 @@ function baseCapabilitiesOf(greeting, names, version) {
   const subscriptions = names.has("changes.subscriptions");
   const kinds = greeting?.changes?.kinds;
   return {
+    connections: { setup: names.has("connections.setup") },
     writes: { epoch: names.has("bridge.epoch"), ackConfirmMethods: ackConfirmMethods(greeting, names.has("bridge.epoch")) },
     changes: {
       subscriptions,

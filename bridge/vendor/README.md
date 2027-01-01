@@ -1,12 +1,12 @@
-# Vendored crates: webrtc, rtc, rtc-ice and rtc-turn 0.20.4 (#166, #179, #298, #372, #374, #375, #376, #674, #794, #803) and libgit2-sys 0.18.8 (#901), patched
+# Vendored crates: webrtc, rtc, rtc-ice and rtc-turn 0.20.4 (#166, #179, #298, #372, #374, #375, #376, #674, #794, #803, #897) and libgit2-sys 0.18.8 (#901), patched
 
 The bridge builds `webrtc`, `rtc`, `rtc-ice`, `rtc-turn` and `libgit2-sys` from here instead of crates.io, through
 the `[patch.crates-io]` entries at the end of `bridge/Cargo.toml`:
 
 | crate | upstream | crates.io checksum | patch |
 | --- | --- | --- | --- |
-| `webrtc/` | [webrtc 0.20.4](https://crates.io/crates/webrtc/0.20.4) (github.com/webrtc-rs/webrtc) | `3daa8f2f6366331ae3275a6c02a855c6fb3faa1d16960498d7daaf61c96e76bd` | `webrtc-driver-drain.patch`, then `webrtc-negotiated-first-message-test.patch`, `webrtc-late-direct-tests.patch`, `webrtc-host-candidate-sweep.patch`, `webrtc-gso-batch-cap.patch` |
-| `rtc/` | [rtc 0.20.4](https://crates.io/crates/rtc/0.20.4) (github.com/webrtc-rs/rtc) | `c9005c36795ad076abd36db3ea9ae0275a60395944647d58c1f2bc3e118dddba` | `rtc-dtls-client-hello.patch`, `rtc-negotiated-first-message.patch`, `rtc-late-direct-stats.patch`, `rtc-host-candidate-sweep.patch` |
+| `webrtc/` | [webrtc 0.20.4](https://crates.io/crates/webrtc/0.20.4) (github.com/webrtc-rs/webrtc) | `3daa8f2f6366331ae3275a6c02a855c6fb3faa1d16960498d7daaf61c96e76bd` | `webrtc-driver-drain.patch`, then `webrtc-negotiated-first-message-test.patch`, `webrtc-late-direct-tests.patch`, `webrtc-host-candidate-sweep.patch`, `webrtc-gso-batch-cap.patch`, `webrtc-turn-renewal.patch` |
+| `rtc/` | [rtc 0.20.4](https://crates.io/crates/rtc/0.20.4) (github.com/webrtc-rs/rtc) | `c9005c36795ad076abd36db3ea9ae0275a60395944647d58c1f2bc3e118dddba` | `rtc-dtls-client-hello.patch`, `rtc-negotiated-first-message.patch`, `rtc-late-direct-stats.patch`, `rtc-host-candidate-sweep.patch`, `rtc-turn-renewal.patch` |
 | `rtc-turn/` | [rtc-turn 0.20.4](https://crates.io/crates/rtc-turn/0.20.4) | `ebf0b5fbb94085c86be7277c38ae8f1c21ec75ab47ba975be0984409732020dd` | `rtc-turn-diagnostics.patch` (#794), then `rtc-turn-refused-bind.patch` (#803) |
 | `rtc-ice/` | [rtc-ice 0.20.4](https://crates.io/crates/rtc-ice/0.20.4) (github.com/webrtc-rs/rtc) | `2c06eeabd250a7693e1e8b28222b78c4a81a7c6ca7fe3cb99bbdff2f6c0ff0ab` | `rtc-ice-late-direct-checks.patch`, then `rtc-ice-host-candidate-sweep.patch` |
 | `libgit2-sys/` | [libgit2-sys 0.18.8+1.9.7](https://crates.io/crates/libgit2-sys/0.18.8+1.9.7) (github.com/rust-lang/git2-rs), holding libgit2 1.9.7 | `7f7c568b25d7489bc3fb2988ed69ab111d2944d2f5fec3d5c987fe545ea97b50` | `libgit2-sys-no-mmap.patch` |
@@ -34,6 +34,41 @@ its patches. Nothing else is changed, apart from these omissions:
 Upstreaming is deferred (Zech on #166): no fork and no upstream PR for now.
 
 ## What changed and why
+
+### Fresh TURN allocations on negotiated restarts (#897)
+
+Refreshing the ICE configuration alone can leave the previous allocation in
+use. For a renewable session the bridge opts into `set_turn_renewal`. This
+requires ephemeral UDP ports. Each ICE restart discards the old candidates,
+rebinds the sockets and gathers using the replacement credentials. Native
+callbacks carry the generation or the original username fragment so late
+candidates cannot enter a later gather. An empty server list clears TURN.
+
+The previous selected UDP socket can carry the existing DTLS stream for
+up to 15 seconds while the replacement gathers and checks. DNS runs
+alongside packet I/O. A failed bind leaves that socket in service. Repeated
+checks never extend the deadline. Nomination moves writes immediately and
+the driver keeps reading delayed packets on the old tuple until its deadline.
+Duplicate answers for a generation share a gather. A changed server list
+supersedes a pending lookup even when the ICE credentials stay the same.
+A failed bind waits for the browser's next ICE restart to retry.
+
+While no path is nominated, packet writes fail. Established ordered data
+channels still enqueue into SCTP under the usual send buffer limit. SCTP
+retransmits after nomination, including a delayed packet dropped from two
+renewals back. The bridge's app stall watch still closes after 20 seconds
+without progress on outstanding bytes. Final close and retirement attempt
+a zero-lifetime Refresh. A release can fail, so expiration and explicit
+revocation still matter. Legacy peers keep their gathering policy.
+
+The two `*-turn-renewal.patch` files apply last, one per crate. The local
+`turn_renewal` tests cover nomination, authenticated Allocate, retirement,
+empty configuration and delayed events. To run the ignored two-peer check,
+provide `TEST_TURN_PORT` on loopback and `TEST_TURN_USERS` pointing to a
+private temporary file with one disposable `username:password` per round.
+See also the Chromium-to-bridge soak in [web](../../web/README.md).
+
+### Earlier patches
 
 [#166](https://github.com/ZechCodes/build/issues/166): output a wake of the
 webrtc driver produced could stay queued when the driver went to wait. The
@@ -566,7 +601,7 @@ From the repo root, with the crates in the local registry (a `cargo fetch` in
         rtc-dtls-client-hello rtc-negotiated-first-message \
         rtc-ice-late-direct-checks rtc-late-direct-stats webrtc-late-direct-tests \
         rtc-ice-host-candidate-sweep rtc-host-candidate-sweep webrtc-host-candidate-sweep \
-        webrtc-gso-batch-cap; do
+        webrtc-gso-batch-cap rtc-turn-renewal webrtc-turn-renewal; do
       (cd $V && patch -p1 < "$OLDPWD/bridge/vendor/$p.patch")
     done
     diff -r -x target $V/webrtc bridge/vendor/webrtc

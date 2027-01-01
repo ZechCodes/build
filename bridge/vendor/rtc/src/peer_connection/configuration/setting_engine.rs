@@ -334,6 +334,7 @@ pub struct SettingEngine {
     pub(crate) timeout: Timeout,
     pub(crate) check_pending_direct_pairs: bool,
     pub(crate) host_candidate_sweep: bool,
+    pub(crate) turn_renewal: bool,
     turn_diagnostic_context: Option<turn::client::diagnostics::DiagnosticContext>,
     pub(crate) candidates: Candidates,
     pub(crate) multicast_dns: MulticastDNS,
@@ -997,6 +998,12 @@ impl SettingEngine {
         self.candidates.include_loopback_candidate = allow_loopback;
     }
 
+    /// For renewable TURN sessions using ephemeral UDP sockets, rebind on each
+    /// restart and keep only the selected data path alive during the switch.
+    pub fn set_turn_renewal(&mut self, enabled: bool) {
+        self.turn_renewal = enabled;
+    }
+
     /// Discards previously gathered local candidates when an ICE restart is applied.
     ///
     /// By default the restarted generation keeps its local candidates, which avoids re-gathering
@@ -1049,7 +1056,7 @@ impl SettingEngine {
     /// discarded — so an async wrapper treats this as "the sockets are replaced on restart" and
     /// rebinds them, rather than exposing a second switch the two halves could disagree on.
     pub fn discard_local_candidates_during_ice_restart(&self) -> bool {
-        self.candidates.discard_local_candidates_during_ice_restart
+        self.turn_renewal || self.candidates.discard_local_candidates_during_ice_restart
     }
 
     /// Controls where DTLS fingerprints are placed in SDP.

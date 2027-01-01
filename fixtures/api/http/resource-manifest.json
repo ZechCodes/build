@@ -43,6 +43,7 @@
       "capture_reroute",
       "changes_subscribe",
       "changes_unsubscribe",
+      "connections_setup",
       "conversation_complete",
       "conversation_reset",
       "conversation_set_level",
@@ -778,6 +779,24 @@
         "source": "bridge/src/api/v1/changes.rs",
         "params": "UnsubscribeParams",
         "result": "Unsubscribed"
+      }
+    },
+    {
+      "method": "connections.setup",
+      "operationId": "connections_setup",
+      "verb": "POST",
+      "path": "/v1/connections/setup",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 16384,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/connections.rs",
+        "params": "SetupRequest",
+        "result": "SetupResult"
       }
     },
     {

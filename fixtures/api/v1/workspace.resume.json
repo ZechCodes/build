@@ -1,6 +1,6 @@
 {
   "method": "workspace.resume",
-  "since": "3.90.0",
+  "since": "3.91.0",
   "params": {
     "workspace_id": "ws-3f2a91c4"
   },

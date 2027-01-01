@@ -44,6 +44,16 @@ pub(in crate::app) fn rtc_offer(
 ) -> Result<Value, String> {
     let sdp = require_str(params, "sdp")?;
     let ice_servers = require_array(params, "ice_servers")?;
+    let session = params
+        .get("rtc_session_id")
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(|id| uuid::Uuid::try_parse(id).ok())
+                .ok_or("invalid RTC sign-in")
+        })
+        .transpose()?;
+    sender.opening().bind_rtc_session(session)?;
     let answer = peers
         .offer_with_client(
             &sdp,

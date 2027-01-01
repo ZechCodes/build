@@ -217,6 +217,8 @@ fn seed_enabled_endpoint(test: &TestSession) -> String {
         allowed_origins: vec![ISSUER.into()],
         certificate_fingerprint: "fixture-leaf".into(),
         assignment_generation: Some(GENERATION),
+        option_id: None,
+        direct_termination: false,
     };
     let endpoint = EndpointRecord::prepare(&test.services.state_path, Some(policy))
         .unwrap()

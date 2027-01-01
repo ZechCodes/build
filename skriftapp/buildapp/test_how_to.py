@@ -43,6 +43,8 @@ def test_tailscale_guide_starts_with_the_connection_check_before_optional_https(
         assert "connections reload" in html
         assert "connections disable ID --confirm-last-route" in html
         assert "install-service" not in html
+        assert "--direct-termination --accept-direct" in html
+        assert "connections profile add" in html
         assert "--bind 100.101.102.103:9443" in html
         assert "--origin https://bridge.tailNNNN.ts.net:9443" in html
         assert "Add by URL" in html
@@ -65,6 +67,8 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         assert "connections reload" in html
         assert "connections disable ID --confirm-last-route" in html
         assert "install-service" not in html
+        assert "--direct-termination --accept-direct" not in html
+        assert "Automatic skips" in html
         assert "--bind 127.0.0.1:9443" in html
         assert "--origin https://bridge.example.com" in html
         assert "--ca " in html

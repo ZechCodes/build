@@ -1,6 +1,6 @@
 {
-  "api_version": "3.89.0",
-  "commit": "9eae62b3",
+  "api_version": "3.90.0",
+  "commit": "3d2767aa",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -28,6 +28,7 @@
     "capture.reroute",
     "changes.subscribe",
     "changes.unsubscribe",
+    "connections.setup",
     "conversation.complete",
     "conversation.reset",
     "conversation.set_level",
@@ -273,6 +274,7 @@
     "changes.unsubscribe",
     "compaction.harnessDefault",
     "compaction.harnessThresholds",
+    "connections.setup",
     "conversation.complete",
     "conversation.reset",
     "conversation.set_level",

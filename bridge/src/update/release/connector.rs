@@ -1,14 +1,10 @@
 //! Release pin for the optional hosted tunnel connector.
 
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
-
-use super::{
-    download, release_repo, verified_cosign, verify_archive, verify_signature, write_private,
-    Client, MAX_MANIFEST,
-};
+use super::{download, verify_archive, write_private, Client};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 const VERSION: &str = "2026.11.2";
 const PINNED_SUMS: &[u8] = include_bytes!("../../../cloudflared.SHA256SUMS");
@@ -24,45 +20,91 @@ fn asset_name(arch: &str) -> String {
 }
 
 pub(crate) async fn install(
-    directory: PathBuf,
+    state_root: &Path,
     override_path: Option<PathBuf>,
 ) -> Result<PathBuf, String> {
-    initialize_directory(&directory)?;
+    install_with(state_root, override_path, PINNED_SUMS, fetch_connector).await
+}
+
+async fn fetch_connector(url: &str) -> Result<Vec<u8>, String> {
     let client = Client::builder()
         .https_only(true)
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|_| "cannot prepare connector downloader")?;
-    let sums = signed_manifest(&client, &directory).await?;
-    let name = asset_name(ARCH);
-    let destination = directory.join(&name);
-    let executable = override_path.as_ref().unwrap_or(&destination);
-    if executable.exists() || override_path.is_some() {
-        let executable = executable.clone();
-        return tokio::task::spawn_blocking(move || {
-            let managed = executable == destination;
-            let bytes = read_executable(&executable, managed)?;
-            verify_pin(&sums, &bytes, &name)?;
-            if !managed {
-                install_atomic(&destination, &bytes)?;
-            }
-            Ok(destination)
-        })
-        .await
-        .map_err(|_| "connector verification worker failed")?;
+    download(&client, url, MAX_CONNECTOR).await
+}
+
+async fn install_with(
+    state_root: &Path,
+    override_path: Option<PathBuf>,
+    sums: &'static [u8],
+    fetch: impl AsyncFnOnce(&str) -> Result<Vec<u8>, String>,
+) -> Result<PathBuf, String> {
+    let directory = state_root.join("connectors").join(VERSION);
+    initialize_directory(&directory)?;
+    let destination = directory.join(asset_name(ARCH));
+    let path = destination.clone();
+    let ready =
+        tokio::task::spawn_blocking(move || use_local(&path, override_path.as_deref(), sums))
+            .await
+            .map_err(|_| "connector verification worker failed")??;
+    if ready {
+        return Ok(destination);
     }
 
     let source = format!(
         "https://github.com/cloudflare/cloudflared/releases/download/{VERSION}/cloudflared-linux-{ARCH}"
     );
-    let bytes = download(&client, &source, MAX_CONNECTOR).await?;
+    // HTTP errors can include a signed redirect URL. Only log the failed step.
+    let bytes = fetch(&source)
+        .await
+        .map_err(|_| "connector download failed")?;
     tokio::task::spawn_blocking(move || {
-        verify_pin(&sums, &bytes, &name)?;
+        verify_pin(sums, &bytes)?;
+        initialize_directory(&directory)?;
         install_atomic(&destination, &bytes)?;
         Ok(destination)
     })
     .await
     .map_err(|_| "connector installation worker failed")?
+}
+
+fn managed_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && meta.uid() == rustix::process::geteuid().as_raw() => {
+            Ok(Some(meta))
+        }
+        Ok(_) => Err("connector executable has unsafe file type or ownership".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("cannot inspect connector executable".into()),
+    }
+}
+
+fn use_local(path: &Path, override_path: Option<&Path>, sums: &[u8]) -> Result<bool, String> {
+    let metadata = managed_metadata(path)?;
+    if let Some(source) = override_path {
+        let bytes = read_executable(source, source == path)?;
+        verify_pin(sums, &bytes)?;
+        if source != path {
+            install_atomic(path, &bytes)?;
+        }
+        return Ok(true);
+    }
+    let Some(metadata) = metadata else {
+        return Ok(false);
+    };
+    let reason = if !private_executable(&metadata) {
+        "unsafe permissions or link count"
+    } else if metadata.len() > MAX_CONNECTOR as u64 {
+        "size limit exceeded"
+    } else if verify_pin(sums, &read_executable(path, true)?).is_err() {
+        "hash mismatch"
+    } else {
+        return Ok(true);
+    };
+    crate::logline::say(format!("replacing hosted connector: {reason}"));
+    Ok(false)
 }
 
 fn initialize_directory(directory: &Path) -> Result<(), String> {
@@ -94,55 +136,6 @@ fn validate_directory(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
-async fn signed_manifest(client: &Client, dir: &Path) -> Result<Vec<u8>, String> {
-    let tag = format!("bridge-v{}", env!("CARGO_PKG_VERSION"));
-    let base = format!(
-        "https://github.com/{}/releases/download/{tag}",
-        release_repo()?
-    );
-    let cosign = verified_cosign(client, dir).await?;
-    let sums_path = dir.join("SHA256SUMS");
-    let bundle_path = dir.join("SHA256SUMS.sigstore.json");
-    if sums_path.is_file() && bundle_path.is_file() {
-        let saved = verify_manifest(
-            cosign.clone(),
-            sums_path.clone(),
-            bundle_path.clone(),
-            tag.clone(),
-        )
-        .await;
-        if saved.is_ok() {
-            return saved;
-        }
-    }
-    let sums = download(client, &format!("{base}/SHA256SUMS"), MAX_MANIFEST).await?;
-    let bundle = download(
-        client,
-        &format!("{base}/SHA256SUMS.sigstore.json"),
-        MAX_MANIFEST,
-    )
-    .await?;
-    install_file(&sums_path, &sums, 0o600)?;
-    install_file(&bundle_path, &bundle, 0o600)?;
-    verify_manifest(cosign, sums_path, bundle_path, tag).await
-}
-
-async fn verify_manifest(
-    cosign: PathBuf,
-    sums: PathBuf,
-    bundle: PathBuf,
-    tag: String,
-) -> Result<Vec<u8>, String> {
-    tokio::task::spawn_blocking(move || {
-        let bytes = read_regular(&sums, MAX_MANIFEST)?;
-        read_regular(&bundle, MAX_MANIFEST)?;
-        verify_signature(&cosign, &sums, &bundle, &tag)?;
-        Ok(bytes)
-    })
-    .await
-    .map_err(|_| "connector manifest verification worker failed")?
-}
-
 fn read_executable(path: &Path, managed: bool) -> Result<Vec<u8>, String> {
     if !path.is_absolute() || path.canonicalize().ok().as_deref() != Some(path) {
         return Err("connector executable must be an absolute, unaliased path".into());
@@ -158,11 +151,6 @@ fn private_executable(metadata: &fs::Metadata) -> bool {
     metadata.uid() == rustix::process::geteuid().as_raw()
         && metadata.mode() & 0o7777 == 0o700
         && metadata.nlink() == 1
-}
-
-fn read_regular(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
-    let (file, _) = open_regular(path)?;
-    read_bounded(file, limit)
 }
 
 fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), String> {
@@ -191,20 +179,22 @@ fn read_bounded(file: fs::File, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn verify_pin(signed: &[u8], bytes: &[u8], name: &str) -> Result<(), String> {
-    verify_archive(PINNED_SUMS, bytes, name)?;
-    verify_archive(signed, bytes, name)
+fn verify_pin(sums: &[u8], bytes: &[u8]) -> Result<(), String> {
+    verify_archive(sums, bytes, &asset_name(ARCH))
+        .map_err(|_| "connector hash does not match the built-in pin".into())
 }
 
 fn install_atomic(destination: &Path, bytes: &[u8]) -> Result<(), String> {
-    install_file(destination, bytes, 0o700)
-}
-
-fn install_file(destination: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
     let temporary = destination.with_extension(format!("part-{}", uuid::Uuid::new_v4()));
-    let result = write_private(&temporary, bytes, mode).and_then(|()| {
+    let result = (|| {
+        write_private(&temporary, bytes, 0o700).map_err(|_| "cannot write connector executable")?;
+        if !managed_metadata(&temporary)?.is_some_and(|meta| private_executable(&meta)) {
+            return Err("staged connector has unsafe permissions".into());
+        }
+        // Recheck after the download. Never replace a link or someone else's file.
+        managed_metadata(destination)?;
         fs::rename(&temporary, destination).map_err(|_| "cannot publish connector asset".into())
-    });
+    })();
     if result.is_err() {
         let _ = fs::remove_file(temporary);
     }
@@ -212,22 +202,4 @@ fn install_file(destination: &Path, bytes: &[u8], mode: u32) -> Result<(), Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hosted_connector_rejects_wrong_platform_and_tampered_payload() {
-        let name = asset_name(ARCH);
-        let other_platform = asset_name(if ARCH == "amd64" { "arm64" } else { "amd64" });
-        let bytes = b"tampered executable";
-        let attacker = format!("{}  {name}\n", super::super::digest(bytes));
-        assert!(verify_pin(attacker.as_bytes(), bytes, &name).is_err());
-        assert!(verify_archive(PINNED_SUMS, bytes, &other_platform).is_err());
-        assert!(verify_archive(
-            format!("{}  {other_platform}\n", super::super::digest(bytes)).as_bytes(),
-            bytes,
-            &name
-        )
-        .is_err());
-    }
-}
+mod tests;

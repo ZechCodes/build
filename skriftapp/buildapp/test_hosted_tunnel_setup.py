@@ -32,11 +32,12 @@ def settings(monkeypatch, tmp_path):
     monkeypatch.setenv("BUILD_TUNNEL_LIMITS", "1")
 
 
-async def report(db, device):
+async def report(db, device, *, explicit=False):
     row = HostedModeReport(
         device_id=device.id, owner_user_id=device.owner_user_id,
         pairing_created_at=device.created_at, authorization_epoch=device.authorization_epoch,
         mode="hosted", hosted_capable=True, revision=uuid4(),
+        independent_rtc=explicit, explicit_setup=explicit,
     )
     db.add(row)
     await db.commit()
@@ -108,6 +109,43 @@ async def test_worker_requires_committed_slot_and_never_transfers_it(env):
     await worker.reconcile_once()
     await worker.reconcile_once()
     assert not await env.row() and not env.api.tunnels
+
+
+@pytest.mark.asyncio
+async def test_enabling_limits_keeps_over_allowance_tunnels_and_refuses_another(env, monkeypatch):
+    from buildapp.hosted_tunnel_source import current_assignment, hosted_mode_source
+
+    monkeypatch.delenv("BUILD_TUNNEL_LIMITS")
+    owner = env.device.owner_user_id
+    env.reports = hosted_mode_source
+    async with env.db() as db:
+        # Four ready tunnels exceed the default preview allowance of three.
+        devices = [env.device] + [await store_device(db, owner) for _ in range(3)]
+        for device in devices:
+            revision = await report(db, device, explicit=True)
+            assert await reserve(db, owner, device.id, revision) == "pending"
+            await db.commit()
+        extra = await store_device(db, owner)
+        revision = await report(db, extra, explicit=True)
+
+    async def ready_tunnels():
+        async with env.db() as db:
+            rows = [await current_assignment(db, device) for device in devices]
+            assert all(row and row.state == "ready" for row in rows)
+            return [(row.tunnel_id, row.generation) for row in rows]
+
+    worker = env.worker()
+    await worker.reconcile_once()
+    before = await ready_tunnels()
+
+    monkeypatch.setenv("BUILD_TUNNEL_LIMITS", "1")
+    await worker.reconcile_once()
+    assert await ready_tunnels() == before
+    async with env.db() as db:
+        with pytest.raises(ClientException) as failure:
+            await reserve(db, owner, extra.id, revision)
+        assert failure.value.status_code == 409 and failure.value.detail == "Tunnel limit reached"
+        assert await db.get(HostedTunnelAssignment, extra.id) is None
 
 
 @pytest.mark.asyncio
@@ -216,10 +254,7 @@ async def test_independent_setup_is_explicit_and_reservations_survive_rollbacks(
         policy.tunnel_access = legacy
         policy.tunnel_limit = 0
         device = await db.get(Device, env.device.id)
-        revision = await report(db, device)
-        mode = await db.scalar(select(HostedModeReport))
-        mode.independent_rtc = mode.explicit_setup = True
-        await db.commit()
+        revision = await report(db, device, explicit=True)
         current = await account_policy(db, user)
         if not legacy:
             assert await offer(db, device, current) is None
@@ -272,10 +307,7 @@ async def test_invite_rollout_only_offers_to_eligible_modern_pairings(db, monkey
     if case == "withdrawn":
         db.add(AccountPolicy(id=user, promotion_revision=2))
     device = await store_device(db, user)
-    revision = await report(db, device)
-    mode = await db.scalar(select(HostedModeReport))
-    mode.independent_rtc = mode.explicit_setup = case != "legacy"
-    await db.commit()
+    revision = await report(db, device, explicit=case != "legacy")
     policy = await account_policy(db, user)
     listing = await transport_projection(db, device, None, policy=policy)
     assert listing["rtc_allowed"] and not policy.tunnel_access

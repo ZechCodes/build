@@ -881,7 +881,12 @@ async fn agent_remove_kills_and_reaps_the_agents_live_session() {
         .unwrap()
         .id
         .clone();
-    let added = call(&handler, "agent.add", json!({ "entity_id": "run-retire" }));
+    // Exercise a legacy terminal session whose child PID we can observe.
+    let added = call(
+        &handler,
+        "agent.add",
+        json!({ "entity_id": "run-retire", "provider": "claude" }),
+    );
     assert_eq!(added["ok"], true, "{added:?}");
     let second_agent = added["result"]["agent"]["id"].as_str().unwrap().to_string();
     for agent_id in [&primary_agent, &second_agent] {

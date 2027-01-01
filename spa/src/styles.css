@@ -2048,6 +2048,27 @@ a.projrow:hover { background:var(--row-hover); }
   text-overflow:ellipsis; white-space:nowrap; }
 .modal-create .branch-row-mark, .modal-create .branch-row-detail { flex:none; font-size:11px; color:var(--dim); }
 .modal-create .branch-picker-note { padding:6px 10px; font-size:12px; }
+/* The phone bar already reserves the keyboard and safe area. On larger
+   screens use the visible viewport and reserve the safe area once. */
+.modal-scrim.modal-fit-keyboard {
+  top:var(--modal-top, 0px);
+  bottom:max(var(--modal-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
+.modal:is(.inbox-create[data-create-kind], .create-workspace-wizard) {
+  --create-gutter:20px;
+  padding-inline:var(--create-gutter);
+  max-height:100%;
+}
+/* Before a project is chosen the inbox has no footer to supply the gutter. */
+.modal.inbox-create:has(.inbox-create-row, .task-compose-row),
+.modal.create-workspace-sheet.create-workspace-wizard {
+  padding-bottom:0;
+}
+.inbox-create[data-create-kind] :is(.inbox-create-row, .task-compose-row),
+.create-workspace-bottom {
+  border-top:1px solid var(--line);
+  padding:10px 0 var(--create-gutter);
+}
 /* Create-workspace pages share the same sheet through creation progress. */
 .create-workspace-sheet { max-width:560px; max-height:calc(100dvh - 32px); overflow-y:auto; }
 /* Targets and the open Advanced body scroll independently. */
@@ -2056,8 +2077,7 @@ a.projrow:hover { background:var(--row-hover); }
 .create-workspace-top, .create-workspace-bottom { flex:none; min-width:0; }
 .create-workspace-top h3 { margin:0 0 10px; }
 .create-workspace-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
-.create-workspace-bottom { border-top:1px solid var(--line); padding-top:10px;
-  display:flex; flex-direction:column; flex:0 1 auto; min-height:0; }
+.create-workspace-bottom { display:flex; flex-direction:column; flex:0 1 auto; min-height:0; }
 .create-workspace-bottom > :not(details) { flex:none; }
 .create-workspace-bottom details { min-height:44px; flex:0 1 auto; }
 .create-workspace-bottom details[open] { display:flex; flex-direction:column; }
@@ -2125,6 +2145,7 @@ a.projrow:hover { background:var(--row-hover); }
 .create-workspace-sheet :is(.create-progress-detail, .create-progress-outcome) { overflow-wrap:anywhere; white-space:pre-wrap; }
 @keyframes create-workspace-page-enter { from { opacity:0; transform:translateX(14px); } to { opacity:1; transform:translateX(0); } }
 @media (max-width:760px) {
+  .modal:is(.inbox-create[data-create-kind], .create-workspace-wizard) { --create-gutter:16px; }
   .create-workspace-page-enter { animation:create-workspace-page-enter 140ms ease-out; }
   .modal-scrim:has(> .create-workspace-sheet) { padding:0; align-items:stretch; }
   .modal.create-workspace-sheet { width:100%; max-width:none; height:100dvh; max-height:100dvh; border:0; border-radius:0;

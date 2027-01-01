@@ -32,7 +32,7 @@ describe("loadHarnessDefaults", () => {
         codex: { model: "gpt-5.6-sol", effort: "ultra" },
       },
     });
-    expect(loadAgentDefaults(storage)).toEqual({ provider: "codex", model: "gpt-5.6-sol", effort: "ultra" });
+    expect(loadAgentDefaults(storage)).toEqual({ provider: "codex_app_server", model: "gpt-5.6-sol", effort: "ultra" });
     expect(agentDefaultsFor("claude_adk", storage)).toEqual({ provider: "claude_adk", model: "claude-opus-5", effort: "high" });
   });
 
@@ -50,8 +50,8 @@ describe("loadHarnessDefaults", () => {
   it("keeps a preference for a harness outside every family under its own name", () => {
     const storage = memoryStorage();
     saveHarnessDefault("pi", { model: "", effort: "low" }, storage);
-    expect(agentDefaultsFor("pi", storage)).toEqual({ provider: "pi", model: "", effort: "low" });
-    expect(agentDefaultsFor("codex", storage)).toEqual({ provider: "codex", model: "", effort: "" });
+    expect(agentDefaultsFor("pi", storage)).toEqual({ provider: "pi_rpc", model: "", effort: "low" });
+    expect(agentDefaultsFor("codex", storage)).toEqual({ provider: "codex_app_server", model: "", effort: "" });
   });
 
   it("changing the default harness keeps every harness's preference", () => {
@@ -70,7 +70,7 @@ describe("loadHarnessDefaults", () => {
       provider: "codex",
       harnesses: { codex: { model: "gpt-5.6-sol", effort: "ultra" } },
     });
-    expect(loadAgentDefaults(storage)).toEqual({ provider: "codex", model: "gpt-5.6-sol", effort: "ultra" });
+    expect(loadAgentDefaults(storage)).toEqual({ provider: "codex_app_server", model: "gpt-5.6-sol", effort: "ultra" });
   });
 
   it("keeps only the known fields", () => {
@@ -118,7 +118,7 @@ describe("agentDefaultsIn", () => {
     const storage = memoryStorage();
     saveHarnessDefault("codex", { model: "gpt-5.6-sol", effort: "ultra" }, storage);
     saveDefaultHarness("codex", storage);
-    expect(agentDefaultsIn(catalog, storage)).toEqual({ provider: "codex", model: "gpt-5.6-sol", effort: "ultra" });
+    expect(agentDefaultsIn(catalog, storage)).toEqual({ provider: "codex_app_server", model: "gpt-5.6-sol", effort: "ultra" });
   });
 
   // A preference for the catalog's default harness applies even while no
@@ -135,4 +135,12 @@ describe("agentDefaultsIn", () => {
     saveDefaultHarness("claude", storage);
     expect(agentDefaultsIn(catalog, storage)).toEqual({ provider: "claude_adk", model: "claude-opus-5", effort: "high" });
   });
+});
+
+it("reads legacy Pi preferences on native Pi without migrating storage", () => {
+  const saved = '{"provider":"pi","model":"local/model","effort":"high"}';
+  const storage = memoryStorage({ [AGENT_DEFAULTS_KEY]: saved });
+  const catalog = { providers: [{ id: "pi_rpc", dynamic: {} }] };
+  expect(agentDefaultsIn(catalog, storage)).toEqual({ provider: "pi_rpc", model: "local/model", effort: "high" });
+  expect(storage.getItem(AGENT_DEFAULTS_KEY)).toBe(saved);
 });

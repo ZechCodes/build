@@ -169,40 +169,25 @@ describe("the conversation panel's column", () => {
     expect(input.placeholder).toBe("Message Claude…");
   });
 
-  it("gives the PTY the whole panel: no composer beside the agent's screen", async () => {
+  it("keeps the composer pinned for existing terminal agents without attaching a pane", async () => {
     await mount();
-    tuiToggle().click();
-    await flush();
-    expect(composerRow()).toBe(null);
-    expect(scroller().classList.contains("rail-body-tui")).toBe(true);
-
-    tuiToggle().click();
-    await flush();
+    expect(tuiToggle()).toBeNull();
+    expect(scroller().classList.contains("rail-body-tui")).toBe(false);
+    expect(mountAgentTab).not.toHaveBeenCalled();
     expect(composerRow()).toBeTruthy();
     expect(scroller().contains(composerRow())).toBe(false);
   });
 
-  it("brings the draft back with the box when the panel returns from the terminal", async () => {
-    await mount();
-    document.getElementById("railinput").value = "unsent words";
-    document.getElementById("railinput").dispatchEvent(new Event("input", { bubbles: true }));
-
-    tuiToggle().click();
-    await flush();
-    tuiToggle().click();
-    await flush();
-
-    expect(document.getElementById("railinput").value).toBe("unsent words");
-  });
-
   it("still sends what the pinned box holds", async () => {
     await mount();
-    document.getElementById("railinput").value = "ship it";
+    const input = document.getElementById("railinput");
+    input.value = "ship it";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
     document.getElementById("railsend").click();
-    await flush();
-
-    const post = bridge.call.mock.calls.find(([method]) => method === "thread.post");
-    expect(post[1]).toMatchObject({ entity_id: "run-3", agent_id: "ag-1", body: "ship it" });
+    await vi.waitFor(() => {
+      const post = bridge.call.mock.calls.find(([method]) => method === "thread.post");
+      expect(post?.[1]).toMatchObject({ entity_id: "run-3", agent_id: "ag-1", body: "ship it" });
+    });
   });
 });
 

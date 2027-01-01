@@ -24,16 +24,18 @@ import {
   modelParams,
   providerOptionsHtml,
 } from "./modelPicker.js";
-import { providerInSameFamily } from "./providerCatalog.js";
+import { creationProviderId } from "./providerCatalog.js";
 import { isDynamicHarness } from "./dynamicModelCatalog.js";
 import { dynamicModelPickerHtml } from "./dynamicModelPicker.js";
 
 /** No stored preferences; the provider resolves against the displayed offer. */
 export const NO_AGENT_CHOICE = { provider: "", model: "", effort: "" };
 
-const offeredProviderId = (providers, providerId) =>
-  providers.find((provider) => provider.id === providerId)?.id
-  || providerInSameFamily(providers, providerId);
+function offeredProviderId(providers, id) {
+  const native = creationProviderId(id);
+  if (isDynamicHarness(native)) return native;
+  return providers.some(row => creationProviderId(row.id) === native) ? native : "";
+}
 
 /** The provider a choice is really on: the one it named, else the catalog's
  *  default, else the first the daemon offers.
@@ -42,16 +44,10 @@ const offeredProviderId = (providers, providerId) =>
  *  the offer does not hold is answered with the default, so a provider stored
  *  when another harness was on offer paints and dispatches as one offered now. */
 export function chosenProviderId(catalog, choice) {
-  const providers = (catalog && catalog.providers) || [];
-  const named = choice && choice.provider;
-  if (isDynamicHarness(named)) return named;
-  const chosen = offeredProviderId(providers, named);
-  if (chosen) return chosen;
-  const fallback = catalog && catalog.default_provider;
-  if (isDynamicHarness(fallback)) return fallback;
-  const familyFallback = offeredProviderId(providers, fallback);
-  if (familyFallback) return familyFallback;
-  return providers[0] ? providers[0].id : "";
+  const providers = catalog?.providers || [];
+  return offeredProviderId(providers, choice?.provider)
+    || offeredProviderId(providers, catalog?.default_provider)
+    || creationProviderId(providers[0]?.id) || "";
 }
 
 /**
@@ -62,10 +58,8 @@ export function chosenProviderId(catalog, choice) {
  * `prefix` names the three controls, so two panels can be open at once without
  * either one answering for the other.
  *
- * Both callers create or dispatch, so the Agent select offers the agents a
- * person can create — never the carrier question behind Claude Code, which the
- * device has already answered. An agent that already exists is locked to its
- * own harness and asks none of this: its picker is the composer's model menu.
+ * Creation uses the native offer. Existing agents stay on their own
+ * harness and choose a model from the composer's menu.
  */
 function creationModelHtml(provider, modelId, prefix) {
   const models = provider.models || [];
@@ -120,6 +114,7 @@ export function agentChoiceParams(catalog, choice) {
   const offered = creatableCatalog(catalog || {});
   const providerId = chosenProviderId(offered, choice);
   const provider = catalogForProvider(offered, providerId);
+  if (provider.unavailableReason) throw new Error(provider.unavailableReason);
   const models = provider.models || [];
   return modelParams(models, creationModelId(provider, choice.model), choice.effort, providerId);
 }

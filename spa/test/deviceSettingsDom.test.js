@@ -85,8 +85,8 @@ import webhookContract from "../../fixtures/webhooks/settings-v1.json" with { ty
 const CATALOG = {
   default_provider: "claude",
   providers: [
-    { id: "claude", label: "Claude Code", models: [], efforts: [] },
-    { id: "codex", label: "Codex", models: [], efforts: [] },
+    { id: "claude_adk", label: "Claude Code", models: [], efforts: [] },
+    { id: "codex_app_server", label: "Codex", models: [], efforts: [] },
   ],
 };
 const SETTINGS = {
@@ -328,13 +328,12 @@ describe("the machine's own panels", () => {
     expect(category("general").querySelector("a, #device-projects-path")).toBeNull();
   });
 
-  it("mounts the agent modes, default harness and isolation panels over the same connection", async () => {
+  it("mounts only the default harness and isolation panels over the same connection", async () => {
     await renderDeviceSettings();
-    await vi.waitFor(() => expect(document.getElementById("defaultharness")?.value).toBe("claude"));
+    await vi.waitFor(() => expect(document.getElementById("defaultharness")?.value).toBe("claude_adk"));
 
-    expect(document.getElementById("agentmode-claude").value).toBe("tui");
-    expect(document.getElementById("agentmode-codex").value).toBe("headless");
-    expect(document.getElementById("defaultharness").value).toBe("claude");
+    expect(document.querySelector("[data-agent-mode]")).toBeNull();
+    expect(document.getElementById("defaultharness").value).toBe("claude_adk");
     expect(document.querySelector("[data-isolation=select]").value).toBe("worktree");
     expect(document.querySelector("[data-isolation=select]").disabled).toBe(false);
     expect(document.querySelector("[data-triage-setting]")).toBeNull();
@@ -382,7 +381,7 @@ describe("the machine's own panels", () => {
 
     document.querySelector("#device-settings-retry").click();
     await vi.waitFor(() => expect(document.querySelector("#device-projects-path").textContent).toBe("/projects"));
-    await vi.waitFor(() => expect(document.getElementById("defaultharness").value).toBe("claude"));
+    await vi.waitFor(() => expect(document.getElementById("defaultharness").value).toBe("claude_adk"));
   });
 
   it("refreshes that device's model catalog when a harness setting is saved", async () => {
@@ -390,12 +389,12 @@ describe("the machine's own panels", () => {
     await vi.waitFor(() => expect(document.getElementById("defaultharness")?.disabled).toBe(false));
 
     const select = document.getElementById("defaultharness");
-    select.value = "codex";
+    select.value = "codex_app_server";
     select.dispatchEvent(new Event("change"));
 
     await vi.waitFor(() => expect(refreshModelCatalog).toHaveBeenCalled());
 
-    expect(session.call).toHaveBeenCalledWith("settings.set", { default_harness: "codex" });
+    expect(session.call).toHaveBeenCalledWith("settings.set", { default_harness: "codex_app_server" });
     expect(contextFor).toHaveBeenCalledWith("other");
     expect(refreshModelCatalog).toHaveBeenCalled();
   });
@@ -403,22 +402,19 @@ describe("the machine's own panels", () => {
   it("saves for a machine the app holds no context for, and outlives a refused refresh", async () => {
     contextFor.mockReturnValue(null);
     await renderDeviceSettings();
-    await vi.waitFor(() => expect(document.getElementById("agentmode-claude")?.disabled).toBe(false));
-    const modes = document.getElementById("agentmode-claude");
-    modes.value = "headless";
-    modes.dispatchEvent(new Event("change"));
-
-    await vi.waitFor(() => expect(document.querySelector('[data-agent-mode-status="claude"]').textContent).toBe("Saved."));
-    expect(document.querySelector('[data-agent-mode-status="claude"]').textContent).toBe("Saved.");
+    const select = document.getElementById("defaultharness");
+    const save = async (value) => {
+      await vi.waitFor(() => expect(select.disabled).toBe(false));
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => expect(document.querySelector("#harnesssaved").textContent).toContain("Saved."));
+    };
+    await save("codex_app_server");
 
     contextFor.mockImplementation(() => ({ refreshModelCatalog }));
     refreshModelCatalog.mockRejectedValueOnce(new Error("the catalog is gone"));
-    modes.value = "tui";
-    modes.dispatchEvent(new Event("change"));
-
-    await vi.waitFor(() => expect(document.querySelector('[data-agent-mode-status="claude"]').textContent).toBe("Saved."));
-    expect(document.querySelector('[data-agent-mode-status="claude"]').textContent).toBe("Saved.");
-    expect(document.querySelector("[data-agent-modes-error]").textContent).toBe("");
+    await save("claude_adk");
+    expect(document.querySelector("#harnesserr").textContent).toBe("");
   });
 });
 describe("device settings", () => {
@@ -572,7 +568,7 @@ describe("device settings", () => {
     await renderDeviceSettings();
 
     expect(document.querySelector("#root").textContent).toContain("Work isolation");
-    expect(document.querySelector("#root").textContent).toContain("Agent modes");
+    expect(document.querySelector("#root").textContent).not.toContain("Agent modes");
     expect(document.querySelector("#root").textContent).toContain("Fallback agent");
     expect(document.querySelector("#root").textContent).not.toContain("Diff triage");
     const select = document.querySelector("[data-isolation=select]");
@@ -879,19 +875,19 @@ it.each(["resolve", "reject"])("ignores a stale save that %ss after reconnect, w
 
 it("paints cached compaction while the device greeting is pending and keeps its draft through greeting", async () => {
   const address = deviceSettingsAddress("other");
-  await writeCached(address, { ...SETTINGS, compaction_thresholds: { claude: 150000 } });
+  await writeCached(address, { ...SETTINGS, compaction_thresholds: { claude_adk: 150000 } });
   await writeCached({ deviceId: "other", entityId: "", kind: "compaction-support" }, { harnessThresholds: true });
   let greet;
   openSession.mockReturnValueOnce(new Promise((resolve) => { greet = resolve; }));
   const mounting = renderDeviceSettings();
-  await vi.waitFor(() => expect(document.querySelector('[data-compaction-harness="claude"] input')?.value).toBe("150000"));
-  const input = document.querySelector('[data-compaction-harness="claude"] input');
+  await vi.waitFor(() => expect(document.querySelector('[data-compaction-harness="claude_adk"] input')?.value).toBe("150000"));
+  const input = document.querySelector('[data-compaction-harness="claude_adk"] input');
   input.focus();
   input.value = "175000";
   input.dispatchEvent(new Event("input", { bubbles: true }));
   greet(session);
   await mounting;
-  expect(document.querySelector('[data-compaction-harness="claude"] input')).toBe(input);
+  expect(document.querySelector('[data-compaction-harness="claude_adk"] input')).toBe(input);
   expect(document.activeElement).toBe(input);
   expect(input.value).toBe("175000");
   expect(document.querySelector("#root").textContent).toContain("Compaction defaults on this device");

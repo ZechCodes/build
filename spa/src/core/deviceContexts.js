@@ -15,6 +15,9 @@ import { creationDeviceId, homeDeviceId } from "./devicePolicy.js";
 import { createChatRepository } from "./chatRepository.js";
 import { CHAT_REPLY_UPDATE_REQUIRED } from "./chatReply.js";
 import { deviceView, feedHoldsDevice } from "./feedMerge.js";
+import { readCached } from "./localCache.js";
+import { deviceSettingsAddress } from "./settingsRecords.js";
+import { creationProviderId } from "./providerCatalog.js";
 import { createModelCatalog } from "./modelCatalog.js";
 import { dynamicCatalogAdvertised, DYNAMIC_MODEL_UPDATE, requestUsesDynamicModel } from "./dynamicModelCatalog.js";
 import { disarmChangeEvents, watchSecretInventory } from "./changeEvents.js";
@@ -295,13 +298,41 @@ async function askTaskBodyUpdate(context, transport, asked) {
   return request.sent;
 }
 
+// A 0.2.17 bridge can mint an agent while opening a project. Override only
+// a legacy preference, keeping the bridge in charge of other settings.
+async function nativeOwnerRequest(deviceId, asked, call, stands) {
+  const [method, params, ...rest] = asked;
+  if (params?.provider) return [method, { ...params, provider: creationProviderId(params.provider) }, ...rest];
+  if (method !== "project.ensure_conversation" || !params?.project_id) return asked;
+  const cached = await readCached(deviceSettingsAddress(deviceId));
+  if (!stands()) throw new Error("session replaced before reading project settings");
+  const settings = cached?.value ?? await call("settings.get");
+  return [method, { ...nativeProjectDefaults(settings), ...params }, ...rest];
+}
+
+function nativeProjectDefaults(settings) {
+  const project = settings?.project_agent || {};
+  const legacy = project.provider || settings?.default_harness;
+  const provider = creationProviderId(legacy);
+  if (legacy === provider) return {};
+  const choice = { provider };
+  if (project.model) choice.model = project.model;
+  if (project.effort) choice.effort = project.effort;
+  return choice;
+}
+
 /** Owner creation also comes from rail actions, through a captured repository
  * caller. Every path must send on its own session's latest compatible hello. */
 async function askOwner(context, transport, asked) {
-  const request = await whenGreeted(context, () => {
+  const request = await whenGreeted(context, async (stands) => {
     const call = transport();
     if (call !== context.call) throw new Error("session replaced before creating a conversation");
-    return call(...asked);
+    const native = await nativeOwnerRequest(context.deviceId, asked, call, stands);
+    if (!stands()) throw new Error("session replaced before creating a conversation");
+    if (requestUsesDynamicModel(native[1]) && !dynamicCatalogAdvertised(context.adapter?.capabilities)) {
+      throw new ApiError("unsupported_feature", DYNAMIC_MODEL_UPDATE);
+    }
+    return call(...native);
   });
   if (!request) throw new Error(deviceAwayMark(context));
   const answer = await request.sent;

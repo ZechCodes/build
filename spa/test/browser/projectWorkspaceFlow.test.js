@@ -40,7 +40,7 @@ async function createWorker(page) {
   }));
   await page.locator(".rail-newagent").waitFor();
   expect(await page.locator(".rail-worker-notice").textContent()).toContain("Files, Git index and current branch are shared");
-  await page.locator('.rail-harness-picker [data-provider="codex"]').click();
+  await page.locator('.rail-harness-picker [data-provider="codex_app_server"]').click();
   await page.locator("[data-new-agent-name]").fill("Release helper");
   await page.locator(INPUT).fill("Check the local base commit");
   await page.locator(".composer-send").click();

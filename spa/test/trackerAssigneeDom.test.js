@@ -28,7 +28,7 @@ const feed = {
 const CATALOG = {
   default_provider: "claude",
   providers: [
-    { id: "claude", label: "Claude Code", models: [{ id: "opus", label: "Opus" }], efforts: ["low", "high"] },
+    { id: "claude_adk", label: "Claude Code", models: [{ id: "opus", label: "Opus" }], efforts: ["low", "high"] },
   ],
 };
 
@@ -234,7 +234,7 @@ describe("the picker", () => {
     await choose("new_workspace");
     press("[data-assign-go]");
     await flush();
-    expect(call.mock.calls[0][1].assignee).toEqual({ kind: "new_workspace", provider: "claude" });
+    expect(call.mock.calls[0][1].assignee).toEqual({ kind: "new_workspace", provider: "claude_adk" });
   });
 
   it("keeps the dialog up and says why when the assign is refused", async () => {

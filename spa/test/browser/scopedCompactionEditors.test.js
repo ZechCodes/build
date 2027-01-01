@@ -17,10 +17,10 @@ for (const scope of ["device", "project", "workspace"]) {
         const providers = ["claude", "claude_adk", "codex", "codex_app_server", "pi"];
         window.__scopeAddress = { deviceId: "device", entityId: scope === "device" ? "" : "owner", kind: kinds[scope] };
         window.__settings = {
-          compaction_thresholds: { claude: 200000, codex: 150000 },
+          compaction_thresholds: { claude_adk: 200000, codex_app_server: 150000 },
           compaction: {
             inherited: Object.fromEntries(providers.map((id) => [id, { tokens: 150000, source: { kind: parent } }])),
-            effective: Object.fromEntries(providers.map((id) => [id, { tokens: id === "claude" ? 200000 : 150000, source: { kind: parent } }])),
+            effective: Object.fromEntries(providers.map((id) => [id, { tokens: id === "claude_adk" ? 200000 : 150000, source: { kind: parent } }])),
           },
         };
         await cache.writeCached(window.__scopeAddress, window.__settings);
@@ -35,26 +35,26 @@ for (const scope of ["device", "project", "workspace"]) {
         });
         await window.__editor.read();
       }, scope);
-      const input = page.locator('[data-compaction-harness="claude"] input');
+      const input = page.locator('[data-compaction-harness="claude_adk"] input');
       await input.fill("175000");
       await page.evaluate(async () => {
         const input = document.activeElement;
         window.__focusedInput = input;
         input.setSelectionRange(1, 4);
         const { cache } = window.__layoutModules;
-        await cache.writeCached(window.__scopeAddress, { ...window.__settings, compaction_thresholds: { claude: 250000 } });
+        await cache.writeCached(window.__scopeAddress, { ...window.__settings, compaction_thresholds: { claude_adk: 250000 } });
         await cache.writeCached({ deviceId: "device", entityId: "", kind: "compaction-support" }, { harnessThresholds: true });
         await window.__editor.read();
       });
       expect(await input.inputValue()).toBe("175000");
       expect(await page.evaluate(() => document.activeElement === window.__focusedInput)).toBe(true);
       expect(await page.evaluate(() => [document.activeElement.selectionStart, document.activeElement.selectionEnd])).toEqual([1, 4]);
-      expect(await page.locator('[data-compaction-harness="claude"] [data-compaction-inherit]').innerText()).toContain("150k tokens");
+      expect(await page.locator('[data-compaction-harness="claude_adk"] [data-compaction-inherit]').innerText()).toContain("150k tokens");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await captureLayout(page, `compaction-${scope}-narrow.png`);
       await input.press("Enter");
       await page.waitForFunction(() => window.__calls.length === 1);
-      expect(await page.evaluate(() => window.__calls[0][1].compaction_thresholds)).toEqual({ claude: 175000 });
+      expect(await page.evaluate(() => window.__calls[0][1].compaction_thresholds)).toEqual({ claude_adk: 175000 });
       await page.evaluate(() => window.__editor.dispose());
     }, { width: 360, height: 1100 });
   });
@@ -75,7 +75,7 @@ it("renders the older-bridge explanation and prevents new writes", async () => {
       await window.__editor.read();
     });
     expect(await page.locator("[data-compaction-support]").innerText()).toBe("Update the bridge to set compaction defaults by harness.");
-    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(5);
+    expect(await page.locator("[data-compaction-save]:disabled").count()).toBe(2);
     await captureLayout(page, "compaction-older-bridge.png");
     await page.evaluate(() => window.__editor.dispose());
   }, { width: 720, height: 1100 });
@@ -103,7 +103,7 @@ async function mountHarnessDefaultEditor(page, basePath, scope) {
       },
     });
     const address = { deviceId: "device", entityId: scope === "device" ? "" : "owner", kind: kinds[scope] };
-    await cache.writeCached(address, settingsOf({ codex: 200000 }));
+    await cache.writeCached(address, settingsOf({ codex_app_server: 200000 }));
     await cache.writeCached({ deviceId: "device", entityId: "", kind: "compaction-support" }, { harnessThresholds: true, harnessDefault: true });
     window.__writes = [];
     window.__standEditor = async () => {
@@ -135,11 +135,11 @@ for (const scope of ["device", "project", "workspace"]) {
     it(`switches the ${scope} between a number, Harness default and inheritance at ${size} width, across a remount`, async () => {
       await session.withPage(async ({ page, basePath }) => {
         await mountHarnessDefaultEditor(page, basePath, scope);
-        const codex = harnessRow(page, "codex");
+        const codex = harnessRow(page, "codex_app_server");
         const saved = async (writes) => {
           await page.waitForFunction((count) => window.__writes.length === count, writes);
           await page.waitForFunction(() => {
-            const row = document.querySelector('[data-compaction-harness="codex"]');
+            const row = document.querySelector('[data-compaction-harness="codex_app_server"]');
             return row.querySelector('[role="status"]').textContent.startsWith("Saved") && !row.querySelector("[data-compaction-save]").disabled;
           });
         };
@@ -157,7 +157,7 @@ for (const scope of ["device", "project", "workspace"]) {
         const outline = (row) => row.harness.evaluate((button) => getComputedStyle(button).boxShadow);
         await page.mouse.move(0, 0);
         await page.waitForFunction(() => document.getAnimations().length === 0);
-        expect(await outline(codex)).not.toBe(await outline(harnessRow(page, "pi")));
+        expect(await outline(codex)).not.toBe(await outline(harnessRow(page, "claude_adk")));
         await captureLayout(page, `harness-default-${scope}-${size}.png`);
 
         await page.evaluate(() => window.__standEditor());
@@ -176,7 +176,7 @@ for (const scope of ["device", "project", "workspace"]) {
         await saved(4);
         expect(await codex.harness.getAttribute("aria-pressed")).toBe("false");
         expect(await page.evaluate(() => window.__writes)).toEqual([
-          { codex: "harness_default" }, { codex: 175000 }, { codex: "harness_default" }, { codex: null },
+          { codex_app_server: "harness_default" }, { codex_app_server: 175000 }, { codex_app_server: "harness_default" }, { codex_app_server: null },
         ]);
         await page.evaluate(() => window.__editor.dispose());
       }, { width, height: 1100 });
@@ -192,7 +192,7 @@ it("offers no Harness default on a bridge that only knows numbers, and still sav
       await cache.writeCached({ deviceId: "device", entityId: "", kind: "compaction-support" }, { harnessThresholds: true, harnessDefault: false });
       await window.__editor.read();
     });
-    const codex = harnessRow(page, "codex");
+    const codex = harnessRow(page, "codex_app_server");
     expect(await codex.harness.isVisible()).toBe(false);
     expect(await codex.save.isEnabled()).toBe(true);
     await codex.input.fill("175000");
@@ -200,7 +200,7 @@ it("offers no Harness default on a bridge that only knows numbers, and still sav
     await expect.poll(() => codex.effective.innerText()).toContain("175k");
     await codex.inherit.click();
     await expect.poll(() => codex.effective.innerText()).not.toContain("175k");
-    expect(await page.evaluate(() => window.__writes)).toEqual([{ codex: 175000 }, { codex: null }]);
+    expect(await page.evaluate(() => window.__writes)).toEqual([{ codex_app_server: 175000 }, { codex_app_server: null }]);
     await page.evaluate(() => window.__editor.dispose());
   }, { width: 360, height: 1100 });
 });

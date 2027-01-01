@@ -103,6 +103,10 @@ impl AppState {
             Some(asked) => asked,
             None => self.mint_model_choice(owner)?,
         };
+        if self.entity_agents(owner)?.is_empty() {
+            self.cli_readings.admit_choice(&choice)?;
+            choice.validate()?;
+        }
         let kind = self.agent_owner(owner);
         let mut active = self.take_run(owner)?;
         let mut roster = ProjectRoster::new(&mut active.pinned_agent_id, &mut active.agents);

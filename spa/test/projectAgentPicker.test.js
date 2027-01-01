@@ -6,7 +6,7 @@ const catalog = {
   default_provider: "claude_adk",
   providers: [
     { id: "claude_adk", installed: true, models: [{ id: "sonnet", label: "Sonnet", supports_effort: false }] },
-    { id: "codex", installed: true, models: [{ id: "sol", label: "Sol", supports_effort: true, efforts: ["low", "high"] }] },
+    { id: "codex_app_server", installed: true, models: [{ id: "sol", label: "Sol", supports_effort: true, efforts: ["low", "high"] }] },
     { id: "pi", installed: false, models: [{ id: "unavailable", label: "Unavailable" }] },
   ],
 };
@@ -34,7 +34,7 @@ it("starts on the device's project agent and offers only the cached startable ha
   mountProjectAgentPicker(host, { catalog, defaultChoice, onChange });
   expect(trigger().textContent).toContain("Sol · low");
   expect(trigger().previousElementSibling.classList.contains("create-label")).toBe(true);
-  expect(trigger().querySelector('[data-harness-icon="codex"]')).not.toBeNull();
+  expect(trigger().querySelector('[data-harness-icon="codex_app_server"]')).not.toBeNull();
   trigger().click();
   expect(harnesses().map(button => button.getAttribute("aria-label"))).toEqual(["Default", "Claude Code", "Codex"]);
   expect(harnesses().every(button => button.title === button.getAttribute("aria-label"))).toBe(true);
@@ -44,7 +44,7 @@ it("starts on the device's project agent and offers only the cached startable ha
   expect(onChange).not.toHaveBeenCalled();
   effort.value = "high";
   effort.dispatchEvent(new Event("change", { bubbles: true }));
-  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex", model: "sol", effort: "high" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex_app_server", model: "sol", effort: "high" });
   expect(trigger().textContent).toContain("Sol · high");
   expect(trigger().getAttribute("aria-expanded")).toBe("true");
 });
@@ -66,7 +66,7 @@ it("moves within and between columns and commits a model with Enter", () => {
   key("ArrowLeft");
   expect(document.activeElement.getAttribute("aria-label")).toBe("Codex");
   key("ArrowRight"); key("ArrowDown"); key("Enter");
-  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex", model: "sol", effort: "" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex_app_server", model: "sol", effort: "" });
   expect(trigger().getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement.textContent.trim()).toBe("Sol");
   expect(host.querySelector("select").value).toBe("");
@@ -100,7 +100,7 @@ it("keeps a selected model when a touch outside or a second trigger press closes
   expect(models()[1].getAttribute("aria-pressed")).toBe("true");
   trigger().click();
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
-  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex", model: "sol", effort: "" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "codex_app_server", model: "sol", effort: "" });
 });
 
 it("handles Escape locally and preserves an open picker through a harmless rewire", () => {
@@ -142,26 +142,26 @@ it("can use Default before settings arrive or when the chosen harness lists no m
   models()[0].click();
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ provider: "", model: "", effort: "" });
   mountProjectAgentPicker(host, { deviceId: "another", catalog: { providers: [{ id: "pi", installed: true }] }, defaultChoice: { provider: "pi" } });
-  expect(trigger().querySelector('[data-harness-icon="pi"]')).not.toBeNull();
+  expect(trigger().textContent).toContain("Pi");
   trigger().click();
-  expect(labels(models())).toEqual(["Default"]);
+  expect(host.textContent).toMatch(/unavailable/i);
   expect(host.querySelector("select")).toBeNull();
 });
 
-it("omits defaults and clamps options against the startable device catalog", () => {
-  expect(projectAgentParams(null, { provider: "codex", model: "sol" })).toEqual({});
-  expect(projectAgentParams(catalog)).toEqual({});
-  expect(projectAgentParams(catalog, { provider: "pi", model: "unavailable" })).toEqual({});
-  expect(projectAgentParams(catalog, { provider: "codex", model: "unavailable", effort: "high" })).toEqual({ provider: "codex" });
+it("sends the displayed native harness explicitly, including a saved default", () => {
+  expect(projectAgentParams(null, { provider: "codex", model: "sol" })).toEqual({ provider: "codex_app_server", model: "sol" });
+  expect(projectAgentParams(catalog)).toEqual({ provider: "claude_adk" });
+  expect(() => projectAgentParams(catalog, { provider: "pi" })).toThrow(/Pi.*unavailable/);
+  expect(projectAgentParams(catalog, { provider: "codex", model: "unavailable", effort: "high" })).toEqual({ provider: "codex_app_server" });
   expect(projectAgentParams(catalog, { provider: "claude_adk", model: "sonnet", effort: "high" })).toEqual({ provider: "claude_adk", model: "sonnet" });
-  expect(projectAgentParams(catalog, { provider: "", model: "sol", effort: "high" }, { provider: "codex" })).toEqual({ model: "sol", effort: "high" });
+  expect(projectAgentParams(catalog, { provider: "", model: "sol", effort: "high" }, { provider: "codex" })).toEqual({ provider: "codex_app_server", model: "sol", effort: "high" });
 });
 
 it("names and selects the harness immediately in New project, resetting the model and effort", () => {
   const onChange = vi.fn();
   mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "codex", model: "sol", effort: "high" }, projectOnly: true, onChange });
   trigger().click();
-  expect(labels(harnesses())).toEqual(["Claude Code", "Codex TUI"]);
+  expect(labels(harnesses())).toEqual(["Claude Code", "Codex"]);
   expect(harnesses()[1].getAttribute("aria-pressed")).toBe("true");
   expect(models()[1].getAttribute("aria-pressed")).toBe("true");
   harnesses()[0].click();
@@ -172,15 +172,15 @@ it("names and selects the harness immediately in New project, resetting the mode
   expect(host.querySelector("select")).toBeNull();
 });
 
-it("shows the device's exact project harness even when its normal agent mode differs", () => {
+it("selects the native family when the device saved the old carrier", () => {
   const defaultChoice={provider:"codex",model:"sol",effort:"low"};
   const both={...catalog, agent_modes:{codex:"headless"},providers:[...catalog.providers,
-    {id:"codex_app_server",installed:true,models:[{id:"astra",label:"Astra"}]}]};
+    {id:"codex",installed:true,models:[{id:"astra",label:"Astra"}]}]};
   mountProjectAgentPicker(host,{catalog:both,defaultChoice,projectOnly:true});
   trigger().click();
-  expect(labels(harnesses())).toEqual(["Claude Code","Codex TUI","Codex"]);
+  expect(labels(harnesses())).toEqual(["Claude Code","Codex"]);
   expect(labels(models())).toEqual(["Default","Sol"]);
-  expect(document.activeElement.dataset.agentPickerProvider).toBe("codex");
+  expect(document.activeElement.dataset.agentPickerProvider).toBe("codex_app_server");
 });
 
 it("keeps a missing project harness separate from the models of another one", () => {
@@ -193,4 +193,32 @@ it("keeps a missing project harness separate from the models of another one", ()
   harnesses()[0].click();
   expect(labels(models())).toEqual(["Default", "Sonnet"]);
   expect(trigger().textContent).toContain("Claude Code · Default");
+});
+
+it("uses only native choices with a 0.2.17 catalog and saved terminal defaults", () => {
+  const old = {
+    ...catalog,
+    agent_modes: { claude: "tui", codex: "tui" },
+    providers: [...catalog.providers, { id: "claude", installed: true },
+      { ...catalog.providers[1], id: "codex" }, { id: "pi", installed: true }],
+  };
+  const saved = { provider: "codex", model: "sol", effort: "high" };
+  mountProjectAgentPicker(host, { catalog: old, defaultChoice: saved, projectOnly: true });
+  trigger().click();
+  expect(labels(harnesses())).toEqual(["Claude Code", "Codex"]);
+  expect(projectAgentParams(old, saved)).toEqual({ ...saved, provider: "codex_app_server" });
+  expect(saved.provider).toBe("codex");
+});
+
+it("keeps the reason outside the compact harness buttons and prevents an unavailable Codex start", () => {
+  const older = { providers: [{ id: "claude_adk" }, { id: "codex" }] };
+  const choice = { provider: "codex" };
+  mountProjectAgentPicker(host, { catalog: older, defaultChoice: choice });
+  trigger().click();
+  const blocked = host.querySelector('[data-agent-picker-provider="codex_app_server"]');
+  expect(blocked.disabled).toBe(true);
+  const reason = "Codex is unavailable on this device.";
+  expect(blocked.textContent).not.toContain(reason);
+  expect(host.querySelector(".model-update-note").textContent).toBe(reason);
+  expect(() => projectAgentParams(older, choice)).toThrow(reason);
 });

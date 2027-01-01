@@ -48,9 +48,6 @@ impl Harness for AdkHarness {
         AgentProvider::ClaudeAdk
     }
 
-    /// The default provider of this CLI, so it owns the plain name the human
-    /// knows. The terminal provider beside it is "Claude Code TUI" — the
-    /// difference a human can see, never the word the code uses for it.
     fn label(&self) -> &'static str {
         "Claude Code"
     }

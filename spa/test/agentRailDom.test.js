@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The agent rail's wiring: the strip that is always there, the panel that
-// expands beside it, the two faces of an agent, and the first message — which
+// expands beside it, the agent, and the first message — which
 // on a checkout Build owns nothing in is what brings the agent into being.
 
 import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
@@ -591,22 +591,15 @@ describe("shared mounted chat reader (#704)", () => {
     expect(threadReaderIsHere(second)).toBe(false);
   });
 
-  it("stops reading in TUI and resumes for the same chat", async () => {
+  it.each(["tui", "console"])("keeps a legacy agent in chat with a remembered %s panel", async (mode) => {
+    const view = chatRepository.railView("branch:p1:build/login");
+    view.setPanelMode(mode);
     await mountTerminalAgent({ openAgentId: "ag-1", panelOpen: true });
-    const identity = selectedIdentity();
-    const observed = observeReader(identity);
-    expect(threadReaderIsHere(identity)).toBe(true);
-    tuiToggle().click();
-    expect(observed.at(-1)).toBe(false);
-    await flush();
-    expect(panel().querySelector("#railinput")).toBeNull();
-    expect(visibleSyncThread("dev-1")).toBeNull();
-    expect(threadReaderIsHere(identity)).toBe(false);
-    tuiToggle().click();
-    expect(observed.at(-1)).toBe(true);
-    await flush();
+    expect(view.panelMode()).toBe(mode);
+    expect(tuiToggle()).toBeNull();
+    expect(mountAgentTab).not.toHaveBeenCalled();
     expect(panel().querySelector("#railinput")).toBeTruthy();
-    expect(threadReaderIsHere(identity)).toBe(true);
+    expect(threadReaderIsHere(selectedIdentity())).toBe(true);
   });
 
   it("stops reading on collapse and unregisters the disposed rail", async () => {
@@ -2637,7 +2630,7 @@ describe("the bubble strip", () => {
       const chooser = root.querySelector(".rail-newagent");
       const chosen = chooser?.querySelector(".rail-harness-choice.chosen");
       // This provider is offered by the device catalog, not the fallback.
-      return chooser?.querySelector('.rail-harness-choice[data-provider="codex"]')
+      return chooser?.querySelector('.rail-harness-choice[data-provider="codex_app_server"]')
         && chosen && (!provider || chosen.dataset.provider === provider) && root.querySelector("#railinput");
     }, railHost());
   };
@@ -2648,22 +2641,22 @@ describe("the bubble strip", () => {
   // what creates, exactly as on a branch with no agents at all.
   it("opens the harness chooser instead of creating an agent outright", async () => {
     localStorage.setItem("build.agentDefaults", JSON.stringify({ provider: "codex", model: "", effort: "" }));
-    await openHarnessChooser("codex");
+    await openHarnessChooser("codex_app_server");
     expect(callsTo("agent.add")).toEqual([]);
     const chooser = railHost().querySelector(".rail-newagent");
     expect(chooser).toBeTruthy();
-    expect(chooser.querySelector(".rail-harness-choice.chosen").dataset.provider).toBe("codex");
+    expect(chooser.querySelector(".rail-harness-choice.chosen").dataset.provider).toBe("codex_app_server");
     expect(headWho()).toBe("New agent");
     expect(railHost().querySelector("#railinput").placeholder).toContain("start an agent");
   });
 
   it("creates on the first message, with the chosen harness, and opens the new chat", async () => {
     localStorage.setItem("build.agentDefaults", JSON.stringify({ provider: "codex", model: "", effort: "" }));
-    await openHarnessChooser("codex");
+    await openHarnessChooser("codex_app_server");
     typeMessage("start here");
     railHost().querySelector("#railsend").click();
     await called(refreshFeed);
-    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex" });
+    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex_app_server" });
     expect(callsTo("agent.add")[0].params).not.toHaveProperty("made_by_agent");
     expect(callsTo("thread.post")[0].params).toMatchObject({ entity_id: "run-3", agent_id: "ag-2", body: "start here" });
     expect(railHost().querySelector(".rail-newagent")).toBeNull();
@@ -3538,16 +3531,17 @@ describe("the conversation panel", () => {
     expect(standingTitle.querySelector(".rail-who-work")).toBe(work);
   });
 
-  it("carries the agent, the one way down to its screen, and a box to write in", async () => {
-    await mountTerminalAgent();
+  it.each(["claude", "codex", "pi"])("keeps an existing %s conversation in chat and resumes the same agent", async (provider) => {
+    payload = branchRow({ agents: [terminalAgent({ provider, has_terminal: true, state: "exited" })] });
+    await mount();
     expect(headWho(panel())).toBe("Fix login redirect");
-    const modes = [...panel().querySelectorAll(".rail-mode")];
-    expect(modes).toHaveLength(1);
-    expect(modes[0].textContent).toBe("TUI");
-    expect(modes[0].getAttribute("aria-pressed")).toBe("false");
-    expect(modes[0].classList.contains("on")).toBe(false);
-    expect(modes[0].title).toBe("Show the terminal");
-    expect(panel().querySelector("#railinput")).toBeTruthy();
+    expect(panel().querySelector(".rail-mode")).toBeNull();
+    expect(panel().textContent).not.toContain("TUI");
+    pressSend("continue");
+    await waitForCall("agent.start");
+    expect(callsTo("agent.start")[0].params).toEqual({ id: "run-3", agent_id: "ag-1" });
+    expect(callsTo("agent.add")).toEqual([]);
+    expect(mountAgentTab).not.toHaveBeenCalled();
   });
 
   it("offers no Chat chip and no mode group: the panel already lives in the conversation", async () => {
@@ -3556,86 +3550,15 @@ describe("the conversation panel", () => {
     expect(railHost().querySelector(".rail-modes")).toBe(null);
   });
 
-  it("drops to the screen and comes back on the same button", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    expect(panel().querySelector("#railinput")).toBe(null);
-    expect(tuiToggle().getAttribute("aria-pressed")).toBe("true");
-    expect(tuiToggle().classList.contains("on")).toBe(true);
-    expect(tuiToggle().title).toBe("Back to the conversation");
-
-    tuiToggle().click();
-    await flush();
-    expect(panel().querySelector("#railinput")).toBeTruthy();
-    expect(tuiToggle().getAttribute("aria-pressed")).toBe("false");
-    expect(tuiToggle().classList.contains("on")).toBe(false);
-  });
-
-  it("keeps the terminal mounted when returning to the browser tab", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    const body = railHost().querySelector("#rail-body");
-    const terminal = document.createElement("div");
-    terminal.textContent = "live terminal";
-    body.append(terminal);
-    document.dispatchEvent(new Event("visibilitychange"));
-    expect(body.contains(terminal)).toBe(true);
-    expect(body.querySelector(".thread-items")).toBeNull();
-    expect(tuiToggle().getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("remembers the face per work item, reopening on the screen the reader left the branch on", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    rail.dispose();
-
-    await mount();
-    expect(tuiToggle().getAttribute("aria-pressed")).toBe("true");
-    expect(panel().querySelector("#railinput")).toBe(null);
-  });
-
-  it("swaps the same panel onto the agent's screen, addressed by that agent", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    expect(mountAgentTab).toHaveBeenCalled();
-    expect(mountAgentTab.mock.calls[0][1]).toEqual({ id: "run-3", agent_id: "ag-1" });
-    expect(panel().querySelector("#railinput")).toBe(null);
-  });
-
-  it("mounts the agent's screen for the rail's own device, so its pane can name the transport", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    expect(mountAgentTab.mock.calls[0][2].deviceId).toBe("dev-1");
-  });
-
-  // The pane's offer is Resume, and resuming names no harness: the agent is
-  // locked to the one it was created on, and its conversation is waiting there.
-  it("resumes the agent the pane belongs to, on the harness it already has", async () => {
-    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
-    await mount();
-    tuiToggle().click();
-    await flush();
-
-    await mountAgentTab.mock.calls[0][2].onStart();
-
-    expect(callsTo("agent.start")[0].params).toEqual({ id: "run-3", agent_id: "ag-1" });
-  });
-
   // The daemon answers a start before the harness exists, so the reply cannot
   // say whether one came up. The bubble wears `starting` from the press until
   // the entity's own answer says the session is live.
   it("wears starting from the press until the entity says the session is live", async () => {
     payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
-    tuiToggle().click();
-    await flush();
 
-    await mountAgentTab.mock.calls[0][2].onStart();
+    pressSend("continue");
+    await waitForCall("agent.start");
 
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
     expect(bubbleTooltip(bubbles()[0]).status).toBe("starting");
@@ -3652,10 +3575,9 @@ describe("the conversation panel", () => {
   it("takes the ring off and says why when the entity reports the start failed", async () => {
     payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
-    tuiToggle().click();
-    await flush();
 
-    await mountAgentTab.mock.calls[0][2].onStart();
+    pressSend("continue");
+    await waitForCall("agent.start");
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
 
     payload = branchRow({
@@ -3676,8 +3598,6 @@ describe("the conversation panel", () => {
   it("carries on when the start answers without naming the agent it opened", async () => {
     payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
-    tuiToggle().click();
-    await flush();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       if (method === "agent.start") {
@@ -3687,42 +3607,14 @@ describe("the conversation panel", () => {
       return answering(method, params);
     });
 
-    await mountAgentTab.mock.calls[0][2].onStart();
+    pressSend("continue");
+    await waitForCall("agent.start");
 
     expect(notifyError).not.toHaveBeenCalled();
     expect(bubbles()[0].dataset.agent).toBe("ag-1");
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
   });
 
-  it("marks the agent starting the instant Resume is pressed, so a message behind it starts nothing twice", async () => {
-    payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
-    await mount();
-    tuiToggle().click();
-    await flush();
-    const answering = bridge.call;
-    bridge.call = vi.fn(async (method, params) => {
-      if (method === "agent.start") {
-        calls.push({ method, params });
-        return new Promise(() => {});
-      }
-      return answering(method, params);
-    });
-
-    mountAgentTab.mock.calls[0][2].onStart();
-    await flush();
-    tuiToggle().click();
-    await flush();
-    pressSend("carry on");
-    await called(refreshFeed);
-
-    expect(callsTo("thread.post")).toHaveLength(1);
-    expect(callsTo("agent.start")).toHaveLength(1);
-  });
-
-  // The common way a cold agent is started is a message, not the Resume press:
-  // the post wakes the agent behind it. That row wears the same starting state
-  // from the send, which is also what keeps a second send behind it from
-  // opening a second harness.
   it("marks the agent starting from a message that wakes it, so a second message starts nothing twice", async () => {
     payload = branchRow({ agents: [agent({ state: "exited" })] });
     await mount();
@@ -3785,8 +3677,6 @@ describe("the conversation panel", () => {
   it("leaves the bubble starting and says nothing when the start outlives the timer", async () => {
     payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
-    tuiToggle().click();
-    await flush();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       if (method === "agent.start") {
@@ -3799,7 +3689,8 @@ describe("the conversation panel", () => {
       return answering(method, params);
     });
 
-    await expect(mountAgentTab.mock.calls[0][2].onStart()).resolves.toBeNull();
+    pressSend("continue");
+    await called(refreshFeed);
 
     expect(notifyError).not.toHaveBeenCalled();
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
@@ -3808,8 +3699,6 @@ describe("the conversation panel", () => {
   it("puts the agent back where it was and says why when the start is refused", async () => {
     payload = branchRow({ agents: [terminalAgent({ state: "exited" })] });
     await mount();
-    tuiToggle().click();
-    await flush();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       if (method === "agent.start") {
@@ -3819,89 +3708,26 @@ describe("the conversation panel", () => {
       return answering(method, params);
     });
 
-    await expect(mountAgentTab.mock.calls[0][2].onStart()).rejects.toThrow("no session could be spawned");
-    expect(notifyError).not.toHaveBeenCalled();
+    pressSend("continue");
+    await called(notifyError);
+    expect(notifyError).toHaveBeenCalledWith("Message failed", "no session could be spawned");
 
-    tuiToggle().click();
-    await flush();
     pressSend("try again");
     await waitForCall("agent.start", 2);
 
     expect(callsTo("agent.start")).toHaveLength(2);
   });
 
-  // The terminal is a capability, not a guarantee. A harness that reports its
-  // own reasoning and tool calls is not opaque, so it has no basement to drop
-  // into — and the rail is where that shows: no TUI button, and no way to ask
-  // for one.
-  it("offers the terminal only to an agent whose session has one", async () => {
-    payload = branchRow({ agents: [terminalAgent({ has_terminal: false })] });
-    await mount();
-    expect(panel().querySelectorAll(".rail-mode")).toHaveLength(0);
-    expect(panel().querySelector("#railinput")).toBeTruthy();
-  });
-
-  // An older bridge does not mention the field at all, and silence is not a
-  // refusal: every agent had a terminal before this question could be asked.
-  it("keeps the terminal for a digest that never mentions one", async () => {
+  it("stays in chat as the terminal capability arrives, changes or disappears", async () => {
     await mountTerminalAgent();
-    expect(terminalAgent().has_terminal).toBe(undefined);
-    expect(panel().querySelectorAll(".rail-mode")).toHaveLength(1);
-  });
-
-  // The face the panel wears is remembered per work item, so opening a
-  // terminal-less agent's bubble arrives with "tui" in hand. It must land on
-  // the conversation anyway, and attach nothing.
-  it("puts the panel back on the conversation when a terminal-less agent is opened", async () => {
-    payload = branchRow({ agents: [terminalAgent(), agent({ id: "ag-2", ordinal: 2, has_terminal: false })] });
-    await mount();
-    tuiToggle().click();
-    await flush();
-    expect(mountAgentTab).toHaveBeenCalledTimes(1);
-
-    bubbles()[1].click();
-    await flush();
-
-    expect(headWho(panel())).toBe("Polish the rail");
-    expect(panel().querySelectorAll(".rail-mode")).toHaveLength(0);
-    expect(panel().querySelector("#railinput")).toBeTruthy();
-    expect(mountAgentTab).toHaveBeenCalledTimes(1);
-
-    // …and the choice is not spent: the agent that does have a terminal is
-    // still where it was left.
-    bubbles()[0].click();
-    await flush();
-    expect(tuiToggle()).toBeTruthy();
-    expect(mountAgentTab).toHaveBeenCalledTimes(2);
-  });
-
-  // The digest can change its answer under a panel that is already open — an
-  // agent is replaced by one of another shape on the same bubble. The screen
-  // has to go with it.
-  it("takes the terminal away from a panel standing on one when the agent loses it", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    expect(panel().querySelector("#railinput")).toBe(null);
-
-    payload = branchRow({ agents: [terminalAgent({ has_terminal: false })] });
-    await pushRow();
-
-    expect(panel().querySelector(".rail-tui")).toBe(null);
-    expect(panel().querySelector("#railinput")).toBeTruthy();
-  });
-
-  it("leaves a live screen alone while the rail keeps polling", async () => {
-    await mountTerminalAgent();
-    tuiToggle().click();
-    await flush();
-    expect(mountAgentTab).toHaveBeenCalledTimes(1);
-    const before = panel();
-    vi.advanceTimersByTime(5000);
-    await flush();
-    // The same panel element, the same pane: a poll must not re-attach a PTY.
-    expect(panel()).toBe(before);
-    expect(mountAgentTab).toHaveBeenCalledTimes(1);
+    const input = panel().querySelector("#railinput");
+    for (const has_terminal of [true, false, undefined]) {
+      payload = branchRow({ agents: [terminalAgent({ has_terminal })] });
+      await pushRow();
+      expect(panel().querySelector(".rail-mode")).toBeNull();
+      expect(panel().querySelector("#railinput")).toBe(input);
+      expect(mountAgentTab).not.toHaveBeenCalled();
+    }
   });
 
   it("tells the daemon how far down an agent's conversation it has read", async () => {
@@ -4663,7 +4489,7 @@ describe("the pinned status line above the composer", () => {
       },
     });
     await mount();
-    expect(railStatus().textContent).toContain("Codex TUI session started");
+    expect(railStatus().textContent).toContain("Codex session started");
   });
 
   it("ticks the elapsed time between feed reads", async () => {
@@ -4770,7 +4596,7 @@ describe("the chat tab of a branch with no agent", () => {
     payload = agentless();
     await mount();
 
-    expect(cards().map((entry) => entry.dataset.provider)).toEqual(["claude_adk", "codex"]);
+    expect(cards().map((entry) => entry.dataset.provider)).toEqual(["claude_adk", "codex_app_server"]);
     expect(cards().map((entry) => entry.textContent.trim())).toEqual(["Claude Code", "Codex"]);
     expect(chosenCard().dataset.provider).toBe("claude_adk");
     // No conversation to show: there is no agent whose conversation it would be.
@@ -4834,7 +4660,7 @@ describe("the chat tab of a branch with no agent", () => {
       payload = agentless();
       await mount();
       type("a".repeat(30));
-      card("codex").click();
+      card("codex_app_server").click();
       await flush();
       expect(name().value).toBe("a".repeat(30));
       expect(note()).toEqual(["Too long. Use 2–24 characters.", "30 of 24"]);
@@ -4873,39 +4699,104 @@ describe("the chat tab of a branch with no agent", () => {
     payload = agentless();
     await mount();
 
-    card("codex").click();
+    card("codex_app_server").click();
     await flush();
-    expect(chosenCard().dataset.provider).toBe("codex");
+    expect(chosenCard().dataset.provider).toBe("codex_app_server");
 
     await send("start here");
-    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex" });
+    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex_app_server" });
   });
 
-  it("creates Pi on its default model with its saved effort and names it in the header", async () => {
+  const chooseReviewer = async (provider) => {
+    catalog = { ...CATALOG, role_models: [
+      { provider, roles: ["reviewer"], model: "review-model", effort: "high", capability: "scoped" },
+    ] };
+    payload = agentless();
+    await mount();
+    const roles = panel().querySelector("[data-new-agent-role]");
+    roles.value = "reviewer";
+    roles.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+  };
+
+  it("starts a role with its saved model and native harness instead of overriding it with the default", async () => {
+    await chooseReviewer("codex");
+    expect(chosenCard().dataset.provider).toBe("codex_app_server");
+    await send("start here");
+    expect(callsTo("agent.add")[0].params).toMatchObject({
+      role: "reviewer", provider: "codex_app_server", model: "review-model", effort: "high",
+    });
+  });
+
+  it("explains a role's unavailable Pi choice until another harness is selected", async () => {
+    await chooseReviewer("pi");
+    expect(chosenCard().dataset.provider).toBe("pi_rpc");
+    expect(panel().textContent).toContain("Pi is unavailable");
+    pressSend("review");
+    await flush();
+    expect(callsTo("agent.add")).toEqual([]);
+    card("claude_adk").click();
+    await flush();
+    expect(panel().querySelector("[data-new-agent-role]").value).toBe("");
+    expect(card("pi_rpc")).toBeUndefined();
+  });
+
+  it("requires native Pi for a saved terminal Pi choice even when terminal Pi is installed", async () => {
     catalog = {
       ...CATALOG,
-      providers: [...CATALOG.providers, {
-        id: "pi", label: "Pi", installed: true, models: [], efforts: ["off", "minimal", "low", "high"], cli_version: null,
-      }],
+      providers: [...CATALOG.providers, { id: "pi", label: "Pi TUI", installed: true, models: [], efforts: [] }],
     };
     localStorage.setItem("build.agentDefaults", JSON.stringify({
-      provider: "claude_adk", harnesses: { pi: { model: "stale-model", effort: "high" } },
+      provider: "pi", harnesses: { pi: { model: "stale-model", effort: "high" } },
     }));
     payload = agentless();
     await mount();
-    await vi.waitFor(() => expect(cards().map((entry) => entry.textContent.trim())).toEqual(["Claude Code", "Codex", "Pi TUI"]));
-    card("pi").click();
+    await vi.waitFor(() => expect(chosenCard()?.dataset.provider).toBe("pi_rpc"));
+    expect(card("pi")).toBeUndefined();
+    expect(chosenCard().disabled).toBe(true);
+    expect(panel().textContent).toContain("Pi is unavailable");
+    pressSend("keep me");
     await flush();
-    expect(chosenCard().dataset.provider).toBe("pi");
-    expect(standingSettings().effort).toBe("high");
+    expect(callsTo("agent.add")).toEqual([]);
+    expect(panel().querySelector("#railinput").value).toBe("keep me");
+    card("claude_adk").click();
+    await flush();
+    expect(card("pi_rpc")).toBeUndefined();
+  });
 
+  it("maps a saved Pi setting to the device's native offer with the same model and effort", async () => {
+    const model = "local/runner";
+    const saved = JSON.stringify({ provider: "pi", model, effort: "high" });
+    localStorage.setItem("build.agentDefaults", saved);
+    adoptBridgeSelection(contextFor("dev-1"), { version: "3.24.0" }, { capabilities: { models: { dynamicCatalog: true } } });
+    catalog = { ...CATALOG, dynamic_harnesses: [{
+      id: "pi_rpc", discovery: { state: "ready" },
+      providers: [{ id: "local", label: "Local", models: [{ id: model, label: "Runner", efforts: ["high"] }] }],
+    }] };
+    payload = agentless();
+    await mount();
+    await vi.waitFor(() => expect(chosenCard()?.dataset.provider).toBe("pi_rpc"));
+    expect(chosenCard().disabled).toBe(false);
     await send("start here");
-    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "pi", effort: "high" });
-    expect(callsTo("agent.add")[0].params).not.toHaveProperty("model");
+    expect(callsTo("agent.add")[0].params).toMatchObject({ provider: "pi_rpc", model, effort: "high" });
+    expect(localStorage.getItem("build.agentDefaults")).toBe(saved);
+  });
 
-    payload = branchRow({ agents: [agent({ id: "ag-2", provider: "pi", topic: "", model: "", requested_model: "" })] });
-    await pushRow();
-    expect(panel().querySelector(".rail-who-name").textContent).toBe("Agent 1");
+  it("keeps a saved Codex choice unavailable without sending to the terminal carrier", async () => {
+    catalog = { ...CATALOG, providers: CATALOG.providers.filter(({ id }) => id !== "codex_app_server") };
+    localStorage.setItem("build.agentDefaults", JSON.stringify({ provider: "codex" }));
+    payload = agentless();
+    await mount();
+    await vi.waitFor(() => expect(chosenCard().disabled).toBe(true));
+    expect(panel().textContent).toContain("Codex is unavailable");
+    pressSend("keep me");
+    await flush();
+    expect(callsTo("agent.add")).toEqual([]);
+    expect(panel().querySelector("#railinput").value).toBe("keep me");
+    card("claude_adk").click();
+    await flush();
+    await send("start here");
+    expect(callsTo("agent.add")[0].params.provider).toBe("claude_adk");
   });
 
   it("keeps model and effort when the selected harness is pressed again", async () => {
@@ -4935,7 +4826,7 @@ describe("the chat tab of a branch with no agent", () => {
     }));
     payload = agentless();
     await mount();
-    expect(chosenCard().dataset.provider).toBe("codex");
+    expect(chosenCard().dataset.provider).toBe("codex_app_server");
 
     card("claude_adk").click();
     await flush();
@@ -5007,19 +4898,17 @@ describe("the chat tab of a branch with no agent", () => {
     });
   });
 
-  // The account decides which carrier "Claude Code" means, and the card is
-  // where that answer lands: one name, whichever carrier is behind it.
-  it("gives the Claude Code card the carrier the account chose", async () => {
+  it("uses Claude Code headless for an old device default", async () => {
     catalog = { ...CATALOG, default_provider: "claude" };
     payload = agentless();
     await mount();
 
-    expect(cards().map((entry) => entry.dataset.provider)).toEqual(["claude", "codex"]);
+    expect(cards().map((entry) => entry.dataset.provider)).toEqual(["claude_adk", "codex_app_server"]);
     expect(cards().map((entry) => entry.textContent.trim())).toEqual(["Claude Code", "Codex"]);
-    expect(chosenCard().dataset.provider).toBe("claude");
+    expect(chosenCard().dataset.provider).toBe("claude_adk");
 
     await send("start here");
-    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "claude" });
+    expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "claude_adk" });
   });
 
   // A choice held from before the account moved its default. The offer is where
@@ -5029,7 +4918,7 @@ describe("the chat tab of a branch with no agent", () => {
     catalog = { ...CATALOG, default_provider: "claude" };
     payload = agentless();
     await mount();
-    card("claude").click();
+    card("claude_adk").click();
     await flush();
 
     rail.dispose();
@@ -5037,7 +4926,7 @@ describe("the chat tab of a branch with no agent", () => {
     await contextFor("dev-1").refreshModelCatalog();
     await mount();
 
-    expect(cards().map((entry) => entry.dataset.provider)).toEqual(["claude_adk", "codex"]);
+    expect(cards().map((entry) => entry.dataset.provider)).toEqual(["claude_adk", "codex_app_server"]);
     expect(cards().filter((entry) => entry.classList.contains("chosen"))).toHaveLength(1);
     expect(chosenCard().dataset.provider).toBe("claude_adk");
 
@@ -7711,11 +7600,11 @@ describe("a new agent on a project's rail", () => {
 
     // The row and the machine's settings.get both land after mount's turns
     // under load: wait for the card the setting chose, and for the call.
-    await vi.waitFor(() => expect(chosenCard()?.dataset.provider).toBe("codex"));
+    await vi.waitFor(() => expect(chosenCard()?.dataset.provider).toBe("codex_app_server"));
     await send("what is in this project?");
     expect(callsTo("agent.add")).toHaveLength(1);
     expect(callsTo("agent.add")[0].params).toMatchObject({
-      entity_id: "run-project", provider: "codex", model: "gpt-5.6-sol", effort: "medium",
+      entity_id: "run-project", provider: "codex_app_server", model: "gpt-5.6-sol", effort: "medium",
     });
   });
 
@@ -7740,9 +7629,9 @@ describe("a new agent on a project's rail", () => {
     await mountProjectRail({ project_agent: { provider: "claude_adk", model: "claude-haiku-4-5" } });
     expect(chosenCard().dataset.provider).toBe("claude_adk");
 
-    card("codex").click();
+    card("codex_app_server").click();
     await flush();
-    expect(chosenCard().dataset.provider).toBe("codex");
+    expect(chosenCard().dataset.provider).toBe("codex_app_server");
     card("claude_adk").click();
     await flush();
 

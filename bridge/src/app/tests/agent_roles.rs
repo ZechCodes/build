@@ -66,6 +66,55 @@ fn a_role_is_answered_with_the_model_the_user_chose_for_it() {
     );
 }
 
+#[test]
+fn saved_workspace_and_device_choices_are_native_only_for_new_agents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project_id) = tracked(&root);
+    for (saved, native) in [("codex", "codex_app_server"), ("claude", "claude_adk")] {
+        let set = state.handle(req("settings.set", json!({"default_harness": saved})));
+        assert_eq!(set["ok"], true, "{set:?}");
+        let owner = conversation_on(&mut state, &project_id, saved);
+        let added = state.handle(req("agent.add", json!({"entity_id": owner})));
+        assert_eq!(added["result"]["agent"]["provider"], native, "{added:?}");
+        assert_eq!(
+            state.handle(req("settings.get", json!({})))["result"]["default_harness"],
+            saved
+        );
+    }
+}
+
+#[test]
+fn a_legacy_roster_keeps_its_agent_and_only_new_agents_use_the_native_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project_id) = tracked(&root);
+    let owner = conversation_on(&mut state, &project_id, "legacy");
+    let legacy = state.handle(req(
+        "agent.add",
+        json!({
+            "entity_id": owner, "provider": "codex", "model": "gpt-5", "effort": "high"
+        }),
+    ));
+    assert_eq!(legacy["ok"], true, "{legacy:?}");
+    let primary = state
+        .entity_agents(&owner)
+        .unwrap()
+        .primary()
+        .unwrap()
+        .clone();
+    let added = state.handle(req("agent.add", json!({"entity_id": owner})));
+    assert_eq!(
+        added["result"]["agent"]["provider"], "codex_app_server",
+        "{added:?}"
+    );
+    assert_eq!(added["result"]["agent"]["model"], "gpt-5");
+    assert_eq!(added["result"]["agent"]["effort"], "high");
+    let still_primary = state.entity_agents(&owner).unwrap().primary().unwrap();
+    assert_eq!(still_primary.choice, primary.choice);
+    assert_eq!(still_primary.conversation_id(), primary.conversation_id());
+}
+
 /// The answer says how much direction the model it chose wants — which is the
 /// whole reason to ask for a role rather than a model.
 #[test]
@@ -82,7 +131,7 @@ fn the_answer_says_how_much_direction_that_model_needs() {
     ));
     assert_eq!(added["ok"], true, "{added:?}");
     assert_eq!(added["result"]["agent"]["model"], "gpt-5");
-    assert_eq!(added["result"]["agent"]["provider"], "codex");
+    assert_eq!(added["result"]["agent"]["provider"], "codex_app_server");
     assert_eq!(added["result"]["capability"], "step_by_step");
     assert!(
         added["result"]["direction"]
@@ -235,13 +284,16 @@ fn list_harnesses_is_the_lookup_and_says_what_fills_each_role() {
         .on_agent_mcp_action(&owner, &agent_id, BridgeAction::ListHarnesses)
         .expect("any working agent may read it");
 
-    let harnesses = table["harnesses"].as_array().unwrap();
-    assert!(!harnesses.is_empty(), "{table:?}");
-    for harness in harnesses {
-        assert!(harness["installed"].is_boolean(), "{harness:?}");
-        assert!(harness["binary"].is_string(), "{harness:?}");
-        assert!(harness["models"].is_array(), "{harness:?}");
-    }
+    assert_native_harnesses(&table["harnesses"]);
+    assert_eq!(table["role_models"][2]["provider"], "codex_app_server");
+    assert_eq!(
+        table["roles_in_effect"]["executor"]["provider"],
+        "codex_app_server"
+    );
+    assert_eq!(
+        state.handle(req("settings.get", json!({})))["result"]["role_models"][2]["provider"],
+        "codex"
+    );
     assert_eq!(table["default_harness"], "claude_adk");
     assert_eq!(table["roles"].as_array().unwrap().len(), 4);
     assert_eq!(table["capabilities"].as_array().unwrap().len(), 3);
@@ -269,6 +321,22 @@ fn list_harnesses_is_the_lookup_and_says_what_fills_each_role() {
             .contains("steps"),
         "{table:?}"
     );
+}
+
+fn assert_native_harnesses(rows: &Value) {
+    let harnesses = rows.as_array().unwrap();
+    assert_eq!(
+        harnesses
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["claude_adk", "codex_app_server"]
+    );
+    for harness in harnesses {
+        assert!(harness["installed"].is_boolean(), "{harness:?}");
+        assert!(harness["binary"].is_string(), "{harness:?}");
+        assert!(harness["models"].is_array(), "{harness:?}");
+    }
 }
 
 /// A list this device could not honour is refused when it is SAVED, not when

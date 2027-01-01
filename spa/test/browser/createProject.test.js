@@ -3,6 +3,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
 
 const modules = {
+  inbox: "src/core/inboxCreate.js",
   contexts: "src/core/deviceContexts.js", app: "src/appState.js", cache: "src/core/localCache.js", support: "src/core/environmentSupport.js",
   runtime: "src/core/writeOperationRuntime.js", wizard: "src/core/createWorkspaceWizard.js", theme: "src/core/theme.js",
 };
@@ -118,8 +119,24 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
   }, 30000);
 }
 
+async function checkPickerSelection(page) {
+  for (const column of ["provider", "model"]) {
+    const selected = page.locator(`[data-agent-picker-${column}][aria-pressed="true"]`);
+    const style = await selected.evaluate(button => {
+      const { boxShadow, backgroundColor, fontWeight } = getComputedStyle(button);
+      return { boxShadow, backgroundColor, fontWeight };
+    });
+    expect.soft(style.boxShadow, column).toBe("none");
+    expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(style.fontWeight).toBe("600");
+  }
+  expect(await page.locator(".project-agent-picker button:focus-visible").evaluate(button =>
+    parseFloat(getComputedStyle(button).outlineWidth))).toBeGreaterThan(0);
+}
+
 async function checkLongList(page, trigger) {
-  await trigger.click();
+  await trigger.press("Enter");
+  await checkPickerSelection(page);
   const models = page.locator("[data-agent-picker-model]");
   const provider = page.locator("[data-agent-picker-provider]").first();
   const effort = page.locator(".project-agent-picker-effort");
@@ -162,12 +179,13 @@ async function checkProjectForm(page, width, theme) {
   })).toBe(true);
   await captureLayout(page, `project-menu-${width}-${theme}.png`);
   await page.keyboard.press("Escape");
-  const add = page.locator("[data-project-add]");
-  await add.selectOption("path");
+  const add = page.getByRole("button", { name: "Add folder", exact: true });
+  await add.click();
   await page.locator(".wizard-folder-browser #bcancel").click();
   await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
   expect(await page.locator("[data-folder-remove]").count()).toBe(0);
-  await add.selectOption("path");
+  expect(await add.evaluate(button => button === document.activeElement)).toBe(true);
+  await add.click();
   await page.locator(".wizard-folder-browser .use").first().click();
   await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
   expect(await page.locator("[data-folder-name]").inputValue()).toBe("design-system");
@@ -212,4 +230,139 @@ async function checkMatchingFields(page) {
   expect((await title.boundingBox()).y).toBeGreaterThan((await card.boundingBox()).y);
   expect(Math.abs(await center(title) - await center(card.locator("[data-folder-remove]")))).toBeLessThan(2);
   expect(Math.abs(await center(path) - await center(card.locator("[data-folder-choose]")))).toBeLessThan(2);
+}
+
+for (const width of [320, 390, 820, 1440]) for (const theme of ["light", "dark"]) {
+  it(`fits New project to its fields and keeps actions visible at ${width}px in ${theme}`, async () => {
+    const phone = width <= 520;
+    await layout.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(5000);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      // A visible phone bar reserves space for both the controls and the keyboard.
+      const bar = phone ? '<div id="phone-bottom-bar"></div>' : "";
+      await mountLayout(page, `<main id="root" style="flex:1"></main>${bar}`, { basePath });
+      await loadBrowserModules(page, modules, basePath);
+      await page.evaluate(startProject, theme);
+      const dialog = page.getByRole("dialog");
+      const folder = page.getByRole("button", { name: "Add folder", exact: true });
+      const repo = page.getByRole("button", { name: "Add repository", exact: true });
+      const initial = await dialog.boundingBox();
+      await checkPinnedActions(page, false);
+      const left = await folder.boundingBox();
+      const right = await repo.boundingBox();
+      expect(left.y).toBe(right.y);
+      expect(left.x + left.width).toBeLessThan(right.x);
+      expect(right.x + right.width).toBeLessThanOrEqual(initial.x + initial.width);
+      await repo.click();
+      expect((await dialog.boundingBox()).height).toBeGreaterThan(initial.height);
+      await repo.click();
+      await repo.click();
+      if (phone) {
+        await page.evaluate(() => document.body.style.setProperty("--phone-keyboard-inset", "440px"));
+        // Even with reduced motion, the keyboard inset takes a frame to settle.
+        await page.waitForFunction(() => document.querySelector("#create-scrim").getBoundingClientRect().bottom <= innerHeight - 440);
+      } else await page.setViewportSize({ width, height: 360 });
+      await checkPinnedActions(page, true);
+    }, { width, height: 844, hasTouch: phone });
+  }, 30000);
+}
+
+async function checkPinnedActions(page, shouldScroll) {
+  const fields = page.locator("[data-create-scroll]");
+  const actions = page.locator("[data-create-cancel], [data-create-go]");
+  const positions = () => actions.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().bottom));
+  const { bottom, limit, padding } = await page.getByRole("dialog").evaluate(dialog => ({
+    bottom: dialog.getBoundingClientRect().bottom,
+    limit: document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? innerHeight,
+    padding: parseFloat(getComputedStyle(dialog).paddingRight),
+  }));
+  expect(bottom).toBeLessThanOrEqual(limit);
+  await fields.evaluate(el => { el.scrollTop = 0; });
+  const before = await positions();
+  expect(before).toHaveLength(2);
+  for (const y of before) expect(Math.abs(bottom - padding - y)).toBeLessThan(2);
+  await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await fields.evaluate(el => el.scrollTop > 0)).toBe(shouldScroll);
+  expect(await positions()).toEqual(before);
+}
+
+async function openCreateWindow(page, basePath, kind, phone) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  if (phone) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+  }
+  const bar = phone ? '<div id="phone-bottom-bar"></div>' : "";
+  await mountLayout(page, `<main id="root" style="flex:1"></main>${bar}`, { basePath });
+  await loadBrowserModules(page, modules, basePath);
+  if (kind === "project") await page.evaluate(startProject, "light");
+  else await page.evaluate(async kind => {
+    await window.__layoutModules.inbox.openInboxCreate(kind, {
+      projects: [{ id: "build", name: "Build", deviceId: "laptop", projectKey: "laptop/build" }],
+      projectKey: "laptop/build", devices: [{ id: "laptop", name: "Laptop" }], workspaces: [], items: [],
+    }).ready;
+  }, kind);
+  await page.locator(".inbox-create-row, .task-compose-row, .create-workspace-bottom .create-row").waitFor();
+}
+
+function measureFooter(dialog) {
+  const row = dialog.querySelector(".inbox-create-row, .task-compose-row, .create-workspace-bottom .create-row");
+  const box = dialog.getBoundingClientRect();
+  const [cancel, create] = [...row.querySelectorAll("button")].map(button => button.getBoundingClientRect());
+  return {
+    below: [cancel, create].map(rect => Math.round(box.bottom - rect.bottom)),
+    side: Math.round(box.right - create.right),
+    top: box.top, bottom: box.bottom,
+    limit: document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? visualViewport.height,
+  };
+}
+
+async function showKeyboard(page, phone) {
+  if (phone) {
+    await page.evaluate(() => document.body.style.setProperty("--phone-keyboard-inset", "430px"));
+  } else {
+    // On a tablet the keyboard can leave the layout viewport unchanged.
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport, "height", { value: 390 });
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+  }
+  // Even reduced motion leaves a frame between the resize and the new inset.
+  await page.waitForFunction(() => {
+    const limit = document.querySelector("#phone-bottom-bar")?.getBoundingClientRect().top ?? visualViewport.height;
+    return document.querySelector(".modal-scrim").getBoundingClientRect().bottom <= limit && limit <= 390;
+  });
+}
+
+for (const width of [1280, 1024, 768, 390, 320]) {
+  it(`aligns New agent, task and project footers at ${width}px`, async () => {
+    const phone = width <= 520;
+    const gaps = [];
+    for (const kind of ["agent", "task", "project"]) {
+      await layout.withPage(async ({ page, basePath }) => {
+        page.setDefaultTimeout(5000);
+        await openCreateWindow(page, basePath, kind, phone);
+        const dialog = page.getByRole("dialog");
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate(theme => window.__layoutModules.theme.applyTheme(theme), theme);
+          await captureLayout(page, `create-${kind}-${width}-${theme}.png`);
+        }
+        const gap = await dialog.evaluate(measureFooter);
+        if (phone) expect(gap.limit).toBe(844 - 45 - 34);
+        expect(gap.top).toBeGreaterThan(0);
+        expect(gap.bottom).toBeLessThan(gap.limit);
+        gaps.push([...gap.below, gap.side]);
+        if (width <= 1024) {
+          await showKeyboard(page, phone);
+          const raised = await dialog.evaluate(measureFooter);
+          expect(raised.top).toBeGreaterThanOrEqual(0);
+          expect(raised.bottom).toBeLessThanOrEqual(raised.limit);
+          expect(raised.below).toEqual(gap.below);
+          await captureLayout(page, `keyboard-${kind}-${width}.png`);
+        }
+      }, { width, height: 844, hasTouch: width <= 1024 });
+    }
+    const edge = phone ? 17 : 21; // Side padding plus the dialog border.
+    expect(gaps).toEqual(Array(3).fill([edge, edge, edge]));
+  }, 30000);
 }

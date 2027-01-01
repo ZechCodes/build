@@ -21,11 +21,12 @@ impl GrantVerifier for TimedVerifier {
 
     async fn revalidate(
         &self,
-        _: &str,
-        _: Option<IpAddr>,
-        _: Option<OpeningRenewalPermit>,
+        bearer: &str,
+        source: Option<IpAddr>,
+        permit: Option<OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, AuthError> {
-        unreachable!("POST should not trigger renewal")
+        assert!(permit.is_none(), "POST cannot use a live Opening's slot");
+        self.verify(bearer, source).await
     }
 }
 

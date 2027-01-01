@@ -625,13 +625,20 @@ const waitingSituation = (devices) => {
 /** The first device a pairing on this page is waiting for that the account
  *  lists and does not call online yet. */
 const pairingOnScreen = (devices) => devices.find(isPairingConnecting) || null;
-const needsConnectionChoice = (devices) =>
-  devices.some((device) => deviceTransportFor(device.id).reason === "choose_connection");
+function connectionChoicePrompt(devices) {
+  for (const device of devices) {
+    const { reason } = deviceTransportFor(device.id);
+    if (reason === "choose_connection") return "Open Connection beside your device to review who can read your work over HTTPS.";
+    if (reason === "no_encrypted_connection") return transportReasonText(reason) + " Open Connection to review your options.";
+  }
+  return "";
+}
 
 const waitingText = (devices) => {
   const pairing = pairingOnScreen(devices);
   if (pairing) return pairingConnectingText(pairing.name);
-  if (needsConnectionChoice(devices)) return "Open Connection beside your device to review who can read your work over HTTPS.";
+  const prompt = connectionChoicePrompt(devices);
+  if (prompt) return prompt;
   const setup = devices.map((device) => deviceTransportFor(device.id)).find((transport) => transport.kind === "blocked");
   if (setup) return transportReasonText(setup.reason);
   const unavailable = knownContexts().find((context) => context.blocked === "no-webrtc");
@@ -642,12 +649,12 @@ const waitingText = (devices) => {
 const waitingTitle = (devices) => {
   const pairing = pairingOnScreen(devices);
   if (pairing) return pairingConnectingTitle(pairing.name);
-  return needsConnectionChoice(devices) ? "Choose a connection" : waitingForDeviceText(devices.length);
+  return connectionChoicePrompt(devices) ? "Choose a connection" : waitingForDeviceText(devices.length);
 };
 
 const watchingText = (devices) => {
   if (pairingOnScreen(devices)) return "⟳ checking every second…";
-  return needsConnectionChoice(devices) ? "⟳ checking for changes…" : "⟳ watching for a device to come online…";
+  return connectionChoicePrompt(devices) ? "⟳ checking for changes…" : "⟳ watching for a device to come online…";
 };
 
 function renderWaiting() {

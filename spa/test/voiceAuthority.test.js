@@ -3,10 +3,11 @@
 // Start can be pressed from the cache before the device has answered, so what it
 // says then must be what is known then.
 
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import offered from "../../fixtures/api/voice/peer-greeting.json";
 import { App } from "../src/appState.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, setContextOffline } from "../src/core/deviceContexts.js";
+import { resetHttpConnections, restoreHttpConnections } from "../src/core/httpConnections.js";
 import { wipeCache } from "../src/core/localCache.js";
 import { captureVoiceAuthority } from "../src/core/voiceAgent/authority.js";
 import { voiceErrorMessage } from "../src/core/voiceAgent/status.js";
@@ -30,8 +31,11 @@ beforeEach(async () => {
   document.head.innerHTML = `<meta name="build-account-id" content="${account}">`;
   await wipeCache();
   resetDeviceContexts();
+  await restoreHttpConnections();
   App.devices = [{ id: DEVICE, status: "online" }];
 });
+
+afterEach(resetHttpConnections);
 
 it("starts on a device that has answered and offers voice", () => {
   adoptBridgeSelection(adopt(), current, speaksEpochs);

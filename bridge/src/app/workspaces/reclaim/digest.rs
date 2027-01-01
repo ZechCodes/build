@@ -143,7 +143,7 @@ impl AppState {
                     first: !record.listed_since_quiet(),
                     record,
                     suspended,
-                    opted_out: workspace.auto_suspend_disabled,
+                    opted_out: workspace.auto_suspend_disabled(),
                 });
         }
         quiet
@@ -279,7 +279,11 @@ fn automatic_report(
             )
         }
         _ => {
-            let report = workspace.last_automatic_suspension.as_ref()?;
+            let report = workspace
+                .quiet_state
+                .as_ref()?
+                .last_automatic_suspension
+                .as_ref()?;
             (report.day.as_str(), report.space, true)
         }
     };

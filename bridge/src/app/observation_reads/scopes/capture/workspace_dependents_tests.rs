@@ -34,9 +34,7 @@ fn fixture() -> ScopeReadContext {
                 created_by_agent: false,
                 waiting_for_name: false,
                 locked: false,
-                resumed_at_ms: None,
-                auto_suspend_disabled: false,
-                last_automatic_suspension: None,
+                quiet_state: None,
                 suspension: None,
             })),
         );

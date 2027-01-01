@@ -123,20 +123,35 @@ pub struct Workspace {
     /// Only the user can change this removal guard. Older manifests are unlocked.
     #[serde(default)]
     pub locked: bool,
-    /// Restoring a checkout starts a new quiet period, even without a new turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) resumed_at_ms: Option<i64>,
-    /// A workspace-specific opt-out from the daily check.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) auto_suspend_disabled: bool,
-    /// An automatic suspension can be resumed before its daily report lands.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) last_automatic_suspension: Option<suspension::AutomaticReport>,
+    pub(crate) quiet_state: Option<Box<QuietState>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) suspension: Option<Box<suspension::Suspension>>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct QuietState {
+    /// A workspace-specific opt-out from the daily check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto_suspend_disabled: bool,
+    /// Restoring a checkout starts a new quiet period without a new turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resumed_at_ms: Option<i64>,
+    /// The workspace can resume before its daily report lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_automatic_suspension: Option<suspension::AutomaticReport>,
+}
+
 impl Workspace {
+    pub(crate) fn auto_suspend_disabled(&self) -> bool {
+        self.quiet_state
+            .as_ref()
+            .is_some_and(|state| state.auto_suspend_disabled)
+    }
+
+    pub(crate) fn resumed_at_ms(&self) -> Option<i64> {
+        self.quiet_state.as_ref()?.resumed_at_ms
+    }
     pub(crate) fn user_locked(&self) -> bool {
         self.suspension
             .as_ref()
@@ -460,7 +475,14 @@ impl WorkspaceRegistry {
         {
             return Err(crate::reclaim::BUSY.into());
         }
-        workspace.auto_suspend_disabled = !enabled;
+        let disabled = !enabled;
+        if workspace.auto_suspend_disabled() == disabled {
+            return Ok(workspace);
+        }
+        workspace
+            .quiet_state
+            .get_or_insert_with(Default::default)
+            .auto_suspend_disabled = disabled;
         persist(&workspace)?;
         self.install_workspace(workspace.clone());
         Ok(workspace)
@@ -789,9 +811,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
-            resumed_at_ms: None,
-            auto_suspend_disabled: false,
-            last_automatic_suspension: None,
+            quiet_state: None,
             suspension: None,
         };
         Ok(workspace)
@@ -1200,9 +1220,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: registry_root.join(".locks").join(&id).is_file(),
-            resumed_at_ms: None,
-            auto_suspend_disabled: false,
-            last_automatic_suspension: None,
+            quiet_state: None,
             suspension: None,
         };
         if let Some(proof) = proof {

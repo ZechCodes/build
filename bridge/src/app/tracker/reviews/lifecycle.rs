@@ -44,7 +44,7 @@ enum SyncOperation {
         expected_version: u64,
         actor: Actor,
     },
-    Reopen(ReopenRequest),
+    Reopen(Box<ReopenRequest>),
 }
 
 struct SyncJob {
@@ -283,7 +283,7 @@ impl AppState {
             store: self.tracker_store()?.clone(),
             project_id,
             workspace_id: review.workspace_id,
-            operation: SyncOperation::Reopen(request),
+            operation: SyncOperation::Reopen(Box::new(request)),
             hooks,
         }))
     }

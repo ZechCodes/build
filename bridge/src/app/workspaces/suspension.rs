@@ -160,7 +160,7 @@ impl Probe {
                 ));
             }
             if app.reclaim_policy_now() != automatic.live_policy
-                || self.claim.row.auto_suspend_disabled
+                || self.claim.row.auto_suspend_disabled()
             {
                 blockers.push(Blocker::workspace(
                     "The quiet-workspace settings changed during inspection.",

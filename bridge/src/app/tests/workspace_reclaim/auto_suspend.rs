@@ -177,12 +177,12 @@ fn workspace_reclaim_preserves_the_auto_suspension_report_after_manual_resume() 
     let resumed = call(&state, "workspace.resume", json!({ "workspace_id": ws }));
     assert_eq!(resumed["ok"], true, "{resumed}");
     let row = workspace_row(&state, &ws);
-    let resumed_at = row.resumed_at_ms.expect("resume is recorded");
+    let resumed_at = row.resumed_at_ms().expect("resume is recorded");
     let manifest: crate::workspace::Workspace = serde_json::from_slice(
         &std::fs::read(row.root.join(crate::workspace::MANIFEST_FILE)).unwrap(),
     )
     .unwrap();
-    assert_eq!(manifest.resumed_at_ms, Some(resumed_at));
+    assert_eq!(manifest.resumed_at_ms(), Some(resumed_at));
     std::fs::remove_file(blocker).unwrap();
 
     AppState::sweep_workspaces(&state, &automatic(), due + HOUR_MS);

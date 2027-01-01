@@ -1074,7 +1074,7 @@ fn subject_from_workspace(
             .map(|directory| (directory.path.clone(), directory.branch.clone()))
             .collect(),
         holds,
-        conversation_activity_ms: conversation_activity_ms.max(workspace.resumed_at_ms),
+        conversation_activity_ms: conversation_activity_ms.max(workspace.resumed_at_ms()),
         previous,
         tasks: tasks.unwrap_or_default(),
     }

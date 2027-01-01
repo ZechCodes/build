@@ -58,7 +58,7 @@ impl AppState {
                 return Ok(());
             };
             if row.suspension.is_some()
-                || row.auto_suspend_disabled
+                || row.auto_suspend_disabled()
                 || app.reclaim_stop.load(std::sync::atomic::Ordering::Relaxed)
                 || app.reclaim_policy_now() != *live_policy
                 || app

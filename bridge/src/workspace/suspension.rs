@@ -936,10 +936,11 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         space: record.space,
     });
     let mut ready = settled_ready(row);
+    let quiet = ready.quiet_state.get_or_insert_with(Default::default);
     if report.is_some() {
-        ready.last_automatic_suspension = report;
+        quiet.last_automatic_suspension = report;
     }
-    ready.resumed_at_ms = i64::try_from(crate::agent::now_ms()).ok();
+    quiet.resumed_at_ms = i64::try_from(crate::agent::now_ms()).ok();
     publish(guard, &ready)?;
     Ok(ready)
 }

@@ -59,9 +59,11 @@ function offer(id, fields = {}, reasonCode) {
   };
 }
 
+const hasIndependentPolicy = (transport) => transport && Object.hasOwn(transport, "build_webrtc");
+
 function rtcPolicyReason(legacy, transport) {
   // Only the pairing-aware projection can supersede the old bootstrap decision.
-  const allowed = transport && Object.hasOwn(transport, "build_webrtc")
+  const allowed = hasIndependentPolicy(transport)
     ? transport.build_webrtc : transport?.rtc_allowed;
   if (legacy || allowed === true) return undefined;
   return allowed === false ? "rtc_disallowed" : "policy_unknown";
@@ -110,7 +112,7 @@ export function choiceForOption(option) {
 }
 
 function migrateSelection(transport, projected, legacy, matchingPersonal, preference) {
-  if (transport && Object.hasOwn(transport, "build_webrtc")) return null;
+  if (hasIndependentPolicy(transport)) return null;
   if (projected?.state === "ready" && (projected.id === "hosted" || transport.rtc_allowed === false)) return projected;
   if (preference?.selected !== "http" || !legacy) return null;
   return matchingPersonal ? projected : legacy;

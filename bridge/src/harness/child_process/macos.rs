@@ -373,6 +373,13 @@ mod tests {
     }
 
     #[test]
+    fn successful_probe_can_exit_before_the_lease_closes() {
+        let (reader, _writer) = io::pipe().unwrap();
+        let mut command = crate::core_dump::command("/usr/bin/true");
+        supervise(&mut command, &reader, true).unwrap();
+    }
+
+    #[test]
     fn lease_closed_before_launch_never_starts_an_agent() {
         let (reader, writer) = io::pipe().unwrap();
         drop(writer);

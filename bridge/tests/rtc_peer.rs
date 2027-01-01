@@ -861,8 +861,18 @@ async fn a_bridge_the_relay_cut_off_still_ends_the_peer_of_a_refused_device() {
     assert_eq!(peer.app.call("project.list", json!({})).await["ok"], true);
 
     rendezvous.cut().await;
-    // A beat already on its way when the socket went is not one sent after it.
-    tokio::time::sleep(BEAT * 3).await;
+    // Lose signaling and then cycle the issuer as in a rolling deployment.
+    // A second beat rules out a request already in flight at the transition.
+    for response in [
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(404),
+        ResponseTemplate::new(200).set_body_json(json!({ "ok": true })),
+    ] {
+        api.0.reset().await;
+        api.answer(response).await;
+        api.heard(2).await;
+        assert_eq!(peer.app.call("project.list", json!({})).await["ok"], true);
+    }
     api.refuse().await;
 
     if let Some(answer) = answer_to_an_unclosed_page(&mut peer).await {

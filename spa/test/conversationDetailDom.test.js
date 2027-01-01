@@ -648,18 +648,9 @@ describe("live conversation timestamps", () => {
     expect(messageTime()).toBe(time);
   });
 
-  it("restarts the clock when returning from a remembered terminal view", async () => {
-    const terminal = { provider: "claude" };
-    await mountWorkspaceRail(terminal);
-    panel().querySelector(".rail-tui").click();
-    await flush();
-    rail.dispose();
-    rail = null;
-    await mountWorkspaceRail(terminal);
-    expect(panel().querySelector(".rail-tui").getAttribute("aria-pressed")).toBe("true");
-
-    panel().querySelector(".rail-tui").click();
-    await flush();
+  it("keeps a legacy agent in chat with a running clock", async () => {
+    await mountWorkspaceRail({ provider: "claude" });
+    expect(panel().querySelector(".rail-tui")).toBeNull();
     const time = messageTime();
     expect(time.textContent).toBe("Now");
 

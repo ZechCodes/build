@@ -56,7 +56,7 @@ async function seedProjectWorkers({ scoped = false, activity = false } = {}) {
   window.__workspaceDigest = own;
   window.__workerRoster = { entity_id: entityId, pinned_agent_id: pin.id, agents: [worker, pin] };
   window.__workerCalls = [];
-  const provider = scoped ? "claude_adk" : "codex";
+  const provider = scoped ? "claude_adk" : "codex_app_server";
   const catalog = { default_provider: provider, providers: [{ id: provider, models: [], efforts: [] }] };
   const messageItems = [];
   const createdWorker = () => window.__workerRoster.agents.find(({ id }) => id === "created-worker");
@@ -438,7 +438,7 @@ it("names a worker through Add and sends only to each exact project conversation
       conversation_id: "conversation-project-worker", body: "Work on the project sources" });
     await followNewAgentLink(page);
     expect(await page.locator(".rail-worker-notice").textContent()).toContain("Files, Git index and current branch are shared");
-    await page.locator('.rail-harness-picker [data-provider="codex"]').click();
+    await page.locator('.rail-harness-picker [data-provider="codex_app_server"]').click();
     await page.locator("[data-new-agent-name]").fill("Release helper");
     await page.locator(INPUT).fill("Check the release notes");
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
@@ -513,17 +513,14 @@ it("refreshes a new chat's Opus choices in the open tab and sends the concrete p
   });
 }, 40_000);
 
-async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}) {
+async function createHeadlessWorker(page, basePath) {
   await mountWorkers(page, basePath, { scoped: true });
   await page.evaluate(() => window.__greetWorkers());
   await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "sync.changes")).catch(async (error) => {
     throw new Error(`${error.message} ${JSON.stringify(await page.evaluate(() => window.__workerCalls))}`);
   });
   await openChat(page, "project-worker");
-  if (leaveTuiOpen) {
-    await page.locator(".rail-tui").click();
-    await page.locator(".rail-body-tui").waitFor();
-  }
+  expect(await page.locator(".rail-tui, .rail-body-tui").count()).toBe(0);
   await followNewAgentLink(page);
   await page.locator('.rail-harness-choice[data-provider="claude_adk"].chosen').waitFor();
   expect(await page.locator(".rail-tui").count()).toBe(0);
@@ -572,9 +569,9 @@ it("keeps the same chat face when a headless worker replaces the provisional age
   }, { width: 1280, height: 900 });
 }, 40_000);
 
-it.each([true, false])("paints the created worker's reply without choosing it again (remembered TUI: %s)", async (leaveTuiOpen) => {
+it("paints the created worker's reply without choosing it again", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await createHeadlessWorker(page, basePath, { leaveTuiOpen });
+    await createHeadlessWorker(page, basePath);
     expect(await page.evaluate(() => window.__pushWorkerReply("The worker's live reply"))).toBe(true);
     await page.getByText("The worker's live reply", { exact: true }).waitFor().catch(async (error) => {
       const facts = await page.evaluate(async () => {
@@ -895,7 +892,7 @@ it("discovers a created worker in two independent caches during streaming, inclu
       }
       await creator.evaluate(() => window.__greetWorkers());
       await followNewAgentLink(creator);
-      await creator.locator('.rail-harness-picker [data-provider="codex"]').click();
+      await creator.locator('.rail-harness-picker [data-provider="codex_app_server"]').click();
       await creator.locator("[data-new-agent-name]").fill("Streaming discovery");
       await creator.locator(INPUT).fill("Create while navigating");
       await creator.locator(".composer-send").click();

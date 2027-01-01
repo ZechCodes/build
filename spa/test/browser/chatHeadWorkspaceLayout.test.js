@@ -130,7 +130,7 @@ it.each([320, 390])(
           sideways: document.documentElement.scrollWidth > innerWidth };
       });
       const said = JSON.stringify(seen);
-      expect(seen.controls.map(({ name }) => name).slice(-6), said).toEqual(["TUI",
+      expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual([
         expect.stringMatching(/^Remove /), "Pin to Inbox", "Notify me about: Messages & Alerts", "Conversation menu", "Close chat"]);
       for (const [index, control] of seen.controls.entries()) {
         expect(control.reached, `${control.name}: ${said}`).toBe(true);

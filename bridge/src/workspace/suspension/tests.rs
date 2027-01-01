@@ -476,6 +476,56 @@ fn suspension_space_excludes_source_hardlinks_in_preview_and_result() {
     assert_eq!(fs::metadata(shared).unwrap().len(), 2 << 20);
 }
 
+#[test]
+fn suspension_space_counts_internal_output_hardlinks_once() {
+    let f = Fixture::new();
+    let (_, checkout) = private(&f);
+    let output = checkout.join("__pycache__");
+    fs::create_dir(&output).unwrap();
+    let baseline = f.prepare().space();
+    let data = output.join("data");
+    fs::write(&data, vec![42; 2 << 20]).unwrap();
+    fs::hard_link(&data, output.join("alias")).unwrap();
+
+    let preview = f.prepare().space();
+    let size = f
+        .boundary()
+        .validate()
+        .unwrap()
+        .size_on_disk(&budget(stop()))
+        .unwrap();
+    assert_eq!(size.bytes, preview.before_bytes);
+    assert!((2 << 20..3 << 20).contains(&(preview.freed_bytes - baseline.freed_bytes)));
+    let suspended = try_suspend(&f).unwrap();
+    let actual = suspended.suspension.as_ref().unwrap().space;
+    assert_eq!(preview.freed_bytes, actual.freed_bytes);
+    assert_eq!(preview.before_bytes, actual.before_bytes);
+    assert!(!output.exists());
+}
+
+#[test]
+fn suspension_space_counts_a_hardlinked_file_as_kept_if_any_link_stays() {
+    let f = Fixture::new();
+    let (_, checkout) = private(&f);
+    let output = checkout.join("__pycache__");
+    fs::create_dir(&output).unwrap();
+    let baseline = f.prepare().space();
+    let local = checkout.join(".env");
+    fs::write(&local, vec![42; 2 << 20]).unwrap();
+    fs::hard_link(&local, output.join("alias")).unwrap();
+
+    let preview = f.prepare().space();
+    assert!((2 << 20..3 << 20).contains(&(preview.retained_bytes - baseline.retained_bytes)));
+    assert!(preview.freed_bytes.abs_diff(baseline.freed_bytes) < 1 << 20);
+    let suspended = try_suspend(&f).unwrap();
+    let actual = suspended.suspension.as_ref().unwrap().space;
+    assert_eq!(preview.freed_bytes, actual.freed_bytes);
+    assert_eq!(preview.retained_bytes, actual.retained_bytes);
+    back(&f, &suspended).unwrap();
+    assert_eq!(fs::metadata(local).unwrap().len(), 2 << 20);
+    assert!(!output.exists());
+}
+
 fn private(fixture: &Fixture) -> (PathBuf, PathBuf) {
     let source = fixture.row.directories[0].source_path.clone();
     let checkout = fixture.row.directories[0].path.clone();

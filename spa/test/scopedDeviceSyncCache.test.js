@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { deviceRecord, deviceRecords, projectOwnerRecords } from "./fixtures/deviceSync.js";
+import { lifecycleView } from "../src/core/workspaceLifecycle.js";
 
 let cache, sync, mutations;
 const deviceId = "synthetic-device", scope = { kind: "device" };
@@ -406,6 +407,24 @@ it("workspace lifecycle durable fields merge inside the existing runtime verdict
   await publish(writer, [deviceRecord("workspace_lifecycle", "workspace-1", null, "2", { operation: "delete", member: false })],
     { expectedCursor: "cursor-1", response: response("lifecycle-deleted") });
   expect((await raw("workspaces"))[0].lifecycle).toEqual({ idle: true, holds: ["dirty"], reclaimable: false });
+});
+
+it.each([false, undefined])("replaces a synced workspace size upper limit with %s", async (upperLimit) => {
+  const writer = create();
+  await cache.writeCached(address("workspaces"), [{ id: "workspace-1", lifecycle: { idle: true } }]);
+  const records = deviceRecords();
+  const first = records.find((record) => record.kind === "workspace_lifecycle");
+  first.row.size_upper_limit = true;
+  expect(await publish(writer, records, { snapshot: true })).toBe(true);
+  const lifecycle = async () => (await raw("workspaces"))[0].lifecycle;
+  expect(lifecycleView(await lifecycle()).text).toContain("up to 200 B");
+
+  const row = { workspace_id: "workspace-1", size_bytes: 300 };
+  if (upperLimit !== undefined) row.size_upper_limit = upperLimit;
+  expect(await publish(writer, [deviceRecord("workspace_lifecycle", "workspace-1", row, "2")],
+    { expectedCursor: "cursor-1", response: response("measured-size") })).toBe(true);
+  expect((await lifecycle()).size_upper_limit).toBe(upperLimit);
+  expect(lifecycleView(await lifecycle()).text).toBe("Idle · 300 B");
 });
 
 it("cold owner rows carry message title and unread reason for existing inbox consumers", async () => {

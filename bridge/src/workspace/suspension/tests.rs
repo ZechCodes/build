@@ -417,6 +417,65 @@ fn try_suspend(fixture: &Fixture) -> Result<Workspace> {
 fn back(fixture: &Fixture, row: &Workspace) -> Result<Workspace> {
     resume(row, &fixture.boundary(), stop(), None)
 }
+
+#[test]
+fn suspension_space_excludes_shared_extents_and_counts_private_output() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let output = checkout.join("__pycache__");
+    fs::create_dir(&output).unwrap();
+    let shared = source.join("shared-output");
+    fs::write(&shared, vec![42; 4 << 20]).unwrap();
+    let clone = std::process::Command::new("cp")
+        .arg("--reflink=always")
+        .arg(&shared)
+        .arg(output.join("shared"))
+        .output()
+        .unwrap();
+    if !clone.status.success() {
+        eprintln!("reflinks unavailable in the test directory");
+        return;
+    }
+    fs::write(output.join("private"), vec![17; 1 << 20]).unwrap();
+    let preview = f.prepare().space();
+    assert!(
+        (1 << 20..2 << 20).contains(&preview.freed_bytes),
+        "{preview:?}"
+    );
+    let suspended = try_suspend(&f).unwrap();
+    let actual = suspended.suspension.as_ref().unwrap().space;
+    assert!(
+        (1 << 20..2 << 20).contains(&actual.freed_bytes),
+        "{actual:?}"
+    );
+    assert_eq!(
+        actual.before_bytes,
+        actual.retained_bytes + actual.freed_bytes
+    );
+    assert_eq!(fs::metadata(&shared).unwrap().len(), 4 << 20);
+}
+
+#[test]
+fn suspension_space_excludes_source_hardlinks_in_preview_and_result() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let output = checkout.join("__pycache__");
+    fs::create_dir(&output).unwrap();
+    let shared = source.join("shared-output");
+    fs::write(&shared, vec![42; 2 << 20]).unwrap();
+    fs::hard_link(&shared, output.join("shared")).unwrap();
+    fs::write(output.join("private"), vec![17; 1 << 20]).unwrap();
+
+    let preview = f.prepare().space();
+    let suspended = try_suspend(&f).unwrap();
+    let actual = suspended.suspension.as_ref().unwrap().space;
+    for space in [preview, actual] {
+        assert!((1 << 20..2 << 20).contains(&space.freed_bytes), "{space:?}");
+        assert_eq!(space.before_bytes, space.retained_bytes + space.freed_bytes);
+    }
+    assert_eq!(fs::metadata(shared).unwrap().len(), 2 << 20);
+}
+
 fn private(fixture: &Fixture) -> (PathBuf, PathBuf) {
     let source = fixture.row.directories[0].source_path.clone();
     let checkout = fixture.row.directories[0].path.clone();

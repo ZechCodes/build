@@ -101,6 +101,8 @@ it.each(["light", "dark"])("shares one Automatic card hover across both controls
       });
       return { background: style.backgroundColor, border: style.border, controls };
     });
+    // The recovery notice can shift the card under the pointer after the pick.
+    await page.mouse.move(0, 0);
     const idle = await paint();
     await card.getByRole("button").hover();
     const choice = await paint();

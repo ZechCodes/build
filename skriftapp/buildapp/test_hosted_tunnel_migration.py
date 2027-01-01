@@ -55,7 +55,7 @@ def test_hosted_mode_advances_only_the_buildapp_migration_head():
         str(MIGRATIONS_DIR.parent), version_locations=[str(MIGRATIONS_DIR), str(skrift_versions)],
     )
     # Skrift's parallel content-areas branch still has its own head.
-    assert set(revisions.get_heads()) == {"b14ffd35377c", "b0c1d2e3f4a5"}
+    assert set(revisions.get_heads()) == {"ce359d17a944", "b0c1d2e3f4a5"}
     assert revisions.get_revision("4ac3e7d238b1").down_revision == "c3d4e5f6a7b8"
 
 
@@ -89,7 +89,7 @@ def check_upgrade_and_downgrade(db, target_metadata):
         assert isinstance(generation_type, sa.BigInteger)
         assert {
             c["name"] for c in inspector.get_columns("hosted_mode_reports")
-        } == set(HostedModeReport.__table__.columns.keys())
+        } == set(HostedModeReport.__table__.columns.keys()) - {"independent_rtc", "explicit_setup"}
         assert db.exec_driver_sql(
             "SELECT origin, enabled, assignment_generation FROM bridge_http_endpoints"
         ).one() == (PERSONAL_ORIGIN, 1, None)

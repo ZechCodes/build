@@ -103,7 +103,10 @@ def add_account_commands(parser):
     change.add_argument("--plan", help="plan ID or default")
     change.add_argument("--turn-limit-bytes", help="monthly TURN allowance in bytes or default")
     change.add_argument("--tunnel-limit", help="tunnel allowance or default")
-    change.add_argument("--tunnel-access", choices=("on", "off"))
+    change.add_argument("--build-webrtc", choices=("on", "off"))
+    tunnel = change.add_mutually_exclusive_group()
+    tunnel.add_argument("--build-tunnel", choices=("on", "off"))
+    tunnel.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--context", help="verified Kubernetes context (dev can use DEV_CONTEXT)")
     change.add_argument("--authorize-prod", action="store_true", help="confirm production authorization")
@@ -262,6 +265,8 @@ def account_changes(args):
     options = {
         "--type": args.account_type,
         "--tunnel-access": args.tunnel_access,
+        "--build-webrtc": args.build_webrtc,
+        "--build-tunnel": args.build_tunnel,
         "--plan": args.plan,
         "--turn-limit-bytes": args.turn_limit_bytes,
         "--tunnel-limit": args.tunnel_limit,

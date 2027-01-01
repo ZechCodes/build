@@ -14,7 +14,7 @@ from datetime import datetime
 from uuid import UUID
 
 from advanced_alchemy.types import GUID, DateTimeUTC
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Integer, JSON, String, UniqueConstraint, false
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Integer, JSON, String, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from skrift.db.base import Base
@@ -83,6 +83,8 @@ class HostedModeReport(Base):
     authorization_epoch: Mapped[int] = mapped_column(Integer)
     mode: Mapped[str] = mapped_column(String(8))
     hosted_capable: Mapped[bool] = mapped_column(Boolean)
+    independent_rtc: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    explicit_setup: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     revision: Mapped[UUID] = mapped_column(GUID(length=16))
 
 
@@ -200,6 +202,10 @@ class AccountPolicy(Base):
         default=False, server_default=false(),
     )
     promotion_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    build_webrtc: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    build_tunnel: Mapped[bool | None] = mapped_column(Boolean)
+    webrtc_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    tunnel_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class AccountPolicyAudit(Base):

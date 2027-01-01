@@ -97,16 +97,23 @@ async def set_policy(
     url: str, user_id: UUID, actor: str, *, account_type: str | None = None,
     plan_id: str | None = None, turn_limit_bytes: int | str | None = None,
     tunnel_limit: int | str | None = None, tunnel_access: bool | None = None,
+    build_webrtc: bool | None = None, build_tunnel: bool | None = None,
     dry_run: bool = False, environment: str = "dev",
 ) -> dict:
     if plan_id not in (None, "default") and plan_id not in PLANS:
         raise PolicyChangeRefused("unknown plan")
     overrides = (account_type, plan_id, turn_limit_bytes, tunnel_limit)
-    withdrawal_only = tunnel_access is False and all(value is None for value in overrides)
+    if tunnel_access is not None and build_tunnel is not None:
+        raise PolicyChangeRefused("choose one tunnel policy")
+    grants = (build_webrtc, build_tunnel, tunnel_access)
+    withdrawal_only = False in grants and True not in grants and all(value is None for value in overrides)
     async with policy_session(url, environment) as db:
         await account_for_change(db, user_id, withdrawal_only, dry_run)
         old = await account_policy(db, user_id)
-        new = updated_policy(old, account_type, tunnel_access, plan_id, turn_limit_bytes, tunnel_limit)
+        new = updated_policy(
+            old, account_type, tunnel_access, plan_id, turn_limit_bytes, tunnel_limit,
+            build_webrtc, build_tunnel,
+        )
         report = {
             "environment": environment, "actor": actor, "user_id": str(user_id), "dry_run": dry_run,
             "changed": old != new, "old_policy": asdict(old), "new_policy": asdict(new),
@@ -139,13 +146,28 @@ def override(previous, requested):
 def updated_policy(
     old: AccountPolicyValues, account_type: str | None, tunnel_access: bool | None,
     plan_id: str | None, turn_limit_bytes: int | str | None, tunnel_limit: int | str | None,
+    build_webrtc: bool | None, build_tunnel: bool | None,
 ) -> AccountPolicyValues:
+    webrtc = override(old.build_webrtc, build_webrtc)
+    tunnel = override(old.build_tunnel, build_tunnel)
+    legacy = old.tunnel_access
+    if tunnel_access is not None:
+        # A legacy promotion restores inheritance. A withdrawal is an explicit
+        # denial, including when the user only had the invite default.
+        legacy = tunnel_access
+        tunnel = None if legacy else False
+    elif build_tunnel is False:
+        legacy = False  # Old issuers and workers must also see the withdrawal.
     return AccountPolicyValues(
         plan_id=override(old.plan_id, plan_id),
         turn_limit_bytes=override(old.turn_limit_bytes, turn_limit_bytes),
         tunnel_limit=override(old.tunnel_limit, tunnel_limit),
         account_type=old.account_type if account_type is None else account_type,
-        tunnel_access=old.tunnel_access if tunnel_access is None else tunnel_access,
+        tunnel_access=legacy,
+        build_webrtc=webrtc,
+        build_tunnel=tunnel,
+        webrtc_revision=old.webrtc_revision + int(webrtc != old.build_webrtc),
+        tunnel_revision=old.tunnel_revision + int((legacy, tunnel) != (old.tunnel_access, old.build_tunnel)),
         promotion_revision=old.promotion_revision + int(tunnel_access is True and not old.tunnel_access),
     )
 
@@ -178,7 +200,10 @@ def parse_args(argv):
     change.add_argument("--plan", dest="plan_id", choices=(*PLANS, "default"))
     change.add_argument("--turn-limit-bytes", type=limit_type(64))
     change.add_argument("--tunnel-limit", type=limit_type(32))
-    change.add_argument("--tunnel-access", choices=("on", "off"))
+    change.add_argument("--build-webrtc", choices=("on", "off"))
+    tunnel = change.add_mutually_exclusive_group()
+    tunnel.add_argument("--build-tunnel", choices=("on", "off"))
+    tunnel.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--actor", type=operator_actor, default=f"uid:{os.geteuid()}")
     change.add_argument("--authorize-prod", action="store_true")
@@ -192,7 +217,10 @@ def parse_args(argv):
 
 
 def validate_change_args(parser, args):
-    fields = (args.account_type, args.tunnel_access, args.plan_id, args.turn_limit_bytes, args.tunnel_limit)
+    fields = (
+        args.account_type, args.tunnel_access, args.build_webrtc, args.build_tunnel,
+        args.plan_id, args.turn_limit_bytes, args.tunnel_limit,
+    )
     if all(value is None for value in fields):
         parser.error("supply an account type, access change, plan or limit")
     if args.env == "prod":
@@ -210,12 +238,13 @@ async def run_command(args) -> dict:
         if not (1 <= len(email) <= 255 and email.isprintable() and "@" in email):
             raise PolicyChangeRefused("provide one email on stdin")
         return await lookup_prod_account(email)
-    tunnel_access = {"on": True, "off": False, None: None}[args.tunnel_access]
+    access = {"on": True, "off": False, None: None}
     url = prod_database_url() if args.env == "prod" else dev_database_url()
     return await set_policy(
         url, args.user_id, args.actor, account_type=args.account_type,
         plan_id=args.plan_id, turn_limit_bytes=args.turn_limit_bytes, tunnel_limit=args.tunnel_limit,
-        tunnel_access=tunnel_access, dry_run=args.dry_run, environment=args.env,
+        tunnel_access=access[args.tunnel_access], build_webrtc=access[args.build_webrtc],
+        build_tunnel=access[args.build_tunnel], dry_run=args.dry_run, environment=args.env,
     )
 
 

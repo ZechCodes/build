@@ -59,10 +59,14 @@ def run_set(user_id, *options, env="dev"):
 
 
 def values(account_type="member", tunnel_access=False, promotion_revision=0):
+    """Expected policy after legacy promotions and withdrawals only."""
     return {
         "account_type": account_type,
         "tunnel_access": tunnel_access,
         "promotion_revision": promotion_revision,
+        "build_webrtc": True, "webrtc_revision": 0,
+        "build_tunnel": False if promotion_revision and not tunnel_access else None,
+        "tunnel_revision": max(0, 2 * promotion_revision - int(tunnel_access)),
         "plan_id": None, "turn_limit_bytes": None, "tunnel_limit": None,
     }
 
@@ -116,7 +120,7 @@ def test_account_policy_dry_run_and_default_noop_do_not_persist(policy_db, capsy
         "environment": "dev", "actor": ACTOR, "user_id": str(user), "dry_run": True,
         "changed": True, "old_policy": values(), "new_policy": values("admin", True, 1),
     }
-    assert run_set(user, "--type", "member", "--tunnel-access", "off") == 0
+    assert run_set(user, "--type", "member", "--build-webrtc", "on") == 0
     assert json.loads(capsys.readouterr().out)["changed"] is False
     assert asyncio.run(snapshot(maker, user)) == (values(), [])
 
@@ -131,6 +135,8 @@ def test_account_policy_dry_run_and_default_noop_do_not_persist(policy_db, capsy
 
 @pytest.mark.parametrize(("user", "options", "env"), [
     ("not-a-uuid", ("--type", "admin"), "dev"),
+    (uuid4(), ("--tunnel-access", "on", "--build-tunnel", "off"), "dev"),
+    (uuid4(), ("--build-webrtc", "maybe"), "dev"),
     (uuid4(), ("--type", "admin"), "prod"),
     (uuid4(), (), "dev"),
     pytest.param(uuid4(), ("--type", "admin", "--authorize-prod"), "dev", id="dev-prod-authorization"),
@@ -445,3 +451,47 @@ def test_tunnel_withdrawal_cannot_bypass_active_account_check_for_overrides(poli
     suspended = asyncio.run(seed(maker, active=False))
     assert run_set(suspended, "--tunnel-access", "off", "--tunnel-limit", "9") == 1
     assert asyncio.run(snapshot(maker, suspended)) == (values(), [])
+
+
+@pytest.mark.parametrize("flag", ["--tunnel-access", "--build-tunnel"])
+def test_deny_inherited_tunnel_when_legacy_flag_already_off(policy_db, flag):
+    maker, _ = policy_db
+    user = asyncio.run(seed(maker))
+    assert run_set(user, flag, "off") == 0
+    assert run_set(user, flag, "off") == 0
+    policy, audit = asyncio.run(snapshot(maker, user))
+    assert policy == dict(values(), build_tunnel=False, tunnel_revision=1)
+    assert [(row.old_policy, row.new_policy) for row in audit] == [(values(), policy)]
+
+
+def test_grants_have_separate_revisions_and_withdrawal_fences_old_workers(policy_db):
+    maker, _ = policy_db
+    user = asyncio.run(seed(maker))
+    assert run_set(user, "--build-webrtc", "off", "--build-tunnel", "on") == 0
+    independent = dict(values(), build_webrtc=False, webrtc_revision=1, build_tunnel=True, tunnel_revision=1)
+    assert asyncio.run(snapshot(maker, user))[0] == independent
+    assert run_set(user, "--build-webrtc", "on") == 0
+    assert run_set(user, "--build-webrtc", "on") == 0
+    assert run_set(user, "--type", "admin") == 0
+    assert asyncio.run(snapshot(maker, user))[0] == dict(
+        independent, account_type="admin", build_webrtc=True, webrtc_revision=2,
+    )
+    assert run_set(user, "--tunnel-access", "on") == 0
+    assert run_set(user, "--build-tunnel", "off") == 0
+    policy, audit = asyncio.run(snapshot(maker, user))
+    assert policy == dict(values("admin", False, 1), webrtc_revision=2, tunnel_revision=3)
+    assert len(audit) == 5
+    assert all(row.actor == ACTOR for row in audit)
+    assert audit[0].new_policy == independent
+    assert audit[-1].new_policy == policy
+
+
+def test_suspended_users_can_only_lose_grants(policy_db):
+    maker, _ = policy_db
+    user = asyncio.run(seed(maker, active=False))
+    assert run_set(user, "--build-webrtc", "off", "--build-tunnel", "on") == 1
+    assert run_set(user, "--build-webrtc", "off", "--type", "admin") == 1
+    assert run_set(user, "--build-webrtc", "off", "--build-tunnel", "off") == 0
+    policy, audit = asyncio.run(snapshot(maker, user))
+    assert policy == dict(values(), build_webrtc=False, build_tunnel=False, webrtc_revision=1, tunnel_revision=1)
+    assert len(audit) == 1

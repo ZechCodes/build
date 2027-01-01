@@ -8984,7 +8984,7 @@ revision. Only the CLI accepts arbitrary paths or binds. The sealed setup
 can also ask the bridge to provision its own Tailscale identity on port
 9443. The bridge compares the approved origin and bind with a fresh local
 status read before issuance. No certificate files come from the client.
-A private directory named for the profile UUID and identity digest marks
+A private directory named for an issuance UUID and identity digest marks
 bridge-managed pairs without changing the stored settings schema. The
 enabled listener checks renewal at startup and every 12 hours, retrying
 errors hourly. A verified replacement takes effect by atomic symlink
@@ -11710,6 +11710,15 @@ signed `tailscale` request binds the origin, bind, revision and explicit
 `accept_public_name`. Success returns the new profile inventory. The
 client tests and then adds or edits the address with a fresh sealed owner
 authorization at each step. Provisioning alone starts no listener.
+
+For a matching manually configured address, the offer includes its
+`renew_id`. The owner can sign that ID to switch an enabled, directly
+terminated route to automatic renewal. The bridge verifies the same
+local name, IP, port and revision before issuance. A fresh validated pair
+replaces only the certificate references in the saved route and matching
+profile. Original files, allowed app origins and address identity stay
+intact. A managed address reports `managed: true` and cannot be enrolled
+again. The daemon reconciles the changed credentials on that listener.
 
 Older clients can opt in to local certificate reasons with
 `certificate_reasons: true`. The new test option `diagnostics: true`

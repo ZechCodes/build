@@ -149,14 +149,23 @@ those features if you need to restore the previous setup.
 
 ## Renew the certificate
 
-For a certificate requested in the app, leave Tailscale connected and
+If you made the certificate files yourself, open **Connection** →
+**Manage addresses**. For an enabled address that matches this computer’s
+Tailscale name and Tailscale IP on port 9443, press **Turn on automatic
+renewal**. Requesting a certificate makes the full name public in
+certificate transparency logs. The bridge checks the new certificate
+before switching the saved address to it. Your original files stay where
+they are. You may need to reconnect. Look for **Automatic renewal is on**
+when you reopen the address.
+
+For a certificate managed by the bridge, leave Tailscale connected and
 keep the address enabled. The bridge checks at startup and every 12 hours,
 requesting a replacement when fewer than 30 days remain. It rechecks the
 computer’s name and IP before renewal. A changed identity needs fresh setup.
 Disable or remove the address to stop renewal. If an inactive certificate
 expires, remove the old address and profile and set up the name again.
 
-If you supplied your own [Tailscale certificate files](https://tailscale.com/docs/reference/tailscale-cli#cert),
+If you keep managing your own [Tailscale certificate files](https://tailscale.com/docs/reference/tailscale-cli#cert),
 renew them yourself. In the certificate folder, run
 `openssl x509 -in cert.pem -noout -enddate` to see the expiry date.
 With less than 30 days left, repeat the certificate command with

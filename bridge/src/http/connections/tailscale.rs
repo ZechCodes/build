@@ -228,7 +228,7 @@ pub(in crate::http) async fn discover() -> Result<Offer> {
     discover_with(program()?).await
 }
 
-// The path binds renewal consent to one profile, name and socket without
+// The path binds renewal consent to one issuance, name and socket without
 // changing the settings schema read by older bridges.
 pub(in crate::http) fn directory(root: &Path, offer: &Offer, id: &str) -> PathBuf {
     let digest = Sha256::digest(format!("{id}\n{}\n{}", offer.origin, offer.bind));
@@ -244,7 +244,7 @@ fn identity(route: &Direct) -> Offer {
 
 fn managed_directory(root: &Path, route: &Direct) -> Option<PathBuf> {
     // Re-adding a profile changes the route ID. Match the full expected
-    // paths from the original profile UUID, including the identity digest.
+    // paths from the original issuance UUID, including the identity digest.
     if !route.enabled || !route.direct_termination || route.imported || route.ca.is_some() {
         return None;
     }

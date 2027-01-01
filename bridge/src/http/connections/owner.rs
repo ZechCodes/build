@@ -1,6 +1,7 @@
 //! Synchronous owner operations after sealed request authorization. Only the
 //! local CLI creates profiles. Never deserialize settings from a remote edit.
 use super::{canonical_id, cli, overlap, probe::Listener, Connections, Direct, HttpSettings};
+use crate::http::tls::validation::ProfileError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -49,6 +50,8 @@ impl Profile {
 enum Request {
     List {},
     Test {
+        #[serde(default)]
+        certificate_reasons: Value,
         revision: u64,
         id: Option<String>,
         origin: String,
@@ -122,13 +125,17 @@ fn snapshot(state: &Connections) -> Value {
             })
         })
         .collect::<Vec<_>>();
-    json!({"revision":state.revision, "profiles":profiles, "addresses":addresses})
+    json!({"revision":state.revision, "profiles":profiles, "addresses":addresses, "certificate_reasons":true})
 }
 
 // For a fresh staged test the caller owns the tentative socket. Never expose
 // this value or its errors to the app verbatim, as Direct contains file paths.
-pub(crate) fn stage(root: &Path, request: Value) -> Result<(Direct, Listener), String> {
+pub(in crate::http) fn stage(
+    root: &Path,
+    request: Value,
+) -> Result<(Direct, Listener), ProfileError> {
     let Request::Test {
+        certificate_reasons,
         revision,
         id,
         origin,
@@ -139,7 +146,13 @@ pub(crate) fn stage(root: &Path, request: Value) -> Result<(Direct, Listener), S
     };
     let mut state = current(root, revision)?;
     let index = id.map(|id| cli::route_index(&state, &id)).transpose()?;
-    prepare(&mut state, index, &origin, &profile_id)
+    prepare(
+        &mut state,
+        index,
+        &origin,
+        &profile_id,
+        certificate_reasons == Value::Bool(true),
+    )
 }
 
 fn prepare(
@@ -147,7 +160,8 @@ fn prepare(
     index: Option<usize>,
     origin: &str,
     profile_id: &str,
-) -> Result<(Direct, Listener), String> {
+    diagnostics: bool,
+) -> Result<(Direct, Listener), ProfileError> {
     let profile = state
         .profiles
         .iter()
@@ -182,7 +196,14 @@ fn prepare(
         state.direct.push(route.clone());
     }
     state.validate()?;
-    cli::validate_local(&route).map_err(|_| "check the HTTPS address and certificate profile")?;
+    // Writes and tests by older apps keep the generic failure. Only a
+    // negotiated test can return a reason inside the sealed response.
+    cli::validate_local(&route).map_err(|error| match error {
+        ProfileError::Name | ProfileError::Expired | ProfileError::Untrusted if diagnostics => {
+            error
+        }
+        _ => "check the HTTPS address and certificate profile".into(),
+    })?;
     Ok((route, listener))
 }
 
@@ -204,7 +225,7 @@ pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
             accept_direct: true,
             ..
         } => {
-            prepare(&mut state, None, &origin, &profile_id)?;
+            prepare(&mut state, None, &origin, &profile_id, false)?;
         }
         Request::Edit {
             id,
@@ -214,7 +235,7 @@ pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
             ..
         } => {
             let index = cli::route_index(&state, &id)?;
-            prepare(&mut state, Some(index), &origin, &profile_id)?;
+            prepare(&mut state, Some(index), &origin, &profile_id, false)?;
         }
         Request::Disable {
             id,

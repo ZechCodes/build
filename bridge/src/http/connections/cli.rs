@@ -517,7 +517,9 @@ fn absolute_path(input: &str) -> Result<PathBuf, String> {
     Ok(path.to_owned())
 }
 
-pub(super) fn validate_local(route: &Direct) -> Result<tls::ValidatedTls, String> {
+pub(super) fn validate_local(
+    route: &Direct,
+) -> Result<tls::ValidatedTls, tls::validation::ProfileError> {
     let settings = &route.settings;
     let origin = parse_origin(&settings.origin)?;
     let allowed = settings.allowed_origins.as_deref().unwrap_or_default();
@@ -525,7 +527,7 @@ pub(super) fn validate_local(route: &Direct) -> Result<tls::ValidatedTls, String
         return Err("--bind requires an explicit IP address and nonzero port".into());
     }
     HttpPolicy::new(origin.as_str(), allowed)?;
-    tls::validate(route)
+    tls::validation::validate_profile(route)
 }
 
 #[cfg(all(test, unix))]

@@ -53,3 +53,87 @@ fn an_expired_or_abandoned_challenge_cannot_authorize_a_new_opening() {
     }
     assert!(approvals.issue(&opening).is_err());
 }
+
+fn test_profile(problem: &str) -> (tempfile::TempDir, Value) {
+    use crate::http::connections::cli;
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = crate::test_support::private_tempdir();
+    let mut ca = CertificateParams::default();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    let ca_key = KeyPair::generate().unwrap();
+    let ca = ca.self_signed(&ca_key).unwrap();
+    let key = KeyPair::generate().unwrap();
+    let mut leaf = CertificateParams::new(vec!["desk.example".into()]).unwrap();
+    match problem {
+        "certificate_expired" => leaf.not_after = rcgen::date_time_ymd(2001, 1, 1),
+        "future" => leaf.not_before = rcgen::date_time_ymd(2999, 1, 1),
+        _ => {}
+    }
+    let leaf = leaf.signed_by(&key, &ca, &ca_key).unwrap();
+    let mut args = [
+        "profile",
+        "add",
+        "--label",
+        "Desk",
+        "--bind",
+        "127.0.0.1:9443",
+    ]
+    .map(String::from)
+    .to_vec();
+    for (flag, pem) in [
+        ("--key", key.serialize_pem()),
+        ("--cert", leaf.pem()),
+        ("--ca", ca.pem()),
+    ] {
+        if flag == "--ca" && problem == "certificate_untrusted" {
+            continue;
+        }
+        let path = root.path().join(flag);
+        fs::write(&path, pem).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        args.extend([flag.into(), path.to_str().unwrap().into()]);
+    }
+    cli::run(root.path(), &args).unwrap();
+    if problem == "missing" {
+        fs::remove_file(root.path().join("--cert")).unwrap();
+    }
+    let list = owner::apply(root.path(), json!({"action":"list"})).unwrap();
+    let origin = if problem == "certificate_name" {
+        "https://other.example"
+    } else {
+        "https://desk.example"
+    };
+    let request = json!({"action":"test","revision":list["revision"],"origin":origin,"profile_id":list["profiles"][0]["id"]});
+    (root, request)
+}
+
+#[tokio::test]
+async fn certificate_reasons_require_explicit_support_and_only_describe_local_profiles() {
+    for problem in [
+        "certificate_name",
+        "certificate_expired",
+        "certificate_untrusted",
+        "future",
+        "missing",
+    ] {
+        let (root, mut request) = test_profile(problem);
+        let run = |request| apply(root.path().into(), Opening::testing(), request);
+        assert!(run(request.clone()).await.is_err());
+        for flag in [json!("true"), json!(1), json!(false), Value::Null] {
+            request["certificate_reasons"] = flag;
+            assert!(run(request.clone()).await.is_err());
+        }
+        request["certificate_reasons"] = json!(true);
+        let result = run(request).await;
+        if problem.starts_with("certificate_") {
+            assert_eq!(result.unwrap(), json!({"reason":problem}));
+        } else {
+            assert!(result.is_err());
+        }
+        let list = owner::apply(root.path(), json!({"action":"list"})).unwrap();
+        assert_eq!(list["certificate_reasons"], json!(true));
+        assert_eq!(list["addresses"], json!([]));
+    }
+}

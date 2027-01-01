@@ -316,8 +316,10 @@ the live cursor runs away from it without bound — its own last sent frame is
 the most it can ever ack, and acking that means its queue has drained). It then
 gets exactly one `term.reset` snapshot at the live cursor (it missed frames, so
 raw bytes would no longer be contiguous), which rebaselines its acked cursor
-the way the attach snapshot does, and resumes. A client that has never acked is
-exempt — an older SPA sends none, and it keeps the unthrottled behaviour.
+the way the attach snapshot does, and resumes. Older SPAs that never ack are
+exempt from this cursor window. The WebRTC writer still limits unsent output
+to 8 MiB per terminal attachment. A paused legacy client gets its reset when
+the writer drains, without needing an ack.
 Unknown id → `"unknown term_id"`.
 
 ### 2.3 Push frames (all carry `term_id` now)

@@ -1069,6 +1069,26 @@ events the bridge announces are `ANNOUNCED_EVENTS` in the same file
 (`term.output`, `term.reset`, `term.closed`) comes from `bridge/src/screen.rs`.
 Example pushes are in `fixtures/api/v1/events.json`.
 
+Each WebRTC terminal attachment has an 8 MiB budget for encrypted output and
+reset envelopes. The writer holds the bytes through the last chunk. If a
+frame would exceed the budget, that attachment pauses while the PTY keeps
+painting. The pump sends a fresh screen at the live cursor after the writer
+drains, even if output has stopped. Clients that send `term.ack` also have a
+1 MiB cursor window and must acknowledge their last sent cursor to resume.
+
+At agent EOF, viewers keeping up get `term.closed` immediately. A paused
+WebRTC viewer gets one final `term.reset` before `term.closed` when the writer
+drains and any required ACK arrives, in either order. A later reset would
+make the app show the agent as live again. The last queued frame can wake
+the retained screen once, without a polling task or an app lock. A replacement
+session, reattachment or permanent close cancels the pending delivery.
+Reattaching to an ended agent returns the final snapshot and `live: false`.
+
+Shell exit removes the tab and releases its screen immediately. A paused
+shell viewer can miss the tail of a command that exits before the writer
+drains. The bridge does not retain a retired shell or an extra snapshot
+for a stalled connection.
+
 ### App state and its lock
 
 Each device shares its `AppState` as `Arc<AppMutex>` through
@@ -11527,7 +11547,8 @@ a Direct HTTPS option. Unknown termination still requires tunnel consent.
 
 The picker shows Add and Manage only when the device’s cached greeting
 reports API 3.90.0 or later and advertises `connections.setup`. Reconnecting
-keeps the cached controls visible.
+keeps the cached controls visible. A cached greeting without setup support
+shows an update hint. No hint appears while support is unknown.
 The bridge’s profile list identifies which saved addresses reserve each bind,
 including disabled addresses and overlapping wildcard binds. When editing
 an address, only its own reservation can be reused.
@@ -11536,9 +11557,18 @@ an address, only its own reservation can be reused.
 its certificate and listener profiles. The app tests a canonical origin and
 a selected profile before submitting an edit against the listed revision.
 Each request uses a fresh, sealed owner authorization. Profile IDs stay in
-the open dialog, and the app never asks for a file path. A failed network
-probe after local verification leaves an explicit **Save anyway** choice,
-since a public address may be unreachable from its own network. A different
+the open dialog, and the app never asks for a file path.
+
+A sealed list result with `certificate_reasons: true` lets the app opt in
+with the same boolean on a test. Only then can the sealed result report
+`certificate_name`, `certificate_expired` or `certificate_untrusted` as its
+`reason`, without an `ok` field. These describe the bridge’s local profile.
+Other local failures and older clients keep the generic error.
+Network failures remain indistinguishable. After local verification,
+a failed probe leaves an explicit **Save anyway** choice, since a public
+address may be unreachable from its own network. The app blocks this
+override if another paired device has a current registration for that
+origin, checking again before saving. A different
 certificate on the same live bind produces `in_use` instead. The owner must
 switch to another connection and disable that address before testing it.
 Manage uses the same flow to edit or re-enable a route. Disable and remove

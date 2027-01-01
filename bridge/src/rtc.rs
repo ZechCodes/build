@@ -918,9 +918,9 @@ const REACTOR_THREADS: usize = 2;
 /// How many bytes a channel may hold undelivered before it stops taking more
 /// (spec §Backpressure). The peer connection owns the waiting: a send past this
 /// blocks until the peer acknowledges enough of what it already holds, and
-/// fails the moment the channel is closing. The envelope queue behind it is
-/// unbounded, so parking a writer trades the channel's send buffer for device
-/// heap while a client that will not drain is attached.
+/// fails the moment the channel is closing. The shared carrier queue has
+/// no global cap. Each terminal independently limits the output it can
+/// enqueue, including the envelope this writer is still sending.
 const DC_BUFFERED_HIGH: usize = 1024 * 1024;
 
 /// How long the app channel may hold undrained bytes with SCTP releasing none of

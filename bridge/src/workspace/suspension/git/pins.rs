@@ -1,5 +1,5 @@
 //! Source refs that keep the objects of one suspension reachable from Git GC.
-use super::{display, run, Result, LONG_GIT, SHORT_GIT};
+use super::{display, remote_tracking, run, Result, LONG_GIT, SHORT_GIT};
 use crate::reclaim::Budget;
 use git2::{ErrorCode, Oid, Repository};
 use std::collections::BTreeSet;
@@ -13,12 +13,21 @@ pub(super) const ZERO: &str = "0000000000000000000000000000000000000000";
 pub(super) fn object_tips(repo: &Repository, head: Oid, budget: &Budget) -> Result<Vec<String>> {
     let mut tips = BTreeSet::from([head]);
     for reference in repo.references().map_err(display)? {
-        tips.extend(reference.map_err(display)?.target());
+        let reference = reference.map_err(display)?;
+        if !remote_tracking::is_remote_tracking(reference.name_bytes()) {
+            tips.extend(reference.target());
+        }
     }
     let mut reflog_tips = BTreeSet::new();
     read_logs(repo.path().join("logs"), &mut reflog_tips, budget)?;
+    // ORIG_HEAD can name a local recovery commit even without a reflog.
+    reflog_tips.extend(
+        repo.find_reference("ORIG_HEAD")
+            .ok()
+            .and_then(|entry| entry.target()),
+    );
     // Git can leave expired entries pointing at already-pruned objects.
-    // Preserve every reflog object that still exists in this clone.
+    // Preserve every local recovery tip that still exists in this clone.
     let objects = repo.odb().map_err(display)?;
     tips.extend(reflog_tips.into_iter().filter(|oid| objects.exists(*oid)));
     Ok(tips.into_iter().map(|oid| oid.to_string()).collect())
@@ -30,6 +39,7 @@ fn read_logs(root: PathBuf, tips: &mut BTreeSet<Oid>, budget: &Budget) -> Result
         Ok(info) if info.is_dir() => {}
         _ => return Err("Private Git reflogs are not in a readable directory. Restore the original logs before suspending.".into()),
     }
+    let remote_logs = root.join(remote_tracking::REF_DIRECTORY);
     let mut pending = vec![root];
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(dir).map_err(display)? {
@@ -37,11 +47,15 @@ fn read_logs(root: PathBuf, tips: &mut BTreeSet<Oid>, budget: &Budget) -> Result
                 .spend()
                 .map_err(|_| "Git reflog inspection exceeded its budget.")?;
             let entry = entry.map_err(display)?;
+            let path = entry.path();
             let kind = entry.file_type().map_err(display)?;
+            if path == remote_logs && kind.is_dir() {
+                continue;
+            }
             if kind.is_dir() {
-                pending.push(entry.path());
+                pending.push(path);
             } else if kind.is_file() {
-                read_log(&entry.path(), tips, budget)?;
+                read_log(&path, tips, budget)?;
             } else {
                 return Err("A private Git reflog is not a regular file. Restore the original logs before suspending.".into());
             }

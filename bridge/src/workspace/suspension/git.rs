@@ -1,8 +1,9 @@
 mod pins;
+mod remote_tracking;
 
 use super::DiskId;
 use crate::git_process::{git_failure, run_git_cancellable, run_git_with_deadline};
-use crate::reclaim::Budget;
+use crate::reclaim::{containment::ValidatedBoundary, Budget};
 use git2::{ErrorCode, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,6 +138,7 @@ fn independent(path: &Path, local: &Repository) -> Result<()> {
     {
         return Err("Git storage is shared or outside the checkout. Restore an independent Git directory first.".into());
     }
+    remote_tracking::validate_layout(local.path())?;
     let registrations = path.join(".git/worktrees");
     if registrations.symlink_metadata().is_ok()
         && (!registrations
@@ -373,6 +375,9 @@ fn private_saves(
     let current_ref = format!("refs/heads/{branch}");
     for reference in local.references().map_err(display)? {
         let reference = reference.map_err(display)?;
+        if remote_tracking::is_remote_tracking(reference.name_bytes()) {
+            continue;
+        }
         let Some(name) = reference.name() else {
             blockers.push(
                 "A Git ref has a non-UTF-8 name. Preserve or rename it before suspending.".into(),
@@ -380,6 +385,7 @@ fn private_saves(
             continue;
         };
         let Some(oid) = reference.target() else {
+            check_symbolic_local_ref(&reference, name, blockers);
             continue;
         };
         if name == "refs/stash" || name == current_ref {
@@ -408,6 +414,19 @@ fn private_saves(
         );
     }
     Ok(saves)
+}
+
+fn check_symbolic_local_ref(
+    reference: &git2::Reference<'_>,
+    name: &str,
+    blockers: &mut Vec<String>,
+) {
+    if reference
+        .symbolic_target_bytes()
+        .is_some_and(remote_tracking::is_remote_tracking)
+    {
+        blockers.push(format!("{name} points at a remote-tracking ref. Preserve its commit on a regular local ref before suspending."));
+    }
 }
 
 type RefSnapshot = Vec<(Vec<u8>, Vec<u8>)>;
@@ -808,6 +827,51 @@ impl Checkout {
             LONG_GIT,
         )?;
         Ok(())
+    }
+
+    pub(super) fn restore_remote_tracking(
+        &self,
+        guard: &ValidatedBoundary,
+        mount: &Path,
+        budget: &Budget,
+    ) -> Result<()> {
+        if !self.private() {
+            return Ok(());
+        }
+        let path = guard.expected_root().join(mount);
+        let checkout = self.staged_repo(&path)?;
+        let git_dir = mount.join(".git");
+        // FETCH_HEAD records the old fetch, including tips that were never
+        // pinned. Leave the local recovery pointer ORIG_HEAD intact.
+        let fetch_head = git_dir.join("FETCH_HEAD");
+        if fs::symlink_metadata(guard.expected_root().join(&fetch_head))
+            .is_ok_and(|info| info.is_file())
+        {
+            guard
+                .suspension_remove(&fetch_head, budget)
+                .map_err(display)?;
+        }
+        // refs/remotes itself can be a user ref. Leave that ref and its log
+        // alone if it occupies the name normally used for the cache.
+        if checkout
+            .find_reference(remote_tracking::REF_DIRECTORY)
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let caches = [
+            git_dir.join(remote_tracking::REF_DIRECTORY),
+            git_dir.join("logs").join(remote_tracking::REF_DIRECTORY),
+        ];
+        if caches.iter().any(|cache| {
+            fs::symlink_metadata(guard.expected_root().join(cache)).is_ok_and(|info| !info.is_dir())
+        }) {
+            return Ok(());
+        }
+        for cache in caches {
+            guard.suspension_remove(&cache, budget).map_err(display)?;
+        }
+        remote_tracking::restore(&self.source_repo()?, &checkout, &path, budget)
     }
 
     fn verify_objects(&self, repo: &Repository) -> Result<()> {

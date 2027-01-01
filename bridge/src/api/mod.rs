@@ -131,7 +131,8 @@ use std::collections::BTreeSet;
 /// 3.90.0 adds sealed, owner-authorized Direct HTTPS setup.
 /// 3.91.0 adds workspace suspension and resume (#2196).
 /// 3.92.0 adds Inbox pins on agents and tasks (#948).
-pub const API_VERSION: &str = "3.92.0";
+/// 3.93.0 adds per-workspace automatic suspension settings (#2213).
+pub const API_VERSION: &str = "3.93.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.

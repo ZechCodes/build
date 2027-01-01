@@ -293,7 +293,7 @@ it("speaks the cached coordinator's name on completion", () => {
   const agents = [{ id: "pin", unread_reason: "done", last_message_at: FINISHED_AT }];
   const projectRoster = { entity_id: "home", pinned_agent_id: "pin", agents };
   const view = { projects: [{ ...project, name: "Build", projectRoster }] };
-  expect(agentUpdates("laptop", view)[0].detail).toBe("Build Bot");
+  expect(agentUpdates("laptop", view)[0].detail).toBe("Build Builder");
   agents[0].name = "Scout";
   expect(agentUpdates("laptop", view)[0].detail).toBe("Scout");
 });

@@ -60,7 +60,7 @@ export function newProjectAgent(catalog, selected, defaultChoice) {
   const choice = selectedChoice(catalog, selected, defaultChoice);
   const reason = catalogForProvider(offered, choice.provider).unavailableReason;
   const issue = reason || (catalog && unavailableChoice(offered, choice)
-    ? "This project agent choice is no longer available. Choose another harness or model." : "");
+    ? "This Project Builder choice is no longer available. Choose another harness or model." : "");
   const params = Object.fromEntries(Object.entries(choice).filter(([, value]) => value));
   return { choice, issue, params };
 }
@@ -96,12 +96,12 @@ export function projectAgentParams(catalog, choice, defaultChoice = NO_AGENT_CHO
 
 function pickerHtml(id, projectOnly) {
   return `<div class="project-agent-picker">
-    <span id="${id}-label" class="create-label project-agent-picker-label">Project agent</span>
+    <span id="${id}-label" class="create-label project-agent-picker-label">Project Builder</span>
     <button type="button" class="project-agent-picker-trigger${projectOnly ? " select-face" : ""}" aria-expanded="false" aria-controls="${id}-popup" aria-labelledby="${id}-label ${id}-value">
       <span id="${id}-value" class="project-agent-picker-value"></span>
       ${projectOnly ? "" : `<span class="project-agent-picker-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>`}
     </button>
-    <div id="${id}-popup" class="project-agent-picker-popup" role="group" aria-label="Project agent choices" hidden></div>
+    <div id="${id}-popup" class="project-agent-picker-popup" role="group" aria-label="Project Builder choices" hidden></div>
   </div>`;
 }
 

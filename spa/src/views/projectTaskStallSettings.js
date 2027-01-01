@@ -38,7 +38,7 @@ export function mountProjectTaskStallSettings(host, { context, project, current,
     const editable = !pending && !projectIsArchived(row);
     return `<section class="ps-section" data-patch-key="stalled-tasks" aria-labelledby="ps-stalled-tasks">
       <h2 id="ps-stalled-tasks">Stalled tasks</h2>
-      <p class="sub">Build marks idle tasks and nudges the project agent after this long.</p>
+      <p class="sub">Build marks idle tasks and nudges the Project Builder after this long.</p>
       ${thresholds.map(field => fieldHtml(field, observed[field.key], editable)).join("")}
       <p class="sub" role="status">${esc(status)}</p>
     </section>`;

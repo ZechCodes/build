@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The badge counts messages on unfinished watched rows across both Inbox groupings.
+// The badge counts unread conversations across both Inbox groupings.
 import { taskInboxSelector } from "./inboxTaskFixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -16,7 +16,6 @@ const keyOf = (projectId) => `${DEVICE}/${projectId}`;
 const agent = (id, over = {}) => ({ id, watched: true, working: false, unread_count: 0, ...over });
 
 let modules;
-let published;
 let unreadConversations;
 
 async function seed() {
@@ -77,9 +76,6 @@ beforeEach(async () => {
     deviceContexts: await import("../src/core/deviceContexts.js"),
   };
   modules.deviceContexts.resetDeviceContexts();
-  modules.attention.subscribeInboxAttentionCount((count) => {
-    published = count;
-  });
   modules.attention.subscribeUnreadConversations((count) => {
     unreadConversations = count;
   });
@@ -96,12 +92,12 @@ afterEach(() => {
   modules.deviceContexts.resetDeviceContexts();
 });
 
-const EXPECTED_UNREAD = 7;
+const EXPECTED_UNREAD = 5;
 const group = (id) => document.querySelector(`[data-inbox-group="project:${keyOf(id)}"]`);
 
 describe("the inbox's top badge", () => {
-  it("counts the same watched messages when project groups collapse", async () => {
-    await vi.waitFor(() => expect(published).toBe(EXPECTED_UNREAD), WAIT);
+  it("counts the same unread conversations when project groups collapse", async () => {
+    await vi.waitFor(() => expect(unreadConversations).toBe(EXPECTED_UNREAD), WAIT);
     const projectGroup = group("build");
     const heading = projectGroup.querySelector(".conversation-heading");
     await vi.waitFor(() => expect(projectGroup.querySelector(taskInboxSelector(keyOf("build"), "i-113"))).not.toBeNull(), WAIT);
@@ -109,10 +105,10 @@ describe("the inbox's top badge", () => {
     heading.click();
     expect(heading.getAttribute("aria-expanded")).toBe("false");
     expect(projectGroup.querySelector(".conversation-row")).toBeNull();
-    expect(published).toBe(EXPECTED_UNREAD);
+    expect(unreadConversations).toBe(EXPECTED_UNREAD);
     heading.click();
     expect(projectGroup.querySelector(taskInboxSelector(keyOf("build"), "i-113"))).not.toBeNull();
-    expect(published).toBe(EXPECTED_UNREAD);
+    expect(unreadConversations).toBe(EXPECTED_UNREAD);
   });
 
   it("publishes how many agents and tasks are unread, through collapsing, reads and new messages (#303)", async () => {
@@ -130,7 +126,7 @@ describe("the inbox's top badge", () => {
   });
 
   it("omits finished tasks and chats from Unread and shows Done and Closed separately", async () => {
-    await vi.waitFor(() => expect(published).toBe(EXPECTED_UNREAD), WAIT);
+    await vi.waitFor(() => expect(unreadConversations).toBe(EXPECTED_UNREAD), WAIT);
     modules.inboxView.setInboxView("inbox");
     expect(document.querySelector(`#group-unread ${taskInboxSelector(keyOf("build"), "i-50")}`)).toBeNull();
     expect(document.querySelector(`#group-unread ${taskInboxSelector(keyOf("build"), "i-51")}`)).toBeNull();
@@ -141,6 +137,6 @@ describe("the inbox's top badge", () => {
     document.querySelector('[aria-controls="group-closed"]').click();
     expect(document.querySelector(`#group-closed ${taskInboxSelector(keyOf("build"), "i-51")}`)).not.toBeNull();
     expect(document.querySelector('#group-done [data-key*="finished-agent"] .conversation-count').textContent).toBe("4");
-    expect(published).toBe(EXPECTED_UNREAD);
+    expect(unreadConversations).toBe(EXPECTED_UNREAD);
   });
 });

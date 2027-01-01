@@ -78,6 +78,7 @@ pub(in crate::app) struct SettingsPatch {
     pub(in crate::app) compaction_thresholds: Option<Value>,
     pub(in crate::app) workspace_idle_secs: Option<u64>,
     pub(in crate::app) workspace_prune: Option<bool>,
+    pub(in crate::app) workspace_auto_suspend: Option<bool>,
     pub(in crate::app) workspace_idle_digest_at: Option<crate::reclaim::DigestTime>,
 }
 
@@ -126,7 +127,7 @@ impl SettingsPatch {
     /// Read in this order, so a client that sends both `claude_mode` and
     /// `default_harness` is read by the newer word: they name one setting, and
     /// the later row lands on top of the earlier.
-    const FIELDS: [(&'static str, SettingsFieldParse); 14] = [
+    const FIELDS: [(&'static str, SettingsFieldParse); 15] = [
         ("projects_dir", |patch, value, _| {
             let named = value
                 .as_str()
@@ -213,6 +214,14 @@ impl SettingsPatch {
                 value
                     .as_bool()
                     .ok_or_else(|| "workspace_prune is true or false.".to_string())?,
+            );
+            Ok(())
+        }),
+        ("workspace_auto_suspend", |patch, value, _| {
+            patch.workspace_auto_suspend = Some(
+                value
+                    .as_bool()
+                    .ok_or_else(|| "workspace_auto_suspend is true or false.".to_string())?,
             );
             Ok(())
         }),
@@ -511,6 +520,9 @@ impl AppState {
                 .and_then(Value::as_u64)
                 .filter(|secs| *secs > 0),
             prune: config.get("workspace_prune").and_then(Value::as_bool),
+            auto_suspend: config
+                .get("workspace_auto_suspend")
+                .and_then(Value::as_bool),
             idle_digest_at: config
                 .get("workspace_idle_digest_at")
                 .and_then(Value::as_str)

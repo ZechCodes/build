@@ -106,7 +106,7 @@ for (const { label, width, height, hasTouch } of [
       await mountWatchedTaskInbox(page, basePath, { unread: true });
       await seedMenus(page);
       await agentRow(page).waitFor();
-      await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "4");
+      await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "2");
 
       await expectRowsReachable(page, { hasTouch });
       expect(await actionIds(taskRow(page))).toEqual(["unwatch", "snooze", "done", "close"]);
@@ -118,7 +118,7 @@ for (const { label, width, height, hasTouch } of [
       await press(item(page, "Until I unsnooze"));
       await expectSnoozed(page, taskRow(page), "Snoozed until you unsnooze");
       expect(await calls(page, "tasks.snooze")).toEqual([{ task_id: QUIET_TASK, until: null }]);
-      await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "3");
+      await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
 
       expect(await actionIds(agentRow(page))).toEqual(["unwatch", "snooze", "done"]);
       await pressAction(agentRow(page), "snooze");
@@ -181,9 +181,9 @@ it("a snooze ends on an open page without a reload", async () => {
     await seedMenus(page);
     await snoozeCachedTask(page, QUIET_TASK, 2500);
     await group(page, "snoozed").waitFor();
-    await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "3");
+    await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
     await group(page, "unread").locator(inboxTaskSelector(QUIET_TASK)).waitFor({ timeout: 10_000 });
-    expect(await openCount(page)).toBe("4");
+    expect(await openCount(page)).toBe("2");
     expect(await group(page, "snoozed").isHidden()).toBe(true);
     expect(await page.evaluate(() => window.__menuCalls.filter(({ method }) => method.includes("snooze")))).toEqual([]);
     await disposeWatchedTaskInbox(page);

@@ -20,7 +20,7 @@ fn label(agent: &Agent) -> String {
         .name
         .clone()
         .unwrap_or_else(|| match agent.project_role {
-            Some(ProjectRole::Coordinator) => "Project coordinator".into(),
+            Some(ProjectRole::Coordinator) => "Project Builder".into(),
             _ => format!("Agent {}", agent.ordinal),
         })
 }

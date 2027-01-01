@@ -78,6 +78,38 @@ fn assert_suspension_space(suspended: &Value) {
     assert!(result["retained_bytes"].as_u64().unwrap() > 0, "{result}");
 }
 
+#[test]
+fn suspension_preserves_the_users_lock_and_keeps_removal_blocked() {
+    for locked in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_source_home, source) = init_repo();
+        let mut app = rooted(tmp.path());
+        let store = crate::store::Store::new(tmp.path().join("device-store")).unwrap();
+        app.store = Some(store.clone());
+        let project = added_project(&mut app, &source);
+        let id = workspace(&mut app, &project, "lock-round-trip");
+        let changed = app.handle(req(
+            "workspace.set_locked",
+            json!({ "workspace_id": id, "locked": locked }),
+        ));
+        assert_eq!(changed["ok"], true, "{changed}");
+        let params = json!({ "workspace_id": id });
+        let suspended = app.handle(req("workspace.suspend", params.clone()));
+        assert_eq!(suspended["ok"], true, "{suspended}");
+        let listed = app.handle(req("workspace.list", json!({ "project_id": project })));
+        assert_eq!(listed["result"]["workspaces"][0]["locked"], locked);
+        app.reconcile_device_lifecycle().unwrap();
+        assert_eq!(synced_workspace(&store, &id)["locked"], locked);
+        for method in ["workspace.delete", "workspace.reclaim"] {
+            let refused = app.handle(req(method, params.clone()));
+            assert_ne!(refused["ok"], true, "{refused}");
+        }
+        let resumed = app.handle(req("workspace.resume", params));
+        assert_eq!(resumed["ok"], true, "{resumed}");
+        assert_eq!(app.workspaces.get(&id).unwrap().locked, locked);
+    }
+}
+
 fn assert_restored_checkout(app: &AppState, checkout: &Path, branch: &str, head: &str) {
     assert!(app.worktree_roots().values().any(|root| root == checkout));
     assert_eq!(git_answer(checkout, &["branch", "--show-current"]), branch);
@@ -201,7 +233,7 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
     let refused = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
     assert_eq!(refused["ok"], false, "{refused}");
     let error = refused.to_string();
-    for reason in ["untracked", "stash", "locked"] {
+    for reason in ["untracked", "stash"] {
         assert!(error.contains(reason), "{reason} is missing from {refused}");
     }
     assert_eq!(
@@ -469,6 +501,17 @@ fn suspension_tools_return_space_and_list_the_project_agents_suspended_workspace
     let id = workspace(&mut app, &project, "project-tool");
     let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
     let (owner, agent) = super::project_agent::project_agent(&mut app, &project);
+    let opted_out = app
+        .on_agent_mcp_action(
+            &owner,
+            &agent,
+            BridgeAction::SetWorkspaceAutoSuspend {
+                workspace_id: id.clone(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(opted_out["auto_suspend"], false);
 
     let suspended = app
         .on_agent_mcp_action(
@@ -759,7 +802,7 @@ fn suspending_a_clone_with_many_branches_keeps_devices_syncing() {
     assert_device_sync_settled(&store);
 }
 
-fn synced_workspace(store: &crate::store::Store, id: &str) -> Value {
+pub(super) fn synced_workspace(store: &crate::store::Store, id: &str) -> Value {
     let writer = store.writer_for_test();
     let row: String = writer
         .query_row(
@@ -1120,4 +1163,191 @@ fn suspension_refuses_diverged_private_branch_without_saving_its_siblings() {
         "another-local-branch"
     ));
     assert!(checkout.exists());
+}
+
+struct CommentResumeFixture {
+    app: AppState,
+    _tmp: tempfile::TempDir,
+    _source_home: tempfile::TempDir,
+    owner: String,
+    agent: String,
+    workspace: crate::workspace::Workspace,
+    task: String,
+}
+
+impl CommentResumeFixture {
+    fn new(holds_task: bool) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_source_home, source) = init_repo();
+        let mut app = rooted(tmp.path())
+            .with_task_store(tmp.path().join("store"))
+            .unwrap();
+        let project = added_project(&mut app, &source);
+        let id = workspace(&mut app, &project, "comment-resume");
+        let workspace = app.workspaces.get(&id).unwrap().clone();
+        let ensured = app.handle(req(
+            "workspace.ensure_conversation",
+            json!({ "workspace_id": id }),
+        ));
+        let owner = ensured["result"]["run_id"].as_str().unwrap().to_owned();
+        let added = app.handle(req("agent.add", json!({ "entity_id": owner })));
+        let agent = added["result"]["agent"]["id"].as_str().unwrap().to_owned();
+        let task = super::tracker::filed(&mut app, &project, "Task comment resume");
+        let task = task["id"].as_str().unwrap().to_owned();
+        if holds_task {
+            let assigned = app.handle(req(
+                "tasks.assign",
+                json!({
+                    "task_id": task, "assignee": { "kind": "agent", "agent_id": agent },
+                }),
+            ));
+            assert_eq!(assigned["ok"], true, "{assigned}");
+        } else {
+            let (_, record) = app.tracker_task(&task).unwrap();
+            app.set_tracking(
+                &project,
+                record,
+                &agent,
+                true,
+                crate::tracker::Actor::User,
+                None,
+            )
+            .unwrap();
+        }
+        app.delivery_queue
+            .set_notice_settle_window_for_test(std::time::Duration::ZERO);
+        let mut assignment = app.take_pending_turns();
+        while let Some((_, mark)) = assignment.next_turn() {
+            mark.settle(&mut app);
+        }
+        let result = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
+        assert_eq!(result["ok"], true, "{result}");
+        Self {
+            app,
+            _tmp: tmp,
+            _source_home,
+            owner,
+            agent,
+            workspace,
+            task,
+        }
+    }
+
+    fn comment(&mut self, body: &str) -> String {
+        let posted = self.app.handle(req(
+            "tasks.comment",
+            json!({ "task_id": self.task, "body": body }),
+        ));
+        assert_eq!(posted["ok"], true, "{posted}");
+        assert!(
+            !self.workspace.directories[0].path.exists(),
+            "the sender doesn't wait for resume"
+        );
+        let details = self
+            .app
+            .handle(req("tasks.get", json!({ "task_id": self.task })));
+        details["result"]["timeline"]
+            .as_array()
+            .expect("task timeline")
+            .iter()
+            .find(|entry| entry["type"] == "comment" && entry["body"] == body)
+            .and_then(|entry| entry["id"].as_str())
+            .expect("stored comment id")
+            .to_owned()
+    }
+
+    fn deliver_resume(&mut self) {
+        let resumes = self.app.take_comment_workspace_resumes();
+        assert_eq!(resumes.len(), 1);
+        crate::app::transactions::AgentWrite::inline(&mut self.app)
+            .resume_workspace_for_comment(&resumes[0]);
+    }
+}
+
+#[test]
+fn suspension_held_task_comment_resumes_the_same_agent_and_delivers_once() {
+    let mut f = CommentResumeFixture::new(true);
+    let conversation = f
+        .app
+        .resolve_conversation_address(&f.owner, Some(&f.agent))
+        .unwrap()
+        .conversation_id;
+    let comment = f.comment("Please answer my task comment");
+    assert!(f
+        .app
+        .store
+        .as_ref()
+        .unwrap()
+        .waiting_notices()
+        .unwrap()
+        .iter()
+        .any(|notice| {
+            notice.wake.resume_workspace
+                && notice
+                    .message
+                    .task_notice
+                    .as_ref()
+                    .and_then(|notice| notice.comment_id.as_deref())
+                    == Some(&comment)
+        }));
+    f.deliver_resume();
+    assert!(f.workspace.directories[0].path.is_dir());
+    f.app.delivery_queue.lapse_settle_windows();
+    let mut turns = f.app.take_pending_turns();
+    let (turn, marker) = turns.next_turn().expect("comment delivery");
+    assert_eq!(turn.agent_id, f.agent);
+    assert_eq!(turn.conversation_id, conversation);
+    assert_eq!(turn.root, f.workspace.root);
+    assert!(turn.said().cold.contains(&comment));
+    marker.settle(&mut f.app);
+    assert!(turns.next_turn().is_none());
+    assert!(f.app.take_pending_turns().is_empty());
+}
+
+#[test]
+fn suspension_tracker_only_comment_and_plain_mention_do_not_resume() {
+    let mut f = CommentResumeFixture::new(false);
+    let ordinary = "An update for task trackers.".to_owned();
+    let mention = format!("Ask @agent:{} where this was discussed.", f.agent);
+    for body in [ordinary, mention] {
+        f.comment(&body);
+        assert!(f.app.take_comment_workspace_resumes().is_empty(), "{body}");
+        assert!(f.app.take_pending_turns().is_empty(), "{body}");
+        assert!(!f.workspace.directories[0].path.exists());
+    }
+}
+
+#[test]
+fn suspension_failed_task_comment_resume_keeps_the_durable_notice() {
+    let mut f = CommentResumeFixture::new(true);
+    let directory = &f.workspace.directories[0];
+    let branch = format!("refs/heads/{}", directory.branch.as_deref().unwrap());
+    git_in(&directory.source_path, &["update-ref", "-d", &branch]);
+    let comment = f.comment("Resume if the saved branch is available");
+    f.deliver_resume();
+
+    assert!(!f.workspace.directories[0].path.exists());
+    assert!(f.app.take_pending_turns().is_empty());
+    assert!(f.app.take_comment_workspace_resumes().is_empty());
+    assert!(f
+        .app
+        .store
+        .as_ref()
+        .unwrap()
+        .waiting_notices()
+        .unwrap()
+        .iter()
+        .any(|notice| {
+            notice
+                .message
+                .task_notice
+                .as_ref()
+                .and_then(|notice| notice.comment_id.as_deref())
+                == Some(&comment)
+        }));
+    assert!(f.app.runs[&f.owner]
+        .last_error
+        .as_deref()
+        .unwrap()
+        .contains("is missing"));
 }

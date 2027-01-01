@@ -131,6 +131,8 @@ pub struct ReclaimPolicy {
     /// Tier 1: drop a quiet, unheld workspace's build output. Off unless
     /// the device's settings or `BRIDGE_WORKSPACE_PRUNE` turn it on.
     pub prune: bool,
+    /// Suspend quiet workspaces at the daily check.
+    pub auto_suspend: bool,
     /// What the environment set, which the device's settings do not move.
     pub pinned_by_env: PinnedByEnv,
     /// When each project agent hears about its quiet workspaces (#958).
@@ -145,6 +147,10 @@ pub struct PinnedByEnv {
     pub idle_after: bool,
     /// `BRIDGE_WORKSPACE_PRUNE`.
     pub prune: bool,
+    /// `BRIDGE_WORKSPACE_AUTO_SUSPEND`.
+    pub auto_suspend: bool,
+    /// `BRIDGE_WORKSPACE_IDLE_DIGEST_AT`.
+    pub idle_digest_at: bool,
 }
 
 /// The lifecycle settings a device holds in its config (#167). `None` is a
@@ -157,6 +163,8 @@ pub struct ReclaimSettings {
     /// `workspace_prune`: whether a quiet, unheld workspace loses its build
     /// output.
     pub prune: Option<bool>,
+    /// `workspace_auto_suspend`: suspend quiet workspaces at the daily check.
+    pub auto_suspend: Option<bool>,
     /// `workspace_idle_digest_at`: the time of day the project agents hear
     /// about their quiet workspaces (#958).
     pub idle_digest_at: Option<DigestTime>,
@@ -173,6 +181,7 @@ impl Default for ReclaimPolicy {
             final_check_time: DEFAULT_FINAL_CHECK_TIME,
             git: GitProbe::bridge(),
             prune: false,
+            auto_suspend: true,
             pinned_by_env: PinnedByEnv::default(),
             digest: DigestSchedule::default(),
         }
@@ -180,9 +189,7 @@ impl Default for ReclaimPolicy {
 }
 
 impl ReclaimPolicy {
-    /// The defaults, with `BRIDGE_WORKSPACE_IDLE_SECS`,
-    /// `BRIDGE_WORKSPACE_SWEEP_SECS` and `BRIDGE_WORKSPACE_PRUNE` read over
-    /// them.
+    /// The defaults with the machine’s workspace lifecycle overrides.
     pub fn from_env() -> Self {
         Self::from_vars(|name| std::env::var(name).ok())
     }
@@ -195,14 +202,27 @@ impl ReclaimPolicy {
         };
         let idle_after = seconds("BRIDGE_WORKSPACE_IDLE_SECS");
         let prune = var("BRIDGE_WORKSPACE_PRUNE");
+        let auto_suspend = var("BRIDGE_WORKSPACE_AUTO_SUSPEND");
+        let idle_digest_at = var("BRIDGE_WORKSPACE_IDLE_DIGEST_AT")
+            .as_deref()
+            .and_then(DigestTime::parse);
         let defaults = Self::default();
         Self {
             idle_after: idle_after.unwrap_or(defaults.idle_after),
             sweep_every: seconds("BRIDGE_WORKSPACE_SWEEP_SECS").unwrap_or(defaults.sweep_every),
             prune: prune.as_deref().is_some_and(switched_on),
+            auto_suspend: auto_suspend
+                .as_deref()
+                .map_or(defaults.auto_suspend, switched_on),
+            digest: DigestSchedule {
+                at: idle_digest_at.unwrap_or(defaults.digest.at),
+                ..defaults.digest
+            },
             pinned_by_env: PinnedByEnv {
                 idle_after: idle_after.is_some(),
                 prune: prune.is_some(),
+                auto_suspend: auto_suspend.is_some(),
+                idle_digest_at: idle_digest_at.is_some(),
             },
             ..defaults
         }
@@ -218,7 +238,12 @@ impl ReclaimPolicy {
         if let (false, Some(prune)) = (self.pinned_by_env.prune, settings.prune) {
             policy.prune = prune;
         }
-        if let Some(at) = settings.idle_digest_at {
+        if let (false, Some(auto_suspend)) =
+            (self.pinned_by_env.auto_suspend, settings.auto_suspend)
+        {
+            policy.auto_suspend = auto_suspend;
+        }
+        if let (false, Some(at)) = (self.pinned_by_env.idle_digest_at, settings.idle_digest_at) {
             policy.digest.at = at;
         }
         policy
@@ -229,13 +254,18 @@ impl ReclaimPolicy {
         [
             (self.pinned_by_env.idle_after, "workspace_idle_secs"),
             (self.pinned_by_env.prune, "workspace_prune"),
+            (self.pinned_by_env.auto_suspend, "workspace_auto_suspend"),
+            (
+                self.pinned_by_env.idle_digest_at,
+                "workspace_idle_digest_at",
+            ),
         ]
         .into_iter()
         .filter_map(|(pinned, name)| pinned.then_some(name))
         .collect()
     }
 
-    fn idle_after_ms(&self) -> i64 {
+    pub(crate) fn idle_after_ms(&self) -> i64 {
         i64::try_from(self.idle_after.as_millis()).unwrap_or(i64::MAX)
     }
 

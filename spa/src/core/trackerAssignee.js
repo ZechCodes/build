@@ -135,8 +135,8 @@ const standingOptions = (name) => [
   {
     id: "project_agent",
     kind: "project_agent",
-    label: name || "Project agent",
-    hint: "Hands it to this project's own agent and starts it.",
+    label: name || "Project Builder",
+    hint: "Hands it to this project's Project Builder and starts it.",
     group: "",
   },
 ];

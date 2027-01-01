@@ -260,7 +260,7 @@ fn revision_error_for_user(error: &str) -> &str {
         .trim();
     match reason {
         "review reviewer is unavailable" => "the reviewer is unavailable",
-        "review coordinator is unavailable" => "the project coordinator is unavailable",
+        "review coordinator is unavailable" => "the Project Builder is unavailable",
         _ => reason,
     }
 }

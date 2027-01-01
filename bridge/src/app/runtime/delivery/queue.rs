@@ -21,6 +21,7 @@ pub(in crate::app) use settling::NOTICE_SETTLE_WINDOW;
 pub(in crate::app) struct DeliveryQueue {
     operations: Vec<Weak<()>>,
     queued: Vec<QueuedTurn>,
+    comment_resumes: Vec<PendingAgentTurn>,
     /// Turns that do not wake their agent yet. Not "on their way" to anyone:
     /// [`Self::holds_owner`] and [`Self::holds_agent`] do not count them, so no
     /// verb skips a turn of its own because one of these is waiting.
@@ -245,6 +246,25 @@ impl DeliveryQueue {
         let refused = Arc::downgrade(&checkpoint.operation);
         self.queued.retain(|entry| entry.survives(&refused));
         self.settling.refuse(&refused);
+    }
+
+    pub(in crate::app) fn queue_comment_resume(&mut self, turn: PendingAgentTurn) {
+        if !self
+            .comment_resumes
+            .iter()
+            .any(|pending| pending.conversation_id == turn.conversation_id)
+        {
+            self.comment_resumes.push(turn);
+        }
+    }
+
+    pub(super) fn take_comment_resumes(
+        &mut self,
+        held: impl Fn(&PendingAgentTurn) -> bool,
+    ) -> Vec<PendingAgentTurn> {
+        let (held, ready) = self.comment_resumes.drain(..).partition(held);
+        self.comment_resumes = held;
+        ready
     }
 
     /// Include every timed wake, even one that may expire during admission.

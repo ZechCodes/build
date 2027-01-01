@@ -45,7 +45,6 @@ async function mountCapture(page, basePath) {
       rows: "src/core/inbox.js", projects: "src/core/inboxProjects.js",
       agents: "src/core/inboxProjectAgent.js", cache: "src/core/localCache.js",
       feed: "src/core/taskFeed.js", scopes: "src/core/syncVisibleScopes.js",
-      attention: "src/core/inboxAttention.js",
     }, basePath);
   } catch (error) {
     console.error("Capture pending requests:", [...pending]);
@@ -64,7 +63,7 @@ async function mountCapture(page, basePath) {
 
 async function seedCapture(page) {
   await page.evaluate(async () => {
-    const { cache, feed, rows, agents, projects, scopes, attention } = window.__layoutModules;
+    const { cache, feed, rows, agents, projects, scopes } = window.__layoutModules;
     const deviceId = "open-unread-review", projectKey = `${deviceId}/build`;
     const project = { id: "build", name: "Build", entity_id: "owner", deviceId, projectKey };
     const identity = { deviceId, entityId: "owner", agentId: "pin",
@@ -93,10 +92,6 @@ async function seedCapture(page) {
         shellTotal: Number(document.querySelector("#capture-total").textContent),
         focused: document.hasFocus(), visible: !document.hidden });
     };
-    capture.stopTotal = attention.subscribeInboxAttentionCount((total) => {
-      document.querySelector("#capture-total").textContent = String(total);
-      record("shell-total");
-    });
     // Subscribe Inbox first, as the mounted application does. A later read
     // response must not be able to conceal an earlier unread flash.
     capture.stopFeed = feed.subscribeFeed((view) => {
@@ -109,7 +104,8 @@ async function seedCapture(page) {
         total: projects.projectsUnreadCount(entries, view.projects),
         rawUnread: owner?.agents.find((agent) => agent.id === identity.agentId)?.unread_count ?? 0,
       };
-      attention.publishInboxAttentionCount(capture.current.total);
+      document.querySelector("#capture-total").textContent = String(capture.current.total);
+      record("shell-total");
       record("inbox-paint");
     });
     capture.stopThread = scopes.registerSyncThread(() => identity, () => true);
@@ -158,7 +154,6 @@ async function captureViewport(viewport) {
         final: capture.current, trace: capture.trace };
       capture.stopFeed();
       capture.stopThread();
-      capture.stopTotal();
       window.__layoutModules.feed.stopFeed();
       return evidence;
     });

@@ -41,11 +41,11 @@ function environmentField(state, targets) {
 
 function projectAgentField(state) {
   if (!state.createProjectAgent) {
-    return `<p class="sub">Update the bridge to choose a project agent and create a project without a workspace.</p>
+    return `<p class="sub">Update the bridge to choose a Project Builder and create a project without a workspace.</p>
       <label class="project-field">Isolation<select id="create-work-isolation">
         ${isolationOptionsHtml(state.isolation, null, { inheritLabel: "Inherit environment's setting" })}</select></label>`;
   }
-  if (state.agentOffline) return '<div class="project-field">Project agent<span class="sub">This device is offline. Reconnect to choose a project agent.</span></div>';
+  if (state.agentOffline) return '<div class="project-field">Project Builder<span class="sub">This device is offline. Reconnect to choose a Project Builder.</span></div>';
   return `<div class="project-agent-field" data-project-agent-picker></div>${state.agentIssue ? `<p class="warn" role="alert">${esc(state.agentIssue)}</p>` : ""}`;
 }
 

@@ -99,7 +99,7 @@ describe("the picker", () => {
   it("offers one New agent near the top in system menus and skips empty headings", () => {
     open({ options: assigneeOptions([...workspaceAgents(feed, PROJECT_KEY), { workspaceId: "empty", name: "Alpha", agents: [] }]) });
     expect([...assignee().options].map(one => one.label)).toEqual([
-      "Unassigned", "New agent…", "You", "Project agent", "wire-facade · Agent 1",
+      "Unassigned", "New agent…", "You", "Project Builder", "wire-facade · Agent 1",
     ]);
     expect([...assignee().querySelectorAll("optgroup")].map(group => group.label)).toEqual(["wire-facade"]);
     expect(placement()).toBeNull();

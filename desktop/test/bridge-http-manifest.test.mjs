@@ -13,6 +13,8 @@ import {
 import { networkOptions } from "../src/bridge-http-network.mjs";
 
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
+// Since 3.93.0: keeping one workspace out of the daily automatic suspension.
+const autoSuspendOperation = "workspace_set_auto_suspend";
 const pinOperations = ["conversation_set_inbox_pin", "tasks_set_inbox_pin"];
 const manifest = () => JSON.parse(readFileSync(artifact));
 // Since 3.61.0: metric history, project activity and disk use.
@@ -34,7 +36,7 @@ const liveOperations = ["transcription_live_append", "transcription_live_cancel"
 const alertSnoozeOperations = ["alerts_snooze", "alerts_unsnooze"];
 const voiceServicesOperation = "voice_services_list";
 const expectedHash =
-  "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85";
+  "2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -50,20 +52,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 2196,
-    sourceCommit: "60f2d0303c902e091fcf03b043a7b4135335cd0d",
-    sha256: "9151571d2fc4e56ed6026285a57865d8a4ea2e0d5c71c278d85872c8b803e6bc",
+    sourceTask: 948,
+    sourceCommit: "5d161716802659bfbaa42c0f74fb0259d4692fbb",
+    sha256: "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85",
   });
-  assert.equal(provenance.sourceTask, 948);
-  assert.equal(provenance.sourceCommit, "5d161716802659bfbaa42c0f74fb0259d4692fbb");
+  assert.equal(provenance.sourceTask, 2213);
+  assert.equal(provenance.sourceCommit, "e7268c72f34172e52e593d5f7b03a3d566cf7ec7");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 227 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 228 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 227);
+  assert.equal(m.operations.length, 228);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -118,7 +120,7 @@ test("all 227 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalOperations = [...pinOperations, "workspace_resume", "workspace_suspend", "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+  const optionalOperations = [...pinOperations, autoSuspendOperation, "workspace_resume", "workspace_suspend", "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
     "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations, ...alertSnoozeOperations, voiceServicesOperation];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
@@ -147,7 +149,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 55);
+  assert.equal(accepted.length, 56);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -176,10 +178,13 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 227);
+  assert.equal(current.transport.operation_ids.length, 228);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const beforePins = current.transport.operation_ids.filter(id => !pinOperations.includes(id));
+  const beforeAutoSuspend = current.transport.operation_ids.filter(id => id !== autoSuspendOperation);
+  assert.equal(beforeAutoSuspend.length, 227);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforeAutoSuspend }));
+  const beforePins = beforeAutoSuspend.filter(id => !pinOperations.includes(id));
   assert.equal(beforePins.length, 225);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforePins }));
   const beforeSuspension = beforePins.filter(id => !["workspace_resume", "workspace_suspend"].includes(id));

@@ -20,7 +20,7 @@ fn mcp_comment_author_follows_project_metadata_without_an_owner_save() {
     let current = app.read_service().mcp_history_context();
     assert_eq!(
         current.comment_author_name(&fixture.agent),
-        Some("Changed Bot")
+        Some("Changed Builder")
     );
     assert_eq!(
         before.comment_author_name(&fixture.agent),

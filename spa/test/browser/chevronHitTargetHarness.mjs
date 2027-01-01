@@ -32,7 +32,7 @@ export async function mountWorkspaceSwitcher(page, basePath, { panel = "open", b
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountAgentHeader(page, basePath, { kind });
   await standPanel(page, panel);
-  await page.evaluate((show) => window.__layoutModules.attention.publishInboxAttentionCount(show ? 100 : 0), badge);
+  await page.evaluate((show) => window.__layoutModules.attention.publishUnreadConversations(show ? 100 : 0), badge);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return page.locator(".tb-sel");
 }

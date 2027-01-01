@@ -17,7 +17,7 @@ import { navigationCatalog, projectWorkspaceInventory } from "./navigationModel.
 import { stampWorkspace } from "./feedMerge.js";
 import { routeProjectKey } from "./deviceKey.js";
 import { workspaceRecoveryBlocked, workspaceStatusText, workspaceSuspending } from "./workspaceModel.js";
-import { humanBytes, lifecycleView, workspaceCanBeMeasured } from "./workspaceLifecycle.js";
+import { diskSpaceText, lifecycleView, workspaceCanBeMeasured } from "./workspaceLifecycle.js";
 
 /** The branch a workspace is standing on: the first of its sources that is on
  *  one. A workspace holds several checkouts and the row is one line, so the
@@ -39,8 +39,8 @@ export const SIZE_PLACEHOLDER = "—";
 /** What a row says it weighs. A size the machine will send is a quiet
  *  placeholder until it arrives; a row whose size is not coming (an older
  *  machine, a workspace it never measures) says nothing, as it always has. */
-const sizeText = (bytes, coming) => {
-  if (bytes !== null) return humanBytes(bytes);
+const sizeText = (bytes, coming, upperLimit) => {
+  if (bytes !== null) return diskSpaceText(bytes, upperLimit);
   return coming ? SIZE_PLACEHOLDER : "";
 };
 
@@ -78,7 +78,7 @@ const pageRow = (entry, workspace, measuresSizes) => ({
   // longer describes it.
   lifecycle: workspaceRecoveryBlocked(workspace) || workspaceSuspending(workspace) ? null : lifecycleView(workspace?.lifecycle),
   sizeBytes: sizeOf(workspace),
-  sizeText: sizeText(sizeOf(workspace), sizeComing(workspace, measuresSizes)),
+  sizeText: sizeText(sizeOf(workspace), sizeComing(workspace, measuresSizes), workspace?.lifecycle?.size_upper_limit),
   sizePending: sizeComing(workspace, measuresSizes),
 });
 

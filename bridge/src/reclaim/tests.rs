@@ -472,7 +472,13 @@ fn size_backoff_from_an_older_sweep_yields_to_a_newer_on_demand_size() {
         ..LifecycleRecord::default()
     };
     let mut on_demand = LifecycleRecord::default();
-    on_demand.record_size(20, 200);
+    on_demand.record_size(
+        DiskSpace {
+            bytes: 20,
+            upper_limit: true,
+        },
+        200,
+    );
 
     swept.keep_newer_size(Some(&on_demand));
 

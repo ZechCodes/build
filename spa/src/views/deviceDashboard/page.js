@@ -8,7 +8,7 @@
 // the page, which writes the link as a new history entry and leaves the feature
 // standing. Back, Forward and a pasted link mount it again at the place named.
 
-import { connectionLabelOf, onConnectionsChanged } from "../../core/deviceConnections.js";
+import { connectionRowOf, onConnectionsChanged } from "../../core/deviceConnections.js";
 import { deviceOverviewRoute, deviceProjectRoute } from "../../core/deviceDashboardRoute.js";
 import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "../../core/deviceMethodSupport.js";
 import { deviceMetricsOf, onDeviceMetricsChanged, readDeviceMetrics } from "../../core/deviceMetrics.js";
@@ -78,7 +78,7 @@ function mountFeature(page, mount, options) {
 function mountReadings(page, deviceId) {
   const paint = retainMarkup(page.body.appendChild(document.createElement("section")));
   const repaint = () =>
-    paint(connectionHtml(connectionLabelOf(deviceId)) + readingsHtml(deviceReadings(deviceMetricsOf(deviceId), deviceMethodSupport(deviceId, "device.metrics"))));
+    paint(connectionHtml(connectionRowOf(deviceId)) + readingsHtml(deviceReadings(deviceMetricsOf(deviceId), deviceMethodSupport(deviceId, "device.metrics"))));
   const whenOurs = (changed) => { if (changed === deviceId) repaint(); };
   repaint();
   const tick = setInterval(repaint, AGE_TICK_MS);

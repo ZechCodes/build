@@ -1,6 +1,6 @@
 import { automaticPlan } from "./automaticRoutes.js";
 import { optionBinding, registeredOffers, sourceFor } from "./registeredHttps.js";
-import { canonicalBridgeOrigin } from "./httpEndpoint.js";
+import { canonicalBridgeOrigin, httpEndpointHostname, isTailscaleHostname } from "./httpEndpoint.js";
 
 export const webrtcSelection = Object.freeze({ kind: "webrtc", key: "webrtc" });
 const hold = (reason) => ({ kind: "blocked", key: "blocked", reason });
@@ -53,8 +53,10 @@ function canonicalOrigin(value) {
 }
 
 function offer(id, fields = {}, reasonCode) {
+  const tailscale = id !== "hosted" && isTailscaleHostname(httpEndpointHostname(fields.origin));
   return {
     id, source: id, revision: disclosureRevision, ...offerTypes.get(id), ...fields,
+    ...(tailscale && { label: "Tailscale" }),
     ...(reasonCode ? { state: "disabled", reasonCode, reason: transportReasonText(reasonCode) } : { state: "ready" }),
   };
 }

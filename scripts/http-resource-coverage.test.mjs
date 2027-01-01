@@ -661,7 +661,8 @@ const sourceFingerprintParts = {
   "core/composeView.js": ["fd29ecaa", "47bf0725", "8bc752d4", "dc8fda43", "f2943b7c", "2f3c18f4", "a0c28c30", "21dcf970"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
-  "core/connectionMenuRows.js": ["e639362b", "43ae4643", "3623adf9", "1074d5cf", "1ff0df5f", "e1adc7e7", "643934aa", "cb86a445"],
+  // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
+  "core/connectionMenuRows.js": ["3f7a25cd", "daee060c", "6a735150", "d8421bbe", "c9d6705f", "37a7abe8", "661646e2", "564581a2"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
@@ -726,7 +727,7 @@ const sourceFingerprintParts = {
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
   // #952: Picker rendering only. Creation still uses the selected device.
-  "core/inboxCreate.js": ["1fde9314", "64e119c0", "bc0377c8", "2ce06edd", "e951800c", "2d243b70", "c19dfbb9", "988b5bcc"],
+  "core/inboxCreate.js": ["7759d38a", "066eb1a1", "c8e32a0d", "2b61a084", "c6f0c23d", "4d925bbf", "f084dd57", "2636b599"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
@@ -1106,7 +1107,7 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
-  "core/workspaceSuspension.js": ["5d3f54c6", "cf17f9c1", "90aa26f4", "7d210c09", "54f02c35", "cb4aee2f", "aaf81d9e", "fdae9af4"],
+  "core/workspaceSuspension.js": ["016c178d", "dff4a244", "b47f646f", "e3ed3e17", "93025962", "3476fbb3", "5f8379a6", "56f766c0"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],
@@ -1148,7 +1149,8 @@ const sourceFingerprintParts = {
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
   // #324: drawn in the dialog's own host; no RPC edge changed.
   // #672: the project list, and its forwarding, moved to views/deviceSettings/projects.js.
-  "views/deviceDashboard/page.js": ["bd76055a", "10342276", "59b624a5", "18b8d058", "3276f0dc", "b56ee5ac", "9dd77724", "fa633ce5"],
+  // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
+  "views/deviceDashboard/page.js": ["b8043d5f", "70ca9a3b", "e7da5de0", "2cff67e8", "69e9dcfb", "61dae176", "23a9894a", "bcaecbff"],
   // #277: names project.measure_disk only to look up support; the walk starts from the reader's press, through core/projectDetails/records.js.
   "views/deviceDashboard/projectDisk.js": ["877119aa", "b69bef74", "2d7d5ea7", "5873c1d6", "1fa3c439", "b8f3df49", "1aa922ca", "892885b8"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.

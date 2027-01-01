@@ -895,6 +895,25 @@ fn device_followup_archived_worktree_and_workspace_lifecycle_publish_durable_row
 }
 
 #[test]
+fn device_followup_workspace_lifecycle_syncs_size_upper_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::new(directory.path()).unwrap();
+    for (size, upper_limit) in [(1024, Some(true)), (2048, Some(false)), (4096, None)] {
+        let lifecycle = crate::reclaim::LifecycleRecord {
+            size_bytes: Some(size),
+            size_upper_limit: upper_limit,
+            ..Default::default()
+        };
+        store
+            .save_workspace_lifecycle(&HashMap::from([("workspace".into(), lifecycle)]))
+            .unwrap();
+        let row = projection(&store, "workspace_lifecycle", "workspace");
+        assert_eq!(row["size_bytes"], size);
+        assert_eq!(row["size_upper_limit"], serde_json::json!(upper_limit));
+    }
+}
+
+#[test]
 fn device_followup_pending_only_receipts_refresh_all_canonical_aliases() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::new(directory.path()).unwrap();

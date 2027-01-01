@@ -179,6 +179,17 @@ describe("registered HTTPS addresses", () => {
   });
   const model = (rows, selected = automatic) => connectionOptions(listing(rows), null, true, selected);
   const homeId = "direct-" + home.option_id;
+  it("names Tailscale options without changing their origins or provider disclosures", () => {
+    const origin = "https://studio.tail123.ts.net:9443";
+    const direct = rowFor(model([{ ...home, origin }]), homeId);
+    expect(direct).toMatchObject({ label: "Tailscale", origin, source: "direct", operator: "Bridge" });
+    const personal = connectionOptions(device({ ...personalRoute, origin }), null, true);
+    const saved = connectionOptions(device(), { ...manual, origin }, false);
+    for (const option of [rowFor(personal, "personal"), rowFor(saved, "manual")]) {
+      expect(option).toMatchObject({ label: "Tailscale", origin, operator: "Unknown HTTPS provider" });
+      expect(option.reader).toContain("can read or change");
+    }
+  });
   it("orders only ready Direct addresses and allowed WebRTC for Automatic", () => {
     const unknown = { ...office, termination: "unknown" };
     const record = listing([home, unknown], { transport: { ...hostedRoute, rtc_allowed: true } });

@@ -109,6 +109,7 @@ it.each(layouts)(
       await editor.getByText(/registered to a different device/).waitFor();
       expect(await editor.locator("[data-direct-save]").isDisabled()).toBe(true);
       expect(await editor.getByText("Save anyway").count()).toBe(0);
+      await capture("other-device");
       await editor.getByLabel("Domain or IPv4").fill("office.example.com");
       await editor.getByRole("button", { name: "Test address" }).click();
       await editor.getByText(/certificate matches/).waitFor();
@@ -256,7 +257,13 @@ it.each(layouts)("offers published addresses and shows setup failures at %s px i
     await editor.getByText(/settings on the bridge changed/).waitFor();
     await capture("changed");
     const retry = editor.locator("[data-direct-retry]");
-    for (const [reason, text] of [["tailscale_https", /Enable HTTPS/], ["tailscale_permission", /needs permission/]]) {
+    for (const [reason, text] of [
+      ["tailscale_https", /Enable HTTPS/],
+      ["tailscale_permission", /needs permission/],
+      ["tailscale_off", /Open Tailscale/],
+      ["tailscale_failed", /get the Tailscale details/],
+      ["tailscale_changed", /Tailscale address changed/],
+    ]) {
       await page.evaluate((reason) => {
         Object.assign(window.listing, { profiles: [], addresses: [], tailscale: { reason } });
       }, reason);
@@ -295,6 +302,7 @@ it.each(layouts)("offers certificate renewal on a saved Tailscale address at %s 
         if (request.action !== "tailscale" || request.renew_id !== row.id || !request.accept_public_name) {
           throw new Error("Unexpected request");
         }
+        if (window.stale) return { reason: "changed" };
         delete listing.tailscale;
         row.managed = true;
         listing.revision++;
@@ -313,6 +321,13 @@ it.each(layouts)("offers certificate renewal on a saved Tailscale address at %s 
     await page.locator("[data-direct-manage]").click();
     await renew.waitFor();
     await capture("renew-manage");
+    await page.evaluate(() => { window.stale = true; });
+    await renew.click();
+    await editor.getByText(/settings on the bridge changed/).waitFor();
+    expect(await renew.count()).toBe(0);
+    await capture("renew-stale");
+    await page.evaluate(() => { window.stale = false; });
+    await editor.getByRole("button", { name: "Try again" }).click();
     await renew.click();
     await editor.waitFor({ state: "hidden" });
     await page.locator("[data-direct-manage]").click();

@@ -71,23 +71,24 @@ for (const viewport of sizes) {
         await capture(face);
       }
       const agentRow = rows.first();
+      const press = (target) => viewport.hasTouch ? target.tap() : target.click();
       await revealActions(page, agentRow, viewport);
       await rowAction(agentRow, "rename").waitFor();
       expect(await actionsAreReachable(agentRow)).toBe(true);
       const actions = await agentRow.locator("[data-row-action]").evaluateAll(nodes => nodes.map(node => node.dataset.rowAction));
       expect(actions[actions.indexOf("unpin") + 1]).toBe("rename");
       await capture("rename");
-      await rowAction(agentRow, "rename").click();
+      await press(rowAction(agentRow, "rename"));
       const editor = page.getByRole("dialog", { name: "Edit agent" });
       expect(await editor.getByRole("textbox", { name: "Name" }).inputValue()).toBe("Build");
-      await editor.getByRole("button", { name: "Cancel" }).click();
+      await press(editor.getByRole("button", { name: "Cancel" }));
       await editor.waitFor({ state: "detached" });
       await revealActions(page, taskRow, viewport);
       expect(await actionsAreReachable(taskRow)).toBe(true);
       await rowAction(taskRow, "unpin").waitFor();
       await capture("row");
       await page.mouse.move(0, 0);
-      await rows.first().locator(".conversation-name").click();
+      await press(agentRow.locator(".conversation-name"));
       const head = page.locator("#conversation-host [data-inbox-pin]:visible");
       await head.waitFor();
       expect(await head.getAttribute("aria-pressed")).toBe("true");

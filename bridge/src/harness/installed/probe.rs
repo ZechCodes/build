@@ -94,8 +94,12 @@ pub(crate) fn opencode_version(binary: &str, home: &std::path::Path) -> Option<V
 
 /// Test Pi's native version under an empty home with no provider environment.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn pi_rpc_version(binary: &std::path::Path, home: &std::path::Path) -> Option<Version> {
-    let mut command = child::command(binary.to_str()?, &["--version"], false);
+pub(in crate::harness) fn pi_rpc_version(
+    binary: &crate::harness::installation::Program,
+    home: &std::path::Path,
+) -> Option<Version> {
+    let mut command = child::command(binary.path().to_str()?, &[], false);
+    command.args(binary.entry()).arg("--version");
     command
         .env_clear()
         .env("HOME", home)
@@ -103,6 +107,24 @@ pub(crate) fn pi_rpc_version(binary: &std::path::Path, home: &std::path::Path) -
         .current_dir(home);
     let mut child = ProbeChild::spawn(command, PROBE_DEADLINE).ok()?;
     Version::parse(read_version_answer(&mut child).ok()?.trim()).ok()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::harness) fn node_version(binary: &std::path::Path) -> Option<Version> {
+    let home = tempfile::tempdir().ok()?;
+    let mut command = child::command(binary.to_str()?, &["--version"], false);
+    command
+        .env_clear()
+        .env("HOME", home.path())
+        .current_dir(home.path());
+    let mut child = ProbeChild::spawn(command, PROBE_DEADLINE).ok()?;
+    Version::parse(
+        read_version_answer(&mut child)
+            .ok()?
+            .trim()
+            .strip_prefix('v')?,
+    )
+    .ok()
 }
 
 fn read_version_answer(child: &mut ProbeChild) -> std::io::Result<String> {

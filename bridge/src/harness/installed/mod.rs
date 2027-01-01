@@ -34,6 +34,8 @@ use crate::models::{AgentProvider, ModelChoice};
 
 mod catalog;
 mod claude_account;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod discovery;
 pub mod executable;
 pub(crate) mod offer;
 pub(crate) mod probe;
@@ -253,8 +255,8 @@ pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
     catalog: ArcSwap<Vec<crate::models::ProviderCatalog>>,
     dynamic_catalog: ArcSwap<DynamicCatalog>,
-    opencode: Option<super::opencode_harness::OpenCodeHarness>,
-    pi_rpc: Option<super::pi_rpc_harness::PiRpcHarness>,
+    opencode: OnceLock<Option<super::opencode_harness::OpenCodeHarness>>,
+    pi_rpc: OnceLock<Option<super::pi_rpc_harness::PiRpcHarness>>,
     ttl: Duration,
     schedule: Option<Scheduler>,
     now: Clock,
@@ -319,8 +321,8 @@ impl Readings {
             entries: Mutex::new(HashMap::new()),
             catalog: ArcSwap::from_pointee(catalog::initial()),
             dynamic_catalog: ArcSwap::from_pointee(DynamicCatalog::default()),
-            opencode: None,
-            pi_rpc: None,
+            opencode: OnceLock::from(None),
+            pi_rpc: OnceLock::from(None),
             ttl,
             schedule,
             now,
@@ -476,32 +478,47 @@ impl Readings {
     ) -> Arc<Self> {
         let mut readings = Self::inert();
         let fixture = Arc::get_mut(&mut readings).unwrap();
-        fixture.opencode =
-            opencode.then(|| super::opencode_harness::OpenCodeHarness::fixture(home));
-        fixture.pi_rpc =
-            pi_rpc.then(|| super::pi_rpc_harness::PiRpcHarness::admission_fixture(home));
+        fixture.opencode = OnceLock::from(
+            opencode.then(|| super::opencode_harness::OpenCodeHarness::fixture(home)),
+        );
+        fixture.pi_rpc = OnceLock::from(
+            pi_rpc.then(|| super::pi_rpc_harness::PiRpcHarness::admission_fixture(home)),
+        );
         readings
     }
 
     pub(crate) fn dynamic_picker_enabled(&self) -> bool {
-        self.pi_rpc.is_some()
+        // A greeting can precede qualification. Advertise support for the
+        // catalog then, but no provider or creation capability until resolved.
+        self.pi_rpc.get().is_none_or(Option::is_some)
             || self
                 .opencode
-                .as_ref()
-                .is_some_and(|harness| harness.picker_enabled())
+                .get()
+                .is_none_or(|h| h.as_ref().is_some_and(|h| h.picker_visible()))
     }
 
     pub(crate) fn pi_rpc_mcp_creation_enabled(&self) -> bool {
         self.pi_rpc
-            .as_ref()
+            .get()
+            .and_then(Option::as_ref)
             .is_some_and(|harness| harness.mcp_creation_enabled())
     }
 
     pub(crate) fn session_harness(&self, provider: AgentProvider) -> &dyn Harness {
-        if let Some(harness) = self.opencode.as_ref().filter(|h| h.provider() == provider) {
+        if let Some(harness) = self
+            .opencode
+            .get()
+            .and_then(Option::as_ref)
+            .filter(|h| h.provider() == provider)
+        {
             return harness;
         }
-        if let Some(harness) = self.pi_rpc.as_ref().filter(|h| h.provider() == provider) {
+        if let Some(harness) = self
+            .pi_rpc
+            .get()
+            .and_then(Option::as_ref)
+            .filter(|h| h.provider() == provider)
+        {
             return harness;
         }
         harness_for(provider)
@@ -777,34 +794,7 @@ pub fn readings() -> &'static Arc<Readings> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
-    let opencode = super::opencode_harness::OpenCodeHarness::configured(context);
-    let pi_rpc = super::pi_rpc_harness::PiRpcHarness::configured(context);
-    if opencode.is_none() && pi_rpc.is_none() {
-        return Arc::clone(readings());
-    }
-    let mut readings = Readings::background();
-    let configured = Arc::get_mut(&mut readings).expect("new catalog");
-    configured.opencode = opencode;
-    configured.pi_rpc = pi_rpc;
-    if let Some((binary, home)) = readings.opencode.as_ref().and_then(|h| h.discovery()) {
-        super::opencode::picker::start(
-            &readings,
-            binary.into(),
-            home.into(),
-            context.bridge_exe.clone(),
-        );
-    }
-    if let Some((binary, home)) = readings.pi_rpc.as_ref().and_then(|h| h.discovery()) {
-        super::pi_rpc::picker::start(
-            &readings,
-            binary.into(),
-            home.into(),
-            context.bridge_exe.clone(),
-        );
-    }
-    readings
-}
+pub(crate) use discovery::readings_for_context;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {

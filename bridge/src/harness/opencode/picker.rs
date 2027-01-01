@@ -13,6 +13,7 @@ const REFRESH: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(5);
 
 pub(crate) fn start(readings: &Arc<Readings>, binary: PathBuf, home: PathBuf, bridge_exe: PathBuf) {
+    readings.publish_dynamic_offer(status(Discovery::Loading));
     let owner = Arc::downgrade(readings);
     let started = std::thread::Builder::new()
         .name("opencode-catalog".into())
@@ -76,16 +77,6 @@ fn publish_error(owner: &Weak<Readings>, error: Error, last_error: &mut Option<E
     if let Some(readings) = owner.upgrade() {
         if last_error.replace(error) != Some(error) {
             eprintln!("OpenCode catalog: {error}");
-        }
-        // Keep startup failures out of the picker. A size refusal is itself
-        // a catalog observation and gives the user a specific recovery path.
-        if error != Error::TooLarge
-            && readings
-                .dynamic_catalog_snapshot()
-                .offer(DynamicHarness::OpenCode)
-                .is_none()
-        {
-            return;
         }
         let code = match error {
             Error::Unavailable => DiscoveryError::Unavailable,

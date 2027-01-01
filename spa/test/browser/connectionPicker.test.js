@@ -485,3 +485,25 @@ it.each([false, true])("offers WebRTC alongside a working tunnel (desktop %s)", 
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
   }, { width: 760, height: 900 });
 }, 30_000);
+
+it.each(["switch", "pick"])("reports a failed %s without dialing when storage is unavailable", async (action) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = hostedDevice(false);
+    const requests = [];
+    page.on("request", request => {
+      if (request.url().startsWith(device.transport.origin)) requests.push(request.method());
+    });
+    await page.evaluate(() => { Object.defineProperty(window, "indexedDB", { value: undefined }); });
+    await openApp(page, basePath, { hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+    const toggle = picker(page).getByRole("switch");
+    if (action === "switch") await toggle.click();
+    else {
+      await routeOption(page, "hosted").getByRole("button").click();
+      await page.getByRole("button", { name: "Use connection", exact: true }).click();
+    }
+    await picker(page).getByText(/Couldn’t save this choice/).waitFor();
+    expect(await toggle.getAttribute("aria-checked")).toBe("true");
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    expect(requests).toEqual([]);
+  }, { width: 390, height: 800 });
+}, 30_000);

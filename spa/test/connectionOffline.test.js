@@ -2599,6 +2599,22 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(session.close).not.toHaveBeenCalled();
   });
 
+  it("keeps live WebRTC authoritative after a change notice leaves only encrypted Automatic", async () => {
+    onlyLaptop();
+    const session = (await connectDevice("dev-a")).session;
+    const events = await import("../src/core/changeEvents.js");
+    const dispatch = vi.spyOn(events, "dispatchChangeEvent").mockReturnValue(true);
+    http.resolved.set("dev-a", { kind: "webrtc", key: "webrtc", automaticKey: "automatic-e2ee", storageUnavailable: true });
+    http.onRemoteChoice("dev-a");
+    syncDeviceRecoveryPresence(App.devices);
+    await flush();
+    expect(session.close).not.toHaveBeenCalled();
+    expect(wire.openSession).toHaveBeenCalledOnce();
+    openedFor("dev-a")[0].onPush({ type: "state", revision: 1 });
+    expect(dispatch).toHaveBeenCalledWith({ type: "state", revision: 1 }, "dev-a");
+    expect(http.open).not.toHaveBeenCalled();
+  });
+
   it("cancels an old dial when another tab changes the choice before greeting", async () => {
     onlyLaptop();
     const events = await import("../src/core/changeEvents.js");
@@ -2940,6 +2956,18 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(account.fetchIceServers).not.toHaveBeenCalled();
     expect(terminalRtc).not.toHaveBeenCalled();
     expect(feed.items.map(({ title }) => title)).toContain("Before background");
+  });
+
+  it("retires live HTTPS when a change read leaves only encrypted Automatic", async () => {
+    const fixture = serveHttpStream();
+    http.resolved.set("dev-a", { kind: "http", key: "tunnel", source: "hosted", wssOnly: true });
+    await connectDevice("dev-a");
+    http.resolved.set("dev-a", { kind: "webrtc", key: "webrtc", automaticKey: "automatic-e2ee", storageUnavailable: true });
+    http.onRemoteChoice("dev-a");
+    await flush();
+    expect(fixture.streams[0].signal.aborted).toBe(true);
+    expect(http.open).toHaveBeenCalledOnce();
+    expect(wire.openSession).toHaveBeenCalledOnce();
   });
 
   it("closes a withdrawn tunnel even when its retry retained the WebRTC-only dial key", async () => {

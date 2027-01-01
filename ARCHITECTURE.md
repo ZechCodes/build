@@ -2937,7 +2937,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.93.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.93.0 adds optional `icons.v1` with `icon.list`, `icon.read`, `icon.set`
+  and `icons.changed` for project and agent icons (#950).
   3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
   and optional `processor_series` to `device.metrics_history` (#2190).
@@ -9560,26 +9562,37 @@ for its sub-tasks and `ICON_FLAG_CHECKERED` for what it blocks. The checkered
 flag is our own drawing, `assets/flag-checkered.svg`: three by two squares,
 because Lucide has none and more squares blur at 14px.
 
-Where agents wear their provider's logo (Inbox rows, chat headers, message
-headings, task avatars and notices), a project's own agent, the one
-`core/projectPin.js` picks from the cached roster, wears its project's coloured,
-lettered badge instead. `agentIconHtml` in `core/harnessIcon.js` makes that
-choice, so a surface passes it `isProjectAgent` and `projectBadge` rather than
-choosing itself. The badge is `projectBadgeIdentity` in
-`core/environmentIdentity.js`, which the toolbar and the Inbox's project
-headings use too, so a project has the same letters and colour everywhere. While
-the cache cannot say which agent is the project's, or what the project is
-called, the logo stands. The provider the logo would have shown is in the
-badge's tooltip. A badge is never drawn under 16px, where its letters stop being
-readable: a smaller slot grows to fit it.
+### Project and agent icons
 
-Where agents wear the robot (the Agents menu, search, the update shade,
-settings), the project's own agent wears the robot too. The agent strip shows
-neither: there it wears its project's initial in a squared-off bubble. The
-project icon stands for projects, never for an agent.
+An absent override keeps the existing presentation. On surfaces with provider
+logos the project's own agent (`core/projectPin.js`) follows the project's
+badge, and other agents follow their current provider. A provider reset does
+not change an explicit choice. The generic robot, folder, initials and strip
+patterns remain the defaults on surfaces that used them. A choice follows the
+identity everywhere. Creation controls and the provider picker still describe
+kinds of things. `agentIconHtml` in `core/harnessIcon.js` resolves an agent's
+choice. `identityBadgeHtml` in `core/environmentIdentity.js` resolves the
+project choice by device and project ID. The environment key determines only
+the colour of the default letters, shared by sibling projects. Custom images
+and system emoji occupy the original slot. Letter badges stay at least 16px.
 
-`test/thingIcons.test.js` fails when a surface picks its own icon for one of
-them.
+`icons.v1` is optional on both WebRTC and HTTPS. The app reads choices and
+opaque revisions with `icon.list` and requests missing image bytes separately
+by owner and revision with `icon.read`. A successful `icon.set` invalidates the
+list with `icons.changed`. Neither the list nor the event carries image bytes.
+No task, message or activity changes. A missing capability hides editing.
+The bridge holds one SQLite row per override, including the PNG if present.
+Replacing the choice, clearing it and retiring its owner discard those bytes.
+The browser crops local PNG, JPEG or WebP input (10 MiB, 25 megapixels) to a
+128px square. The bridge accepts a static 128 × 128 PNG of at most 96 KiB and
+stores a new encoding from pixels only. See the [security checks](<planning/v2/Identity Icons Security Checklist.md>)
+and the [emoji data review](fixtures/icons/README.md).
+
+`core/identityIcons.js` reads the device's cached choices and matching
+image revisions before the shell paints. The mirror follows IndexedDB writes
+between tabs. Rendering uses only this local projection. Missing bytes use
+the owner's default. Neither a stale request nor a provider or project
+change can turn a live choice into a copy.
 
 ### Header navigation
 

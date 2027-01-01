@@ -229,6 +229,8 @@ export function mountProjectAgentPicker(host, options = {}) {
     },
   };
   host.addEventListener("keydown", event => {
+    // Let Escape dismiss the nested effort or model select before the picker.
+    if (inputs.projectOnly && view.CSS?.supports?.("selector(select:open)") && popup.querySelector("select:open")) return;
     const action = keyActions[event.key];
     if (popup.hidden || !action || (event.key !== "Escape" && !isChoiceButton(event.target))) return;
     event.preventDefault();

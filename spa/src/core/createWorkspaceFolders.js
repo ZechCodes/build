@@ -45,20 +45,20 @@ export function closeFolderBrowser(host) {
 }
 
 // Only fs.list crosses the draft boundary. Selecting a path edits the draft.
-async function browseForFolder(host, source, { deviceId, sources, onChoose, fail }) {
+async function browseForFolder(host, source, { deviceId, sources, adding, onChoose, fail }) {
   if (!deviceId) return fail('Choose a device.');
   if (activeBrowsers.has(host)) return;
   const current = () => isOpen() && activeBrowsers.get(host) === opening;
   const restoreFocus = () => {
     if (activeBrowsers.get(host) !== opening) return null;
     activeBrowsers.delete(host);
-    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`);
+    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`) || host.querySelector('[data-project-add]');
   };
   const { dialog, close, isOpen } = openFolderBrowserDialog(host.parentElement, {
     title: 'Choose folder', headingId: 'create-folder-browser-title', bodyHtml: '<div data-folder-listing></div>',
     className: 'wizard-folder-browser', dismissOnBackdrop: true, restoreFocus,
   });
-  const opening = { deviceId, sources, source, close };
+  const opening = { deviceId, sources, source, adding, close };
   activeBrowsers.set(host, opening);
   try {
     await openBrowser({
@@ -79,29 +79,35 @@ async function browseForFolder(host, source, { deviceId, sources, onChoose, fail
 
 export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fail }) {
   const opening = activeBrowsers.get(host);
-  if (opening && (opening.deviceId !== deviceId || opening.sources !== sources || !sources.includes(opening.source))) {
+  if (opening && (opening.deviceId !== deviceId || opening.sources !== sources || (!opening.adding && !sources.includes(opening.source)))) {
     closeFolderBrowser(host);
   }
   const rename = source => { if (source.automaticName) source.name = uniqueSourceName(source[source.kind], sources, source); };
-  const browse = index => {
-    const source = sources[index];
-    void browseForFolder(host, source, { deviceId, sources, fail, onChoose: path => {
+  const browse = (source, adding = false) => {
+    void browseForFolder(host, source, { deviceId, sources, adding, fail, onChoose: path => {
+      if (adding) sources.push(source);
       source.path = path; rename(source); changed(); repaint();
     } });
   };
   const add = kind => {
     if (!deviceId) return fail('Choose a device.');
     const source = { kind, path: '', remote: '', name: '', base_branch: '', automaticName: true };
+    // Cancelling the project menu's chooser must leave no empty draft row.
+    if (menu && kind === 'path') return browse(source, true);
     sources.push(source); changed(); repaint();
-    if (source.kind === 'path') browse(sources.length - 1);
+    if (source.kind === 'path') browse(source);
     else host.querySelector(`[data-folder-value="${sources.length - 1}"]`)?.focus();
   };
   host.querySelectorAll('[data-folder-add]').forEach(button => { button.onclick = () => add(button.dataset.folderAdd); });
   const menu = host.querySelector('[data-project-add]');
-  if (menu) menu.onchange = () => add(menu.value);
+  if (menu) menu.onchange = () => {
+    const kind = menu.value;
+    menu.value = '';
+    add(kind);
+  };
   wireSourceInputs(host, sources, rename, changed);
   host.querySelectorAll('[data-folder-remove]').forEach(button => { button.onclick = () => { sources.splice(Number(button.dataset.folderRemove), 1); changed(); repaint(); }; });
-  host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => browse(Number(button.dataset.folderChoose)); });
+  host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => browse(sources[Number(button.dataset.folderChoose)]); });
 }
 function wireSourceInputs(host, sources, rename, changed) {
   for (const [attribute, property] of [['value', 'remote'], ['name', 'name'], ['branch', 'base_branch']]) {

@@ -421,7 +421,7 @@ fn assert_project_agent(f: &Fixture, result: &Value, choice: &Value) {
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0]["id"], agent.id);
     for key in ["provider", "model", "effort"] {
-        assert_eq!(agents[0][key], choice[key]);
+        assert_eq!(agents[0][key], choice[key].as_str().unwrap_or_default());
     }
 }
 
@@ -508,6 +508,52 @@ fn restart_with_discovery_loading_preserves_the_admitted_project_choice() {
         Readings::with_creation_fixtures(f._root.path(), true, false);
     f.store.writer().recover_mutations().unwrap();
     f.run(&id);
+    let outcome = successful_project_only(&f, &id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &choice);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dynamic_harness_default_is_supported_while_discovery_is_incomplete() {
+    let f = Fixture::new();
+    let readings =
+        crate::harness::installed::Readings::with_creation_fixtures(f._root.path(), true, false);
+    readings.publish_dynamic_offer(
+        serde_json::from_value(json!({
+            "id":"opencode", "label":"OpenCode", "discovery":{"state":"ready"},
+            "complete":false, "providers":[]
+        }))
+        .unwrap(),
+    );
+    f.state.lock().unwrap().cli_readings = readings;
+    let id = operation(1059115);
+    let choice = json!({"provider":"opencode"});
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    submit(&f, "environment.create_project", params, &id).unwrap();
+    f.run(&id);
+    let outcome = successful_project_only(&f, &id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &choice);
+}
+
+#[test]
+fn opening_a_just_published_project_does_not_replace_its_requested_agent() {
+    let f = Fixture::new();
+    let id = operation(1059116);
+    let choice = json!({"provider":"codex_app_server","model":"gpt-6-sol","effort":"high"});
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    submit(&f, "environment.create_project", params, &id).unwrap();
+    let state = f.state.clone();
+    let observer = observe_boundary(move |at| {
+        if at == Boundary::ProjectPersisted {
+            state
+                .lock()
+                .unwrap()
+                .project_ensure_conversation(&json!({"project_id":"proj-2"}))
+                .unwrap();
+        }
+    });
+    f.run(&id);
+    drop(observer);
     let outcome = successful_project_only(&f, &id).outcome.unwrap();
     assert_project_agent(&f, &outcome["result"], &choice);
 }

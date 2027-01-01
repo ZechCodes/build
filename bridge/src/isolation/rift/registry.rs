@@ -510,6 +510,32 @@ mod tests {
     }
 
     #[test]
+    fn suspension_reattaches_a_rift_checkout_after_its_old_row_was_collected() {
+        let (root, source, path, _) = fixture();
+        let db = make_schema(&path);
+        let project_root = path.parent().unwrap().parent().unwrap();
+        let checkout = root.path().join("checkout");
+        fs::create_dir(&checkout).unwrap();
+        let checkout_id = "01MASHH8WAX6F34V909161ZVWB";
+        fs::write(checkout.join(".rift"), format!("{checkout_id}\n")).unwrap();
+        let child = SourceMarker::read(&checkout).unwrap().unwrap();
+        db.execute(
+            "INSERT INTO rift VALUES (?1, NULL, ?2, 1), (?3, ?1, ?4, 2)",
+            params![source.id, source.path, child.id, child.path],
+        )
+        .unwrap();
+
+        let saved =
+            SuspendedCheckout::capture(project_root, Path::new(&source.path), &checkout).unwrap();
+        db.execute("DELETE FROM rift WHERE id = ?1", [&child.id])
+            .unwrap();
+        saved.check(Path::new(&source.path), &checkout).unwrap();
+        saved.restore(Path::new(&source.path), &checkout).unwrap();
+        assert_eq!(checkout_time(&db, &child, &source.id).unwrap(), Some(2));
+        saved.restore(Path::new(&source.path), &checkout).unwrap();
+    }
+
+    #[test]
     fn colliding_id_is_refused_without_overwriting_the_checkout() {
         let (_dir, marker, path, _registries) = fixture();
         let db = make_schema(&path);

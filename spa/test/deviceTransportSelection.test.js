@@ -179,6 +179,13 @@ describe("registered HTTPS addresses", () => {
   });
   const model = (rows, selected = automatic) => connectionOptions(listing(rows), null, true, selected);
   const homeId = "direct-" + home.option_id;
+  it("names a Direct HTTPS Tailscale option and keeps its full origin", () => {
+    const origin = "https://studio.tail123.ts.net:9443";
+    const direct = rowFor(model([{ ...home, origin }]), homeId);
+    expect(direct).toMatchObject({ label: "Tailscale", origin, source: "direct", operator: "Bridge" });
+    const personal = model([{ ...home, origin, termination: "unknown" }]);
+    expect(rowFor(personal, "personal-" + home.option_id).label).toBe("Personal HTTPS");
+  });
   it("orders only ready Direct addresses and allowed WebRTC for Automatic", () => {
     const unknown = { ...office, termination: "unknown" };
     const record = listing([home, unknown], { transport: { ...hostedRoute, rtc_allowed: true } });

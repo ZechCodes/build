@@ -105,6 +105,20 @@ describe("the machines, one row each", () => {
     expect(status([{ ...STUDIO, path, hostname: "foobar.com" }]).rows[0].label).toBe(label);
   });
 
+  it.each([
+    ["custom", "direct", "Studio.Tail123.TS.NET", "Tailscale"],
+    ["custom", "direct", "evil-ts.net", "evil-ts.net"],
+    ["custom", "direct", "ts.net.example.com", "ts.net.example.com"],
+    ["custom", "direct", "ts.net", "ts.net"],
+    ["custom", "direct", "100.64.0.1", "100.64.0.1"],
+    ["custom", "personal", "studio.ts.net", "studio.ts.net"],
+    ["custom", "manual", "studio.ts.net", "studio.ts.net"],
+    ["direct", undefined, "studio.ts.net", "WebRTC"],
+    ["tunnel", "hosted", "studio.ts.net", "Tunnel"],
+  ])("labels %s (%s) at %s as %s", (path, transportSource, hostname, label) => {
+    expect(status([{ ...STUDIO, path, transportSource, hostname }]).rows[0].label).toBe(label);
+  });
+
   it("says the plain word while nothing has answered for the path yet", () => {
     expect(status([STUDIO]).rows[0].label).toBe("Transport unknown");
     expect(status([{ ...STUDIO, path: "something new" }]).rows[0].label).toBe("Transport unknown");

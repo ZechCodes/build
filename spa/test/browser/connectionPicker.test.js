@@ -84,6 +84,46 @@ const reviewCard = (page) => picker(page).locator("[data-connection-recovery]");
 const routeOption = (page, id) => picker(page).locator(`[data-connection-choice="${id}"]`);
 const savedOption = (page) => picker(page).locator('[data-connection-choice][data-selected]');
 
+it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
+  "names Tailscale in the ring, overview and picker at %s px in %s", async (width, theme) => {
+    await session.withPage(async ({ page, basePath }) => {
+      const hostname = "studio.tail123.ts.net";
+      const origin = `https://${hostname}:9443`;
+      const endpoint = {
+        option_id: "dd2399c1-5494-46d5-893a-e8fb8af5d140", origin,
+        termination: "direct", enabled: true, endpoint_epoch: "first",
+      };
+      const device = {
+        ...workstation, status: "online", transport: { source: "webrtc", rtc_allowed: true },
+        pairing_generation: "a".repeat(64), transport_public_key_b64: hostedDevice(true).transport_public_key_b64,
+        http_endpoints: [endpoint],
+      };
+      await openApp(page, basePath, { devices: [device], theme, hash: "#/inbox", live: true });
+      await page.locator(".connection-status").click();
+      const row = page.locator('.connection-menu [data-device="workstation"]');
+      const label = row.locator(".md");
+      expect(await label.innerText()).toBe("Tailscale");
+      expect(await label.getAttribute("aria-description")).toBe(hostname);
+      expect(await label.evaluate((node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2).title;
+      })).toBe(hostname);
+      await captureLayout(page, `tailscale-ring-${width}-${theme}.png`);
+      await row.locator("[data-device-overview]").click();
+      const overview = page.locator("[data-device-connection]");
+      expect(await overview.innerText()).toBe("Tailscale");
+      expect(await overview.getAttribute("title")).toBe(hostname);
+      await page.locator("#device-dashboard-settings").click();
+      await page.locator('[data-settings-section="connection"]').click();
+      const option = routeOption(page, "direct-" + endpoint.option_id);
+      expect(await option.locator(".connection-option-label").innerText()).toBe("Tailscale");
+      expect(await option.locator(".connection-option-address").innerText()).toBe(origin);
+      await option.scrollIntoViewIfNeeded();
+      await expectNoSidewaysScroll(page);
+      await captureLayout(page, `tailscale-picker-${width}-${theme}.png`);
+    }, { width, height: 844, hasTouch: width === 390 });
+  }, 30_000);
+
 it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "light"]])(
   "shows cached connection options and requests an update on open at %s px in %s", async (width, theme) => {
     await session.withPage(async ({ page, basePath }) => {

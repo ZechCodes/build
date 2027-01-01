@@ -1245,3 +1245,14 @@ def test_without_policy_the_build_is_unchanged(setup):
     (args, _, build_env), = [c for c in runner.calls if "cargo" in c[0]]
     assert args[:4] == ["nice", "-n", "10", "cargo"]
     assert build_env["CARGO_TARGET_DIR"].endswith("/target")
+
+@pytest.mark.parametrize("selection", ["off", "auto"])
+def test_native_harness_settings_are_independent(setup, selection):
+    _, _, env = setup
+    env.state_root.mkdir(parents=True)
+    for name in ("pi", "opencode"):
+        path = env.state_root / f"{name}.toml"
+        path.write_text(f'binary = "{selection}"\n')
+        path.chmod(0o600)
+    assert env.pi_settings() == {"BRIDGE_PI_BIN": selection}
+    assert env.opencode_settings() == {"BRIDGE_OPENCODE_BIN": selection}

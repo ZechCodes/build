@@ -13,9 +13,9 @@ export async function directHttpsSetup(deviceId, request, { signal } = {}) {
   const call = context.call;
   const check = () => {
     signal?.throwIfAborted();
-    const current = row();
+    const current = row() || {};
     if (!call || call !== context.call || epoch !== App.accountEpoch || !generation || !transportKey
-        || generation !== current?.pairing_generation || transportKey !== current?.transport_public_key_b64) {
+        || generation !== current.pairing_generation || transportKey !== current.transport_public_key_b64) {
       throw new Error("Connect to this device before changing HTTPS settings.");
     }
   };

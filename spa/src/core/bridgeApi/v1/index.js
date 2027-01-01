@@ -156,6 +156,7 @@ function namesOf(greeting, version) {
   if (typeof greeting?.api_version !== "string" || !satisfies(version, range)) return new Set();
   const names = new Set(Array.isArray(greeting.capabilities) ? greeting.capabilities : []);
   if (!satisfies(version, ">=3.90.0 <4.0.0")) names.delete("connections.setup");
+  if (!satisfies(version, ">=3.92.0 <4.0.0")) names.delete("agent.rename");
   return names;
 }
 
@@ -307,7 +308,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     branches: { finishDelete: names.has("branches.finishDelete") },
     push: { registerKey: names.has("push.registerKey"), revokeKey: names.has("push.revokeKey") },
     agents: { createdBy: names.has("agents.createdBy"), projectWorkers: names.has("agents.projectWorkers"),
-      projectWorkerSurfaces: names.has("agents.projectWorkerSurfaces") },
+      projectWorkerSurfaces: names.has("agents.projectWorkerSurfaces"), rename: names.has("agent.rename") },
     projects: { updateSource: names.has("project.update_source"), syncBase: names.has("sources.syncBase"), syncBasePath: names.has("sources.syncBasePath") },
     environments: {
       list: names.has("environments"),

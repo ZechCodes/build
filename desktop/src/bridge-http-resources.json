@@ -20,6 +20,7 @@
       "agent_interrupt",
       "agent_list",
       "agent_remove",
+      "agent_rename",
       "agent_start",
       "alerts_answer",
       "alerts_clear",
@@ -341,6 +342,27 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "AgentRemoveParams",
         "result": "AgentRoster"
+      }
+    },
+    {
+      "method": "agent.rename",
+      "operationId": "agent_rename",
+      "verb": "PUT",
+      "path": "/v1/entities/{entity_id}/agents/{agent_id}/name",
+      "pathParams": [
+        "entity_id",
+        "agent_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "AgentRenameParams",
+        "result": "AgentRenamed"
       }
     },
     {

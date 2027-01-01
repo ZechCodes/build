@@ -131,7 +131,7 @@ const NO_CAPABILITIES = Object.freeze({
   branches: Object.freeze({ finishDelete: false }),
   push: Object.freeze({ registerKey: false, revokeKey: false }),
   inbox: Object.freeze({ messageFacts: false }),
-  agents: Object.freeze({ createdBy: false, projectWorkers: false, projectWorkerSurfaces: false }),
+  agents: Object.freeze({ createdBy: false, projectWorkers: false, projectWorkerSurfaces: false, rename: false }),
   projects: Object.freeze({ updateSource: false, syncBase: false, syncBasePath: false }),
   environments: Object.freeze({ list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false }),
@@ -1370,10 +1370,11 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   // And whether task body writes compare their original hash (#347).
   void rememberTaskChecklistSupport(deviceId, state.adapter.capabilities, () => bridgeFor(deviceId)?.adapter === adapter);
   // And which of the device dashboard's reads it serves (#275).
-  // A pre-3.90 greeting cannot enable setup in the cached picker either.
+  // Keep version-gated methods out of the cached controls on older bridges.
   const methods = Array.isArray(greeting.capabilities) ? greeting.capabilities : [];
   void rememberDeviceMethodSupport(deviceId, methods.filter((method) =>
-    method !== "connections.setup" || adapter.capabilities.connections?.setup));
+    (method !== "connections.setup" || adapter.capabilities.connections?.setup) &&
+    (method !== "agent.rename" || adapter.capabilities.agents?.rename)));
   onGreeting(greeting);
   armChangeEvents(greeting, deviceId);
   adoptGreetedSession(state, call, Boolean(beforeRefresh));

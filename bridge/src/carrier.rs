@@ -20,8 +20,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::execution::terminal_queue::{QueueCharge, TerminalQueue};
 use serde_json::{json, value::RawValue, Value};
-use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::mpsc;
 
 use crate::api::ApiError;
 use crate::timing::WaitTimer;
@@ -81,7 +82,7 @@ pub enum OutboundEnvelope {
 pub struct QueuedFrame {
     envelope: Envelope,
     #[serde(skip)]
-    _unsent: Option<Arc<OwnedSemaphorePermit>>,
+    _unsent: Option<Arc<QueueCharge>>,
 }
 
 impl std::ops::Deref for QueuedFrame {
@@ -100,7 +101,7 @@ impl OutboundEnvelope {
 
     fn frame(
         mut envelope: Envelope,
-        queue: Option<&Arc<Semaphore>>,
+        queue: Option<&Arc<TerminalQueue>>,
     ) -> Result<Self, DeliveryError> {
         let permit = if let Some(queue) = queue {
             // Base64 needs no JSON escaping. Measure only the small header
@@ -110,14 +111,7 @@ impl OutboundEnvelope {
                 serde_json::to_vec(&envelope).map_err(|_| DeliveryError::InvalidPayload)?;
             let bytes = header.len() + ciphertext.len();
             envelope.ciphertext = ciphertext;
-            if bytes > crate::rtc::chunk::MAX_REASSEMBLED_BYTES {
-                return Err(DeliveryError::TooLarge);
-            }
-            let permit = queue
-                .clone()
-                .try_acquire_many_owned(bytes as u32)
-                .map_err(|_| DeliveryError::Full)?;
-            Some(Arc::new(permit))
+            Some(Arc::new(queue.reserve(bytes)?))
         } else {
             None
         };
@@ -1352,7 +1346,7 @@ mod sender_tests {
     #[test]
     fn terminal_budget_accepts_one_exact_maximum_envelope_and_releases_on_drop() {
         let limit = crate::rtc::chunk::MAX_REASSEMBLED_BYTES;
-        let budget = Arc::new(Semaphore::new(limit));
+        let budget = Arc::new(TerminalQueue::new(limit));
         let mut envelope = Envelope {
             version: 1,
             session_id: "quoted\"session".into(),
@@ -1363,9 +1357,9 @@ mod sender_tests {
         let header = serde_json::to_vec(&envelope).unwrap().len();
         envelope.ciphertext = "A".repeat(limit - header);
         let queued = OutboundEnvelope::frame(envelope.clone(), Some(&budget)).unwrap();
-        assert_eq!(budget.available_permits(), 0);
+        assert_eq!(budget.available(), 0);
         drop(queued);
-        assert_eq!(budget.available_permits(), limit);
+        assert_eq!(budget.available(), limit);
         envelope.ciphertext.push('A');
         assert_eq!(
             OutboundEnvelope::frame(envelope, Some(&budget)).unwrap_err(),

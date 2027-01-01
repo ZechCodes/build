@@ -659,18 +659,10 @@ pub(in crate::app) fn end_of_session(
                 ) {
                     return;
                 }
-                // Told in the same acquisition that marks the tab, because a
-                // marked tab is a REPLACEABLE one: the next spawn takes this
-                // screen, clients and all, onto its own session without a
-                // word. A close pushed after the release would land on
-                // browsers already watching the replacement, in among its
-                // opening reset. The screen's lock and one send per client is
-                // bounded work, which is what makes it allowed here.
-                screen.flush();
-                // The clients hear the session ended and STAY: the grid they
-                // are watching is the last thing this agent painted, and the
-                // session that replaces it paints onto the same screen, with
-                // the same clients still on it.
+                // Order EOF with publication of the replaceable tab. A paused
+                // viewer registers a final reset and close under the screen
+                // lock. The writer can finish them without the app mutex,
+                // and a replacement cancels both before its opening reset.
                 screen.session_ended("agent_session_ended");
                 s.publish_owner_snapshot_projection(&instance.entity_id);
                 Some(ended)

@@ -18,7 +18,6 @@ use std::time::Duration;
 
 use portable_pty::PtySize;
 use serde_json::{json, Value};
-use tokio::sync::Semaphore;
 
 use crate::carrier::SessionSender;
 use crate::encoding::b64encode;
@@ -26,6 +25,7 @@ use crate::execution::session::{
     DeliveryError, SnapshotBusy, SnapshotWaitError, TerminalSnapshotLane,
     TerminalSnapshotReservation,
 };
+use crate::execution::terminal_queue::{OnDrain, TerminalQueue};
 use crate::harness::{AgentSession, TerminalView};
 
 /// Authoritative server-side screen: vt100 model + attach list + coalescing
@@ -88,7 +88,10 @@ struct AttachedClient {
     /// whether it applied the current snapshot baseline.
     sent_ack: bool,
     /// RTC encrypted bytes still available to this attachment's writer.
-    unsent: Arc<Semaphore>,
+    unsent: Arc<TerminalQueue>,
+    /// The final RTC reset and close belong to this exact registration and
+    /// session. Reattaching or restarting drops its drain notification.
+    ending: Option<Arc<PendingEnd>>,
     /// An RTC reset sets a new lag baseline but cannot ACK itself.
     waiting_for_ack: bool,
     /// A paused client missed frames and needs a snapshot before raw output.
@@ -123,7 +126,7 @@ impl AttachedClient {
         self.wss.is_none()
             && self.paused
             && !self.waiting_for_ack
-            && self.unsent.available_permits() == TERM_UNSENT_BUDGET_BYTES
+            && self.unsent.available() == TERM_UNSENT_BUDGET_BYTES
     }
 
     /// A full queue withholds the whole frame. Keep the last cursor the
@@ -137,11 +140,15 @@ impl AttachedClient {
                     self.paused = false;
                 }
                 self.sent_cursor = total;
-                true
+                self.waiting_for_ack = self.sent_ack;
+                // The app treats any reset after the close as a new live
+                // session. Queue the close immediately after the final reset.
+                self.ending
+                    .take()
+                    .is_none_or(|end| self.sender.push(closed_payload(term_id, &end.reason)))
             }
             Err(DeliveryError::Full) => {
                 self.paused = true;
-                self.waiting_for_ack = self.sent_ack && self.acked_cursor < self.sent_cursor;
                 true
             }
             Err(DeliveryError::TooLarge) => {
@@ -300,12 +307,13 @@ impl TermScreen {
             .map(|index| self.attached.remove(index))
             .filter(|old| old.sender.read_scope() == sender.read_scope())
             .map_or_else(
-                || Arc::new(Semaphore::new(TERM_UNSENT_BUDGET_BYTES)),
+                || Arc::new(TerminalQueue::new(TERM_UNSENT_BUDGET_BYTES)),
                 |old| old.unsent,
             );
         self.attached.push(AttachedClient {
             sender: sender.event_context(),
             unsent,
+            ending: None,
             waiting_for_ack: false,
             acked_cursor: self.total,
             sent_cursor: self.total,
@@ -323,7 +331,7 @@ impl TermScreen {
     /// comes back on one snapshot at the live cursor — a full screen, so it
     /// replaces whatever the client was left holding — and resumes from there.
     /// The writer may still be finishing its send when the ACK arrives.
-    /// The pump retries the resync on its next tick in that case.
+    /// The next pump tick retries, or the last charge does so at EOF.
     fn ack(&mut self, term_id: &str, session_id: &str, cursor: u64) {
         let total = self.total;
         let Some(index) = self.index_of_session(session_id) else {
@@ -348,14 +356,11 @@ impl TermScreen {
         // forever, with no frame left that could unpause it. Its own last sent
         // frame is the most it can ack, and acking that means its queue is
         // empty: resync it now.
-        if !client.paused {
-            return;
-        }
         // Only an actual ACK can confirm a reset. The lag baseline already
         // includes the reset cursor, even when this is an older ACK.
         client.waiting_for_ack =
             (first_ack || client.waiting_for_ack) && cursor < client.sent_cursor;
-        if client.waiting_for_ack {
+        if !client.paused || client.waiting_for_ack {
             return;
         }
         // PTY bytes arrive on their own channel, so an ack can land between a
@@ -402,7 +407,6 @@ impl TermScreen {
             }
             if client.sent_ack && client.lag(total) > TERM_UNACKED_BUDGET_BYTES {
                 client.paused = true;
-                client.waiting_for_ack = true;
                 return true;
             }
             client.push_rtc(term_id, payload.clone(), total)
@@ -510,9 +514,7 @@ impl TermScreen {
         self.reset_rtc(term_id);
     }
 
-    /// Tell every attached client this terminal ended, and why. A paused client
-    /// hears it too: flow control withholds output, never the fact that there
-    /// is no more of it coming.
+    /// Permanent close releases the screen and every registered client.
     fn push_closed(&self, term_id: &str, reason: &str) {
         let payload = closed_payload(term_id, reason);
         for client in &self.attached {
@@ -546,6 +548,45 @@ fn closed_payload(term_id: &str, reason: &str) -> Value {
 /// screen waiting for its first spawn, so the chain is one link long; this is
 /// the stop for a cycle that would otherwise be an unbounded walk.
 const MAX_SUPERSESSIONS_FOLLOWED: usize = 8;
+
+/// A paused viewer outlives the pump at agent EOF. The writer holds only
+/// a weak reference, and wakes us once when its last charged frame drops.
+struct PendingEnd {
+    screen: Weak<Mutex<TermScreen>>,
+    term_id: Arc<str>,
+    reason: String,
+}
+
+impl OnDrain for PendingEnd {
+    fn drained(self: Arc<Self>) {
+        // Never enter the screen synchronously from a frame destructor.
+        // The pump and RTC writer both run on Tokio. Synchronous callers
+        // (notably test carriers) can drop the final frame outside it.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(move || self.finish());
+        } else {
+            std::thread::spawn(move || self.finish());
+        }
+    }
+}
+
+impl PendingEnd {
+    fn finish(self: Arc<Self>) {
+        let Some(screen) = self.screen.upgrade() else {
+            return;
+        };
+        let mut screen = screen.lock().unwrap();
+        // A replacement may have started after the notification was taken.
+        if screen.attached.iter().any(|client| {
+            client
+                .ending
+                .as_ref()
+                .is_some_and(|end| Arc::ptr_eq(end, &self))
+        }) {
+            screen.resume_rtc(&self.term_id);
+        }
+    }
+}
 
 struct DeferredReset {
     screen: Weak<Mutex<TermScreen>>,
@@ -886,6 +927,16 @@ impl ScreenHandle {
     /// a replacement process continues the numbering its predecessor left.
     pub fn restart(&self) {
         let mut screen = self.screen.lock().unwrap();
+        // A replacement takes precedence over an undelivered final screen.
+        // Keep the byte charges, but start the new session at its own baseline.
+        let total = screen.total;
+        for client in &mut screen.attached {
+            if client.ending.take().is_some() {
+                client.paused = false;
+                client.waiting_for_ack = false;
+                client.acked_cursor = total;
+            }
+        }
         screen.parser = vt100::Parser::new(screen.rows, screen.cols, 2000);
         screen.pending.clear();
         // This reset resyncs every attached client, so a snapshot a previous
@@ -932,9 +983,8 @@ impl ScreenHandle {
     /// client that arrives afterwards the same thing. The screen is finished:
     /// its tab is gone, and nothing will paint it or close it again.
     ///
-    /// Bounded by construction — one encrypt and one unbounded channel send per
-    /// client — which is why this is the one screen call a caller may make with
-    /// the app mutex still in hand.
+    /// Bounded by construction — one close per client and no writer wait
+    /// while a caller has the app mutex in hand.
     pub fn close(&self, reason: &str) {
         self.screen.lock().unwrap().close(&self.term_id, reason);
     }
@@ -945,10 +995,25 @@ impl ScreenHandle {
     /// thing an agent painted, and the browser that is watching it must still
     /// be watching when the session that replaces it starts painting.
     pub fn session_ended(&self, reason: &str) {
-        self.screen
-            .lock()
-            .unwrap()
-            .push_closed(&self.term_id, reason);
+        let mut screen = self.screen.lock().unwrap();
+        // There is no next pump tick to pay a rate-limited flood snapshot.
+        screen.last_flood_snapshot_at = None;
+        screen.flush(&self.term_id);
+        self.queue_wss_resets(&mut screen);
+        let closed = closed_payload(&self.term_id, reason);
+        for client in &mut screen.attached {
+            if client.wss.is_some() || !client.paused {
+                client.sender.push(closed.clone());
+                continue;
+            }
+            let end = Arc::new(PendingEnd {
+                screen: Arc::downgrade(&self.screen),
+                term_id: self.term_id.clone(),
+                reason: reason.into(),
+            });
+            client.unsent.on_drain(&end);
+            client.ending = Some(end);
+        }
     }
 
     /// The last words on this screen: its final non-empty lines, trimmed and
@@ -1934,10 +1999,7 @@ mod tests {
         busy.register("busy", &sender);
         let budget = busy.attached[0].unsent.clone();
         // Simulate other frames already occupying all but one small push.
-        let held = budget
-            .clone()
-            .try_acquire_many_owned((TERM_UNSENT_BUDGET_BYTES - 1024) as u32)
-            .unwrap();
+        let held = budget.reserve(TERM_UNSENT_BUDGET_BYTES - 1024).unwrap();
         busy.process(b"first");
         busy.flush("busy");
         let first = pushes.try_recv().unwrap();
@@ -1984,11 +2046,8 @@ mod tests {
         screen.restart();
         let reset = pushes.try_recv().unwrap();
         let bytes = serde_json::to_vec(reset.envelope()).unwrap().len();
-        assert_eq!(budget.available_permits(), TERM_UNSENT_BUDGET_BYTES - bytes);
-        let _held = budget
-            .clone()
-            .try_acquire_many_owned(budget.available_permits() as u32)
-            .unwrap();
+        assert_eq!(budget.available(), TERM_UNSENT_BUDGET_BYTES - bytes);
+        let _held = budget.reserve(budget.available()).unwrap();
         screen.attach(&sender, None);
         screen.restart();
         screen.feed(b"live screen");

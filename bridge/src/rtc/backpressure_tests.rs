@@ -281,14 +281,16 @@ async fn aborted_writer_releases_asset_budget() {
 #[tokio::test]
 async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
     let (sender, outbound, _) = SessionSender::observable("term");
-    let budget = Arc::new(tokio::sync::Semaphore::new(chunk::MAX_REASSEMBLED_BYTES));
+    let budget = Arc::new(crate::execution::terminal_queue::TerminalQueue::new(
+        chunk::MAX_REASSEMBLED_BYTES,
+    ));
     sender
         .push_terminal_output(
             json!({"type":"term.output", "term_id":"busy", "cursor":1, "data":"eA=="}),
             &budget,
         )
         .unwrap();
-    let remaining = budget.available_permits();
+    let remaining = budget.available();
     assert!(remaining < chunk::MAX_REASSEMBLED_BYTES);
     let channel = TestChannel::new();
     channel.block_writes.store(true, Ordering::SeqCst);
@@ -309,8 +311,8 @@ async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
     })
     .await
     .unwrap();
-    assert_eq!(budget.available_permits(), remaining);
+    assert_eq!(budget.available(), remaining);
     writer.abort();
     assert!(writer.await.unwrap_err().is_cancelled());
-    assert_eq!(budget.available_permits(), chunk::MAX_REASSEMBLED_BYTES);
+    assert_eq!(budget.available(), chunk::MAX_REASSEMBLED_BYTES);
 }

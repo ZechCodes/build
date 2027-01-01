@@ -4,18 +4,18 @@
 use super::session::{
     DeliveryError, Opening, RequestContext, TerminalInterest, TerminalSnapshotReservation,
 };
+use super::terminal_queue::TerminalQueue;
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     sync::{Arc, Mutex},
 };
-use tokio::sync::Semaphore;
 
 type Output = Arc<dyn Fn(Value) -> bool + Send + Sync>;
 enum EventBudget<'a> {
     Ordinary,
     Snapshot(Arc<TerminalSnapshotReservation>),
-    Unsent(&'a Arc<Semaphore>),
+    Unsent(&'a Arc<TerminalQueue>),
 }
 type EventOutput = Arc<dyn Fn(Value, EventBudget<'_>) -> Result<(), DeliveryError> + Send + Sync>;
 type Liveness = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -175,7 +175,7 @@ impl CallContext {
     pub(crate) fn queued(
         session_id: &str,
         opening: Opening,
-        send: impl Fn(Value, Option<&Arc<Semaphore>>) -> Result<(), DeliveryError>
+        send: impl Fn(Value, Option<&Arc<TerminalQueue>>) -> Result<(), DeliveryError>
             + Send
             + Sync
             + 'static,
@@ -328,7 +328,7 @@ impl CallContext {
     pub(crate) fn push_terminal_output(
         &self,
         payload: Value,
-        unsent: &Arc<Semaphore>,
+        unsent: &Arc<TerminalQueue>,
     ) -> Result<(), DeliveryError> {
         let prepared = self.seal(payload).ok_or(DeliveryError::InvalidPayload)?;
         self.send_event(prepared, EventBudget::Unsent(unsent))

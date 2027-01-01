@@ -15,6 +15,8 @@ const connectionFixture = {
   },
   load(id) {
     if (id === "\0channel-recovery") return `
+      export const chooseDeviceTransport = async () => {};
+      export const connectDevice = async () => {};
       export const deviceRecoverySnapshot = () => window.__channelState.recoveries;
       export const onDeviceRecoveryChanged = listener => { window.__channelPaint = listener; return () => {}; };`;
     if (id === "\0channel-contexts") return `

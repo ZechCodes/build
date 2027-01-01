@@ -330,7 +330,7 @@ function createDeviceContext(deviceId) {
     active: () => contexts.get(deviceId) === context && Boolean(context.cacheScope?.active()),
     accountActive: () => Boolean(accountId) && accountEpoch === App.accountEpoch && accountId === authenticatedAccountId(),
   };
-  for (const field of ["session", "call", "peerLink", "offline", "offlineSince", "blocked"]) {
+  for (const field of ["session", "call", "peerLink", "offline", "offlineSince", "blocked", "retryingAfter"]) {
     Object.defineProperty(context, field, {
       enumerable: true,
       get: () => lifecycle.snapshot()[field],

@@ -52,7 +52,7 @@ function createOwner(deviceId) {
   let state = "new";
   let bundle = null;
   let offlineSince = null;
-  let blocked = null;
+  let lastBlock = null;
   let securityStop = null;
 
   const snapshot = () => ({
@@ -62,7 +62,10 @@ function createOwner(deviceId) {
     peerLink: bundle?.peerLink || null,
     offline: state !== "available",
     offlineSince,
-    blocked,
+    // Retrying releases the block for dialers. The picker and ring can
+    // still explain the last HTTPS failure until adoption or a new mark.
+    blocked: state === "away" ? null : lastBlock,
+    retryingAfter: state === "away" && lastBlock?.startsWith("http-") ? lastBlock : null,
     securityStop,
   });
 
@@ -75,7 +78,7 @@ function createOwner(deviceId) {
     bundle = null;
     state = mark.state;
     offlineSince = mark.offline ? mark.sinceMs || Date.now() : null;
-    blocked = mark.offline ? mark.blocked || null : null;
+    lastBlock = mark.offline ? mark.blocked || null : null;
     return departing;
   };
 
@@ -110,7 +113,7 @@ function createOwner(deviceId) {
       bundle = { session, peerLink, onDetached, identity };
       state = "available";
       offlineSince = null;
-      blocked = null;
+      lastBlock = null;
       dispose(departing, new Error("device connection replaced"));
       return {
         current: () => isCurrent(identity),
@@ -148,7 +151,6 @@ function createOwner(deviceId) {
     retry() {
       if (securityStop || state === "retired") return false;
       if (state === "blocked") state = "away";
-      blocked = null;
       return true;
     },
 
@@ -157,7 +159,7 @@ function createOwner(deviceId) {
       const availability = projectedAvailability(mark, Boolean(bundle));
       state = availability.state;
       offlineSince = availability.offlineSince;
-      blocked = availability.blocked;
+      lastBlock = availability.blocked;
       return true;
     },
 

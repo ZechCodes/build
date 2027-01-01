@@ -119,3 +119,18 @@ describe("established device lifecycle ownership", () => {
     expect(owner.snapshot()).toMatchObject({ state: "retired", securityStop: null, session: null });
   });
 });
+
+it("keeps the failure visible to recovery controls while retry clears the block", () => {
+  const owner = createDeviceLifecycles().forDevice("dev-a");
+  owner.blockCurrent("http-network");
+  owner.retry();
+  owner.retry();
+  expect(owner.snapshot()).toMatchObject({ blocked: null, retryingAfter: "http-network" });
+  owner.adopt(resources([]));
+  expect(owner.snapshot().retryingAfter).toBeNull();
+  owner.blockCurrent("http-network");
+  owner.retry();
+  owner.blockCurrent("transport-change");
+  owner.retry();
+  expect(owner.snapshot().retryingAfter).toBeNull();
+});

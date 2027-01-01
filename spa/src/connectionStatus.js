@@ -20,6 +20,7 @@
 
 import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./core/bridgeUpdates.js";
 import { App } from "./app.js";
+import { chooseDeviceTransport, connectDevice } from "./connection.js";
 import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
 import { connectionRowHtml } from "./core/connectionMenuRows.js";
@@ -229,7 +230,7 @@ function onOutsidePress(event) {
   setMenuOpen(host, false);
 }
 
-const MENU_ITEMS = "[data-device-overview], [data-settings-device], [data-app-settings]";
+const MENU_ITEMS = "[data-device-overview], [data-settings-device], [data-pin-action], [data-app-settings]";
 
 function routeOfItem({ dataset }) {
   if (dataset.deviceOverview) return deviceOverviewRoute(dataset.deviceOverview);
@@ -257,6 +258,24 @@ async function moveMenuFocus(event, host, button) {
   items[nextItemIndex(event.key, index, items.length)]?.focus();
 }
 
+async function recoverPin(button) {
+  const deviceId = button.closest("[data-device]").dataset.device;
+  const automatic = button.dataset.pinAction === "automatic";
+  const status = button.closest(".connection-pin-problem").querySelector("[role=status]");
+  button.disabled = true;
+  status.textContent = "";
+  try {
+    if (automatic) await chooseDeviceTransport(deviceId, { option: { id: "automatic" } });
+    else await connectDevice(deviceId, { reason: "connection-menu-retry" });
+  } catch {
+    // A failed dial already reports through the connection owner. If the
+    // choice itself failed to save, the old pin and its controls remain.
+    if (automatic && status.isConnected) status.textContent = "Couldn’t save Automatic. Try again.";
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function wirePress(host, button) {
   button.onclick = () => setMenuOpen(host, !menuIsOpen(button), { restoreFocus: true });
   host.onkeydown = (event) => { void moveMenuFocus(event, host, button); };
@@ -264,6 +283,10 @@ function wirePress(host, button) {
     const pressed = event.target.closest(MENU_ITEMS);
     if (!pressed || opensElsewhere(event)) return;
     event.preventDefault();
+    if (pressed.dataset.pinAction) {
+      void recoverPin(pressed);
+      return;
+    }
     button.focus({ preventScroll: true });
     void setMenuOpen(host, false);
     goFromInbox(routeOfItem(pressed));

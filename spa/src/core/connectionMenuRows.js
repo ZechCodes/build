@@ -4,6 +4,8 @@ import { deviceOverviewRoute } from "./deviceDashboardRoute.js";
 import { deviceMethodSupport } from "./deviceMethodSupport.js";
 import { deviceMetricsOf } from "./deviceMetrics.js";
 import { deviceReadings } from "./deviceReadings.js";
+import { connectionOptionsFor } from "./httpConnections.js";
+import { pinnedHttpsProblem, recoveryReason } from "./httpsRecovery.js";
 import { ICON_SETTINGS } from "./icons.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
@@ -51,6 +53,23 @@ const overviewLink = (row) =>
   `<a class="mt" href="${esc(hashFromRoute(deviceOverviewRoute(row.id)))}" data-device-overview="${esc(row.id)}"
     aria-describedby="${esc(readingsId(row))}">${esc(row.name)}</a>`;
 
+function recoveryHtml(row) {
+  const context = openedContext(row.id);
+  const reason = recoveryReason(context);
+  if (!reason?.startsWith("http-")) return "";
+  const problem = pinnedHttpsProblem(connectionOptionsFor(row.id), reason);
+  if (!problem) return "";
+  return `<div class="connection-pin-problem" data-patch-key="pin-problem">
+    <strong>${esc(problem.title)}</strong>
+    <span>${esc(problem.message)}</span>
+    <div>
+      <button type="button" class="btn" data-pin-action="retry">Try again</button>
+      <button type="button" class="btn" data-pin-action="automatic">Use Automatic</button>
+    </div>
+    <span role="status"></span>
+  </div>`;
+}
+
 export function connectionRowHtml(row, terminalFallback) {
   const limits = usageLimitsOf(row.id).map((limit) =>
     `<div class="connection-device-limit">${esc(usageLimitText(limit))}</div>`).join("");
@@ -60,6 +79,7 @@ export function connectionRowHtml(row, terminalFallback) {
       <span class="md" title="${esc(row.label)}">${esc(row.label)}</span>
       ${settingsButton(row)}
     </div>
+    ${recoveryHtml(row)}
     ${readingsHtml(row)}
     ${terminalFallback ? '<div class="connection-device-detail">Terminal over WebRTC</div>' : ""}
     ${limits}

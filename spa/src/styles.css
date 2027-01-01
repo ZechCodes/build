@@ -150,6 +150,12 @@
 }
 .connection-device-detail, .connection-device-limit { padding:0 6px 7px 0; font-size:11.5px; color:var(--dim); }
 .connection-device-limit { color:var(--amber); }
+.connection-pin-problem { display:grid; gap:4px; overflow-wrap:anywhere; padding:0 6px 8px 0; color:var(--ink2); }
+.connection-pin-problem strong { color:var(--ink); }
+.connection-pin-problem > div { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+/* Keep both controls above the overview link covering the rest of this row. */
+.connection-pin-problem .btn { position:relative; z-index:1; flex:auto; min-height:44px; padding:8px; }
+.connection-pin-problem [role=status]:empty { display:none; }
 .connection-device-readings { display:grid; gap:2px; padding:0 6px 8px 0; color:var(--dim); font-size:11.5px; }
 .connection-reading-values { display:flex; flex-wrap:wrap; gap:2px 12px; color:var(--ink2); font-variant-numeric:tabular-nums; }
 .connection-reading-values em { color:var(--dim); }

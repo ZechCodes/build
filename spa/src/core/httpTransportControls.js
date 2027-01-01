@@ -13,6 +13,7 @@ import { confirmAction } from "./confirm.js";
 import { terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
 import { httpNetworkPermission, requestHttpNetworkPermission } from "./httpNetworkPermission.js";
 import { retainMarkup } from "./retainedMarkup.js";
+import { connectionProblems, pinnedHttpsProblem, recoveryReason } from "./httpsRecovery.js";
 import { esc } from "./text.js";
 import "../styles/connectionOptions.css";
 
@@ -20,18 +21,6 @@ const automatic = Object.freeze({
   id: "automatic", label: "Automatic", state: "ready",
   reader: "Tries the last working Direct HTTPS or WebRTC connection first. Only your app and device can read your work. Choose a tunnel to use one.",
 });
-
-const connectionProblems = new Map([
-  ["http-sign-in", "Sign in with an account that can access this device."],
-  ["http-wrong-bridge", "This HTTPS address answered as a different device."],
-  ["http-permission", "Allow local network access in your browser to use this address."],
-  ["http-permission-denied", "Allow local network access for this site in your browser settings."],
-  ["http-rate-limited", "Too many connection requests. Wait a moment and try again."],
-  ["http-network", "Couldn’t reach or verify this HTTPS address. Check network access and certificate trust."],
-  ["http-auth", "Your account couldn’t authorize this HTTPS connection."],
-  ["http-unsupported", "Update the Build bridge to use this HTTPS connection."],
-  ["http-desktop-update", "Update the Build desktop app to use this HTTPS connection."],
-]);
 
 const actionProblems = new Map([
   ["binding_mismatch", "This connection changed. Review the latest details and choose it again."],
@@ -56,9 +45,9 @@ const pickerHtml = `<h3>Connection options</h3>
     </div>
     <div class="connection-actions">
       <button class="btn primary" type="button" data-connection-review hidden></button>
-      <button class="btn" type="button" data-connection-retry>Retry</button>
-      <button class="btn" type="button" data-connection-alternatives>Choose another</button>
+      <button class="btn" type="button" data-connection-retry>Try again</button>
       <button class="btn" type="button" data-connection-automatic>Use Automatic</button>
+      <button class="btn" type="button" data-connection-alternatives>Choose another</button>
     </div>
   </div>
   <p class="connection-action-status" role="status" data-connection-status></p>
@@ -134,6 +123,8 @@ function recoveryFor(model, context) {
   const { selectedOption, needsConsent } = model;
   if (!selectedOption) return null;
   if (needsConsent) return consentReminder(model, context);
+  const problem = pinnedHttpsProblem(model, recoveryReason(context));
+  if (problem) return { ...problem, canRetry: true };
   if (!needsRecovery(selectedOption, context)) return null;
   const message = selectedOption.reason || connectionProblems.get(context?.blocked)
     || "This device couldn’t connect using the selected option.";

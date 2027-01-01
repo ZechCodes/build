@@ -12,6 +12,8 @@ const connectionFixture = {
   },
   load(id) {
     if (id === "\0ring-recovery") return `
+      export const chooseDeviceTransport = async () => {};
+      export const connectDevice = async () => {};
       export const deviceRecoverySnapshot = () => [];
       export const onDeviceRecoveryChanged = () => () => {};`;
     if (id === "\0ring-contexts") return `

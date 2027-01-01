@@ -75,7 +75,7 @@ struct Checkout {
     restore_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 struct DiskId {
     device: u64,
     inode: u64,
@@ -530,6 +530,7 @@ impl Suspension {
         }
         // Validate every intact checkout before changing source refs or
         // separating the Git metadata from a private checkout.
+        let mut moved_links = Vec::new();
         for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
             let discard = slot(&area, "discard", index);
             let discard_path = guard.expected_root().join(&discard);
@@ -539,6 +540,11 @@ impl Suspension {
             if checkout.git.private() {
                 checkout.validate_staged(&discard_path, observed, budget)?;
             }
+            moved_links.push(observed.capture_moved_links(
+                &checkout.retained,
+                &|path| guard.suspension_open_file(&discard.join(path)),
+                budget,
+            )?);
             let saved = slot(&area, "saved", index);
             guard.suspension_mkdir(&saved).map_err(display)?;
             for retained in &checkout.retained {
@@ -549,12 +555,28 @@ impl Suspension {
                     .suspension_move(&discard.join(path), &destination)
                     .map_err(display)?;
             }
+            #[cfg(test)]
+            tests::RETAINED_MOVED.with(|hook| {
+                if let Some(run) = hook.borrow_mut().take() {
+                    run(&discard_path);
+                }
+            });
         }
-        for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
-            let discard = guard.expected_root().join(slot(&area, "discard", index));
+        for (index, ((checkout, observed), moved)) in self
+            .checkouts
+            .iter()
+            .zip(inventories)
+            .zip(&moved_links)
+            .enumerate()
+        {
+            let relative = slot(&area, "discard", index);
+            let discard = guard.expected_root().join(&relative);
             observed.verify_discard(
                 &Inventory::read(&discard, budget, true)?,
                 &checkout.retained,
+                moved,
+                &|path| guard.suspension_open_file(&relative.join(path)),
+                budget,
             )?;
             checkout.git.verify_saved_tip(&self.transaction)?;
             if !checkout.git.private() {

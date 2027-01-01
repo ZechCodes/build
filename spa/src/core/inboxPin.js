@@ -32,11 +32,13 @@ async function pinAgent(place, pinned, call, scope) {
   });
   const at = answer?.inbox_pinned_at;
   if (answer?.agent_id !== agentId || Boolean(at) !== pinned) throw new Error("Unexpected chat pin response.");
-  await patchAgentIfUnwritten(captured, agentId, agent => ({ ...agent, inbox_pinned_at: at }));
+  const written = await patchAgentIfUnwritten(captured, agentId, agent => ({ ...agent, inbox_pinned_at: at }));
+  return written ? answer : null;
 }
 
-function pinTask(place, pinned, call) {
-  return sendTaskAction(place, call, send => send("tasks.set_inbox_pin", { task_id: place.taskId, pinned }));
+async function pinTask(place, pinned, call) {
+  const answer = await sendTaskAction(place, call, send => send("tasks.set_inbox_pin", { task_id: place.taskId, pinned }));
+  return answer?.task;
 }
 
 export function setInboxPin(place, pinned) {
@@ -51,7 +53,8 @@ export function setInboxPin(place, pinned) {
   };
   return previewPin(place, pinned, async () => {
     try {
-      await (place.taskId ? pinTask : pinAgent)(place, pinned, call, scope);
+      const record = await (place.taskId ? pinTask : pinAgent)(place, pinned, call, scope);
+      return scope.active() ? record : null;
     } catch (error) {
       notifyCommandFailure(error, `Could not ${verb} this`, UNSUPPORTED);
     }

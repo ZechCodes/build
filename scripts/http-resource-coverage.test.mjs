@@ -745,7 +745,7 @@ const sourceFingerprintParts = {
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
   // #948: the device-scoped pin setter calls conversation.set_inbox_pin or tasks.set_inbox_pin.
-  "core/inboxPin.js": ["47a388a0", "320d7b58", "96ca7aa5", "6cef8c56", "cbe29c84", "e19e000d", "255d51a1", "a81c523c"],
+  "core/inboxPin.js": ["68149406", "5e28eec2", "64914add", "722d656b", "8668e787", "fd76f620", "40363799", "fab9310f"],
   "core/inboxRowActions.js": ["525bdcfa", "c4cdd36e", "2722ac7b", "d530baa9", "1673d174", "afa9ad7b", "0b650c0c", "f5fd60dc"],
   "core/inboxSeen.js": ["efce0d4c", "1c99ac46", "4b81c265", "b7f8c61d", "88d28728", "21b450b3", "d22ecf60", "0e8a5456"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.

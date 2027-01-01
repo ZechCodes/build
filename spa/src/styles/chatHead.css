@@ -59,9 +59,10 @@
    short name beside a long one is therefore never the one cut. */
 :is(.chat-head-identity, .chat-head-scope, .chat-head-project) {
   flex:1 1 0; min-width:0; max-inline-size:max-content; }
+.chat-head-project { min-height:var(--chat-head-row); }
 
 /* Reserve the folders icon and its gap before sharing the remaining text width. */
-.chat-head-crumbs > .chat-head-project { flex-basis:18px; min-height:var(--chat-head-row); }
+.chat-head-crumbs > .chat-head-project { flex-basis:18px; }
 
 .iconbtn[data-inbox-pin] svg { display:block; width:16px; height:16px; }
 .iconbtn[data-inbox-pin][aria-pressed=true] { color:var(--accent); }

@@ -9,6 +9,7 @@ use webrtc::error::Result;
 
 struct TestChannel {
     closed: AtomicBool,
+    block_writes: AtomicBool,
     events: mpsc::UnboundedSender<DataChannelEvent>,
     incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<DataChannelEvent>>,
 }
@@ -18,6 +19,7 @@ impl TestChannel {
         let (events, incoming) = mpsc::unbounded_channel();
         Arc::new(Self {
             closed: AtomicBool::new(false),
+            block_writes: AtomicBool::new(false),
             events,
             incoming: tokio::sync::Mutex::new(incoming),
         })
@@ -70,7 +72,14 @@ impl DataChannel for TestChannel {
         Ok(())
     }
     async fn send_text(&self, _: &str) -> Result<()> {
-        Ok(())
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(webrtc::error::Error::ErrDataChannelClosed);
+        }
+        if self.block_writes.load(Ordering::SeqCst) {
+            std::future::pending().await
+        } else {
+            Ok(())
+        }
     }
     async fn poll(&self) -> Option<DataChannelEvent> {
         self.incoming.lock().await.recv().await
@@ -205,4 +214,66 @@ async fn turn_renewal_fences_queued_output_and_terminal_input_before_close() {
     assert!(channels
         .iter()
         .all(|c| c.writer.is_finished() && c.reader.is_finished()));
+}
+
+async fn parked_writer(
+    fail: bool,
+) -> (CarrierHandle, Arc<ChannelSend>, tokio::task::JoinHandle<()>) {
+    let transport = crate::transport::generate_transport_keypair();
+    let (handler, _) = crate::carrier::testing::reporting_handler();
+    let intake = FrameIntake::new(handler, transport.clone());
+    let (carrier, outbound) = CarrierHandle::open_channel();
+    let key = crate::transport::generate_session_key();
+    intake
+        .open(
+            "app",
+            &session_init("app", &transport.public_key_b64, &key),
+            &carrier,
+        )
+        .unwrap();
+    let channel = TestChannel::new();
+    channel.closed.store(fail, Ordering::SeqCst);
+    channel.block_writes.store(!fail, Ordering::SeqCst);
+    let send = Arc::new(ChannelSend::default());
+    let writer = tokio::spawn(write_envelopes(
+        channel,
+        outbound,
+        carrier.clone(),
+        "app".into(),
+        "app",
+        send.clone(),
+    ));
+    if !fail {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !send.writing.load(Ordering::Acquire) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    (carrier, send, writer)
+}
+
+#[tokio::test]
+async fn failed_writer_releases_asset_budget() {
+    let (_carrier, send, writer) = parked_writer(true).await;
+    writer.await.unwrap();
+    assert!(!send.writing.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn retired_writer_releases_asset_budget() {
+    let (carrier, send, writer) = parked_writer(false).await;
+    carrier.retire();
+    writer.await.unwrap();
+    assert!(!send.writing.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn aborted_writer_releases_asset_budget() {
+    let (_carrier, send, writer) = parked_writer(false).await;
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+    assert!(!send.writing.load(Ordering::Acquire));
 }

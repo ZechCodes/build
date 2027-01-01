@@ -3,12 +3,20 @@ use super::*;
 use crate::runtime::{Receiver, timeout};
 use std::time::Duration;
 
-struct Candidates(Sender<RTCIceCandidate>);
+struct Candidates {
+    gathered: Sender<RTCIceCandidate>,
+    disconnected: Sender<()>,
+}
 
 #[async_trait::async_trait]
 impl PeerConnectionEventHandler for Candidates {
     async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
-        self.0.try_send(event.candidate).unwrap();
+        self.gathered.try_send(event.candidate).unwrap();
+    }
+    async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
+        if state == RTCIceConnectionState::Disconnected {
+            let _ = self.disconnected.try_send(());
+        }
     }
 }
 
@@ -16,6 +24,8 @@ struct Side {
     peer: Box<dyn PeerConnection>,
     app: Arc<dyn DataChannel>,
     assets: Arc<dyn DataChannel>,
+    voice: Arc<dyn DataChannel>,
+    disconnected: Receiver<()>,
     candidates: Receiver<RTCIceCandidate>,
     previous_port: u16,
 }
@@ -25,41 +35,41 @@ impl Side {
         Self::open_at(config, "127.0.0.1:0").await
     }
     async fn open_at(config: RTCConfiguration, addr: &str) -> Self {
-        let mut settings = SettingEngine::default();
+        Self::configured(config, addr, SettingEngine::default()).await
+    }
+    async fn configured(config: RTCConfiguration, addr: &str, mut settings: SettingEngine) -> Self {
         settings.set_turn_renewal(true);
         settings.set_relay_acceptance_min_wait(Some(Duration::ZERO));
-        let (tx, candidates) = channel(8);
+        let (gathered, candidates) = channel(8);
+        let (disconnected, lost) = channel(1);
         let peer = PeerConnectionBuilder::new()
             .with_configuration(config)
             .with_setting_engine(settings)
-            .with_handler(Arc::new(Candidates(tx)))
+            .with_data_channel_send_buffer_limit(1024 * 1024)
+            .with_handler(Arc::new(Candidates {
+                gathered,
+                disconnected,
+            }))
             .with_udp_addrs(vec![addr.to_owned()])
             .build()
             .await
             .unwrap();
-        let app = peer
-            .create_data_channel(
-                "app",
+        let channel = |label, id| {
+            peer.create_data_channel(
+                label,
                 Some(RTCDataChannelInit {
-                    negotiated: Some(0),
+                    negotiated: Some(id),
                     ordered: true,
                     ..Default::default()
                 }),
             )
-            .await
-            .unwrap();
-        let assets = peer
-            .create_data_channel(
-                "assets",
-                Some(RTCDataChannelInit {
-                    negotiated: Some(3),
-                    ordered: true,
-                    ..Default::default()
-                }),
-            )
-            .await
-            .unwrap();
+        };
+        let app = channel("app", 0).await.unwrap();
+        let voice = channel("voice", 2).await.unwrap();
+        let assets = channel("assets", 3).await.unwrap();
         Self {
+            disconnected: lost,
+            voice,
             assets,
             peer: Box::new(peer),
             app,
@@ -81,7 +91,7 @@ impl Side {
     async fn download(&self, other: &Self, index: usize) {
         let chunk = vec![index as u8; 16_000];
         self.assets
-            .send(bytes::BytesMut::from(&chunk[..]))
+            .try_send(bytes::BytesMut::from(&chunk[..]))
             .await
             .unwrap();
         Self::receive(&*other.assets, &chunk).await;
@@ -113,6 +123,131 @@ impl Side {
             rt.sleep(Duration::from_millis(5)).await;
         }
     }
+}
+
+async fn negotiate(a: &Side, b: &Side, restart: bool) {
+    let offer = a
+        .peer
+        .create_offer(Some(RTCOfferOptions {
+            ice_restart: restart,
+        }))
+        .await
+        .unwrap();
+    a.peer.set_local_description(offer.clone()).await.unwrap();
+    b.peer.set_remote_description(offer).await.unwrap();
+    let answer = b.peer.create_answer(None).await.unwrap();
+    b.peer.set_local_description(answer.clone()).await.unwrap();
+    a.peer.set_remote_description(answer).await.unwrap();
+}
+
+#[test]
+fn turn_renewal_recovers_sends_after_disconnect() {
+    recover_sends(true);
+}
+
+#[test]
+fn turn_renewal_recovers_sends_after_handoff_expires() {
+    recover_sends(false);
+}
+
+fn recover_sends(disconnect: bool) {
+    let rt = default_runtime().unwrap();
+    rt.block_on(Box::pin(async {
+        timeout(&*rt, Duration::from_secs(30), async {
+            let open = || {
+                let mut settings = SettingEngine::default();
+                if disconnect {
+                    // Let both agents go idle before the restart.
+                    settings.set_ice_timeouts(
+                        Some(Duration::from_millis(500)),
+                        None,
+                        Some(Duration::ZERO),
+                    );
+                }
+                Side::configured(
+                    RTCConfigurationBuilder::new().build(),
+                    "127.0.0.1:0",
+                    settings,
+                )
+            };
+            let mut a = open().await;
+            let mut b = open().await;
+            negotiate(&a, &b, false).await;
+            let host = RTCIceCandidateType::Host;
+            b.peer
+                .add_ice_candidate(a.gathered(host).await)
+                .await
+                .unwrap();
+            a.peer
+                .add_ice_candidate(b.gathered(host).await)
+                .await
+                .unwrap();
+            for side in [&a, &b] {
+                for channel in [&side.app, &side.voice, &side.assets] {
+                    assert!(matches!(
+                        channel.poll().await,
+                        Some(DataChannelEvent::OnOpen)
+                    ));
+                }
+            }
+            // One three-part download on the same ordered stream. Withhold
+            // its middle part until the previous path is unusable.
+            b.download(&a, 1).await;
+            b.send(&a, "before restart").await;
+            if disconnect {
+                a.disconnected.recv().await.unwrap();
+                b.disconnected.recv().await.unwrap();
+            }
+            let old = b.previous_port;
+            negotiate(&a, &b, true).await;
+            let from_a = a.gathered(host).await;
+            let from_b = b.gathered(host).await;
+            // The answerer's old socket survives only a connected restart.
+            assert_eq!(
+                std::net::UdpSocket::bind(("127.0.0.1", old)).is_ok(),
+                disconnect
+            );
+            if !disconnect {
+                // Exercise the real 15 s deadline without changing it for tests.
+                rt.sleep(Duration::from_secs(15)).await;
+                while std::net::UdpSocket::bind(("127.0.0.1", old)).is_err() {
+                    rt.sleep(Duration::from_millis(10)).await;
+                }
+            }
+            // No remote candidates yet. An error here permanently ends a bridge writer.
+            let app = b.app.send_text("queued").await;
+            let voice = b.voice.send_text("voice during restart").await;
+            let assets = b
+                .assets
+                .try_send(bytes::BytesMut::from(&[2; 16_000][..]))
+                .await;
+            assert!(
+                app.is_ok() && voice.is_ok() && assets.is_ok(),
+                "app={app:?} voice={voice:?} assets={assets:?}"
+            );
+            // Let the driver flush without a path. The unacknowledged bytes
+            // must still count against the channel's usual send buffer limit.
+            rt.sleep(Duration::from_millis(100)).await;
+            assert!(b.app.outstanding_bytes().await.unwrap() >= "queued".len());
+            assert!(b.voice.outstanding_bytes().await.unwrap() >= "voice during restart".len());
+            assert_eq!(b.assets.outstanding_bytes().await.unwrap(), 16_000);
+            b.peer.add_ice_candidate(from_a).await.unwrap();
+            a.peer.add_ice_candidate(from_b).await.unwrap();
+            b.wait_for_nomination().await;
+            a.wait_for_nomination().await;
+            Side::receive(&*a.app, b"queued").await;
+            Side::receive(&*a.voice, b"voice during restart").await;
+            Side::receive(&*a.assets, &[2; 16_000]).await;
+            b.send(&a, "after nomination").await;
+            b.voice.send_text("voice after nomination").await.unwrap();
+            Side::receive(&*a.voice, b"voice after nomination").await;
+            b.download(&a, 3).await;
+            a.peer.close().await.unwrap();
+            b.peer.close().await.unwrap();
+        })
+        .await
+        .expect("queued and subsequent messages must reach the same channels");
+    }));
 }
 
 #[test]
@@ -157,18 +292,7 @@ fn exercise_switches(
                     a.peer.set_configuration(config.clone()).await.unwrap();
                     b.peer.set_configuration(config).await.unwrap();
                 }
-                let offer = a
-                    .peer
-                    .create_offer(Some(RTCOfferOptions {
-                        ice_restart: restart,
-                    }))
-                    .await
-                    .unwrap();
-                a.peer.set_local_description(offer.clone()).await.unwrap();
-                b.peer.set_remote_description(offer).await.unwrap();
-                let answer = b.peer.create_answer(None).await.unwrap();
-                b.peer.set_local_description(answer.clone()).await.unwrap();
-                a.peer.set_remote_description(answer).await.unwrap();
+                negotiate(&a, &b, restart).await;
                 // Both drivers have rebound, but neither has the other's new address.
                 // Only the detached selected sockets can carry these messages.
                 let old_port = a.previous_port;
@@ -288,18 +412,7 @@ fn during_restart(fixed: bool, slow_dns: bool) {
                         .await
                         .unwrap();
                 }
-                let offer = a
-                    .peer
-                    .create_offer(Some(RTCOfferOptions {
-                        ice_restart: round != 0,
-                    }))
-                    .await
-                    .unwrap();
-                a.peer.set_local_description(offer.clone()).await.unwrap();
-                b.peer.set_remote_description(offer).await.unwrap();
-                let answer = b.peer.create_answer(None).await.unwrap();
-                b.peer.set_local_description(answer.clone()).await.unwrap();
-                a.peer.set_remote_description(answer).await.unwrap();
+                negotiate(&a, &b, round != 0).await;
                 if round == 0 {
                     b.peer
                         .add_ice_candidate(a.gathered(RTCIceCandidateType::Host).await)

@@ -592,6 +592,8 @@ fn r2205_c_private_reflog_only_commit() {
     git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
     let oid = rev(&checkout, "HEAD");
     git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
+    // Exercise the reflog alone, independently of the ORIG_HEAD recovery pin.
+    git_in(&checkout, &["update-ref", "-d", "ORIG_HEAD"]);
     let row = try_suspend(&f).expect("a recoverable reflog-only commit can be suspended");
     let transaction = &row.suspension.as_ref().unwrap().transaction;
     let pin = format!("refs/build/suspension/{transaction}/{oid}");
@@ -1081,6 +1083,8 @@ fn rr_p4_protocol_v0() {
     git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
     let dropped = rev(&checkout, "HEAD");
     git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
+    // Exercise the reflog alone, independently of the ORIG_HEAD recovery pin.
+    git_in(&checkout, &["update-ref", "-d", "ORIG_HEAD"]);
     assert!(!has(&source, &dropped));
     let row = try_suspend(&f).unwrap();
     assert!(has(&source, &dropped));
@@ -1148,6 +1152,14 @@ fn fetched_workspace(fixture: &Fixture) -> (PathBuf, PathBuf, String) {
     let url = origin.to_str().unwrap();
     git_in(&source, &["remote", "add", "origin", url]);
     git_in(&source, &["fetch", "origin", "main"]);
+    git_in(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
     git_in(&checkout, &["remote", "set-url", "origin", url]);
     fs::write(origin.join("upstream.txt"), "available on origin").unwrap();
     git_in(&origin, &["add", "upstream.txt"]);
@@ -1188,9 +1200,23 @@ fn suspension_reloads_remote_tracking_refs_from_source_without_pinning_fetched_w
         "the cached tip must not be imported or pinned"
     );
     back(&f, &row).unwrap();
-    let repo = git2::Repository::open(&checkout).unwrap();
-    assert_eq!(rev(&checkout, "HEAD"), head);
-    assert_eq!(rev(&checkout, "origin/main"), source_tip);
+    assert_restored_tracking_cache(&checkout, &head, &source_tip);
+    git_in(&checkout, &["fetch", "origin"]);
+    assert_eq!(rev(&checkout, "crash@{upstream}"), fetched);
+    assert_eq!(rev(&source, "origin/main"), source_tip);
+    assert!(!has(&source, &fetched));
+}
+
+fn assert_restored_tracking_cache(checkout: &Path, head: &str, source_tip: &str) {
+    let repo = git2::Repository::open(checkout).unwrap();
+    assert_eq!(rev(checkout, "HEAD"), head);
+    assert_eq!(rev(checkout, "origin/main"), source_tip);
+    assert_eq!(
+        repo.find_reference("refs/remotes/origin/HEAD")
+            .unwrap()
+            .symbolic_target(),
+        Some("refs/remotes/origin/main")
+    );
     assert!(repo
         .find_reference("refs/remotes/origin/fetched-only")
         .is_err());
@@ -1208,14 +1234,10 @@ fn suspension_reloads_remote_tracking_refs_from_source_without_pinning_fetched_w
         .exists());
 
     assert!(
-        crate::git_process::run_git(&checkout, &["status", "--porcelain"])
+        crate::git_process::run_git(checkout, &["status", "--porcelain"])
             .unwrap()
             .is_empty()
     );
-    git_in(&checkout, &["fetch", "origin"]);
-    assert_eq!(rev(&checkout, "crash@{upstream}"), fetched);
-    assert_eq!(rev(&source, "origin/main"), source_tip);
-    assert!(!has(&source, &fetched));
 }
 
 #[test]
@@ -1276,4 +1298,33 @@ fn suspension_rolls_back_when_the_remote_tracking_snapshot_changes_during_stagin
     assert_eq!(rev(&checkout, "origin/main"), after);
     assert!(!has(&source, &after));
     assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_preserves_a_commit_referenced_only_by_orig_head() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let recovery_tip = {
+        let repo = git2::Repository::open(&checkout).unwrap();
+        let original = repo.head().unwrap().peel_to_commit().unwrap();
+        let tree = original.tree().unwrap();
+        let author = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        repo.commit(
+            None,
+            &author,
+            &author,
+            "Local recovery",
+            &tree,
+            &[&original],
+        )
+        .unwrap()
+        .to_string()
+    };
+    git_in(&checkout, &["update-ref", "ORIG_HEAD", &recovery_tip]);
+    assert!(!has(&source, &recovery_tip));
+
+    let row = try_suspend(&f).unwrap();
+    assert!(has(&source, &recovery_tip));
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "ORIG_HEAD"), recovery_tip);
 }

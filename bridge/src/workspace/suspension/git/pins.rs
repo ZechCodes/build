@@ -365,3 +365,45 @@ fn write_if_missing(
     }
     Ok(oid)
 }
+
+#[cfg(test)]
+#[test]
+fn suspension_retries_pin_cleanup_after_a_tag_object_was_collected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(tmp.path()).unwrap();
+    let tree = repo
+        .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+        .unwrap();
+    let signature =
+        git2::Signature::new("Build", "test@build.ing", &git2::Time::new(0, 0)).unwrap();
+    let commit = repo
+        .commit(None, &signature, &signature, "saved commit", &tree, &[])
+        .unwrap();
+    let store = repo.odb().unwrap();
+    let tag = store.write(
+        ObjectType::Tag,
+        format!("object {commit}\ntype commit\ntag saved\ntagger Build <test@build.ing> 0 +0000\n\nsaved tag\n").as_bytes(),
+    ).unwrap();
+    let budget = crate::reclaim::ReclaimPolicy::default().budget(Default::default());
+    let key = uuid::Uuid::new_v4().to_string();
+    let transaction = uuid::Uuid::new_v4().to_string();
+    let pins = Pins {
+        repo: &repo,
+        source: tmp.path(),
+        transaction: &transaction,
+        objects: &[commit.to_string(), tag.to_string()],
+        compact: Some(&key),
+    };
+    pins.install(tmp.path(), &budget).unwrap();
+    let aggregate = pins.aggregate_name(&key).unwrap();
+    assert!(pins.target(&aggregate).unwrap().is_some());
+
+    // A previous cleanup removed the direct tag ref but left the aggregate.
+    // Delete the now-unreachable loose object to model Git pruning it.
+    pins.delete(&pins.name(tag), tag, &budget).unwrap();
+    let tag = tag.to_string();
+    fs::remove_file(repo.path().join("objects").join(&tag[..2]).join(&tag[2..])).unwrap();
+    assert!(!store.exists(Oid::from_str(&tag).unwrap()));
+    pins.release(&budget).unwrap();
+    assert!(pins.target(&aggregate).unwrap().is_none());
+}

@@ -1305,16 +1305,16 @@ fn suspension_held_task_comment_resumes_the_same_agent_and_delivers_once() {
 }
 
 #[test]
-fn suspension_tracker_only_comment_waits_but_an_explicit_mention_resumes() {
+fn suspension_tracker_only_comment_and_plain_mention_do_not_resume() {
     let mut f = CommentResumeFixture::new(false);
-    let literal = format!("Use the literal `@agent:{}` in this tracker note.", f.agent);
-    f.comment(&literal);
-    assert!(f.app.take_comment_workspace_resumes().is_empty());
-    assert!(f.app.take_pending_turns().is_empty());
-    let body = format!("@agent:{} please check this.", f.agent);
-    f.comment(&body);
-    f.deliver_resume();
-    assert!(f.workspace.directories[0].path.is_dir());
+    let ordinary = "An update for task trackers.".to_owned();
+    let mention = format!("Ask @agent:{} where this was discussed.", f.agent);
+    for body in [ordinary, mention] {
+        f.comment(&body);
+        assert!(f.app.take_comment_workspace_resumes().is_empty(), "{body}");
+        assert!(f.app.take_pending_turns().is_empty(), "{body}");
+        assert!(!f.workspace.directories[0].path.exists());
+    }
 }
 
 #[test]

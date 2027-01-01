@@ -97,6 +97,34 @@ fn workspace_reclaim_auto_suspension_reports_dirty_git_without_holding_back_anot
 }
 
 #[test]
+fn workspace_reclaim_auto_suspension_reports_a_failure_after_the_final_move() {
+    let (_tmp, state, project, ws, _task) = linked_workspace();
+    let checkout = workspace_row(&state, &ws).directories[0].path.clone();
+    let due = quiet_day() + 9 * HOUR_MS;
+    crate::workspace::suspension::after_retained_move_for_test(|discard| {
+        std::fs::write(discard.join("late-edit"), b"preserve this write").unwrap();
+    });
+
+    AppState::sweep_workspaces(&state, &automatic(), due);
+
+    assert!(workspace_row(&state, &ws).suspension.is_none());
+    assert_eq!(
+        std::fs::read(checkout.join("late-edit")).unwrap(),
+        b"preserve this write"
+    );
+    let notices = project_agent_notices(&state, &project);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let notice = &notices[0];
+    assert!(
+        notice.contains("couldn't suspend automatically"),
+        "{notice}"
+    );
+    assert!(notice.contains("changed after the final move"), "{notice}");
+    AppState::sweep_workspaces(&state, &automatic(), due + HOUR_MS);
+    assert_eq!(project_agent_notices(&state, &project), notices);
+}
+
+#[test]
 fn workspace_reclaim_auto_suspension_report_survives_restart_after_suspend_and_before_delivery() {
     let (tmp, state, project, ws, _task) = linked_workspace();
     let blocker = block_project_agent(&state, &project);
@@ -148,7 +176,7 @@ fn workspace_reclaim_auto_suspension_opt_out_is_reported_and_survives_manual_sus
 
 #[test]
 fn workspace_reclaim_auto_suspension_rechecks_activity_after_claiming() {
-    let (_tmp, state, _project, ws, _task) = linked_workspace();
+    let (_tmp, state, project, ws, _task) = linked_workspace();
     let due = quiet_day() + 9 * HOUR_MS;
     let root = workspace_row(&state, &ws).root;
     let file = root.join("local-activity");
@@ -165,6 +193,7 @@ fn workspace_reclaim_auto_suspension_rechecks_activity_after_claiming() {
     AppState::sweep_workspaces(&state, &automatic(), due);
     assert!(workspace_row(&state, &ws).suspension.is_none());
     assert_eq!(std::fs::read(file).unwrap(), b"new activity");
+    assert!(project_agent_notices(&state, &project).is_empty());
 }
 
 #[test]
@@ -194,4 +223,29 @@ fn workspace_reclaim_preserves_the_auto_suspension_report_after_manual_resume() 
         "{}",
         notices[0]
     );
+}
+
+#[test]
+fn workspace_reclaim_report_does_not_say_resumed_after_manual_resuspension() {
+    let (_tmp, state, project, ws, _task) = linked_workspace();
+    let blocker = block_project_agent(&state, &project);
+    let due = quiet_day() + 9 * HOUR_MS;
+    AppState::sweep_workspaces(&state, &automatic(), due);
+    assert!(workspace_row(&state, &ws).suspension.is_some());
+
+    for method in ["workspace.resume", "workspace.suspend"] {
+        let response = call(&state, method, json!({ "workspace_id": ws }));
+        assert_eq!(response["ok"], true, "{response}");
+    }
+    assert!(workspace_row(&state, &ws).suspension.is_some());
+    std::fs::remove_file(blocker).unwrap();
+
+    AppState::sweep_workspaces(&state, &automatic(), due + HOUR_MS);
+    let notices = project_agent_notices(&state, &project);
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0].contains("Suspended automatically"),
+        "{notices:?}"
+    );
+    assert!(!notices[0].contains("It has since resumed."), "{notices:?}");
 }

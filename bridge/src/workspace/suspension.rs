@@ -6,6 +6,11 @@ mod inventory;
 mod tests;
 pub(crate) use git::branch_protected;
 
+#[cfg(test)]
+pub(crate) fn after_retained_move_for_test(hook: impl FnOnce(&Path) + 'static) {
+    tests::RETAINED_MOVED.with_borrow_mut(|slot| assert!(slot.replace(Box::new(hook)).is_none()));
+}
+
 use self::inventory::Inventory;
 use super::{atomic_write, DirectoryStatus, Workspace, WorkspaceStatus, MANIFEST_FILE};
 use crate::reclaim::containment::{DiskSpace, ValidatedBoundary, WorkspaceBoundary};

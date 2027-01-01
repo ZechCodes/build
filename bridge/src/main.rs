@@ -885,7 +885,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     let local_transport = LocalTransport::new();
     // Created before both the heartbeat that learns of it and the peers it
     // ends, so neither can miss what the other says.
-    let authority = DeviceAuthority::default();
+    let authority = DeviceAuthority::with_session_checks(&runtime.config.api_url, &identity);
     let _presence_beats = {
         let _on_liveness = liveness.handle().enter();
         PresenceReporter::start_with_transport(

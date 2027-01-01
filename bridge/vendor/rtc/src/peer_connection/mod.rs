@@ -1821,7 +1821,8 @@ where
         self.configuration.ice_transport_policy = configuration.ice_transport_policy;
 
         // https://www.w3.org/TR/webrtc/#set-the-configuration (step #11)
-        if !configuration.ice_servers.is_empty() {
+        // A direct-only fallback must be able to remove the previous login.
+        if self.setting_engine.turn_renewal || !configuration.ice_servers.is_empty() {
             // https://www.w3.org/TR/webrtc/#set-the-configuration (step #11.3)
             for server in &configuration.ice_servers {
                 server.validate()?;
@@ -2096,6 +2097,16 @@ where
         self.rtp_transceivers[sender_id.0].sender_mut().take();
 
         Ok(())
+    }
+
+    /// Epoch of the candidate gather. Late native events cannot cross a rebind.
+    pub fn ice_generation(&self) -> u64 {
+        self.ice_transport().generation
+    }
+
+    /// The old authenticated path usable only for data during new ICE checks.
+    pub fn pending_ice_handoff(&self) -> Option<(shared::TransportContext, Instant)> {
+        self.ice_transport().handoff()
     }
 
     /// Current generation's accepted local ICE candidates, without a stats allocation.

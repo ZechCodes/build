@@ -208,7 +208,7 @@ impl RTCStunGatherer {
             )
         };
 
-        debug!("Resolving STUN server: {}", stun_server_addr_str);
+        debug!("Resolving STUN server");
 
         // Resolve hostname to IP address using runtime-agnostic helper
         let resolved_addrs = runtime.resolve_host(&stun_server_addr_str).await?;
@@ -225,10 +225,7 @@ impl RTCStunGatherer {
                 ))
             })?;
 
-        debug!(
-            "Resolved STUN server {} to {}",
-            stun_server_addr_str, stun_server_addr
-        );
+        debug!("Resolved STUN server");
 
         debug!("STUN client bound to {}", local_addr);
 

@@ -362,6 +362,19 @@ describe("Edit agent from the Inbox", () => {
     await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
   });
 
+  it("renames a suspended workspace’s agent without resuming the checkout or sending a turn", async () => {
+    const agent = agentFact();
+    answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
+    await boot({ agent, hello, workspace: { status: "suspended" } });
+    await choose(AGENT_KEY, "rename");
+    save("Parked work");
+    await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Parked work"), WAIT);
+    expect(await cachedAgent()).toEqual({ ...agent, name: "Parked work" });
+    expect(sent("workspace.resume")).toEqual([]);
+    expect(sent("thread.post")).toEqual([]);
+    expect(sent("agent.start")).toEqual([]);
+  });
+
   it("saves once and leaves a newer roster push in place", async () => {
     let resolveSave;
     answers["agent.rename"] = () => new Promise((resolve) => { resolveSave = resolve; });

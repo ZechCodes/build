@@ -16,7 +16,7 @@ You need:
 
 It understands English only.
 
-**Who can hear you.** Audio goes from your browser to the bridge, then to the models on the same computer. Build and the voice kit don’t save the sound. WebRTC connections are encrypted end to end. On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge, so Cloudflare can read it.
+**Who can hear you.** Audio goes from your browser to the bridge, then to the models on the same computer. Build and the voice kit don’t save the sound. If you turn on **Save private voice logs**, which is off by default, the text of what you say and what it replies can be saved on that computer. WebRTC connections are encrypted end to end. On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge, so Cloudflare can read it.
 
 **Other programs on that computer.** Programs running under your account, including your coding agents, can use or block the voice service. A malicious one could pose as it and hear you. Only use voice on a computer where you trust everything that runs.
 

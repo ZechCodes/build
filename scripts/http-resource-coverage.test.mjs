@@ -546,7 +546,8 @@ const sourceFingerprintParts = {
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
   // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
   // #968: Automatic can defer adoption after the same checked greeting. No RPC or signaling change.
-  "connection.js": ["8f25c9ee", "49a20fee", "fba93541", "49157cb6", "394d4c27", "1b70ec63", "b0dd0651", "a2b590f1"],
+  // #963: A lost peer listed offline can dial again on the next online poll. Both RPC forwarders are unchanged.
+  "connection.js": ["5a0671e6", "64558c21", "10b6f730", "555a958c", "453d61bd", "fc9451ac", "2985fe27", "015aaa33"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -708,7 +709,8 @@ const sourceFingerprintParts = {
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
-  "core/httpBrowserEndpoint.js": ["2dd71793", "5ffe02bb", "02e6104d", "0ab0ceb4", "8c2395a1", "71b84947", "64ad9ab2", "25fedc99"],
+  // #963 keeps the existing session PATCH and resource routes through issuer outages.
+  "core/httpBrowserEndpoint.js": ["f245380e", "2de5eb3a", "8b119c0f", "a4c4022b", "1b51f3bd", "4d973b8d", "34765a94", "c589968f"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.

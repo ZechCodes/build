@@ -218,6 +218,9 @@ paths:
         Exceeding the cap returns 429 overloaded. An accepted renewal keeps
         the Opening identity. Its live SSE stream follows the deadline in
         force. In-flight resource requests keep their exact authority.
+        During an issuer outage the exact current bearer can renew its live
+        Opening for another 30 s, even past token expiry. This never grants
+        reusable evidence for other Openings or a new credential.
         A failed renewal does not extend authority. Verified revocation can
         end the stream. An ended lifecycle cannot be revived. A live Voice
         binding survives same-identity bearer rotation with both read and

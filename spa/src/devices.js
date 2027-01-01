@@ -6,11 +6,10 @@
 // once when the tab comes back to the front. Three things follow every read: a
 // machine this client holds that the account no longer has at all is retired,
 // a machine that is online with no live session is opened (a late device
-// joining, or one that came back), and a machine this client holds that the
-// account no longer lists online is marked away. A live connection failing is the other,
-// faster signal, and it is the connection layer's (connection.js).
+// joining, or one that came back), and a disconnected machine the account no
+// longer lists online is marked away. Live paths report their own loss.
 
-import { knownContexts, noteAccountPresence } from "./core/deviceContexts.js";
+import { canAnswer, knownContexts, noteAccountPresence } from "./core/deviceContexts.js";
 import { App } from "./app.js";
 import { fetchDevices } from "./api.js";
 import { rememberDeviceFilter } from "./core/deviceFilter.js";
@@ -289,13 +288,13 @@ function retireWhatTheAccountNoLongerHas(listed, heldWhenAsked) {
   return retired;
 }
 
-/** Every machine this client is still holding that the account no longer calls
- *  online: its bridge stopped saying it was there. */
+/** Heartbeats may be stale when the issuer returns. Only a removal above
+ *  can retire a working connection on the strength of the listing alone. */
 function markWhatTheAccountNoLongerLists(retired) {
   for (const context of knownContexts()) {
     if (retired.has(context.deviceId)) continue;
     const listedOnline = deviceFor(context.deviceId)?.status === "online";
     noteAccountPresence(context, listedOnline);
-    if (!listedOnline) deviceWentAway(context.deviceId);
+    if (!listedOnline && !canAnswer(context)) deviceWentAway(context.deviceId);
   }
 }

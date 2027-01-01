@@ -2287,19 +2287,24 @@ describe("per-device connections", () => {
     expect(liveIds()).toEqual(["dev-a", "dev-b"]);
   });
 
-  // And the other way: the bridge stopped posting its heartbeat, the api
-  // stopped calling it online, and the machine this client holds goes away —
-  // plainly away, not blocked: nothing here failed to reach it.
-  it("marks a machine away when the account stops calling it online", async () => {
+  it("keeps a working WebRTC path through stale offline presence and retires it on removal", async () => {
     await connectEveryDevice();
+    const session = lastSession("dev-b");
 
     devices = [online("dev-a", "Laptop"), away("dev-b", "Desktop")];
     await vi.advanceTimersByTimeAsync(15000);
     await flush();
 
+    expect(liveIds()).toEqual(["dev-a", "dev-b"]);
+    expect(contextFor("dev-b").session).toBe(session);
+    expect(session.close).not.toHaveBeenCalled();
+
+    devices = [online("dev-a", "Laptop")];
+    await vi.advanceTimersByTimeAsync(15000);
+    await flush();
     expect(liveIds()).toEqual(["dev-a"]);
-    expect(contextFor("dev-b").offline).toBe(true);
-    expect(contextFor("dev-b").blocked).toBe(null);
+    expect(contextFor("dev-b")).toBeNull();
+    expect(session.close).toHaveBeenCalledOnce();
     expect(held()).toBe(false);
   });
 
@@ -2538,6 +2543,8 @@ describe("a machine a page stands on, which the account calls offline", () => {
     knownDeviceContext("dev-b");
 
     devices = [recentlyAway("dev-a", "Laptop"), recentlyAway("dev-b", "Desktop")];
+    syncDeviceRecoveryPresence(devices);
+    await loseTheLink("dev-a");
     await readPresence();
 
     expect(openedFor("dev-b")).toHaveLength(1);
@@ -2725,7 +2732,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
     return { renew, patch };
   }
 
-  function serveHttpStream({ greetingMs = 0 } = {}) {
+  function serveHttpStream({ firstLifetime = 300, greetingMs = 0 } = {}) {
     const issuer = "https://127.0.0.1:9443";
     const origin = "https://127.0.0.1:8443";
     const identity = { origin, deviceId: "dev-a", endpointEpoch: "endpoint", familyId: "family" };
@@ -2736,6 +2743,11 @@ describe("explicit HTTP selection with independent relay presence", () => {
     const streams = [];
     const openings = [];
     const streamSlots = new Set();
+    const patches = [];
+    const pings = [];
+    const credentialReplies = [];
+    let issuerStatus = 200;
+    let rotationFailure;
     const overloaded = vi.fn();
     let cleanup = Promise.resolve();
     let title = "Before background";
@@ -2745,9 +2757,14 @@ describe("explicit HTTP selection with independent relay presence", () => {
     const fetchImpl = vi.fn(async (url, { method, headers, signal }) => {
       const { pathname: path, origin: target } = new URL(url);
       if (target === issuer && path === "/api/devices/dev-a/http-credentials") {
+        credentialReplies.push(issuerStatus);
+        if (issuerStatus === "offline") throw new TypeError("Cannot reach the issuer");
+        if (issuerStatus !== 200) return new Response(null, { status: issuerStatus });
+        const first = credentialReplies.length === 1;
         return json({
           origin, issuer, account_id: "account", device_id: "dev-a", endpoint_epoch: "endpoint", family_id: "family",
-          expires_at: Math.floor(Date.now() / 1000) + 300, access_token: "fixture-bearer", scope: "bridge:read bridge:write",
+          expires_at: Math.floor(Date.now() / 1000) + (first ? firstLifetime : 300),
+          access_token: first ? "fixture-bearer" : "rotated-bearer", scope: "bridge:read bridge:write",
         });
       }
       if (target !== origin) throw new Error("Unexpected fixture origin");
@@ -2769,6 +2786,10 @@ describe("explicit HTTP selection with independent relay presence", () => {
       }
       const id = headers["X-Build-Session"];
       if (method === "PATCH" && path.startsWith("/v1/sessions/")) {
+        patches.push(headers.Authorization);
+        if (rotationFailure && headers.Authorization === "Bearer rotated-bearer") {
+          return Response.json({ error: rotationFailure, error_code: rotationFailure }, { status: 503 });
+        }
         const session = path.split("/").at(-1);
         return json({ session_id: session, opening_generation: session, grant_expires_at });
       }
@@ -2789,6 +2810,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
         } });
         return new Response(stream, { headers: { "content-type": "text/event-stream" } });
       }
+      if (path === "/v1/health") pings.push(headers.Authorization);
       if (path === "/v1/session-greetings" && greetingMs) {
         expect(headers.Authorization).toBe("Bearer fixture-bearer");
         await new Promise(resolve => setTimeout(resolve, greetingMs));
@@ -2807,6 +2829,8 @@ describe("explicit HTTP selection with independent relay presence", () => {
     http.open.mockImplementation(openHttpDeviceConnection);
     return {
       streams, openings, streamSlots, overloaded, rename: (next) => { title = next; },
+      credentialReplies, patches, pings, issuerRepliesWith: (status) => { issuerStatus = status; },
+      refuseRotation: (code) => { rotationFailure = code; },
       offline: () => { unavailable = true; },
       holdCleanupUntil: (release) => { cleanup = release; },
       stallNext: (method, path) => (stall = { method, path }),
@@ -2819,6 +2843,86 @@ describe("explicit HTTP selection with independent relay presence", () => {
   };
 
   afterEach(() => vi.restoreAllMocks());
+
+  async function carryStream(fixture, seconds) {
+    for (let left = seconds; left > 0; left -= 10) {
+      await vi.advanceTimersByTimeAsync(Math.min(10, left) * 1000);
+      expect(fixture.streams[0].signal.aborted).toBe(false);
+      fixture.streams[0].send(": keepalive\n\n");
+    }
+  }
+
+  it.each([["hosted", 44], ["direct", 44], ["hosted", 344], ["direct", 344]])(
+    "keeps %s HTTPS and a WebRTC peer usable through a %s-second issuer restart", async (source, seconds) => {
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const fixture = serveHttpStream({ firstLifetime: 75 });
+      http.resolved.set("dev-a", { ...hostedRoute, source, key: source });
+      const { readPresence } = await import("../src/devices.js");
+      await connectEveryDevice();
+      mountConnectionStatus();
+      const httpSession = contextFor("dev-a").session;
+      const rtcSession = contextFor("dev-b").session;
+      expect(httpSession.transportSource).toBe(source);
+      unreachable.add("dev-b"); // No new rendezvous is available.
+      account.fetchDevices.mockRejectedValue(new Error("issuer unavailable"));
+      for (const [status, duration] of [[503, 30], [404, seconds - 30], [200, 20]]) {
+        fixture.issuerRepliesWith(status);
+        // After a long restart the listing can predate the next heartbeat.
+        if (status === 200) account.fetchDevices.mockResolvedValue([away("dev-a", "Laptop"), away("dev-b", "Desktop")]);
+        await readPresence();
+        await carryStream(fixture, duration);
+        expect(deviceRecoverySnapshot()).toEqual([]);
+        expect(document.querySelector(".connection-status").getAttribute("aria-label")).toBe("Connected to 2 devices");
+        expect(contextFor("dev-a").session).toBe(httpSession);
+        expect(contextFor("dev-b").session).toBe(rtcSession);
+        await expect(httpSession.call("ping")).resolves.toEqual({});
+        expect(fixture.pings.at(-1)).toBe(status === 200 ? "Bearer rotated-bearer" : "Bearer fixture-bearer");
+        await expect(rtcSession.call("ping")).resolves.toEqual({ deviceId: "dev-b" });
+      }
+      expect(fixture.credentialReplies).toEqual(expect.arrayContaining([503, 404]));
+      expect(fixture.credentialReplies.at(-1)).toBe(200);
+      expect(fixture.patches.slice(0, -1).every((auth) => auth === "Bearer fixture-bearer")).toBe(true);
+      expect(fixture.patches.at(-1)).toBe("Bearer rotated-bearer");
+      expect(fixture.openings).toEqual(["opening-1"]);
+      expect(wire.openSession).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("retains the verified credential when the issuer disappears between rotation and PATCH", async () => {
+    const fixture = serveHttpStream({ firstLifetime: 75 });
+    const { session } = await connectDevice("dev-a");
+    fixture.refuseRotation("unavailable");
+    await carryStream(fixture, 21);
+    expect(fixture.patches).toEqual(["Bearer rotated-bearer", "Bearer fixture-bearer"]);
+    await expect(session.call("ping")).resolves.toEqual({});
+    expect(fixture.pings.at(-1)).toBe("Bearer fixture-bearer");
+    fixture.refuseRotation(null);
+    await carryStream(fixture, 20);
+    expect(fixture.patches.at(-1)).toBe("Bearer rotated-bearer");
+    expect(fixture.openings).toEqual(["opening-1"]);
+  });
+
+  it.each([401, 403])("ends the opening immediately when credential rotation is refused with %s", async (status) => {
+    const fixture = serveHttpStream({ firstLifetime: 75 });
+    await connectDevice("dev-a");
+    fixture.issuerRepliesWith(status);
+    await vi.advanceTimersByTimeAsync(15_000);
+    fixture.streams[0].send(": keepalive\n\n");
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(fixture.streams[0].signal.aborted).toBe(true);
+    expect(fixture.patches).toEqual([]);
+  });
+
+  it("ends a previously verified opening on the first issuer refusal after bearer expiry", async () => {
+    const fixture = serveHttpStream({ firstLifetime: 35 });
+    await connectDevice("dev-a");
+    fixture.issuerRepliesWith("offline");
+    await carryStream(fixture, 45);
+    fixture.issuerRepliesWith(401);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(fixture.streams[0].signal.aborted).toBe(true);
+    expect(fixture.openings).toEqual(["opening-1"]);
+  });
 
   it("prefers an authenticated tunnel ready at 800 ms over WebRTC ready at 370 ms", async () => {
     const id = "dev-a";

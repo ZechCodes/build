@@ -168,7 +168,7 @@ pub trait SessionPeer: Send + Sync {
         None
     }
 
-    /// Withdraw optional channels as soon as this peer loses its registry entry, before
+    /// Withdraw all channels as soon as this peer loses its registry entry, before
     /// any asynchronous connection cleanup.
     fn retire_features(&self) {}
 
@@ -196,6 +196,21 @@ pub trait SessionPeerFactory: Send + Sync {
 /// record that keeps the heartbeat asking while it is registered.
 type RegisteredPeer = (Opening, Arc<dyn SessionPeer>, HeldPeer);
 
+#[derive(Default)]
+struct Registry {
+    live: HashMap<String, RegisteredPeer>,
+    // Issuer handles identify one sign-in and never become active again.
+    refused: std::collections::HashSet<uuid::Uuid>,
+}
+
+impl Registry {
+    fn refused(&self, opening: &Opening) -> bool {
+        opening
+            .rtc_session()
+            .is_some_and(|id| self.refused.contains(&id))
+    }
+}
+
 /// Which peer connection each E2EE session has, and when it stops being its.
 ///
 /// **Boundary** the whole lifecycle behind three verbs the signaling arms call
@@ -210,7 +225,7 @@ pub struct SessionPeers {
     /// The opening is the fence: a session id is opened, ended and opened
     /// again, and a close or a candidate from an opening that has ended must
     /// not act on the peer the id's next opening negotiated.
-    peers: Mutex<HashMap<String, RegisteredPeer>>,
+    peers: Mutex<Registry>,
     /// The runtime every peer's work is driven on: the daemon's liveness
     /// runtime (`crate::liveness`), so a peer's channels and its close never
     /// share a worker with a task that takes the app lock. `None` drives on
@@ -256,9 +271,7 @@ impl SessionPeers {
         driver.spawn(async move {
             let end = || match held.upgrade() {
                 Some(peers) => {
-                    peers.close_matching(|opening| {
-                        peers.authority.withdrawn_for(opening.renewable_turn())
-                    });
+                    peers.close_matching(None);
                     Watching::On
                 }
                 None => Watching::Done,
@@ -275,7 +288,7 @@ impl SessionPeers {
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| SessionPeers {
             factory,
-            peers: Mutex::new(HashMap::new()),
+            peers: Mutex::default(),
             driver,
             authority,
             me: me.clone(),
@@ -415,7 +428,7 @@ impl SessionPeers {
     /// everything else the session held and nothing there waits on a socket.
     pub fn end_session(&self, session_id: &str) {
         let ended = {
-            let mut peers = self.peers.lock().unwrap();
+            let peers = &mut self.peers.lock().unwrap().live;
             match peers.get(session_id) {
                 Some((opening, ..)) if !opening.is_open() => {
                     peers.remove(session_id).map(|(_, peer, _)| peer)
@@ -431,22 +444,31 @@ impl SessionPeers {
 
     /// Invalidate the matching sign-ins before asynchronous teardown. A
     /// queued restart cannot bring a refused opening back into the map.
-    fn close_matching(&self, matches: impl Fn(&Opening) -> bool) {
-        let removed: Vec<_> = self
-            .peers
-            .lock()
-            .unwrap()
-            .extract_if(|_, (opening, peer, _)| {
-                if !matches(opening) {
-                    return false;
-                }
-                if opening.renewable_turn() {
-                    opening.invalidate();
-                }
-                peer.retire_features();
-                true
-            })
-            .collect();
+    fn close_matching(&self, refused: Option<uuid::Uuid>) {
+        let removed: Vec<_> = {
+            let mut registry = self.peers.lock().unwrap();
+            if let Some(id) = refused {
+                // Include openings that are still inside the peer factory.
+                registry.refused.insert(id);
+            }
+            registry
+                .live
+                .extract_if(|_, (opening, peer, _)| {
+                    let withdraw = match refused {
+                        Some(id) => opening.rtc_session() == Some(id),
+                        None => self.authority.withdrawn_for(opening.renewable_turn()),
+                    };
+                    if !withdraw {
+                        return false;
+                    }
+                    peer.retire_features();
+                    if opening.renewable_turn() {
+                        opening.invalidate();
+                    }
+                    true
+                })
+                .collect()
+        };
         for (session_id, (_, peer, _)) in removed {
             diagnostic(&session_id, "device_unauthorized_closing_peer");
             self.spawn_off(async move { peer.close().await });
@@ -470,7 +492,7 @@ impl SessionPeers {
                 loop {
                     if check.refused(id).await {
                         if let Some(peers) = registry.upgrade() {
-                            peers.close_matching(|current| current.rtc_session() == Some(id));
+                            peers.close_matching(Some(id));
                         }
                         return;
                     }
@@ -508,11 +530,11 @@ impl SessionPeers {
         client_hint: Option<uuid::Uuid>,
     ) -> Result<(Arc<dyn SessionPeer>, bool), RtcError> {
         {
-            let peers = self.peers.lock().unwrap();
-            if self.authority.withdrawn_for(opening.renewable_turn()) {
+            let registry = self.peers.lock().unwrap();
+            if registry.refused(opening) || self.authority.withdrawn_for(opening.renewable_turn()) {
                 return Err(RtcError::Unauthorized);
             }
-            if let Some((riding, peer, _)) = peers.get(session_id) {
+            if let Some((riding, peer, _)) = registry.live.get(session_id) {
                 if riding.is(opening) {
                     return Ok((peer.clone(), false));
                 }
@@ -520,20 +542,22 @@ impl SessionPeers {
         }
         let opened = self.factory.open_for_client(session_id, client_hint)?;
         let registered = {
-            let mut peers = self.peers.lock().unwrap();
+            let mut registry = self.peers.lock().unwrap();
             if !opening.is_open() {
                 Registered::Ended
-            } else if self.authority.withdrawn_for(opening.renewable_turn()) {
+            } else if registry.refused(opening)
+                || self.authority.withdrawn_for(opening.renewable_turn())
+            {
                 Registered::Unauthorized
             } else {
-                match peers.get(session_id) {
+                match registry.live.get(session_id) {
                     Some((riding, peer, _)) if riding.is(opening) => {
                         Registered::Riding(peer.clone())
                     }
                     Some((riding, ..)) if riding.is_open() => Registered::Ended,
                     _ => {
                         let held = self.watch_sign_in(opening);
-                        let displaced = peers.insert(
+                        let displaced = registry.live.insert(
                             session_id.to_string(),
                             (opening.clone(), opened.clone(), held),
                         );
@@ -591,7 +615,7 @@ impl SessionPeers {
     /// it. Their sessions stay open: a later offer negotiates a fresh peer.
     fn close_superseded(&self, answering: Option<&str>) {
         let superseded: Vec<(String, Arc<dyn SessionPeer>)> = {
-            let peers = self.peers.lock().unwrap();
+            let peers = &self.peers.lock().unwrap().live;
             peers
                 .iter()
                 .filter(|(id, (opening, peer, _))| {
@@ -623,7 +647,7 @@ impl SessionPeers {
             let Some(peers) = peers.upgrade() else {
                 return;
             };
-            let mut registered = peers.peers.lock().unwrap();
+            let registered = &mut peers.peers.lock().unwrap().live;
             if registered
                 .get(&session_id)
                 .is_some_and(|(_, current, _)| Arc::ptr_eq(current, &peer))
@@ -687,6 +711,7 @@ impl SessionPeers {
         self.peers
             .lock()
             .unwrap()
+            .live
             .get(session_id)
             .filter(|(riding, ..)| riding.is(&opening))
             .map(|(_, peer, _)| peer.clone())
@@ -697,7 +722,7 @@ impl SessionPeers {
     /// peer stops being the session's, so an answer still in flight cannot
     /// put a closed one back.
     fn take(&self, session_id: &str, opening: &Opening) -> Option<Arc<dyn SessionPeer>> {
-        let mut peers = self.peers.lock().unwrap();
+        let peers = &mut self.peers.lock().unwrap().live;
         match peers.get(session_id) {
             Some((riding, peer, _)) if riding.is(opening) => {
                 peer.retire_features();
@@ -710,7 +735,7 @@ impl SessionPeers {
     /// Test-only: how many sessions hold a peer.
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.peers.lock().unwrap().len()
+        self.peers.lock().unwrap().live.len()
     }
 }
 
@@ -1046,6 +1071,7 @@ impl SessionPeer for WebrtcPeer {
     }
 
     fn retire_features(&self) {
+        self.signaling.retire_channels();
         if let Some(voice) = self.peer_voice.lock().unwrap().take() {
             voice.retire();
         }
@@ -1394,6 +1420,7 @@ struct Trickling {
     signaling: Mutex<Option<SessionSender>>,
     bundle_mid: Mutex<Option<String>>,
     diagnostic_channels: Mutex<Vec<(Arc<FrameIntake>, CarrierHandle)>>,
+    channels_retired: AtomicBool,
     opening_id: OnceLock<String>,
     opening_key: OnceLock<std::collections::hash_map::RandomState>,
     opening_fallback_warning: OnceLock<()>,
@@ -1466,10 +1493,22 @@ impl Trickling {
     }
 
     fn diagnostic_channel(&self, intake: Arc<FrameIntake>, channel: CarrierHandle) {
-        self.diagnostic_channels
-            .lock()
-            .unwrap()
-            .push((intake, channel));
+        let mut channels = self.diagnostic_channels.lock().unwrap();
+        if self.channels_retired.load(Ordering::Acquire) {
+            channel.retire();
+        } else {
+            channels.push((intake, channel));
+        }
+    }
+
+    // The negotiation lock may be held by a restart. Both the app and
+    // terminal carrier register here, even if their openings differ.
+    fn retire_channels(&self) {
+        let channels = self.diagnostic_channels.lock().unwrap();
+        self.channels_retired.store(true, Ordering::Release);
+        for (_, channel) in channels.iter() {
+            channel.retire();
+        }
     }
 
     fn trickle(&self, candidate: Value) {
@@ -1604,16 +1643,15 @@ impl PeerConnectionEventHandler for PeerEvents {
 /// The line that says which ICE servers this peer's own agent was built with:
 /// what survived [`IcePolicy::allowed_ice_servers`] out of what the browser
 /// offered, and whether each carries a credential — a `turn:` url without one
-/// allocates nothing. Never the credential itself. Urls are Debug-formatted
-/// for the same reason session ids are: they are wire values.
+/// allocates nothing. Omit wire-supplied URLs and credentials.
 fn configured_servers(offered: usize, configured: &[RTCIceServer]) -> String {
     let servers: Vec<String> = configured
         .iter()
         .map(|server| {
             let credential = !server.username.is_empty() && !server.credential.is_empty();
             format!(
-                "{{urls={:?} credential={}}}",
-                server.urls,
+                "{{url_count={} credential={}}}",
+                server.urls.len(),
                 if credential { "yes" } else { "no" }
             )
         })
@@ -1663,6 +1701,9 @@ impl std::fmt::Display for GatheredTypes {
 /// stderr stream as the `rtc:` lines around them.
 struct GathererLog;
 
+#[cfg(test)]
+pub(crate) static QUEUE_FAILURES: AtomicU64 = AtomicU64::new(0);
+
 /// The modules that gather: webrtc's STUN and TURN gatherers, and the TURN
 /// client they allocate through.
 const GATHERER_LOG_TARGETS: [&str; 2] = ["webrtc::peer_connection::transports", "rtc_turn"];
@@ -1675,7 +1716,8 @@ static GATHERER_LINES: crate::logline::Throttle =
 
 impl log::Log for GathererLog {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        (metadata.target() == "turn_diagnostics" && metadata.level() <= log::Level::Info)
+        (cfg!(test) && metadata.target() == "rtc_channel_queue")
+            || (metadata.target() == "turn_diagnostics" && metadata.level() <= log::Level::Info)
             || (metadata.level() <= log::Level::Warn
                 && GATHERER_LOG_TARGETS
                     .iter()
@@ -1684,6 +1726,12 @@ impl log::Log for GathererLog {
 
     fn log(&self, record: &log::Record) {
         if !self.enabled(record.metadata()) {
+            return;
+        }
+        #[cfg(test)]
+        if record.target() == "rtc_channel_queue" {
+            let count = QUEUE_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+            crate::logline::say(format_args!("rtc: queue_failure={count} {}", record.args()));
             return;
         }
         // TURN diagnostics already enforce their own allocation budget and
@@ -1976,6 +2024,7 @@ impl DataChannelCarrier {
             writer: tokio::spawn(write_envelopes(
                 channel.clone(),
                 envelopes,
+                carrier.clone(),
                 session_id.clone(),
                 label,
                 send.clone(),
@@ -2149,17 +2198,27 @@ async fn watch_for_stall(
 async fn write_envelopes(
     channel: Arc<dyn DataChannel>,
     mut envelopes: mpsc::UnboundedReceiver<OutboundEnvelope>,
+    carrier: CarrierHandle,
     session_id: String,
     label: &'static str,
     send: Arc<ChannelSend>,
 ) {
-    while let Some(outbound) = envelopes.recv().await {
+    while let Some(outbound) = tokio::select! {
+        biased;
+        _ = carrier.retired() => None,
+        frame = envelopes.recv() => frame,
+    } {
         let Some(json) = as_channel_text(&outbound) else {
             continue;
         };
         send.writing.store(true, Ordering::Release);
         for message in chunk::split(&json) {
-            if channel.send_text(&message).await.is_err() {
+            let result = tokio::select! {
+                biased;
+                _ = carrier.retired() => return,
+                result = channel.send_text(&message) => result,
+            };
+            if result.is_err() {
                 // What the frame was and how long the channel had carried, not
                 // just that a write failed: the line that closed task #30's
                 // session said neither, so the log could not say whether a
@@ -2213,7 +2272,11 @@ async fn pump_channel_events(
 ) {
     let riding = RidingChannel { intake, carrier };
     let mut reassembler = chunk::Reassembler::default();
-    while let Some(event) = channel.poll().await {
+    while let Some(event) = tokio::select! {
+        biased;
+        _ = riding.carrier.retired() => None,
+        event = channel.poll() => event,
+    } {
         match event {
             DataChannelEvent::OnOpen => {
                 // The one place that knows when the wire actually came up, which
@@ -2257,6 +2320,7 @@ async fn accept_channel_message(
     // the event stream here would read past the backpressured ordered frame.
     let accepted = tokio::select! {
         biased;
+        _ = riding.carrier.retired() => None,
         accepted = riding.accept(reassembler, message) => Some(accepted),
         _ = channel_closed(channel) => None,
     };
@@ -3411,8 +3475,8 @@ mod ice_diagnostic_tests {
         assert_eq!(
             line,
             "ice_servers offered=2 configured=[\
-             {urls=[\"turn:172.18.0.1:3478?transport=udp\"] credential=yes}, \
-             {urls=[\"stun:stun.example:3478\"] credential=no}]"
+             {url_count=1 credential=yes}, \
+             {url_count=1 credential=no}]"
         );
         assert!(!line.contains("relay-wins"));
     }

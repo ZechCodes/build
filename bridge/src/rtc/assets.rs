@@ -407,7 +407,7 @@ async fn turn_renewal_refusal_retires_the_asset_lane_before_peer_cleanup() {
         let (app, _outgoing) = CarrierHandle::open_channel();
         let lane = PeerAssets::new(peer.intake.clone(), app);
         *peer.peer_assets.lock().unwrap() = Some(lane.clone());
-        peers.peers.lock().unwrap().insert(
+        peers.peers.lock().unwrap().live.insert(
             name.into(),
             (sender.opening(), peer, peers.authority.holding_peer()),
         );
@@ -419,7 +419,7 @@ async fn turn_renewal_refusal_retires_the_asset_lane_before_peer_cleanup() {
     let stopped = lane.retired();
     tokio::pin!(stopped);
     assert!(futures_util::poll!(&mut stopped).is_pending());
-    peers.close_matching(|opening| opening.rtc_session() == Some(target));
+    peers.close_matching(Some(target));
     // No yield here. The spawned peer.close() cannot have run yet.
     assert!(futures_util::poll!(&mut stopped).is_ready());
     assert!(lane.state.lock().unwrap().retired);

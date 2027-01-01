@@ -168,7 +168,7 @@ async fn turn_renewal_fences_queued_output_and_terminal_input_before_close() {
     let sender = SessionSender::detached("app");
     let target = uuid::Uuid::new_v4();
     sender.opening().bind_rtc_session(Some(target)).unwrap();
-    peers.peers.lock().unwrap().insert(
+    peers.peers.lock().unwrap().live.insert(
         "app".into(),
         (
             sender.opening(),
@@ -192,7 +192,7 @@ async fn turn_renewal_fences_queued_output_and_terminal_input_before_close() {
             .unwrap();
         ride
     });
-    peers.close_matching(|opening| opening.rtc_session() == Some(target));
+    peers.close_matching(Some(target));
     let input = client_request(&key, "term", "data", json!({"id":1,"method":"tasks.list"}));
     let rejected = peer
         .intake

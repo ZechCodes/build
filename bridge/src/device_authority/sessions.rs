@@ -48,10 +48,35 @@ impl Issuer {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Decision {
     active: bool,
+}
+
+// Derived struct deserialization also accepts positional arrays. Only
+// an object with one boolean field carries a decision from the issuer.
+impl<'de> Deserialize<'de> for Decision {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Decision;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an RTC sign-in decision")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Decision, M::Error> {
+                let Some((field, active)) = map.next_entry::<String, bool>()? else {
+                    return Err(serde::de::Error::missing_field("active"));
+                };
+                if field != "active" || map.next_key::<serde::de::IgnoredAny>()?.is_some() {
+                    return Err(serde::de::Error::custom("unexpected RTC decision field"));
+                }
+                Ok(Decision { active })
+            }
+        }
+        deserializer.deserialize_map(Object)
+    }
 }
 
 #[async_trait::async_trait]

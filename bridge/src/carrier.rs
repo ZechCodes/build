@@ -123,9 +123,10 @@ impl AssetAuthorization {
 impl SessionSender {
     fn on_carrier(self, carrier: &CarrierHandle, binding: &CarrierBinding) -> Self {
         let open = binding.open.clone();
+        let released = carrier.released.clone();
         self.bound(
             carrier.id.0,
-            Arc::new(move || open.load(Ordering::SeqCst)),
+            Arc::new(move || open.load(Ordering::SeqCst) && !released.load(Ordering::SeqCst)),
             binding.reply_gate.clone(),
         )
     }
@@ -339,9 +340,23 @@ pub(crate) struct CarrierHandle {
     kind: CarrierKind,
     out: mpsc::UnboundedSender<OutboundEnvelope>,
     released: Arc<AtomicBool>,
+    retired: Arc<tokio::sync::Notify>,
 }
 
 impl CarrierHandle {
+    /// Refusal must stop both channel pumps without waiting for socket close.
+    pub(crate) fn retire(&self) {
+        self.released.store(true, Ordering::SeqCst);
+        self.retired.notify_waiters();
+    }
+
+    pub(crate) async fn retired(&self) {
+        let wait = self.retired.notified();
+        if !self.released.load(Ordering::SeqCst) {
+            wait.await;
+        }
+    }
+
     /// Open one relay wire: the handle everything above the wire pushes into,
     /// and the queue the wire's writer drains. Minting both here is what keeps
     /// the two halves of one carrier from ever being crossed with another's.
@@ -363,6 +378,7 @@ impl CarrierHandle {
                 kind,
                 out,
                 released: Arc::new(AtomicBool::new(false)),
+                retired: Arc::default(),
             },
             envelopes,
         )
@@ -641,7 +657,7 @@ impl SessionRegistry {
     fn release_carrier(&self, carrier: &CarrierHandle) -> Vec<SessionEnd> {
         // Fence a concurrent intake before taking the registry lock. A frame
         // already inside the lock is pruned below; a later one cannot rebind.
-        carrier.released.store(true, Ordering::SeqCst);
+        carrier.retire();
         let mut ended = Vec::new();
         self.sessions.lock().unwrap().retain(|session_id, open| {
             let Some(left) = open.carriers.remove(&carrier.id) else {

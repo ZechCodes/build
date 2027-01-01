@@ -36,7 +36,7 @@ const sent=()=>raw.mock.calls.filter(([method])=>method==='environment.create_pr
 const lastOperation=()=>sent().at(-1)[2].write.operation_id;
 async function submitForm(name){
  const before=sent().length;
- query('[data-create-target][data-kind="environment"]').click();
+ expect(query('#create-project-environment').value).toBe('d1/e1');
  nameField().value=name;nameField().dispatchEvent(new Event('input'));query('[data-create-go]').click();
  await vi.waitFor(()=>expect(sent()).toHaveLength(before+1));
  await vi.waitFor(()=>expect(progress()).not.toBeNull());

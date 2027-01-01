@@ -94,13 +94,13 @@ it.each([false, true])('creates and opens a new project with newEnvironment=%s',
  expect(document.body.textContent).not.toContain('Other sources');
  if (fresh) {
   expect(query('[data-create-target]')).toBeNull();
-  click('[data-create-new-environment]');
+  expect(query('h3').textContent).toBe('New environment');
   expect(query('#create-environment-device')).toBeNull();
   click('[data-folder-add="remote"]');
   input('[data-folder-value]', 'https://github.com/example/docs.git');
   click('[data-create-next]');
  } else {
-  click('[data-create-target][data-kind="environment"]');
+  expect(query('#create-project-environment').value).toBe('d1/e1');
  }
  input('#create-work-input', 'Documentation');
  click('[data-create-go]');

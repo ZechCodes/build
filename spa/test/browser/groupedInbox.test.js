@@ -503,11 +503,8 @@ it("opens New Project from the keyboard and offers New environment with an empty
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "New project" });
     await dialog.waitFor({ timeout: 4000 });
-    expect(await dialog.locator("[data-create-target]").count()).toBe(1);
-    const existing = dialog.getByRole("button", { name: /Build sources/ });
-    expect(await existing.getAttribute("aria-pressed")).toBe("false");
-    await existing.press("Enter");
-    expect(await existing.getAttribute("aria-pressed")).toBe("true");
+    const existing = dialog.getByRole("combobox", { name: "Environment", exact: true });
+    expect(await existing.locator("option:checked").textContent()).toContain("Build sources");
     expect(await page.locator("#inbox-create-scrim").count()).toBe(0);
     if (process.env.INBOX_SCREENSHOTS) {
       await page.screenshot({ path: process.env.INBOX_SCREENSHOTS + "/new-project-environments.png", animations: "disabled" });

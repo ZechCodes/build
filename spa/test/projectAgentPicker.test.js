@@ -154,3 +154,18 @@ it("omits defaults and clamps options against the startable device catalog", () 
   expect(projectAgentParams(catalog, { provider: "claude_adk", model: "sonnet", effort: "high" })).toEqual({ provider: "claude_adk", model: "sonnet" });
   expect(projectAgentParams(catalog, { provider: "", model: "sol", effort: "high" }, { provider: "codex" })).toEqual({ model: "sol", effort: "high" });
 });
+
+it("names and selects the harness immediately in New project, resetting the model and effort", () => {
+  const onChange = vi.fn();
+  mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "codex", model: "sol", effort: "high" }, projectOnly: true, onChange });
+  trigger().click();
+  expect(labels(harnesses())).toEqual(["Claude Code", "Codex"]);
+  expect(harnesses()[1].getAttribute("aria-pressed")).toBe("true");
+  expect(models()[1].getAttribute("aria-pressed")).toBe("true");
+  harnesses()[0].click();
+  expect(onChange).toHaveBeenCalledWith({provider:"claude_adk",model:"",effort:""});
+  expect(trigger().textContent).toContain("Claude Code · Default");
+  expect(harnesses()[0].getAttribute("aria-pressed")).toBe("true");
+  expect(models()[0].getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector("select")).toBeNull();
+});

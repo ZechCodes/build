@@ -21,7 +21,7 @@ async function startProject(theme) {
     environments: { list: true, create: true, createProject: true, projectOnly: true, addedSources: true },
   });
   await seed("environments", ["Web app", "Design system", "Mobile app"].map((name, index) => ({
-    name, environment_id: "env-" + index, sources: [{ path: "/code/" + name.toLowerCase().replace(" ", "-") }],
+    name, last_activity_ms: Date.now() - index, environment_id: "env-" + index, sources: [{ path: "/code/" + name.toLowerCase().replace(" ", "-") }],
     project_ids: index ? [] : ["release"],
   })));
   const provider = "codex_app_server";
@@ -56,7 +56,7 @@ for (const width of [1280, 320]) for (const theme of ["light", "dark"]) {
       await mountLayout(page, '<main id="root"></main>', { basePath });
       await loadBrowserModules(page, modules, basePath);
       await page.evaluate(startProject, theme);
-      await page.getByRole("button", { name: /Web app/ }).click();
+      expect(await page.locator("#create-project-environment").inputValue()).toBe("laptop/env-0");
       await page.locator("#create-work-input").fill("Spring release");
       const trigger = page.locator("[data-project-agent-picker] [aria-expanded]");
       expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
@@ -123,7 +123,7 @@ async function checkLongList(page, trigger) {
   })).toBe(true);
   await page.locator('[data-agent-picker-model="gpt-6-astra"]').click();
   await effort.locator("select").selectOption("high");
-  await page.locator("#create-workspace-search").click();
+  await page.locator("#create-work-input").click();
   expect(await trigger.getAttribute("aria-expanded")).toBe("false");
   expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
 }

@@ -16,6 +16,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use build_bridge::config::Channel;
 use project_bridge::{init_repo, Bridge, PATIENCE};
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
@@ -30,8 +31,13 @@ const REVIEWER_PROMPT: &str = "Answer the fixture using the supplied Build conve
 const EXECUTE: &str = r#"return await tools.build.post_thread_message({status:"Working",body:"OpenCode fixture replied through MCP."})"#;
 const CHILD: &str = "BUILD_TEST_OPENCODE_SESSIONS_CHILD";
 const ROOT_PREFIX: &str = "oc-sessions-";
-const UNAVAILABLE: &str =
-    "OpenCode is unavailable on this device. Check the dev bridge's native OpenCode configuration.";
+const UNAVAILABLE: &str = "OpenCode is unavailable on this device.";
+
+#[test]
+#[ignore = "requires a native OpenCode install discoverable with only /usr/bin:/bin"]
+fn production_discovers_opencode_and_resumes_chat() {
+    run_in_clean_home("production");
+}
 
 #[test]
 #[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
@@ -157,38 +163,15 @@ fn dev_discovery_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBu
 
     std::env::set_var("BRIDGE_OPENCODE_BIN", &wrapper);
     let bridge = Bridge::boot_native(&root, bridge_exe.clone());
-    assert!(!advertises_picker(&bridge));
+    assert_unavailable(&bridge, &owner);
     bridge.shutdown();
 
-    std::env::remove_var("BRIDGE_OPENCODE_BIN");
-    let bridge = Bridge::boot_native(&root, bridge_exe.clone());
+    std::env::set_var("BRIDGE_OPENCODE_BIN", "off");
+    let bridge = Bridge::boot_native(&root, bridge_exe);
     assert!(!advertises_picker(&bridge));
     assert_disabled_default_can_change(&bridge, &owner, &agent);
     bridge.shutdown();
 
-    std::fs::remove_file(installed).unwrap();
-    // Keep Git available for app startup without admitting a system OpenCode.
-    let bin = wrapper.parent().unwrap();
-    std::os::unix::fs::symlink("/usr/bin/git", bin.join("git")).unwrap();
-    std::env::set_var("PATH", bin);
-    for (setting, reason) in [
-        ("auto", "No native OpenCode executable was found"),
-        (
-            "/usr/bin/true",
-            "OpenCode 2.6.7 or a compatible newer 2.x release is required",
-        ),
-    ] {
-        std::env::set_var("BRIDGE_OPENCODE_BIN", setting);
-        let bridge = Bridge::boot_native(&root, bridge_exe.clone());
-        assert!(!advertises_picker(&bridge));
-        let answer = bridge.call("settings.set", json!({"default_harness":"opencode"}));
-        assert_eq!(answer["ok"], false, "{answer}");
-        assert!(
-            answer["error"].as_str().unwrap().contains(reason),
-            "{answer}"
-        );
-        bridge.shutdown();
-    }
     assert!(!marker.exists());
     assert_eq!(provider.requests.load(Ordering::SeqCst), prior_requests);
 }
@@ -196,33 +179,35 @@ fn dev_discovery_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBu
 fn dev_offer_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
     let (wrapper, marker) = wrapper_first_on_path(&root);
 
-    // First prove that the dev opt-in can discover, create and run the real
+    // First prove that the dev override can discover, create and run the real
     // carrier, including a restart with a saved OpenCode default.
     let (owner, agent, provider) = picker_fixture(root.clone(), bridge_exe.clone());
     assert!(!marker.exists());
     let prior_requests = provider.requests.load(Ordering::SeqCst);
 
     for rejected in [
-        Some(wrapper.as_path()),
-        Some(std::path::Path::new("/usr/bin/true")),
-        None,
+        wrapper.as_path(),
+        std::path::Path::new("/usr/bin/true"),
+        std::path::Path::new("off"),
     ] {
-        match rejected {
-            Some(path) => std::env::set_var("BRIDGE_OPENCODE_BIN", path),
-            None => std::env::remove_var("BRIDGE_OPENCODE_BIN"),
-        }
+        std::env::set_var("BRIDGE_OPENCODE_BIN", rejected);
         let bridge = Bridge::boot_native(&root, bridge_exe.clone());
-        assert!(!advertises_picker(&bridge));
-        let reply = bridge.ok("models.list", json!({"include_dynamic":true}));
-        assert_eq!(reply["dynamic_harnesses"], json!([]));
-        assert!(reply.get("dynamic_harnesses_with_completeness").is_none());
+        let disabled = rejected == std::path::Path::new("off");
+        if disabled {
+            assert!(!advertises_picker(&bridge));
+            let reply = bridge.ok("models.list", json!({"include_dynamic":true}));
+            assert_eq!(reply["dynamic_harnesses"], json!([]));
+            assert!(reply.get("dynamic_harnesses_with_completeness").is_none());
+        } else {
+            assert_unavailable(&bridge, &owner);
+        }
         assert_eq!(
             bridge.ok("settings.get", json!({}))["default_harness"],
             "opencode"
         );
         let saved = bridge.ok("settings.set", json!({"watch_agent_filed_tasks":false}));
         assert_eq!(saved["default_harness"], "opencode");
-        if rejected.is_none() {
+        if disabled {
             assert_disabled_default_can_change(&bridge, &owner, &agent);
         }
         bridge.shutdown();
@@ -230,6 +215,37 @@ fn dev_offer_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
         assert_eq!(provider.requests.load(Ordering::SeqCst), prior_requests);
     }
     eprintln!("dev offer disabled: {UNAVAILABLE} (0 provider requests)");
+}
+
+fn assert_unavailable(bridge: &Bridge, owner: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let reply = bridge.ok("models.list", json!({"include_dynamic":true}));
+        let offer = &reply["dynamic_harnesses_with_completeness"][0];
+        if offer["id"] == "opencode" && offer["discovery"]["state"] == "error" {
+            assert!(
+                matches!(
+                    offer["discovery"]["code"].as_str(),
+                    Some("unsupported_version" | "unavailable")
+                ),
+                "{offer}"
+            );
+            assert_eq!(offer["providers"], json!([]));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing OpenCode refusal: {reply}"
+        );
+        std::thread::sleep(Duration::from_millis(75));
+    }
+    let reply = bridge.call(
+        "agent.add",
+        json!({
+            "entity_id":owner, "name":"Unavailable", "provider":"opencode", "model":"fixture/fast"
+        }),
+    );
+    assert_eq!(reply["ok"], false, "{reply}");
 }
 
 fn assert_disabled_default_can_change(bridge: &Bridge, owner: &str, agent: &str) {
@@ -247,7 +263,13 @@ fn assert_disabled_default_can_change(bridge: &Bridge, owner: &str, agent: &str)
         let roster = bridge.roster(owner, true);
         let saved = &roster["agents"][0];
         if !saved["start_error"].is_null() {
-            assert_eq!(saved["start_error"], UNAVAILABLE);
+            assert!(
+                saved["start_error"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(UNAVAILABLE),
+                "{saved}"
+            );
             assert_eq!(saved["provider"], "opencode");
             break;
         }
@@ -266,15 +288,17 @@ fn picker_fixture(
     let provider = Provider::start();
     let repo = init_repo(&root);
     configure(&root, &provider.address, true);
-    assert_prod_offer_withheld(&root, binary.clone());
+    if std::env::var_os("BUILD_TEST_ENABLE_OPENCODE").is_some() {
+        assert_private_picker_hidden_in_production(&root, binary.clone());
+    }
 
     let bridge = Bridge::boot_native(&root, binary.clone());
-    assert!(advertises_picker(&bridge));
     let legacy = bridge.ok("models.list", json!({}));
     assert!(legacy.get("dynamic_harnesses").is_none());
     assert!(legacy.get("dynamic_harnesses_with_completeness").is_none());
 
     let offer = wait_for_offer(&bridge, "fixture/fast");
+    assert!(advertises_picker(&bridge));
     assert!(offered_model(&offer, "ollama/slow:fixture").is_none());
     let fast = offered_model(&offer, "fixture/fast").unwrap();
     assert!(fast["efforts"].as_array().unwrap().contains(&json!("low")));
@@ -318,7 +342,7 @@ fn picker_fixture(
     (owner, id, provider)
 }
 
-fn assert_prod_offer_withheld(root: &std::path::Path, binary: std::path::PathBuf) {
+fn assert_private_picker_hidden_in_production(root: &std::path::Path, binary: std::path::PathBuf) {
     let prod = Bridge::boot_native_for_channel(root, binary, build_bridge::config::Channel::Prod);
     assert!(!advertises_picker(&prod));
     let catalog = prod.ok("models.list", json!({"include_dynamic":true}));
@@ -467,7 +491,8 @@ fn opencode_sessions_child() {
         }
         "dev-offer" => dev_offer_fixture(root, binary),
         "dev-discover" => dev_discovery_fixture(root, binary),
-        "mcp-creation" => mcp_creation::fixture(root, binary),
+        "mcp-creation" => mcp_creation::fixture(root, binary, Channel::Dev),
+        "production" => mcp_creation::fixture(root, binary, Channel::Prod),
         "session-only" => session_fixture(root, binary),
         "subagents" => subagents::fixture(root, binary),
         "subagent-lifecycle" => subagents::lifecycle_fixture(root, binary),
@@ -500,9 +525,7 @@ fn fresh_child_home() -> std::path::PathBuf {
 }
 
 fn run_in_clean_home(scenario: &str) {
-    let native = std::env::var_os("BUILD_TEST_OPENCODE").expect("set the native binary path");
-    let scratch = std::env::temp_dir().canonicalize().unwrap();
-    assert!(scratch.starts_with("/tmp") || scratch.starts_with("/var/tmp"));
+    let scratch = std::path::Path::new("/var/tmp");
     if let Some(home) = std::env::home_dir().and_then(|home| home.canonicalize().ok()) {
         assert!(
             !scratch.starts_with(home),
@@ -528,17 +551,21 @@ fn run_in_clean_home(scenario: &str) {
         .env("HOME", &home)
         .env("TMPDIR", &home)
         .env("OPENCODE_TEST_HOME", &home)
+        .env("BRIDGE_PI_BIN", "off")
         .env(CHILD, scenario)
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
         .env("OPENCODE_DISABLE_FILEWATCHER", "1");
-    if scenario == "dev-discover" {
-        command.env("BUILD_TEST_OPENCODE", native);
-    } else if scenario == "dev-offer" {
-        command.env("BRIDGE_OPENCODE_BIN", native);
-    } else {
-        command
-            .env("BUILD_TEST_ENABLE_OPENCODE", "1")
-            .env("BUILD_TEST_OPENCODE", native);
+    if scenario != "production" {
+        let native = std::env::var_os("BUILD_TEST_OPENCODE").expect("set the native binary path");
+        if scenario == "dev-discover" {
+            command.env("BUILD_TEST_OPENCODE", native);
+        } else if scenario == "dev-offer" {
+            command.env("BRIDGE_OPENCODE_BIN", native);
+        } else {
+            command
+                .env("BUILD_TEST_ENABLE_OPENCODE", "1")
+                .env("BUILD_TEST_OPENCODE", native);
+        }
     }
     if matches!(scenario, "picker" | "mcp-creation") {
         command.env("BUILD_TEST_ENABLE_OPENCODE_PICKER", "1");
@@ -684,9 +711,11 @@ struct Provider {
     models: ModelRequests,
     slow: Arc<Semaphore>,
     creation_script: Arc<Mutex<Option<String>>>,
+    next_turn: NextTurn,
     _runtime: tokio::runtime::Runtime,
 }
 
+type NextTurn = Arc<Mutex<Option<(std::sync::mpsc::Sender<Value>, bool)>>>;
 type ModelRequests = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 #[derive(Clone)]
@@ -695,9 +724,21 @@ struct ProviderState {
     models: ModelRequests,
     slow: Arc<Semaphore>,
     creation_script: Arc<Mutex<Option<String>>>,
+    next_turn: NextTurn,
 }
 
 impl Provider {
+    fn observe_next_turn(&self, hold: bool) -> std::sync::mpsc::Receiver<Value> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        assert!(self
+            .next_turn
+            .lock()
+            .unwrap()
+            .replace((sender, hold))
+            .is_none());
+        receiver
+    }
+
     fn start() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -713,6 +754,7 @@ impl Provider {
         let models = Arc::new(Mutex::new(Vec::new()));
         let slow = Arc::new(Semaphore::new(0));
         let creation_script = Arc::new(Mutex::new(None));
+        let next_turn = NextTurn::default();
         let server = Router::new()
             .route("/v1/chat/completions", post(chat))
             .route("/api/tags", get(slow_tags))
@@ -726,6 +768,7 @@ impl Provider {
                 models: models.clone(),
                 slow: slow.clone(),
                 creation_script: creation_script.clone(),
+                next_turn: next_turn.clone(),
             });
         runtime.spawn(async move { axum::serve(socket, server).await.unwrap() });
         Self {
@@ -735,6 +778,7 @@ impl Provider {
             models,
             slow,
             creation_script,
+            next_turn,
             _runtime: runtime,
         }
     }
@@ -765,6 +809,19 @@ async fn slow_show() -> Json<Value> {
     )
 }
 
+async fn observe_turn(state: &ProviderState, input: &Value, last: Option<&Value>) {
+    if !last.is_some_and(|message| message["role"] == "user") {
+        return;
+    }
+    let observed = state.next_turn.lock().unwrap().take();
+    if let Some((sender, hold)) = observed {
+        sender.send(input.clone()).unwrap();
+        if hold {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 async fn chat(State(state): State<ProviderState>, Json(input): Json<Value>) -> Response {
     if input["model"] == "missing-auth" {
         return (StatusCode::UNAUTHORIZED, Json(json!({
@@ -774,6 +831,7 @@ async fn chat(State(state): State<ProviderState>, Json(input): Json<Value>) -> R
     let last = input["messages"]
         .as_array()
         .and_then(|messages| messages.last());
+    observe_turn(&state, &input, last).await;
     let can_execute = input["tools"].as_array().is_some_and(|tools| {
         tools
             .iter()

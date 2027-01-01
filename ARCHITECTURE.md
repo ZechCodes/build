@@ -3273,7 +3273,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   an agent's `create_task` can mark its `created` timeline event with optional
   `mentions_user`, making the watched task need the user until it is read.
   1.28.0 adds `board.conversationSessions`: a conversation's feed row carries
-  its own `session_started_ms` and `last_activity_ms` (the project agent's
+  its own `session_started_ms` and `last_activity_ms` (the Project Builder's
   inbox row is ordered by them, #103). 1.29.0 adds `tasks.unreadCounts`:
   a watched task on `tasks.list` and `tasks.get` carries `unread_count`,
   the count its inbox row says, which the Tasks tab badges and the rail read
@@ -3759,7 +3759,7 @@ nine fractional digits, omitted when unpinned. The conversation reply returns
 the agent ID and optional timestamp. The task reply includes the full task.
 A pin leaves activity times, notifications, read marks and the task
 timeline unchanged. Normal roster and task synchronization carries the change to peers.
-The project coordinator's `pinned_agent_id` is independent of Inbox placement.
+The Project Builder's `pinned_agent_id` is independent of Inbox placement.
 
 ### Snoozes (#344)
 
@@ -3907,7 +3907,7 @@ store tests both run.
   the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
   watch verbs set `messages` or `muted`.
 - **Owners.** What a level keeps from the user goes to the owner: the agent that
-  created an agent or filed a task, else the project agent (`venue.rs`, which
+  created an agent or filed a task, else the Project Builder (`venue.rs`, which
   asks `venue::available` whether that agent can still be told).
   `AlertRouting::route` decides who holds an alert. There is one owner, its own
   level does not matter, and mutual creators do not loop: everything an owner
@@ -3932,7 +3932,7 @@ store tests both run.
   raised or holds. Only the agent holding an alert can surface it. The
   first resolution wins and records who gave it. `Waiting` is refused without an
   ask attached or already open. An agent or task made by an agent starts
-  `muted` unless its creator passes `level`; a project agent starts at
+  `muted` unless its creator passes `level`; a Project Builder starts at
   `messages`. What agents are told about posting lives in
   `bridge/src/alert/words.rs`, and tests hold the templates to it.
 - **The switch.** `ALERTS_ENABLED` is on. Turned off, the writer keeps every alert
@@ -3961,7 +3961,7 @@ asks and current reviews. A linked review with requested changes carries the
 author's reminder. For approval, the merge owner is the current assignment
 actor of the review's current parent task, or of the review if it is standalone.
 A workspace agent can own the merge. Other notices go to a project-level
-agent. The filing project agent and pinned coordinator are fallbacks. User-held
+agent. The filing project agent and Project Builder are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat
 after 15, 30 and then 60 minutes while the same situation continues. Notices
 carry Build authorship and live in the recipient's conversation. Each reason
@@ -5663,11 +5663,11 @@ drafts. New project lists environments and asks for a project name. New
 workspace still makes a first workspace when an environment is chosen.
 On a device with cached `project_only_creation`, both ways of creating a
 project offer `projectAgentPicker.js` using that device's cached models and
-project agent setting. The write service rechecks the greeting on admission
+Project Builder setting. The write service rechecks the greeting on admission
 and replay. Older environment bridges show **Create project and workspace**
 before submission. Progress uses the retained attempt's steps across reloads.
 On success the SPA caches the conversation with the project, opens the
-project with its agent selected or returns it to the Inbox create window.
+project with its Project Builder selected or returns it to the Inbox create window.
 Search and footer actions stay pinned while targets scroll
 in the middle region. Advanced is one native details
 element in the footer: its body stays directly below its summary, has a capped
@@ -6323,7 +6323,7 @@ without marking the device registry: it holds no lifecycle row, and its
 reconcile needs exclusive Device.
 
 The bridge never removes a workspace on its own. `workspace.reclaim` (the
-project agent's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
+Project Builder's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
 refuses at once on the holds the app state knows, then reserves the workspace
 and measures Git off the app lock using the sweep's bounded, killable reader.
 The first settlement rechecks the workspace revision, storage boundary and
@@ -6380,7 +6380,7 @@ since FIEMAP marks those extents as shared until one copy remains.
 Background workspace sizes use the same counter.
 Held-trash figures still describe the allocation being held. A completed
 suspend reports the sum of retained and freed space as its before size.
-The project agent uses `suspend_workspace` for work it may return to,
+The Project Builder uses `suspend_workspace` for work it may return to,
 `reclaim_workspace` for finished work, and `resume_workspace` to reopen the
 existing checkout. `list_workspaces`, `workspace.list` and device sync carry
 the same suspended status and space figures. The restore journal stays in the
@@ -7031,7 +7031,7 @@ bases resolve in the project source repository. Workspace HEAD supplies the
 committed work to publish. If preflight fails before a Git plan is saved, the
 journal retains the original request for retry and releases the workspace
 claim. A failed or interrupted opening with a saved plan retains its recovery
-claim. The creator or project coordinator can use `cancel_review_opening`
+claim. The creator or Project Builder can use `cancel_review_opening`
 with its workspace and request ID to unwind that setup and release the claim.
 Cancellation removes only owned setup at expected values. The original
 workspace branches and dirty index/files are preserved.
@@ -7635,8 +7635,8 @@ needs; it is the agent's `start_error` and its conversation's `last_error`, and
 the message that asked is settled as failed, not uncertain. `agent.add`
 refuses such a model on a fresh answer alone, since an RPC cannot wait on a
 CLI. A role (`role_models`) or the
-project-agent setting that names such a model is a default rather than a pick:
-the role passes to the next declared model, and the project agent starts on
+Project Builder setting that names such a model is a default rather than a pick:
+the role passes to the next declared model, and the Project Builder starts on
 the harness's own default.
 
 **The harness inventory** (#434) is `bridge/src/harness/inventory/`, a daemon
@@ -8571,7 +8571,7 @@ A project's agents below). Each action is a `BridgeAction` variant. The tool lis
 `add_workspace_agent`, `list_project_agents`, `add_project_agent`, …) and the
 tracker (`get_task`, `comment_task`, `move_task`, `label_task`, …).
 
-The project coordinator can call `set_agent_model` with an `agent_id`, an exact
+The Project Builder can call `set_agent_model` with an `agent_id`, an exact
 model ID from that agent's installed harness catalogue, and optional `effort`.
 It reaches the same agents as `compact_agent` and saves with the same
 `set_agent_model_choice` path as the composer's model picker. The reply reports
@@ -8651,11 +8651,11 @@ The coordinator, project workers, and coding agents share
 `bridge/templates/notes/agent_placement.md`. A cold workspace delivery also
 carries it. Use a new workspace for
 work that changes files and needs its own branch. Use an agent in the existing
-workspace to help with its work. Default to a project agent for work that
+workspace to help with its work. Default to a project worker for work that
 changes no files. Choose a project worker for edits only when the work calls
 for changes in the shared sources.
 
-Don't create a workspace just to review. Tell a project agent assigned to
+Don't create a workspace just to review. Tell a project worker assigned to
 review to leave the shared sources unchanged and use `get_review` and
 `read_review`. For PRs, the latest snapshot shows committed Git work through
 the last publish. Uncommitted changes are outside the snapshot. Use the
@@ -8669,7 +8669,7 @@ where a task goes (#1217): one direct ask from the user is one top-level task,
 work serving it is a sub-task, non-essential work is `later`, and a step
 finished this turn gets no task. They say a user comment on a task an agent
 holds is that agent's to answer, and that a task an agent files starts muted.
-The project agent's prompt adds one top-level task per
+The Project Builder's prompt adds one top-level task per
 ask, with reviews filed under the work they review. Wording only: nothing is
 refused for filing elsewhere.
 
@@ -9700,7 +9700,7 @@ flag is our own drawing, `assets/flag-checkered.svg`: three by two squares,
 because Lucide has none and more squares blur at 14px.
 
 Where agents wear their provider's logo (Inbox rows, chat headers, message
-headings, task avatars and notices), a project's own agent, the one
+headings, task avatars and notices), the Project Builder, the one
 `core/projectPin.js` picks from the cached roster, wears its project's coloured,
 lettered badge instead. `agentIconHtml` in `core/harnessIcon.js` makes that
 choice, so a surface passes it `isProjectAgent` and `projectBadge` rather than
@@ -9713,7 +9713,7 @@ badge's tooltip. A badge is never drawn under 16px, where its letters stop being
 readable: a smaller slot grows to fit it.
 
 Where agents wear the robot (the Agents menu, search, the update shade,
-settings), the project's own agent wears the robot too. The agent strip shows
+settings), the Project Builder wears the robot too. The agent strip shows
 neither: there it wears its project's initial in a squared-off bubble. The
 project icon stands for projects, never for an agent.
 
@@ -9959,12 +9959,12 @@ to the replacement namespace. `projectChangesRpc.js` captures the opened source
 and rechecks membership/location and current capabilities at dispatch, including
 after a queued greeting. Stale source writes refuse instead of following a move.
 
-### Project agents and rosters
+### Project Builders and rosters
 
-A project's pinned coordinator uses its chosen name when present. Otherwise
-the bridge derives the full project name plus ` Bot` at read time
+A Project Builder is the pinned coordinator and uses its chosen name when
+present. Otherwise the bridge derives the full project name plus ` Builder` at read time
 (`project_roster::coordinator_name`). It collapses whitespace, keeps an
-existing final word “Bot” in any case, and uses “Project agent” for an empty
+existing final word “Builder” in any case, and uses “Project Builder” for an empty
 project name. The 24-character limit applies only to chosen names. The
 roster and durable task identities retain only chosen names, so a project
 rename changes the default and reading a new coordinator leaves it untouched.
@@ -9972,14 +9972,16 @@ Outgoing messages capture the sender's name at send time.
 
 The SPA uses `projectAgentName` in `agentName.js` for older cached rows.
 The Inbox, rail, task actors, mentions and voice directory identify the pin
-separately from its workers. Voice also accepts “the Build agent” and
-“Build's project agent” for Build Bot. A role shared by multiple agents
-still requires disambiguation.
+separately from its workers. Voice accepts “project builder” and “Trailhead
+builder” for Trailhead Builder, along with the older “project agent”,
+“Trailhead agent” and “Trailhead bot”. A role shared by multiple agents still
+requires disambiguation. Settings search accepts both “project builder” and
+“project agent”.
 
-The Agents menu lists the project's protected agent and its workers, with
+The Agents menu lists the Project Builder and its workers, with
 unwatched workers under Show background agents. Choosing an agent that goes with
 the open page only changes the chat: the page is not left, so its scroll, tabs
-and unsaved edits stay and Back has no new step. A project agent or worker goes
+and unsaved edits stay and Back has no new step. A Project Builder or worker goes
 with every page of its project, a workspace agent with its workspace's pages and
 its project's task list and tasks. Any other agent brings its own page along
 (`agentPick.js`, also behind the menu on the shade over a chat). The Inbox lists watched
@@ -10018,7 +10020,7 @@ visible beside the chat. The compact heading keeps the project breadcrumb
 (including the number for a task) and hides Back and Layout.
 
 An explicit cached
-`projectWorkers: false` shows “Update this device to use project agents.”
+`projectWorkers: false` shows “Update this device to use project workers.”
 on a project host; unknown support and workspace pins keep
 that notice absent. Rendering the notice does not replace the mounted
 composer or thread, and never waits for connection state.
@@ -10266,7 +10268,7 @@ retain the full text in chat, and the bridge delivers and stores the full
 body for every message.
 
 The conversation menu's **Detail** group has independent **Activity** and
-**Messages with other agents** switches. Both default off for project agents
+**Messages with other agents** switches. Both default off for Project Builders
 and on elsewhere. `conversationDetail.js` reads the thread filter in
 `build-ui` and applies it to cached items at paint time. Old `all`, `messages`
 and `agent` choices map to both on, messages only and both off. Writes retain
@@ -12450,7 +12452,7 @@ When the open chat is not of the open project or workspace, the side the reader
 is not on is greyed (#470). `mismatchShadeModel.js` says what belongs with what,
 from the cached feed and task lists:
 
-- a project agent, with its project's pages and every workspace in it;
+- a Project Builder or project worker, with their project's pages and every workspace in it;
 - a workspace agent, with its own workspace and its own project's pages;
 - a task, with its project's pages and the workspace of the agent assigned to it.
 
@@ -12468,7 +12470,7 @@ shade blurs what it covers, and its tint alone keeps its words readable where
 blur is unsupported. Under "Jump To", its buttons bring the two sides back in
 line. Over the page they are the chat's project, its workspace and a list of its
 agent's unfinished tasks (`anchoredMenu.js`), or the task itself when the open
-chat is a task's discussion. Over the chat they are the page's project agent,
+chat is a task's discussion. Over the chat they are the page's Project Builder,
 its workspace's agent and the Agents menu. "Move back to …", and a press
 anywhere else on the shade, turn to the greyed side as it is; a press that shuts
 an open list does only that. A change of page, chat and side is answered once,

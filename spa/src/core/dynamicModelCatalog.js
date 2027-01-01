@@ -51,18 +51,29 @@ function projectHarness(offer, deviceId, stale) {
 }
 
 const DISCOVERY_MESSAGES = {
-  unavailable: "Model discovery is unavailable on this device.",
-  unsupported_version: "Update the harness on this device to load its models.",
+  unavailable: {
+    pi_rpc: "Install the native Pi executable. Build cannot use the Node.js version of Pi.",
+    opencode: "Check that the native OpenCode executable is installed and can run.",
+  },
+  unsupported_version: {
+    pi_rpc: "Update Pi to a stable 1.x release (1.4.0 or newer).",
+    opencode: "Update OpenCode to a stable 2.x release (2.6.7 or newer).",
+  },
   timed_out: "Model discovery timed out.",
   failed: "Model discovery failed.",
   catalog_too_large: "The catalog is too large to load.",
 };
 
+function discoveryError(id, code) {
+  if (!Object.hasOwn(DISCOVERY_MESSAGES, code)) return DISCOVERY_MESSAGES.failed;
+  const message = DISCOVERY_MESSAGES[code];
+  if (typeof message === "string") return message;
+  return Object.hasOwn(message, id) ? message[id] : DISCOVERY_MESSAGES.failed;
+}
+
 export function dynamicDiscoveryNote(offer) {
   const { discovery, stale, dropped, complete } = offer.dynamic;
-  if (discovery?.state === "error") {
-    return Object.hasOwn(DISCOVERY_MESSAGES, discovery.code) ? DISCOVERY_MESSAGES[discovery.code] : DISCOVERY_MESSAGES.failed;
-  }
+  if (discovery?.state === "error") return discoveryError(offer.id, discovery.code);
   if (discovery?.state !== "ready") return "Loading models…";
   if (stale) return "Showing cached models. Refresh to check for changes.";
   if (!complete || dropped) return "This model list is incomplete.";

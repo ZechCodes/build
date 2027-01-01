@@ -65,6 +65,15 @@ it("searches grouped cached models and applies model-specific effort by keyboard
 
 const PI_REJECTION = "The Pi provider rejected this model. Choose a model your account can use.";
 
+it("shows the required Pi version and keeps the saved model when discovery fails", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const dialog = await mountPicker(page, basePath, absentModel, { harness: "pi_rpc" });
+    await page.evaluate(() => window.replaceOffer({ discovery: { state: "error", code: "unsupported_version" } }));
+    await dialog.getByText("Update Pi to a stable 1.x release (1.4.0 or newer).", { exact: true }).waitFor();
+    expect(await dialog.getByRole("combobox", { name: "Model" }).inputValue()).toBe(absentModel);
+  }, { width: 390, height: 750 });
+}, 30_000);
+
 it.each([exactModel, ""])("shows a Pi provider refusal for the selected or active default model (%s)", async (saved) => {
   await session.withPage(async ({ page, basePath }) => {
     const dialog = await mountPicker(page, basePath, saved, { harness: "pi_rpc", activeModel: exactModel });

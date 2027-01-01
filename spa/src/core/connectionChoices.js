@@ -8,6 +8,7 @@ import { DEVICES_ADDRESS, readCachedMany } from "./localCache.js";
 import { readUiRecord, subscribeUiRecords } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 
+const encryptedFallback = Object.freeze(choiceForOption({ id: "automatic", encryptedOnly: true }));
 export const automatic = Object.freeze({ id: "automatic" });
 // Never authorize an unmarked route while the account's saved choice is unknown.
 export const restoringChoice = Object.freeze({ id: "unavailable" });
@@ -18,6 +19,7 @@ export function pairingOf(device) {
   return JSON.stringify(keys);
 }
 const rows = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
+const choiceMap = (stored) => new Map(rows(stored?.value).map((row) => [row.deviceId, row]));
 // Acknowledging a disclosure repaints the picker in every window. It
 // neither changes the route nor requires a fresh read of desktop settings.
 const routeOf = (row) => row && JSON.stringify([row.pairing, row.writer, { ...row.choice, consentPending: undefined }]);
@@ -64,7 +66,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       read = latestRead;
       await read;
     } while (read !== latestRead);
-    if (state === "failed") throw httpFailure("busy");
+    if (state !== "ready") throw httpFailure("busy");
   };
   const notifyRemote = (remote) => {
     for (const row of remote) {
@@ -73,22 +75,31 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   };
   const readChoices = async (request, notify) => {
     try {
-      const stored = await readUiRecord(address, { strict: true });
-      return new Map(rows(stored?.value).map((row) => [row.deviceId, row]));
+      const stored = await readUiRecord(address, { strict: true, waitForRecovery: true });
+      return { stored };
     } catch (error) {
       if (!current() || request !== generation) return;
-      if (!notify) throw error;
-      // The change may restrict a device with no previously saved row.
-      // Retire old attempts even if the new policy cannot yet be read.
-      state = "failed";
-      announce();
-      notifyRemote(App.devices.map(({ id }) => ({ deviceId: id })));
+      // Missing IndexedDB and a store that stood down for this page cannot
+      // answer on retry. Never migrate or persist a guess over an unread pin.
+      if (error?.code === "storage_unavailable") {
+        state = "unavailable";
+        stop?.();
+      } else {
+        if (!notify) throw error;
+        state = "failed";
+      }
+      if (notify) {
+        announce();
+        notifyRemote(App.devices.map(({ id }) => ({ deviceId: id })));
+      }
     }
   };
-  const refresh = async (notify = true) => {
+  const refresh = async (notify) => {
     const request = ++generation;
-    const next = await readChoices(request, notify);
-    if (!next || !current() || request !== generation) return;
+    if (state === "ready") state = "refreshing";
+    const read = await readChoices(request, notify);
+    if (!read || !current() || request !== generation) return;
+    const next = choiceMap(read.stored);
     // Local changes are already handled by chooseDeviceTransport, which
     // may be carrying a prepared discovery grant. Never start a second dial.
     const remote = notify ? [...next.values()].filter((row) =>
@@ -103,13 +114,14 @@ export function createConnectionChoices({ accountId, current, preferences, annou
     notifyRemote(remote);
   };
   async function restore() {
-    const stored = await readUiRecord(address, { strict: true });
-    if (!stored && current()) {
+    const read = await readChoices(generation, false);
+    if (!read || !current()) return;
+    if (!read.stored) {
       const migrated = await migrate(accountId, preferences, initial);
       await updateUiState(address, (value) => value ?? migrated, current);
     }
     if (!current()) return;
-    stop = subscribeUiRecords(address, () => { latestRead = refresh(); });
+    stop = subscribeUiRecords(address, () => { latestRead = refresh(true); });
     await refresh(false);
   }
   async function change(deviceId, replacement, active = current, expected = null) {
@@ -130,8 +142,10 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   return {
     restore, close: () => stop?.(),
     get failed() { return state === "failed"; },
-    forDevice(device) {
-      if (state !== "ready") return restoringChoice;
+    get unavailable() { return state === "unavailable"; },
+    forDevice(device, existing) {
+      if (state === "unavailable") return encryptedFallback;
+      if (state !== "ready" && !(existing && state === "refreshing")) return restoringChoice;
       const row = saved.get(device.id);
       return row?.pairing === pairingOf(device) ? row.choice ?? restoringChoice : automatic;
     },

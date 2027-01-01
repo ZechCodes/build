@@ -29,7 +29,8 @@ vi.mock("../src/core/httpConnections.js", async (importOriginal) => ({
   ...(await importOriginal()),
   canTryHttp: (id) => resolvedTransport(id).kind === "http" || !!resolvedTransport(id).automaticRoutes,
   usesHttp: (id) => resolvedTransport(id).kind === "http",
-  deviceTransportFor: (id) => resolvedTransport(id),
+  deviceTransportFor: (id, { existing } = {}) => http.refreshing && !existing
+    ? { kind: "blocked", key: "blocked", reason: "invalid_choice" } : resolvedTransport(id),
   chooseAutomaticRoute: (id, selection, route) => http.resolved.set(id, {
     ...route, automaticRoutes: selection.automaticRoutes, automaticKey: selection.automaticKey,
   }),
@@ -381,6 +382,22 @@ beforeEach(async () => {
     return fakePeerLink(deviceId);
   });
   unsubscribe = subscribeFeed((snapshot) => (feed = snapshot));
+});
+
+it("does not start another Automatic candidate while a changed choice is being read", async () => {
+  const direct = { key: "home", source: "direct", kind: "http" };
+  const tunnel = { key: "tunnel", source: "hosted", kind: "http" };
+  http.resolved.set("dev-a", automaticPlan([direct, tunnel], { key: "webrtc", kind: "webrtc" }));
+  http.open.mockImplementation(() => new Promise(() => {}));
+  const connecting = connectDevice("dev-a").catch(error => error);
+  await vi.advanceTimersByTimeAsync(99);
+  http.refreshing = true;
+  try {
+    await vi.advanceTimersByTimeAsync(101);
+    expect(http.open).toHaveBeenCalledOnce();
+    expect(wire.openSession).not.toHaveBeenCalled();
+    expect(await connecting).toMatchObject({ message: "Automatic attempt superseded" });
+  } finally { http.refreshing = false; }
 });
 
 it.each([false, true])("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption (renewal %s)", async (turnRenewal) => {

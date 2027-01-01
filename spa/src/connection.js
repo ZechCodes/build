@@ -121,6 +121,7 @@ configureTerminalPeerLinks({
 // its provisional resources; deviceContexts remains the availability model.
 const connectionAttempts = createDeviceConnectionAttempts();
 const attemptedSelections = new Map();
+const rtcSessionKeys = new WeakMap();
 const pendingChoiceWrites = new Map();
 
 // Recovery decides when another attempt may begin; connectionAttempts remains
@@ -220,7 +221,7 @@ export function stopWatchingForWake() {
 }
 
 function selectionStillCurrent(deviceId, key) {
-  const selection = deviceTransportFor(deviceId);
+  const selection = deviceTransportFor(deviceId, { existing: true });
   // A tunnel can win a retry under the original WebRTC-only dial key.
   // If it is withdrawn, that key alone cannot identify the live endpoint.
   const endpoint = contextFor(deviceId)?.session?.transportSelectionKey;
@@ -415,8 +416,17 @@ const devicePairing = (deviceId) => {
   const device = listedDevice(deviceId);
   return device ? pairingOf(device) : null;
 };
-const dialSelectionKey = (deviceId, selection = deviceTransportFor(deviceId)) =>
-  JSON.stringify([devicePairing(deviceId), selection.automaticKey ?? selection.key]);
+function dialSelectionKey(deviceId, selection = deviceTransportFor(deviceId, { existing: true })) {
+  const pairing = devicePairing(deviceId);
+  // A change read can lose storage while a peer is serving this pairing.
+  // Keep that session's push and loss callbacks authoritative. No provisional
+  // candidate or HTTPS session can inherit the old dial key this way.
+  if (selection.storageUnavailable && selection.kind === "webrtc") {
+    const live = rtcSessionKeys.get(contextFor(deviceId)?.session);
+    if (live && live.pairing === pairing) return live.key;
+  }
+  return JSON.stringify([pairing, selection.automaticKey ?? selection.key]);
+}
 
 // Intentionally content-free and bounded; support can ask a user to run this
 // after a failure without requiring the console to have been open beforehand.
@@ -488,6 +498,7 @@ async function connectOverChannels(deviceId, attempt, candidate, preloadIce) {
     if (!authority.current()) throw new Error(`connection attempt for ${deviceId} was cancelled`);
     const landed = await landSession(session, link, sessionLease.release, attempt, authority, (adopted) => {
       lifetime = adopted;
+      rtcSessionKeys.set(session, { pairing: devicePairing(deviceId), key });
       attempt.release(session);
       attempt.release(link);
       attempt.own(adopted, () => loseEstablishedConnection(deviceId, adopted));
@@ -574,7 +585,8 @@ async function connectOnce(deviceId, attempt) {
     if (selection.reason === "policy_unknown") void refreshDevices().catch(() => {});
     throw becauseOf(new Error(transportReasonText(selection.reason)), "http-setup");
   }
-  const current = () => attempt.isCurrent() && dialSelectionKey(deviceId) === key;
+  // Each delayed candidate needs permission to start a new connection.
+  const current = () => attempt.isCurrent() && dialSelectionKey(deviceId, deviceTransportFor(deviceId)) === key;
   const dial = (route, child, candidate) => route.kind === "http"
     ? connectOverHttp(deviceId, child, route, () => dialSelectionKey(deviceId) === key, candidate)
     : connectOverChannels(deviceId, child, candidate, firstDial);

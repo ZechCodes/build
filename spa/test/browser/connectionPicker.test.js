@@ -501,7 +501,7 @@ it.each(["switch", "pick"])("reports a failed %s without dialing when storage is
       await routeOption(page, "hosted").getByRole("button").click();
       await page.getByRole("button", { name: "Use connection", exact: true }).click();
     }
-    await picker(page).getByText(/Couldn’t save this choice/).waitFor();
+    await picker(page).getByText(/Couldn’t save this choice. Browser storage is unavailable/).waitFor();
     expect(await toggle.getAttribute("aria-checked")).toBe("true");
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
     expect(requests).toEqual([]);

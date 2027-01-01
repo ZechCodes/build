@@ -151,6 +151,14 @@ function needsRecovery(option, context) {
   return option.state !== "ready" || connectionFailed(context) || (option.kind === "webrtc" && context?.accountSaysAway);
 }
 
+function actionFailure(error, model, deviceId) {
+  if (error.code === "busy" && model.selection.storageUnavailable) {
+    return "Couldn’t save this choice. Browser storage is unavailable.";
+  }
+  const explained = recoveryFor(model, contextFor(deviceId)) || automaticHint(model);
+  return actionProblems.get(error.code) || (explained ? "" : "Couldn’t connect using this option. Try again.");
+}
+
 function automaticHint({ selectedId, selection }) {
   return selectedId === automatic.id && selection.kind === "blocked" ? transportReasonText(selection.reason) : "";
 }
@@ -201,6 +209,7 @@ export function mountHttpTransportControls(host, deviceId) {
   let model;
   let action = null;
   let message = "";
+  let saveFailed = false;
   let review = null;
 
   const editor = mountDirectHttpsEditor(host.querySelector(".direct-controls"), deviceId, {
@@ -253,7 +262,8 @@ export function mountHttpTransportControls(host, deviceId) {
     paintRecovery(context);
     // A failed dial may finish before a policy refresh rules the route out.
     // Always explain the current block, even if an earlier attempt failed.
-    status.textContent = automaticHint(model) || message;
+    const hint = automaticHint(model);
+    status.textContent = saveFailed ? [message, hint].filter(Boolean).join(" ") : hint || message;
     terminal.textContent = terminalHints.get(cachedTerminalTransport(deviceId)) || "";
     terminal.hidden = !terminal.textContent;
     remove.hidden = !httpPreferenceFor(deviceId);
@@ -266,19 +276,19 @@ export function mountHttpTransportControls(host, deviceId) {
     if (!active || action?.name === name) return;
     const current = { name };
     action = current;
+    saveFailed = false;
     message = progress;
     paint();
-    let result = "";
+    let failure;
     try {
       await run();
     } catch (error) {
-      const explained = recoveryFor(model, contextFor(deviceId)) || automaticHint(model);
-      result = actionProblems.get(error?.code) || (explained ? ""
-        : "Couldn’t connect using this option. Try again.");
+      failure = error;
     }
     if (action !== current) return;
     action = null;
-    message = result;
+    saveFailed = failure?.code === "busy";
+    message = failure ? actionFailure(failure, model, deviceId) : "";
     paint();
   };
   const choose = (option) => act(option.id, "Connecting…", () => chooseDeviceTransport(deviceId, { option }));

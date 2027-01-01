@@ -103,14 +103,16 @@ function listedDevice(deviceId) {
 
 const pendingChoice = () => writeAccountId() ? restoringChoice : { id: "webrtc" };
 
-function optionsFor(device, preference) {
+function optionsFor(device, preference, existing) {
   if (!device) return connectionOptions(null, null, true, automatic);
   const policyAware = App.deviceTransportPolicy?.policyAware ?? App.devices.some((row) => Object.hasOwn(row, "transport"));
   const held = runtime?.current() ? runtime : null;
   // The development shell has no account settings to restore. Preserve its
   // WebRTC recovery without granting access to an unscoped HTTP route.
-  const choice = held ? held.choices.forDevice(device) : pendingChoice();
-  return connectionOptions(device, preference, policyAware, choice, held?.history);
+  const choice = held ? held.choices.forDevice(device, existing) : pendingChoice();
+  const model = connectionOptions(device, preference, policyAware, choice, held?.history);
+  if (!held?.choices.unavailable) return model;
+  return { ...model, selection: { ...model.selection, storageUnavailable: true } };
 }
 
 const choiceScope = (device) => JSON.stringify([writeAccountId(), App.accountEpoch, pairingOf(device)]);
@@ -123,8 +125,10 @@ export function connectionOptionsFor(deviceId) {
   return { ...model, options: model.options.map((option) => ({ ...option, pairing })) };
 }
 
-export const deviceTransportFor = (deviceId) =>
-  optionsFor(listedDevice(deviceId), httpPreferenceFor(deviceId)).selection;
+// During a change read the old choice can sustain a live session, but
+// cannot authorize a fresh dial. The read outcome rechecks every affected device.
+export const deviceTransportFor = (deviceId, { existing = false } = {}) =>
+  optionsFor(listedDevice(deviceId), httpPreferenceFor(deviceId), existing).selection;
 
 export function chooseAutomaticRoute(deviceId, selection, route) {
   const device = listedDevice(deviceId);
@@ -380,8 +384,8 @@ function projectedPreference(held, deviceId, selection) {
 
 export async function httpEndpointFor(deviceId, isCurrent, selection = deviceTransportFor(deviceId), signal) {
   const held = accountRuntime();
-  const eligible = () => {
-    const active = deviceTransportFor(deviceId);
+  const eligible = (existing = false) => {
+    const active = deviceTransportFor(deviceId, { existing });
     if (!signal) return active.key === selection.key;
     return !signal.aborted && active.automaticRoutes?.some((route) => route.key === selection.key);
   };
@@ -393,7 +397,7 @@ export async function httpEndpointFor(deviceId, isCurrent, selection = deviceTra
     ? projectedPreference(held, deviceId, selection) : held.preferences.forDevice(deviceId);
   const activePreference = () => projected
     ? held.projected.get(projectionKey(deviceId, selection))?.preference : held.preferences.forDevice(deviceId);
-  const current = () => held.current() && isCurrent() && eligible()
+  const current = () => held.current() && isCurrent() && eligible(true)
     && activePreference() === preference;
   const remember = async (identity) => {
     if (!current()) throw httpFailure("scope_ended");

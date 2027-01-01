@@ -86,3 +86,28 @@ it("withholds routes during a change read and notifies dialers of the encrypted 
     expect(connections.canTryHttp(device.id)).toBe(false);
   } finally { pending.resolve(); stop(); }
 });
+
+it("waits through an exhausted retry round for a recoverable change read", async () => {
+  await connections.restoreHttpConnections();
+  const row = (await store.readUiRecord(address)).value[0];
+  store.setUiStoreRecoveryTiming({ reopenDelaysMs: [0], restMs: 10 });
+  const transaction = IDBDatabase.prototype.transaction;
+  let interrupted = false;
+  vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (stores, mode, ...rest) {
+    if (!interrupted && this.name === "build-ui" && mode === "readonly") {
+      interrupted = true;
+      throw new DOMException("Connection dropped", "UnknownError");
+    }
+    return transaction.call(this, stores, mode, ...rest);
+  });
+  const changed = vi.fn(() => read().selectedId);
+  const stop = connections.onConnectionChoicesChanged(changed);
+  try {
+    await store.writeUiRecord(address, [{ ...row, writer: "other", choice: { id: "webrtc" } }]);
+    expect(read().selection.kind).toBe("blocked");
+    await vi.waitFor(() => expect(read().selectedId).toBe("webrtc"));
+    expect(interrupted).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed).toHaveReturnedWith("webrtc");
+  } finally { stop(); }
+});

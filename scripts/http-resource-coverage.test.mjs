@@ -546,7 +546,7 @@ const sourceFingerprintParts = {
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
   // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
   // #968: Automatic can defer adoption after the same checked greeting. No RPC or signaling change.
-  "connection.js": ["70866229", "90f9232a", "b54a5f49", "a3c09b6f", "3f245f69", "90ca8192", "9fe608d5", "026836d9"],
+  "connection.js": ["8f25c9ee", "49a20fee", "fba93541", "49157cb6", "394d4c27", "1b70ec63", "b0dd0651", "a2b590f1"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -731,7 +731,7 @@ const sourceFingerprintParts = {
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
   // #968: Automatic saves its restriction through the existing picker. No new RPC or change to connections.setup.
-  "core/httpTransportControls.js": ["33492a11", "f5eb1fbb", "eb819d96", "67dbae23", "f9283be0", "e3ddfcc9", "1a54296c", "a66aee51"],
+  "core/httpTransportControls.js": ["6d109e2e", "9e2a4d2e", "24ffa862", "10ccd540", "0d199c51", "ae7b5292", "2aa7e29e", "87505802"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.

@@ -1,18 +1,19 @@
 // A PDF in the attachment preview (#583): its pages, how many there are, and
-// zoom. Everything behind it, PDF.js and the styles included, is loaded when
-// the first one is opened (core/attachmentViews.js).
+// zoom. Warm the controls and styles, but keep PDF.js and the worker lazy.
 
 import "../styles/pdfPreview.css";
 import { documentFrame } from "./documentFrame.js";
 import { ICON_ZOOM_IN, ICON_ZOOM_OUT } from "./icons.js";
 import { mediaBodyBytes } from "./mediaBlob.js";
 import { failedMedia } from "./mediaPlaceholder.js";
-import { openPdf, PdfWorkerMissing } from "./pdfLibrary.js";
+import { defineChunk } from "./loadChunk.js";
 import { pdfPages } from "./pdfPages.js";
 import { pdfZoom } from "./pdfZoom.js";
 
 /** The most pages that are shown. */
 export const PDF_MAX_PAGES = 1000;
+
+const loadPdfLibrary = defineChunk("pdfLibrary", () => import("./pdfLibrary.js"), { onDemand: true });
 
 const LOCKED = failedMedia("This PDF is password-protected");
 const DAMAGED = failedMedia("This PDF is damaged and can’t be opened");
@@ -85,6 +86,8 @@ function showPdf({ doc, item }, { pdf, size }) {
 export async function openPdfPreview({ body, largest, tooLarge, signal, ...place }) {
   const bytes = await mediaBodyBytes(body);
   if (bytes.length > largest) return { refusal: tooLarge };
+  if (signal.aborted) return null;
+  const { openPdf, PdfWorkerMissing } = await loadPdfLibrary();
   if (signal.aborted) return null;
   const task = openPdf(bytes);
   try {

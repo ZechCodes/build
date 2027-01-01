@@ -1,5 +1,7 @@
 {
   "legacy_client_optional": [
+    "conversation_set_inbox_pin",
+    "tasks_set_inbox_pin",
     "workspace_resume",
     "workspace_suspend",
     "connections_setup",

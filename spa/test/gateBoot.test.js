@@ -165,9 +165,11 @@ describe("booting from the cache", () => {
   it("paints the shell and the rail's rows before the account list answers", async () => {
     await warmCache();
 
-    void boot();
+    const onCachePaint = vi.fn();
+    void boot({ onCachePaint });
 
     await vi.waitFor(() => expect(railEntries()).toEqual(["Cached agent"]));
+    await vi.waitFor(() => expect(onCachePaint).toHaveBeenCalledOnce());
     expect(App.gated).toBe(false);
     expect(document.body.classList.contains("gated")).toBe(false);
     expect(document.getElementById("connection-status").hidden).toBe(false);

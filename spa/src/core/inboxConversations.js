@@ -1,6 +1,6 @@
 // The inbox's rows (#1610): one per agent conversation and one per task at
-// Messages or Alerts (#578), never a workspace or project aggregate. A snoozed
-// conversation keeps its row after the reader stops watching it (#345).
+// Messages or Alerts (#578), never a workspace or project aggregate. A pinned or
+// snoozed conversation keeps its row after the reader stops watching it (#345).
 //
 // Chat rows come from the cached rosters the rail already holds: each
 // workspace's conversation and each project's own conversation, where the
@@ -21,6 +21,7 @@ import { agentIsRunning } from "./agentRunning.js";
 import { projectBadgeIdentity } from "./environmentIdentity.js";
 import { agentStanding } from "./agentStanding.js";
 import { conversationUnreadCount, conversationIsWatched } from "./conversationUnread.js";
+import { shownInboxPinAt } from "./inboxPinState.js";
 import { freshestRosters } from "./inboxRoster.js";
 import { projectPin } from "./projectPin.js";
 import { projectNameOf } from "./inboxProjects.js";
@@ -83,6 +84,8 @@ function doneFacts(agent) {
 /** What a row says of its project: its name, and the badge its own agent wears. */
 const projectFactsOf = (project) => ({ project: projectNameOf(project) || projectIdOf(project), projectBadge: projectBadgeIdentity(project) });
 
+const inboxPinAt = (place, agent) => shownInboxPinAt({ deviceId: place.page.deviceId, agentId: agent.id }, agent);
+
 function chatRow({ place, agent, isProjectAgent }, projectFacts) {
   return {
     key: chatRowKey(place.projectKey, agent.id),
@@ -112,6 +115,7 @@ function chatRow({ place, agent, isProjectAgent }, projectFacts) {
     level: agent.level,
     passedUp: isPassedUpOn(place.page.deviceId, "agent", agent.id),
     snooze: agent.snooze,
+    inbox_pinned_at: inboxPinAt(place, agent),
     ...doneFacts(agent),
     lastMessageMs: timeMs(agent.last_message_at),
     ...(place.detail ? { detail: place.detail } : null),
@@ -157,11 +161,11 @@ export function agentRowForKey({ projects = [], workspaces = [], items = [], run
 export const taskConversationKey = (task) => `task:${JSON.stringify([task.projectKey, task.taskId || task.key])}`;
 const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK_ROW });
 
-const listsAgent = ({ agent, place }) => conversationIsWatched(agent) || snoozeActive(agent)
+const listsAgent = ({ agent, place }) => conversationIsWatched(agent) || snoozeActive(agent) || inboxPinAt(place, agent)
   || isPassedUpOn(place.page.deviceId, "agent", agent.id);
 
 /**
- * Every conversation and task that is unmuted, snoozed or has an alert passed up
+ * Every conversation and task that is pinned, unmuted, snoozed or has an alert passed up
  * to the user (#579), as one row each: chats, then tasks.
  * `items`, `runs`, `projects` and `workspaces` are the inbox's cached feed;
  * `tasks` are the caller's task rows, finished ones included.

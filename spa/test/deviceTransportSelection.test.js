@@ -21,7 +21,7 @@ describe("selection from the committed device record", () => {
     const option = rowFor(model, "personal");
     expect(option).toMatchObject({
       kind: "http", origin: personal, state: "ready",
-      operator: "Unknown HTTPS provider", reader: expect.stringContaining("terminal traffic"),
+      operator: "Unknown HTTPS provider", reader: expect.stringContaining("Build can’t check who else can read"),
     });
     expect(connectionOptions(record, null, true, choiceForOption(option))).toMatchObject({
       selectedId: "personal", needsConsent: false,
@@ -36,7 +36,7 @@ describe("selection from the committed device record", () => {
       selectedId: "manual", needsConsent: true,
       selection: { kind: "http", origin: personal, source: "manual", wssOnly: true },
     });
-    expect(migrated.selectedOption.reader).toContain("who handles HTTPS");
+    expect(migrated.selectedOption.reader).toContain("an HTTPS address you entered");
     expect(selectDeviceTransport(device(), manual, false, automatic).kind).toBe("webrtc");
     expect(connectionOptions(null, manual, false).selection.kind).toBe("blocked");
   });
@@ -183,11 +183,15 @@ describe("registered HTTPS addresses", () => {
     const origin = "https://studio.tail123.ts.net:9443";
     const direct = rowFor(model([{ ...home, origin }]), homeId);
     expect(direct).toMatchObject({ label: "Tailscale", origin, source: "direct", operator: "Bridge" });
+    expect(direct.reader).toEqual(rowFor(model([home]), homeId).reader);
+    expect(direct.reader).toContain("Build can’t check who else can read");
     const personal = connectionOptions(device({ ...personalRoute, origin }), null, true);
     const saved = connectionOptions(device(), { ...manual, origin }, false);
+    const ordinary = connectionOptions(device(personalRoute), { ...manual, origin: hosted }, true);
     for (const option of [rowFor(personal, "personal"), rowFor(saved, "manual")]) {
       expect(option).toMatchObject({ label: "Tailscale", origin, operator: "Unknown HTTPS provider" });
-      expect(option.reader).toContain("can read or change");
+      expect(option.reader).toEqual(rowFor(ordinary, option.source).reader);
+      expect(option.reader).not.toEqual(direct.reader);
     }
   });
   it("orders only ready Direct addresses and allowed WebRTC for Automatic", () => {
@@ -206,7 +210,9 @@ describe("registered HTTPS addresses", () => {
     const pin = choiceForOption(rowFor(before, homeId));
     expect(rowFor(before, "hosted")).toMatchObject({ origin: hosted });
     expect(rowFor(before, "direct-" + office.option_id)).toMatchObject({ label: "Direct HTTPS", state: "ready" });
+    expect(pin).toEqual({ id: homeId, origin: home.origin, operator: "Bridge", revision: 1 });
     const first = model([home, office], pin);
+    expect(first.needsConsent).toBe(false);
     expect(first.selection).toMatchObject({ source: "direct", origin: home.origin, endpointEpoch: "first",
       optionId: home.option_id, pairingGeneration: "a".repeat(64) });
     const second = model([{ ...home, endpoint_epoch: "second" }, office], pin);

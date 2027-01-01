@@ -16,6 +16,7 @@ const connectionModules = {
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
   rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
+  motion: "src/core/motion.js",
   ...connectionModules,
 };
 const session = await useLayoutSession([], [Object.values(modules)]);
@@ -93,10 +94,11 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
         option_id: "dd2399c1-5494-46d5-893a-e8fb8af5d140", origin,
         termination: "direct", enabled: true, endpoint_epoch: "first",
       };
+      const office = { ...endpoint, option_id: "dd2399c1-5494-46d5-893a-e8fb8af5d141", origin: "https://office.example.test" };
+      const hosted = hostedDevice(true);
       const device = {
-        ...workstation, status: "online", transport: { source: "webrtc", rtc_allowed: true },
-        pairing_generation: "a".repeat(64), transport_public_key_b64: hostedDevice(true).transport_public_key_b64,
-        http_endpoints: [endpoint],
+        ...hosted, status: "online", transport: { ...hosted.transport, build_webrtc: true },
+        pairing_generation: "a".repeat(64), http_endpoints: [endpoint, office],
       };
       await openApp(page, basePath, { devices: [device], theme, hash: "#/inbox", live: true });
       await page.locator(".connection-status").click();
@@ -121,10 +123,32 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       await option.waitFor();
       expect(await option.locator(".connection-option-label").innerText()).toBe("Tailscale");
       expect(await option.locator(".connection-option-address").innerText()).toBe(origin);
-      await option.scrollIntoViewIfNeeded();
+      const list = picker(page).locator("#device-transport");
+      const direct = "Connects to an HTTPS address set up on this device’s bridge. Build can’t check who else can read traffic sent to it.";
+      const tunnel = "Goes through Build’s Cloudflare tunnel. Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.";
+      const cards = await list.locator(":scope > li").evaluateAll((rows) => rows.map((row) => [
+        row.querySelector(".connection-option-label")?.textContent,
+        ...Array.from(row.querySelectorAll(".connection-option-detail > span"), (span) => span.textContent),
+      ]));
+      expect(cards).toEqual([
+        ["Automatic", "Tries the last working Direct HTTPS or WebRTC connection first. It never picks a tunnel."],
+        ["Build WebRTC", "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic."],
+        ["Tailscale", origin, direct],
+        ["Direct HTTPS", office.origin, direct],
+        ["Build HTTPS tunnel", hosted.transport.origin, tunnel],
+      ]);
+      await list.scrollIntoViewIfNeeded();
       await expectNoSidewaysScroll(page);
       await captureLayout(page, `tailscale-picker-${width}-${theme}.png`);
-    }, { width, height: 844, hasTouch: width === 390 });
+      await routeOption(page, "hosted").getByRole("button").click();
+      const dialog = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
+      await page.evaluate(() => window.__layoutModules.motion.motionSettled());
+      expect(await dialog.innerText()).toContain(tunnel);
+      const body = dialog.locator(".confirm-preview-body");
+      expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      await expectNoSidewaysScroll(page);
+      await captureLayout(page, `tailscale-confirm-${width}-${theme}.png`);
+    }, { width, height: 960, hasTouch: width === 390 });
   }, 30_000);
 
 it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "light"]])(
@@ -281,6 +305,8 @@ it.each([390, 1440])("reviews the changed tunnel address and requires a fresh co
     await routeOption(page, "hosted").getByText(rotated.transport.origin).waitFor();
     await picker(page).getByText(device.transport.origin, { exact: true }).waitFor();
     await picker(page).getByText("Review your saved connection", { exact: true }).waitFor();
+    const disclosure = await routeOption(page, "hosted").locator(".connection-option-detail > span:last-child").innerText();
+    expect(await reviewCard(page).innerText()).toContain(disclosure);
     const reviewNew = reviewCard(page).getByRole("button").first();
     expect(await reviewNew.textContent()).toBe("Review new address");
     await expectNoSidewaysScroll(page);
@@ -316,7 +342,7 @@ it("offers the personal address, asks for local access and removes a different s
 
     await routeOption(page, "personal").getByRole("button").click();
     const dialog = page.getByRole("dialog", { name: "Use Personal HTTPS?" });
-    expect(await dialog.innerText()).toContain("Build can’t verify who handles HTTPS here");
+    expect(await dialog.innerText()).toContain("Build can’t check who else can read traffic sent to it.");
     await captureLayout(page, "connection-personal-disclosure-1440-light.png");
     await dialog.getByRole("button", { name: "Use connection" }).click();
     const permission = picker(page).getByRole("button", { name: "Allow browser network access" });

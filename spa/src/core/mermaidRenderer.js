@@ -1,10 +1,11 @@
-// Loaded only when a complete Mermaid fence appears. No connection/API imports:
+// Only a complete, validated fence loads Mermaid. No connection/API imports:
 // cached markdown can render during disconnects just as every other document.
+import { defineChunk, ChunkUnavailable } from "./loadChunk.js";
 import { sanitizeMermaidSvg } from "./mermaidSvg.js";
 
 const CACHE_LIMIT = 32;
 const SOURCE_LIMIT = 16_384;
-let mermaidModule;
+const loadMermaid = defineChunk("mermaid.core", () => import("mermaid"), { onDemand: true });
 let queue = Promise.resolve();
 let sequence = 0;
 const cache = new Map();
@@ -26,8 +27,7 @@ export function assertMermaidSource(source) {
 }
 
 async function draw(source, theme, doc) {
-  mermaidModule ??= import("mermaid");
-  const { default: mermaid } = await mermaidModule;
+  const { default: mermaid } = await loadMermaid();
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -64,7 +64,9 @@ function cachedDiagram(source, theme, doc) {
   // initialize/render share library globals. Serialize across every controller
   // and theme, and recover the queue after a failure without hiding that error.
   const pending = queue.then(() => draw(source, theme, doc));
-  queue = pending.catch(() => {});
+  queue = pending.catch(error => {
+    if (error instanceof ChunkUnavailable && cache.get(key) === pending) cache.delete(key);
+  });
   cache.set(key, pending);
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
   return pending;

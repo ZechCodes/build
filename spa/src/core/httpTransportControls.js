@@ -1,3 +1,4 @@
+import { loadDirectSetup } from "./appChunks.js";
 import {
   cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
@@ -10,16 +11,11 @@ import { contextFor, onDeviceStateChanged } from "./deviceContexts.js";
 import { refreshAccountUsage } from "./accountUsage.js";
 import { mountConnectionAllowances } from "./connectionAllowances.js";
 import { confirmAction } from "./confirm.js";
-import { terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
+import { automaticOption as automatic, terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
 import { httpNetworkPermission, requestHttpNetworkPermission } from "./httpNetworkPermission.js";
 import { retainMarkup } from "./retainedMarkup.js";
 import { esc } from "./text.js";
 import "../styles/connectionOptions.css";
-
-const automatic = Object.freeze({
-  id: "automatic", label: "Automatic", state: "ready",
-  reader: "Tries the last working Direct HTTPS or WebRTC connection first. Only your app and device can read your work. Choose a tunnel to use one.",
-});
 
 const connectionProblems = new Map([
   ["http-sign-in", "Sign in with an account that can access this device."],
@@ -74,7 +70,7 @@ const pickerHtml = `<h3>Connection options</h3>
 
 function optionDetailHtml(option) {
   return `${option.origin ? `<span class="connection-option-address" id="connection-origin-${esc(option.id)}">${esc(option.origin)}</span>` : ""}
-    ${option.source === "direct" ? "" : `<span>${esc(option.reader)}</span>`}
+    <span>${esc(option.reader)}</span>
     ${option.reason ? `<span class="connection-option-reason">${esc(option.reason)}</span>` : ""}`;
 }
 
@@ -82,22 +78,15 @@ function addressLabel(option) {
   return option.optionId && option.origin ? " connection-origin-" + esc(option.id) : "";
 }
 
-function directGroup(option, firstDirect) {
-  if (!firstDirect) return "";
-  return `<li class="connection-option-detail" data-patch-key="direct-reader" id="direct-reader">
-    <strong>Direct HTTPS</strong><span>${esc(option.reader)}</span>
-  </li>`;
-}
-
-function optionHtml(option, { selected, review, working, firstDirect }) {
+function optionHtml(option, { selected, review, working }) {
   const id = esc(option.id);
   const unavailable = option.state !== "ready";
   const state = unavailable ? "Unavailable" : review || (selected ? "Selected" : "");
-  return `${directGroup(option, firstDirect)}<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
+  return `<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
     <button class="connection-option" type="button" data-connection-pick="${id}"
       aria-disabled="${working || unavailable || (selected && !review)}"
       aria-current="${selected}" aria-labelledby="connection-label-${id}${addressLabel(option)}"
-      aria-describedby="connection-detail-${id} connection-state-${id}${option.source === "direct" ? " direct-reader" : ""}">
+      aria-describedby="connection-detail-${id} connection-state-${id}">
       <span class="connection-option-head">
         <span class="connection-option-label" id="connection-label-${id}">${esc(option.label)}</span>
         <span class="connection-option-state" id="connection-state-${id}" ${state ? "" : "hidden"}>${esc(state)}</span>
@@ -119,13 +108,12 @@ function consentReminder({ selectedOption, options, selection }, context) {
   const introduction = migrated
     ? `This device is set to use ${selectedOption.label}.`
     : `The saved ${selectedOption.label} details changed.`;
-  const disclosure = migrated ? selectedOption.reader : "Review who can read traffic at the current address.";
   const problem = canRetry ? connectionProblems.get(context.blocked) || "This device couldn’t connect." : "";
   return {
     title: "Review your saved connection",
     previous,
     reviewLabel: migrated ? "Keep this connection" : stillListed ? "Review connection" : "Review new address",
-    message: [introduction, disclosure, problem].filter(Boolean).join(" "),
+    message: [introduction, selectedOption.reader, problem].filter(Boolean).join(" "),
     canRetry,
   };
 }
@@ -206,7 +194,7 @@ export function mountHttpTransportControls(host, deviceId) {
       && connectionOptionsFor(other.id).options.some(option => option.kind === "http"
         && option.state === "ready" && option.source !== "manual" && option.origin === origin)),
     activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
-    setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
+    setup: async (...args) => (await loadDirectSetup()).directHttpsSetup(...args),
     refresh: () => readPresence().catch(() => {}),
   });
   const updateHint = host.querySelector("[data-direct-update]");
@@ -237,9 +225,7 @@ export function mountHttpTransportControls(host, deviceId) {
     model = connectionOptionsFor(deviceId);
     paintSetup();
     const context = contextFor(deviceId);
-    const firstDirect = model.options.find((option) => option.source === "direct");
     paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
-      firstDirect: option === firstDirect,
       selected: model.selectedId === option.id && (!model.needsConsent || option.origin === model.selectedOption?.origin),
       review: model.selectedId === option.id && model.needsConsent && option.state === "ready" ? "Review needed" : "",
       working: action?.name === option.id,

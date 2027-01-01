@@ -12,7 +12,7 @@
 use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::{AppMutex, AppState};
 use crate::changes::BoardLists;
-use crate::reclaim::containment::WorkspaceBoundary;
+use crate::reclaim::containment::{DiskSpace, WorkspaceBoundary};
 use crate::reclaim::{size_is_fresh, size_within, Budget};
 use crate::timing::LoggedAppLock;
 use std::sync::atomic::Ordering;
@@ -125,7 +125,7 @@ impl AppState {
 
     /// Write a measured size onto the workspace's lifecycle record, and send
     /// it to every client. A workspace removed during the walk gets nothing.
-    fn settle_workspace_size(&mut self, workspace_id: &str, size: u64, now_ms: i64) {
+    fn settle_workspace_size(&mut self, workspace_id: &str, size: DiskSpace, now_ms: i64) {
         if self.workspaces.get(workspace_id).is_none() {
             return;
         }

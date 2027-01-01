@@ -15,7 +15,7 @@
 import { bindVideoPlayer, videoPlayerHtml } from "./videoPlayer.js";
 import { openDocument } from "./documentPreview.js";
 import { ICON_FILE_CODE, ICON_FILE_TEXT, ICON_IMAGE } from "./icons.js";
-import { loadChunk } from "./loadChunk.js";
+import { defineChunk } from "./loadChunk.js";
 import { attachMediaSource, releaseMediaSource } from "./mediaBlob.js";
 import { failedMedia, undecodableMedia } from "./mediaPlaceholder.js";
 
@@ -27,8 +27,8 @@ export const PDF_MAX_BYTES = 33_554_432;
 
 const PDF_NOT_LOADED = Object.freeze({ phase: "failed", reason: "The PDF viewer could not be loaded" });
 
-/** Nothing a PDF needs is loaded before one is opened. */
-const openPdf = (opening) => loadChunk("pdfPreview", () => import("./pdfPreview.js"))
+const loadPdfPreview = defineChunk("pdfPreview", () => import("./pdfPreview.js"));
+const openPdf = (opening) => loadPdfPreview()
   .then(({ openPdfPreview }) => openPdfPreview(opening))
   .catch(() => ({ refusal: PDF_NOT_LOADED }));
 

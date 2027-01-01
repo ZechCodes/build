@@ -146,6 +146,7 @@ impl AppState {
             // The private restore journal names every branch, so it can outgrow a sync row, and
             // one row that is refused stops the whole registry from syncing.
             fields.remove("suspension");
+            super::workspaces::apply_suspension_projection(workspace, &mut row);
             rows.insert(Entity::new("workspace", &workspace.id), row);
             for directory in &workspace.directories {
                 let mut row = serde_json::to_value(directory).map_err(|error| error.to_string())?;

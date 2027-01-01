@@ -685,6 +685,8 @@ fn populate_rift(project: &Path, branch: &str, path: &Path) -> Result<(), Worktr
     if index_lock.exists() {
         std::fs::remove_file(&index_lock)?;
     }
+    crate::workspace::suspension::remove_inherited_pins(&repository, path)
+        .map_err(WorktreeError::Refused)?;
     write_rift_marker(path, project)?;
 
     let head_ref = local_branch_ref(branch);

@@ -733,8 +733,18 @@ fn r2205_c_private_reflog_only_commit() {
     git_in(&checkout, &["update-ref", "-d", "ORIG_HEAD"]);
     let row = try_suspend(&f).expect("a recoverable reflog-only commit can be suspended");
     let transaction = &row.suspension.as_ref().unwrap().transaction;
-    let pin = format!("refs/build/suspension/{transaction}/{oid}");
-    assert_eq!(rev(&source, &pin), oid);
+    let pins = transaction_refs(&source, transaction);
+    assert_eq!(pins.len(), 1);
+    assert_eq!(
+        rev(&source, &format!("{}^{{commit}}", pins[0])),
+        rev(&source, &pins[0])
+    );
+    assert!(git2::Repository::open(&source)
+        .unwrap()
+        .find_commit(git2::Oid::from_str(&rev(&source, &pins[0])).unwrap())
+        .unwrap()
+        .parent_ids()
+        .any(|parent| parent.to_string() == oid));
     let foreign = "refs/build/suspension/other-transaction/retained";
     git_in(&source, &["update-ref", foreign, "main"]);
     back(&f, &row).unwrap();
@@ -1755,23 +1765,55 @@ fn suspension_rebuilds_872_packed_tracking_refs_and_handles_a_changed_namespace(
 fn suspension_ignores_copied_transaction_refs_after_the_source_releases_them() {
     let f = Fixture::new();
     let (source, checkout) = private(&f);
-    let foreign = format!("refs/build/suspension/{}/{}", uuid::Uuid::new_v4(), rev(&source, "main"));
-    let tip = rev(&source, "main");
+    let tip = {
+        let repo = git2::Repository::open(&source).unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        let tip = repo
+            .commit(
+                None,
+                &signature,
+                &signature,
+                "Another workspace's work",
+                &parent.tree().unwrap(),
+                &[&parent],
+            )
+            .unwrap();
+        let data = repo.odb().unwrap();
+        let data = data.read(tip).unwrap();
+        git2::Repository::open(&checkout)
+            .unwrap()
+            .odb()
+            .unwrap()
+            .write(git2::ObjectType::Commit, data.data())
+            .unwrap();
+        tip.to_string()
+    };
+    let transaction = uuid::Uuid::new_v4().to_string();
+    let foreign = format!("refs/build/suspension/{transaction}/{tip}");
     // Rift copies the source's Git directory, including loose and packed refs.
     git_in(&source, &["update-ref", &foreign, &tip]);
     git_in(&checkout, &["update-ref", &foreign, &tip]);
     git_in(&checkout, &["pack-refs", "--all"]);
     git_in(&source, &["update-ref", "-d", &foreign]);
+    git_in(&source, &["gc", "--prune=now"]);
+    assert!(!has(&source, &tip));
     let expected = rev(&checkout, "HEAD");
     fs::write(checkout.join(".env"), "local secret").unwrap();
 
     let row = try_suspend(&f).unwrap();
     let serialized = serde_json::to_string(row.suspension.as_ref().unwrap()).unwrap();
-    assert!(!serialized.contains(foreign.split('/').nth(3).unwrap()));
+    assert!(!serialized.contains(&tip));
     back(&f, &row).unwrap();
     assert_eq!(rev(&checkout, "HEAD"), expected);
-    assert_eq!(fs::read_to_string(checkout.join(".env")).unwrap(), "local secret");
-    assert!(git2::Repository::open(&checkout).unwrap().find_reference(&foreign).is_err());
+    assert_eq!(
+        fs::read_to_string(checkout.join(".env")).unwrap(),
+        "local secret"
+    );
+    assert!(git2::Repository::open(&checkout)
+        .unwrap()
+        .find_reference(&foreign)
+        .is_err());
 }
 
 #[test]
@@ -1786,10 +1828,26 @@ fn suspension_compacts_a_thousand_distinct_branch_tips() {
         let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
         for index in 0..1000 {
             let name = format!("refs/heads/tip-{index}");
-            let oid = source.commit(Some(&name), &signature, &signature, &name, &parent.tree().unwrap(), &[&parent]).unwrap();
+            let oid = source
+                .commit(
+                    Some(&name),
+                    &signature,
+                    &signature,
+                    &name,
+                    &parent.tree().unwrap(),
+                    &[&parent],
+                )
+                .unwrap();
             let data = source.odb().unwrap();
             let data = data.read(oid).unwrap();
-            assert_eq!(checkout.odb().unwrap().write(git2::ObjectType::Commit, data.data()).unwrap(), oid);
+            assert_eq!(
+                checkout
+                    .odb()
+                    .unwrap()
+                    .write(git2::ObjectType::Commit, data.data())
+                    .unwrap(),
+                oid
+            );
             checkout.reference(&name, oid, false, "fixture").unwrap();
             tips.push(oid);
         }
@@ -1800,10 +1858,35 @@ fn suspension_compacts_a_thousand_distinct_branch_tips() {
     let refs = transaction_refs(&source, transaction);
     assert_eq!(refs.len(), 1);
     let pinned = git2::Repository::open(&source).unwrap();
-    let pinned = pinned.find_reference(&refs[0]).unwrap().peel_to_commit().unwrap();
+    let pinned = pinned
+        .find_reference(&refs[0])
+        .unwrap()
+        .peel_to_commit()
+        .unwrap();
     let parents: std::collections::HashSet<_> = pinned.parent_ids().collect();
     assert!(tips.iter().all(|oid| parents.contains(oid)));
     back(&f, &row).unwrap();
     assert!(transaction_refs(&source, transaction).is_empty());
     assert_eq!(rev(&checkout, "tip-999"), tips[999].to_string());
+}
+
+#[test]
+fn suspension_resumes_legacy_per_object_pins() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    git_in(
+        &checkout,
+        &["commit", "--allow-empty", "-m", "local object"],
+    );
+    let tip = rev(&checkout, "HEAD");
+    let mut prepared = f.prepare();
+    prepared.record.checkouts[0].git.compact_pins = None;
+    let row = prepared.suspend(&f.row, &f.boundary(), stop()).unwrap();
+    let saved = row.suspension.as_ref().unwrap();
+    let pin = format!("refs/build/suspension/{}/{tip}", saved.transaction);
+    assert_eq!(rev(&source, &pin), tip);
+    let restored = f.read_after_restart();
+    back(&f, &restored).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), tip);
+    assert!(transaction_refs(&source, &saved.transaction).is_empty());
 }

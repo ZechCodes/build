@@ -1,7 +1,7 @@
 //! Source refs that keep the objects of one suspension reachable from Git GC.
-use super::{display, remote_tracking, run, Result, LONG_GIT, SHORT_GIT};
+use super::{display, remote_tracking, run, run_with_input, Result, LONG_GIT, SHORT_GIT};
 use crate::reclaim::Budget;
-use git2::{ErrorCode, Oid, Repository};
+use git2::{ErrorCode, ObjectType, Oid, Reference, Repository};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -11,12 +11,82 @@ use std::path::{Path, PathBuf};
 pub(super) const ZERO: &str = "0000000000000000000000000000000000000000";
 
 const REF_DIRECTORY: &str = "refs/build/suspension";
+const PACKED_COMMITS: &str = "commits-";
+
+fn pin_name(name: &[u8]) -> Option<(&str, &str)> {
+    let (transaction, tip) = std::str::from_utf8(name)
+        .ok()?
+        .strip_prefix("refs/build/suspension/")?
+        .split_once('/')?;
+    if !canonical_uuid(transaction) {
+        return None;
+    }
+    (tip.strip_prefix(PACKED_COMMITS).is_some_and(canonical_uuid)
+        || (tip.len() == 40 && Oid::from_str(tip).is_ok()))
+    .then_some((transaction, tip))
+}
+
+fn canonical_uuid(value: &str) -> bool {
+    uuid::Uuid::parse_str(value).is_ok_and(|parsed| parsed.to_string() == value)
+}
+
+fn commit_message(transaction: &str) -> String {
+    format!("Build suspension pins {transaction}\n")
+}
+
+pub(super) fn inherited(reference: &Reference<'_>) -> bool {
+    let Some((_, tip)) = pin_name(reference.name_bytes()) else {
+        return false;
+    };
+    let Some(target) = reference.target() else {
+        return false;
+    };
+    if tip.starts_with(PACKED_COMMITS) {
+        // The reserved name still identifies a copied pin after its object
+        // has been garbage-collected in the source.
+        true
+    } else {
+        Oid::from_str(tip).is_ok_and(|oid| oid == target)
+    }
+}
+
+pub(crate) fn remove_inherited(repo: &Repository, path: &Path, budget: &Budget) -> Result<()> {
+    use std::fmt::Write as _;
+    let mut commands = String::new();
+    for reference in repo
+        .references_glob("refs/build/suspension/*")
+        .map_err(display)?
+    {
+        budget
+            .spend()
+            .map_err(|_| "Inherited Git ref cleanup exceeded its budget.")?;
+        let reference = reference.map_err(display)?;
+        if inherited(&reference) {
+            let (name, target) = (reference.name().unwrap(), reference.target().unwrap());
+            writeln!(commands, "delete {name} {target}").expect("format String");
+        }
+    }
+    if !commands.is_empty() {
+        run_with_input(
+            path,
+            &[
+                "update-ref".as_ref(),
+                "--no-deref".as_ref(),
+                "--stdin".as_ref(),
+            ],
+            budget,
+            SHORT_GIT,
+            commands.as_bytes(),
+        )?;
+    }
+    Ok(())
+}
 
 pub(super) fn object_tips(repo: &Repository, head: Oid, budget: &Budget) -> Result<Vec<String>> {
     let mut tips = BTreeSet::from([head]);
     for reference in repo.references().map_err(display)? {
         let reference = reference.map_err(display)?;
-        if !remote_tracking::is_remote_tracking(reference.name_bytes()) {
+        if !remote_tracking::is_remote_tracking(reference.name_bytes()) && !inherited(&reference) {
             tips.extend(reference.target());
         }
     }
@@ -42,7 +112,7 @@ fn read_logs(root: PathBuf, tips: &mut BTreeSet<Oid>, budget: &Budget) -> Result
         _ => return Err("Private Git reflogs are not in a readable directory. Restore the original logs before suspending.".into()),
     }
     let remote_logs = root.join(remote_tracking::REF_DIRECTORY);
-    let mut pending = vec![root];
+    let mut pending = vec![root.clone()];
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(dir).map_err(display)? {
             budget
@@ -57,7 +127,11 @@ fn read_logs(root: PathBuf, tips: &mut BTreeSet<Oid>, budget: &Budget) -> Result
             if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file() {
-                read_log(&path, tips, budget)?;
+                use std::os::unix::ffi::OsStrExt;
+                let relative = path.strip_prefix(&root).map_err(display)?;
+                if pin_name(relative.as_os_str().as_bytes()).is_none() {
+                    read_log(&path, tips, budget)?;
+                }
             } else {
                 return Err("A private Git reflog is not a regular file. Restore the original logs before suspending.".into());
             }
@@ -90,6 +164,7 @@ pub(super) struct Pins<'a> {
     pub(super) source: &'a Path,
     pub(super) transaction: &'a str,
     pub(super) objects: &'a [String],
+    pub(super) compact: Option<uuid::Uuid>,
 }
 
 impl Pins<'_> {
@@ -121,59 +196,149 @@ impl Pins<'_> {
             args.extend(chunk.iter().map(OsStr::new));
             run(self.source, &args, Some(budget), LONG_GIT)?;
         }
-        for value in self.objects {
+        let mut direct = self.objects.iter().map(String::as_str).collect();
+        if let Some(key) = self.compact {
+            let (aggregate, other) = self.aggregate(Some(budget), true)?;
+            self.create(&self.aggregate_name(key), aggregate, budget)?;
+            direct = other;
+        }
+        for value in direct {
             let oid = Oid::from_str(value).map_err(display)?;
-            let name = self.name(oid);
-            if self.target(&name)? == Some(oid) {
-                continue;
-            }
-            run(
-                self.source,
-                &[
-                    "update-ref".as_ref(),
-                    "--no-deref".as_ref(),
-                    name.as_ref(),
-                    value.as_ref(),
-                    ZERO.as_ref(),
-                ],
-                Some(budget),
-                SHORT_GIT,
-            )?;
+            self.create(&self.name(oid), oid, budget)?;
         }
         self.verify()
     }
 
-    pub(super) fn verify(&self) -> Result<()> {
+    fn aggregate_name(&self, key: uuid::Uuid) -> String {
+        format!("{REF_DIRECTORY}/{}/{PACKED_COMMITS}{key}", self.transaction)
+    }
+
+    /// Git traverses the parents when collecting garbage. Non-commit objects
+    /// (including annotated tags themselves) need direct refs to retain their
+    /// object identities. The deterministic commit binds its exact parent
+    /// list and transaction to its OID.
+    fn aggregate(&self, budget: Option<&Budget>, write: bool) -> Result<(Oid, Vec<&str>)> {
+        use std::fmt::Write as _;
         let store = self.repo.odb().map_err(display)?;
+        let tree = if write {
+            store.write(ObjectType::Tree, b"")
+        } else {
+            Oid::hash_object(ObjectType::Tree, b"")
+        }
+        .map_err(display)?;
+        let mut commit = format!("tree {tree}\n");
+        let mut direct = Vec::new();
         for value in self.objects {
-            let oid = Oid::from_str(value).map_err(display)?;
-            if self.target(&self.name(oid))? != Some(oid) || !store.exists(oid) {
-                return Err(format!("Build's saved Git object {oid} is missing. Restore the suspension refs and retry."));
+            if let Some(budget) = budget {
+                budget
+                    .spend()
+                    .map_err(|_| "Saving Git objects exceeded its budget.")?;
             }
+            let oid = Oid::from_str(value).map_err(display)?;
+            if store.read_header(oid).map_err(display)?.1 == ObjectType::Commit {
+                writeln!(commit, "parent {oid}").expect("format String");
+            } else {
+                direct.push(value.as_str());
+            }
+        }
+        commit.push_str("author Build <suspension@build.ing> 0 +0000\ncommitter Build <suspension@build.ing> 0 +0000\n\n");
+        commit.push_str(&commit_message(self.transaction));
+        let oid = if write {
+            store.write(ObjectType::Commit, commit.as_bytes())
+        } else {
+            Oid::hash_object(ObjectType::Commit, commit.as_bytes())
+        }
+        .map_err(display)?;
+        Ok((oid, direct))
+    }
+
+    fn create(&self, name: &str, oid: Oid, budget: &Budget) -> Result<()> {
+        if self.target(name)? == Some(oid) {
+            return Ok(());
+        }
+        let oid = oid.to_string();
+        run(
+            self.source,
+            &[
+                "update-ref".as_ref(),
+                "--no-deref".as_ref(),
+                name.as_ref(),
+                oid.as_ref(),
+                ZERO.as_ref(),
+            ],
+            Some(budget),
+            SHORT_GIT,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn verify(&self) -> Result<()> {
+        let mut direct = self.objects.iter().map(String::as_str).collect();
+        if let Some(key) = self.compact {
+            let (aggregate, other) = self.aggregate(None, false)?;
+            self.verify_ref(&self.aggregate_name(key), aggregate)?;
+            direct = other;
+        }
+        for value in direct {
+            let oid = Oid::from_str(value).map_err(display)?;
+            self.verify_ref(&self.name(oid), oid)?;
+        }
+        Ok(())
+    }
+
+    fn verify_ref(&self, name: &str, oid: Oid) -> Result<()> {
+        if self.target(name)? != Some(oid) || !self.repo.odb().map_err(display)?.exists(oid) {
+            return Err(format!(
+                "Build's saved Git object {oid} is missing. Restore the suspension refs and retry."
+            ));
         }
         Ok(())
     }
 
     pub(super) fn release(&self, budget: &Budget) -> Result<()> {
-        for value in self.objects {
-            let oid = Oid::from_str(value).map_err(display)?;
-            let name = self.name(oid);
-            if self.target(&name)? != Some(oid) {
-                continue;
+        if let Some(key) = self.compact {
+            let name = self.aggregate_name(key);
+            // The aggregate is installed first and released last. If it was
+            // never installed, no direct refs could have been installed yet.
+            if self.target(&name)?.is_none() {
+                return Ok(());
             }
-            run(
-                self.source,
-                &[
-                    "update-ref".as_ref(),
-                    "--no-deref".as_ref(),
-                    "-d".as_ref(),
-                    name.as_ref(),
-                    value.as_ref(),
-                ],
-                Some(budget),
-                SHORT_GIT,
-            )?;
+            let (aggregate, other) = self.aggregate(Some(budget), false)?;
+            self.release_direct(other.into_iter(), budget)?;
+            return self.delete(&name, aggregate, budget);
         }
+        self.release_direct(self.objects.iter().map(String::as_str), budget)
+    }
+
+    fn release_direct<'a>(
+        &self,
+        direct: impl Iterator<Item = &'a str>,
+        budget: &Budget,
+    ) -> Result<()> {
+        for value in direct {
+            let oid = Oid::from_str(value).map_err(display)?;
+            self.delete(&self.name(oid), oid, budget)?;
+        }
+        Ok(())
+    }
+
+    fn delete(&self, name: &str, oid: Oid, budget: &Budget) -> Result<()> {
+        if self.target(name)? != Some(oid) {
+            return Ok(());
+        }
+        let oid = oid.to_string();
+        run(
+            self.source,
+            &[
+                "update-ref".as_ref(),
+                "--no-deref".as_ref(),
+                "-d".as_ref(),
+                name.as_ref(),
+                oid.as_ref(),
+            ],
+            Some(budget),
+            SHORT_GIT,
+        )?;
         Ok(())
     }
 

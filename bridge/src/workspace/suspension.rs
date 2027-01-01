@@ -52,6 +52,12 @@ pub(crate) struct Space {
     pub(crate) upper_limit: bool,
 }
 
+/// Rift can copy another workspace's temporary source refs with its Git
+/// directory. Strip the reserved refs before publishing the fresh checkout.
+pub(crate) fn remove_inherited_pins(repo: &git2::Repository, path: &Path) -> Result<()> {
+    git::remove_inherited(repo, path, &budget(Arc::new(AtomicBool::new(false))))
+}
+
 fn legacy_space_upper_limit() -> bool {
     true
 }

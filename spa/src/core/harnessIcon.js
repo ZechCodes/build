@@ -42,11 +42,12 @@ export function harnessIconHtml(providerId) {
 
 // A caller with a generic icon keeps it until this agent or its inherited
 // project has a choice. Explicit harness and project choices are live.
-function inheritedFace({ projectBadge, provider, isProjectAgent, fallback }, explicit) {
-  if (!projectBadge || (!explicit && !isProjectAgent)) return "";
-  if (fallback && !explicit && !customIconHtml(projectBadge)) return "";
+function inheritedFace({ projectBadge, provider, isProjectAgent, fallback, deviceId, projectId }, explicit) {
+  if (!explicit && !isProjectAgent) return "";
+  const custom = customIconHtml({ deviceId, projectId });
+  if (!custom && (!projectBadge || (fallback && !explicit))) return "";
   const title = provider && isProjectAgent ? `Project agent · ${providerLabel(provider)}` : "";
-  return wrapFace(identityBadgeHtml(projectBadge), "project", title);
+  return wrapFace(custom || identityBadgeHtml(projectBadge), "project", title);
 }
 
 function faceOf(facts) {

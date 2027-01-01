@@ -97,9 +97,10 @@ export const CHAT_HEAD_LINK = "data-chat-head-link";
 
 const goToLabel = (noun, name) => `Go to ${noun} ${name}`;
 
-function scopeHtml(scope) {
+function scopeHtml(scope, project) {
   if (!scope) return "";
-  const { icon, noun } = SCOPES[scope.kind];
+  const { noun } = SCOPES[scope.kind];
+  const icon = scope.kind === "project" && project ? projectMarkHtml(project, "folder") : SCOPES[scope.kind].icon;
   const label = esc(goToLabel(noun, scope.label));
   return `<a class="chat-head-scope" data-scope="${esc(scope.kind)}" ${CHAT_HEAD_LINK} href="${esc(scope.href)}"
     title="${label}" aria-label="${label}">${icon}<span>${esc(scope.label)}</span></a>`;
@@ -107,7 +108,7 @@ function scopeHtml(scope) {
 
 function whoHtml(head) {
   const said = TITLED[Boolean(head.heading?.text)](head);
-  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${agentIconHtml(head)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
+  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${agentIconHtml(head)}${said.name}</span>${scopeHtml(head.scope, head.project)}</span></span>`;
 }
 
 /** Both chat headers link to the project. The agent bar also shows its icon. */

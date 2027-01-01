@@ -581,7 +581,7 @@ const sourceFingerprintParts = {
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
   // #950: pass the selected agent ID to the icon renderer. RPCs are unchanged.
-  "core/agentRail.js": ["49777ae9", "d275b916", "84c44f32", "236bc346", "f5558a18", "2dc96c2c", "b9d909e8", "e369ee66"],
+  "core/agentRail.js": ["c57e71c2", "c9d9d662", "fd5d7023", "70c45955", "dece0599", "9f9ad0a5", "794c9323", "a78a87f2"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -719,7 +719,7 @@ const sourceFingerprintParts = {
   // #929: Cached support for connections.setup gates the editor.
   "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
-  "core/identityIcons.js": ["c032c7d0", "54adb80c", "289ddfcc", "a6110d5d", "91131287", "07e61167", "7ea021ae", "65a0543d"],
+  "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -1149,7 +1149,8 @@ const sourceFingerprintParts = {
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
   // #672: rows are links and an unread list says so; project.list and the create paths are unchanged.
-  "views/deviceProjects.js": ["2538c7d3", "12f43867", "b7f85295", "4b9bb038", "4e7ccb2d", "cf6d85ba", "7a7f5ef0", "3baccf65"],
+  // #950: paint cached project icons beside names. No new RPC edge.
+  "views/deviceProjects.js": ["7293ad31", "c47b4d53", "8f4d6a0e", "6d3a93bb", "f01c55a7", "abad7dc0", "4e01d2cb", "7dcbce15"],
   // #179: passes the device's name for the install confirmation; calls are unchanged.
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
   // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.

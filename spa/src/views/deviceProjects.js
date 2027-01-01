@@ -9,6 +9,7 @@
 
 import { pullDeviceProjection } from "../core/scopedDeviceReads.js";
 import { deviceScopedSyncOwns } from "../core/scopedSyncRuntime.js";
+import { projectMarkHtml } from "../core/environmentIdentity.js";
 import { esc } from "../core/text.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
 import { isolationLabel } from "../core/isolation.js";
@@ -54,7 +55,7 @@ const archivedHtml = (project) => projectIsArchived(project) ? '<span class="pro
 /** The whole row is the way into the project's settings. */
 const projectRowHtml = (project, deviceId, workText) => `
   <a class="projrow" data-patch-key="${esc(project.project_id)}" id="${esc(projectSettingsLinkId(deviceId, project.project_id))}" href="${esc(hashFromRoute(deviceProjectSettingsRoute(deviceId, project.project_id)))}">
-    <span class="pname">${esc(project.name)}</span>
+    <span class="pname">${projectMarkHtml({ deviceId, projectId: project.project_id }, "empty")}${esc(project.name)}</span>
     ${archivedHtml(project)}
     ${projectFactsHtml(project)}
     ${workText ? `<span class="projfact">${esc(workText)}</span>` : ""}</a>`;

@@ -209,8 +209,9 @@ export function chatAvatarHtml(given = {}) {
     return `<span class="thread-avatar chat-avatar is-harness"${titleAttribute(title)} aria-hidden="true">${agentIconHtml({ provider, isProjectAgent, projectBadge, agentId: given.agentId })}</span>`;
   }
   const shape = kind === "project" ? " is-project" : "";
-  const mark = given.speaker ? agentIconHtml(given.speaker, "empty") : "";
-  return `<span class="thread-avatar chat-avatar${shape}"${titleAttribute(title)} aria-hidden="true">${mark}<span class="chat-initial">${esc(initialOf(initial))}</span></span>`;
+  const letter = esc(initialOf(initial));
+  const mark = given.speaker ? `${agentIconHtml(given.speaker, "empty")}<span class="chat-initial">${letter}</span>` : letter;
+  return `<span class="thread-avatar chat-avatar${shape}"${titleAttribute(title)} aria-hidden="true">${mark}</span>`;
 }
 
 /**

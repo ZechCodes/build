@@ -25,9 +25,20 @@ async function readImage(call, icon) {
   }
 }
 
+// Only icon.read may supply pixels. Keep the wire directory and write
+// responses confined to the descriptor fields, even on a newer bridge.
+function descriptor({ project_id, agent_id, kind, revision, emoji }) {
+  return { ...scope(project_id, agent_id), kind, revision, ...(kind === "emoji" ? { emoji } : {}) };
+}
+
+function sameDirectory(before, value) {
+  return before?.supported === value.supported && before.icons.length === value.icons.length
+    && before.icons.every((icon, i) => revisionOf(icon) === revisionOf(value.icons[i]));
+}
+
 function withCachedImages(icons, before) {
   const images = new Map((before?.icons || []).filter(row => row.bytes).map(row => [revisionOf(row), row.bytes]));
-  return icons.map(icon => {
+  return icons.map(descriptor).map(icon => {
     const bytes = icon.kind === "image" && images.get(revisionOf(icon));
     return bytes ? { ...icon, bytes } : icon;
   });
@@ -42,13 +53,22 @@ async function fillImages(address, icons, call, current) {
     const loaded = new Map(rows.map((row, j) => [revisionOf(row), bytes[j]]));
     await mergeCachedAtomically(address, held => {
       if (!held?.supported || !current()) return null;
+      let changed = false;
       const updated = held.icons.map(icon => {
         const data = loaded.get(revisionOf(icon));
-        return data ? { ...icon, bytes: data } : icon;
+        if (!data || icon.bytes) return icon;
+        changed = true;
+        return { ...icon, bytes: data };
       });
-      return { ...held, icons: updated };
+      return changed ? { ...held, icons: updated } : null;
     });
   }
+}
+
+function storeDirectory(address, before, value) {
+  if (sameDirectory(before?.value, value)) return true;
+  const guard = { address, written: recordWriteOf(before) };
+  return writeCachedIfStill({ guard, puts: [{ address, value }] });
 }
 
 // A later greeting, invalidation or cache write wins, including one in another
@@ -64,8 +84,7 @@ export async function refreshIcons(deviceId, call, active = () => true) {
   if (!current() || !Array.isArray(list)) return;
   const icons = withCachedImages(list, before?.value);
   const value = { supported: Boolean(call), icons };
-  const guard = { address, written: recordWriteOf(before) };
-  const accepted = await writeCachedIfStill({ guard, puts: [{ address, value }] });
+  const accepted = await storeDirectory(address, before, value);
   if (!accepted || !current()) return;
   await fillImages(address, icons, call, current);
 }
@@ -82,16 +101,15 @@ export async function saveIcon(deviceId, projectId, agentId, choice) {
   const { call, active } = iconSession(deviceId);
   if (!call) throw new Error("Connect to a bridge with icon support to save this change.");
   const owner = scope(projectId, agentId);
+  const address = iconsAddress(deviceId);
+  const before = await readCanonicalCached(address);
+  if (!active()) throw new Error("Reconnect before saving this icon.");
   const { icon } = await call("icon.set", { ...choice, ...owner });
   if (!active()) return;
   // Use the confirmed revision immediately. Its pixels must come from the
   // bridge's canonical encoding, never from unverified input.
-  const address = iconsAddress(deviceId);
-  await mergeCachedAtomically(address, held => {
-    if (!active()) return null;
-    const icons = (held?.icons || []).filter(row => ownerOf(row) !== ownerOf(owner));
-    if (icon) icons.push(icon);
-    return { supported: true, icons };
-  });
+  const icons = (before?.value?.icons || []).filter(row => ownerOf(row) !== ownerOf(owner));
+  if (icon) icons.push(descriptor(icon));
+  await storeDirectory(address, before, { supported: true, icons });
   if (active()) await refreshIcons(deviceId, call, active).catch(() => {});
 }

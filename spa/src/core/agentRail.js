@@ -2355,7 +2355,7 @@ function mountRailOnContext(host, context, swap) {
       : agents.find(row => row.id === bubble.id);
     return { deviceId: context.deviceId, projectId: entity.projectId || context.projectId,
       projectBadge: standingProjectBadge(), agentId: agent?.id, provider: agent?.provider,
-      isProjectAgent: bubble.type === "project" || bubble.project };
+      isProjectAgent: bubble.type === "project" || isProjectPin(agent) };
   };
 
   const stripBubbles = () => {

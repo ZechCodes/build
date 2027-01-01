@@ -51,14 +51,16 @@ export function taskAvatarHtml(actor, context = {}) {
 /** An agent author's icon, or nothing where this client knows none. The mark
  *  around it carries the tooltip, so the project's badge needs no second one. */
 function authorIconHtml(actor, context) {
-  const provider = harnessOf(actor, context.agentProviders || {}, context.identities || {});
+  if (!isAgent(actor)) return "";
   const isProjectAgent = isProjectActor(actor, context);
-  return isProjectAgent || provider ? agentIconHtml({ provider, isProjectAgent, agentId: actor.agent_id,
+  const agentId = actor.agent_id || (isProjectAgent && context.agentGroups?.find(group => group.kind === "project")?.pinnedAgentId);
+  const provider = harnessOf(agentId, actor, context);
+  return isProjectAgent || provider ? agentIconHtml({ provider, isProjectAgent, agentId,
     deviceId: context.deviceId, projectId: context.projectId, projectBadge: context.projectBadge }) : "";
 }
 
 const isAgent = (actor) => actor?.kind === "agent" || actor?.kind === "project_agent";
 
 /** The harness an agent author runs on, as far as this client knows. */
-const harnessOf = (actor, agentProviders, identities) =>
-  (isAgent(actor) ? actor.identity?.provider || identities[actor.agent_id]?.provider || agentProviders[actor.agent_id] || "" : "");
+const harnessOf = (id, actor, context) => context.agentModels?.[id]?.provider || context.agentProviders?.[id]
+  || actor.identity?.provider || context.identities?.[id]?.provider;

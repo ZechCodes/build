@@ -142,6 +142,7 @@ it("keeps a later save when an older list finishes last", async () => {
 });
 
 it("uses the same agent override on the strip, search, menu, chat senders and task authors", async () => {
+  const { inboxRowHtml, inboxRowPresentation } = await import("../src/core/inboxRowView.js");
   const { bubbleHtml } = await import("../src/core/agentRail.js");
   const { agentMenuEntries } = await import("../src/core/agentMenuView.js");
   const { entryHtml } = await import("../src/core/globalSearchRows.js");
@@ -154,6 +155,7 @@ it("uses the same agent override on the strip, search, menu, chat senders and ta
   const target = { ...place, provider: "pi", agentId: "helper", name: "Reviewer", key: "helper",
     standing: { state: "idle" }, route: { name: "inbox" } };
   const renders = [
+    inboxRowHtml(inboxRowPresentation({ ...target, kind: "chat" }, { group: "idle" })),
     bubbleHtml({ type: "agent", id: "helper", pattern: 1, icon: target }),
     entryHtml({ type: "row", row: { kind: "agent", target, name: target.name } }),
     agentMenuEntries({ projectAgents: [target], active: [], finished: [], hiddenMatches: 0 },
@@ -164,4 +166,73 @@ it("uses the same agent override on the strip, search, menu, chat senders and ta
     { place, agentModels: { helper: { provider: "pi" } } }),
   ];
   for (const html of renders) expect(html).toContain(emoji.emoji);
+});
+
+it("does not rewrite an unchanged directory or accept image bytes from a list", async () => {
+  const read = vi.fn(() => ({ png_base64: png }));
+  await refresh([{ ...image, bytes: [42] }], read);
+  expect(read).toHaveBeenCalledOnce();
+  const before = await readCached(address);
+  await refresh([image], read);
+  expect((await readCached(address)).write).toBe(before.write);
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("does not apply a delayed save over a newer icon even if the next list fails", async () => {
+  const late = deferred();
+  const set = vi.fn(() => late.promise);
+  let online = true;
+  const hello = alertsGreeting({ events: ["icons.changed"] });
+  hello.api_version = "3.93.0";
+  hello.capabilities = [...hello.capabilities, "icons.v1", "icon.set", "icon.read", "icon.list"];
+  const call = bridgeAnswering({
+    "session.hello": () => hello, "icon.set": set,
+    "icon.list": () => { if (!online) throw new Error("offline"); return { icons: [] }; },
+  });
+  await greetBridge(call, { deviceId });
+  await vi.waitFor(() => expect(iconsSupported(deviceId)).toBe(true));
+  const pending = saveIcon(deviceId, "p", "", { kind: "image", png_base64: png });
+  await vi.waitFor(() => expect(set).toHaveBeenCalled());
+  await refresh([emoji]);
+  online = false;
+  late.resolve({ icon: image });
+  await pending;
+  expect((await record()).icons).toEqual([emoji]);
+});
+
+it("reverts to the owner default when a cached image fails to decode", async () => {
+  await refresh([image]);
+  await vi.waitFor(() => expect(iconImageUrl(deviceId, "p")).toMatch(/^blob:/));
+  document.body.innerHTML = project() + agent("bot", true);
+  const img = document.body.querySelector("img");
+  img.dispatchEvent(new Event("error"));
+  expect(document.querySelectorAll(".identity-badge")).toHaveLength(2);
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(img.src);
+});
+
+it("inherits an icon with an owner id even before the project name arrives", async () => {
+  await refresh([emoji]);
+  await vi.waitFor(() => expect(project()).toContain(emoji.emoji));
+  expect(agentIconHtml({ agentId: "bot", isProjectAgent: true, deviceId, projectId: "p" })).toContain(emoji.emoji);
+});
+
+it("uses the project choice under the title on a page's own conversation rail", async () => {
+  const { chatHeaderHtml } = await import("../src/core/chatHeader.js");
+  await refresh([emoji]);
+  await vi.waitFor(() => expect(project()).toContain(emoji.emoji));
+  document.body.innerHTML = chatHeaderHtml({ name: "Worker", provider: "pi",
+    scope: { kind: "project", label: "Build", href: "#/project/p" }, project: badge() });
+  expect(document.querySelector(".chat-head-scope .identity-emoji")?.dataset.glyph).toBe(emoji.emoji);
+});
+
+it("resolves a project author through the live roster when the harness has changed", async () => {
+  const { taskAvatarHtml } = await import("../src/core/taskAvatar.js");
+  const agentId = "project-bot";
+  await refresh([{ project_id: "p", agent_id: agentId, revision: "r", kind: "harness" }]);
+  await vi.waitFor(() => expect(iconChoice(deviceId, "p", agentId).kind).toBe("harness"));
+  const context = { projectBadge: badge(), agentGroups: [{ kind: "project", pinnedAgentId: agentId }],
+    agentModels: { [agentId]: { provider: "pi" } }, identities: { [agentId]: { provider: "codex" } } };
+  for (const actor of [{ kind: "project_agent" }, { kind: "project_agent", agent_id: agentId, identity: { provider: "codex" } }]) {
+    expect(taskAvatarHtml(actor, context)).toContain('data-harness-icon="pi"');
+  }
 });

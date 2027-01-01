@@ -1273,3 +1273,4 @@ select.console-source { width:100%; max-width:100%; }
 .rail-bubble > .rail-harness-icon ~ :is(.rail-glyph, .rail-bubble-label),
 .chat-avatar > .rail-harness-icon ~ .chat-initial { display:none; }
 .rail-bubble:has(> .rail-count:not([hidden])) > .rail-harness-icon { opacity:.25; }
+.projrow .pname > .identity-custom { margin-inline-end:6px; }

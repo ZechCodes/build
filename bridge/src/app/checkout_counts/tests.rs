@@ -229,12 +229,14 @@ fn a_failed_count_is_not_kept_and_does_not_bring_back_the_last_one() {
     let (fixture, coverage) = Fixture::watched();
     assert_eq!(fixture.ask(), 1);
     coverage.note_move();
-    let failed =
-        fixture
-            .counts
-            .answer::<usize, _>(fixture.dir.path(), "main", None, Reuse::Unmoved, || {
-                Err("index.lock")
-            });
+    let failed = fixture.counts.answer::<usize, _>(
+        fixture.dir.path(),
+        "main",
+        None,
+        Reuse::Unmoved,
+        CountDemand::Run,
+        || Err("index.lock"),
+    );
     assert_eq!(failed, Err("index.lock"));
     fixture.counts_once("after a failure");
 }

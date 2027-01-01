@@ -169,6 +169,12 @@ hung for 30 s. The bridge logged both channels opening with no
   right there, before the message is handled: dialed, announced open and its
   dial output queued. The handshake event then finds it open and leaves it
   alone. Both paths share one function, `open_connecting`.
+- For negotiated channels, `open_connecting` queues `OnOpen` directly as an
+  event (#982). The SCTP handshake completes during `poll_event`, but only
+  another datagram drains the read queue. A quiet peer can therefore leave
+  a caller waiting even after the channel is open. The TURN renewal tests
+  check that the event arrives as soon as the channel opens and disable
+  mDNS in the disconnect case so background packets cannot hide a delay.
 - One side effect is left as it is. The dial's internal DATA_CHANNEL_OPEN reaches
   the SCTP handler after the peer's DATA has already created the stream, so
   `open_stream` there answers `ErrStreamAlreadyExist`, which the pipeline logs,

@@ -168,6 +168,9 @@ fn recover_sends(disconnect: bool) {
             let open = || {
                 let mut settings = SettingEngine::default();
                 if disconnect {
+                    // Only the loopback peers should drive this test. Unrelated
+                    // multicast traffic can mask a missing channel-open event.
+                    settings.set_multicast_dns_mode(MulticastDnsMode::Disabled);
                     // Keep the normal five-second ICE grace period for DTLS
                     // and SCTP setup. Without keepalives both peers then idle
                     // into a real disconnect before the restart.

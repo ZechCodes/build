@@ -260,6 +260,7 @@ it('opens the most recent environment once, selects a new draft and adds a proje
  await open({projectOnly:true});
  const menu=query('#create-project-environment');
  expect(menu.value).toBe('d1/Zulu');
+ expect(menu.classList.contains('create-picker')).toBe(true);
  expect([...menu.options].filter(o=>o.value!=='new').map(o=>o.textContent)).toEqual(['Zulu · Laptop','Alpha · Laptop']);
  expect(query('[data-create-new-environment], [data-create-advanced], #create-workspace-search')).toBeNull();
  expect(query('[data-project-agent-picker] button')).not.toBeNull();

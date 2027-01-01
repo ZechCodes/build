@@ -439,6 +439,7 @@ describe('New project', () => {
     expect(dialog().querySelector('[data-branch-preview], #create-work-isolation')).toBeNull();
     expect(dialog().querySelector('details, #create-workspace-search, [data-create-target]')).toBeNull();
     expect(dialog().textContent).toMatch(/offline/i);
+    expect(dialog().querySelector('#create-project-environment').classList.contains('create-picker')).toBe(false);
     expect(dialog().textContent).not.toMatch(/workspace|Creates a new task board/i);
     expect(dialog().querySelector('[data-create-go]').textContent).toBe('Create project');
     dialog().querySelector('[data-create-go]').click();
@@ -545,6 +546,7 @@ it("restores the project agent after a device comes online without replacing the
   await open({projectOnly:true});
   const folders=dialog().querySelector("[data-folder-drafts]");
   expect(dialog().textContent).toMatch(/offline/i);
+    expect(dialog().querySelector('#create-project-environment').classList.contains('create-picker')).toBe(false);
   const devices=current.devices.map(device=>({...device,status:"online"}));
   mocks.read.mockResolvedValue({...current,devices});
   mocks.follow();

@@ -180,3 +180,15 @@ it("shows the device's exact project harness even when its normal agent mode dif
   expect(labels(models())).toEqual(["Default","Sol"]);
   expect(document.activeElement.dataset.agentPickerProvider).toBe("codex");
 });
+
+it("keeps a missing project harness separate from the models of another one", () => {
+  const defaultChoice = { provider: "pi", model: "sonnet", effort: "" };
+  mountProjectAgentPicker(host, { catalog, defaultChoice, projectOnly: true });
+  expect(trigger().textContent).toContain("sonnet");
+  trigger().click();
+  expect(models()).toHaveLength(0);
+  expect(host.querySelector(".project-agent-picker-models").textContent).toMatch(/choose a harness/i);
+  harnesses()[0].click();
+  expect(labels(models())).toEqual(["Default", "Sonnet"]);
+  expect(trigger().textContent).toContain("Claude Code · Default");
+});

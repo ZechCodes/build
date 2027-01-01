@@ -36,3 +36,21 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn project_installer_precedes_both_homebrew_fallbacks() {
+    use super::{tests::executable, Program, Search, NATIVE_FIXTURE};
+    use std::ffi::OsStr;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("user");
+    let selected = executable(home.join(".opencode/bin/opencode"), NATIVE_FIXTURE);
+    for dir in ["opt/homebrew", "usr/local"] {
+        executable(root.path().join(dir).join("bin/opencode"), NATIVE_FIXTURE);
+    }
+    let search = Search::new(&home, OsStr::new("/usr/bin:/bin"), None, None, root.path());
+    assert_eq!(
+        search.find(DynamicHarness::OpenCode),
+        Ok(Some(Program::Native(selected)))
+    );
+}

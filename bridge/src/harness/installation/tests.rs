@@ -1,7 +1,7 @@
 use super::*;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
-fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
+pub(super) fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     if path.ends_with(NPM_EXECUTABLE) {
         let manifest = path

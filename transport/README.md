@@ -77,9 +77,9 @@ owed transport checks must succeed before either image builds.
 
 ## Sealed secret uploads
 
-The package's Build-owned `src/build.js` entry re-exports the original transport
-API from the byte-preserved `src/index.js` and adds the sealed-upload helper.
-The imported language READMEs and protocol implementation retain their pins.
+The package's Build-owned `src/build.js` entry re-exports the maintained transport
+API from `src/index.js` and adds the sealed-upload and edit helpers.
+[UPSTREAM.md](UPSTREAM.md) records the imported and current JS digests separately.
 
 `sealSecretUpload({ deviceTransportPublicKeyB64, context, value })` seals a
 version-1 `build.secrets.upload` body to the device transport key supplied by

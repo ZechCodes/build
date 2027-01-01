@@ -528,7 +528,8 @@ const sourceFingerprintParts = {
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
-  "connection.js": ["bffd79d3", "256d6d9d", "e011a50a", "f892315e", "687f521b", "86ad45ef", "acbae643", "423319db"],
+  // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
+  "connection.js": ["9e52dbee", "8b820a97", "f83ef5ad", "09328325", "486be8a9", "da8baa8c", "07ef945b", "c62aeb54"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -764,7 +765,8 @@ const sourceFingerprintParts = {
   "core/peerIceQueue.js": ["0cd05f87", "5def0e05", "b95fd35a", "3498571e", "7a93f83e", "8da1d594", "8022f75f", "0870be3b"],
   // #1909: a lazy voice DataChannel outside the RPC carriers; signaling calls are unchanged.
   // #2176: the app carrier can open the negotiated asset channel after hello.
-  "core/peerLink.js": ["ac5380b1", "9efe2ac9", "ea60c9a4", "a2f76d0b", "e96f4bd9", "931ff326", "152b5c95", "7a073edf"],
+  // #897: renewal reuses rtc.offer, rtc.ice and the existing ping probe. The sign-in handle and candidate fragment are payload fields.
+  "core/peerLink.js": ["418f53c0", "10452c13", "e5e6cd52", "cf67dda3", "50a4f6ac", "7b164ba9", "8d4d37d8", "0c5007ff"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
   "core/projectAgentsCache.js": ["b420335d", "ac3be5f9", "9a12aef7", "bafd3488", "e5accbd4", "871f5a73", "c95c9ed8", "869a46e4"],
@@ -799,7 +801,8 @@ const sourceFingerprintParts = {
   // #997 readStateRepair.js:96: decimal read repair retains existing board.list and project-roster confirmation methods.
   "core/readStateRepair.js": ["c374e7a6", "23e8215a", "1c4a16b5", "337a4bf2", "32babbcc", "246bfc57", "68c3cdfc", "5e916be7"],
   "core/revisionBodies.js": ["60606411", "ec3a6f2c", "7c923581", "f22c39cd", "43dd8a04", "69ff5c40", "e4e490cb", "e3119193"],
-  "core/rtcTerminalLink.js": ["9e8a6c70", "266666d9", "45b2f045", "4f29f5fc", "6293c562", "d2f0ed25", "15a05fd6", "a43dd438"],
+  // #897: The terminal passes the renewal flag and abort signal to the issuer fetch. Signaling still uses session.rawCall.
+  "core/rtcTerminalLink.js": ["ac1ced87", "69f12fee", "8d817dba", "b749a032", "c4c07aa1", "2f68575d", "10bd5f6d", "1ef730e2"],
   // #1065: project replies share the atomic identity-preserving writer; dispatch and acceptance fences are unchanged.
   // #205: The harness-default button writes through settings.set, project.set_compaction or workspace.set_compaction, as before.
   "core/scopedCompactionEditor.js": ["bf7d15d4", "57dfdeff", "11d0d1bd", "c1a7a674", "3dd6e05b", "fb3f64f1", "01b53fb2", "ee18629a"],
@@ -836,7 +839,8 @@ const sourceFingerprintParts = {
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   // #2176: the accepted hello configures the asset lane without extra RPC calls.
-  "core/session.js": ["6ca2f560", "e903bd2b", "3f3ea549", "dce34b29", "65131f96", "896d3c2f", "30f6243a", "a28ae5f6"],
+  // #897: Reattaching signaling checks the negotiated renewal flag. RPC dispatch and the ping probe are unchanged.
+  "core/session.js": ["689d9ed1", "d273d379", "50b79865", "fe622045", "5ccca200", "00e30a30", "df2e4c25", "0e736c77"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
   "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],

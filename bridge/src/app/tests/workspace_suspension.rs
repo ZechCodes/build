@@ -31,6 +31,7 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     let params = json!({ "workspace_id": id });
     let owner = app.handle(req("workspace.ensure_conversation", params.clone()));
     assert_eq!(owner["ok"], true, "{owner}");
+    assert!(app.worktree_roots().values().any(|root| root == checkout));
     let suspended = app.handle(req("workspace.suspend", params.clone()));
     assert_eq!(suspended["ok"], true, "{suspended}");
     let result = &suspended["result"];
@@ -39,6 +40,10 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     assert!(result["retained_bytes"].as_u64().unwrap() > 0, "{result}");
     assert!(!checkout.exists());
     assert!(ws.root.is_dir());
+    assert!(!app
+        .worktree_roots()
+        .values()
+        .any(|root| root.starts_with(&ws.root)));
     let listed = app.handle(req("workspace.list", json!({ "project_id": project })));
     assert_eq!(
         listed["result"]["workspaces"][0]["status"], "suspended",
@@ -47,6 +52,7 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
 
     let resumed = app.handle(req("workspace.resume", params.clone()));
     assert_eq!(resumed["ok"], true, "{resumed}");
+    assert!(app.worktree_roots().values().any(|root| root == checkout));
     assert_eq!(git_answer(checkout, &["branch", "--show-current"]), branch);
     assert_eq!(git_answer(checkout, &["rev-parse", "HEAD"]), head);
     assert_eq!(
@@ -72,10 +78,15 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
     git_in(&checkout, &["stash", "--include-untracked"]);
     std::fs::write(checkout.join("untracked"), "more work").unwrap();
 
+    let locked = app.handle(req(
+        "workspace.set_locked",
+        json!({ "workspace_id": id, "locked": true }),
+    ));
+    assert_eq!(locked["ok"], true, "{locked}");
     let refused = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
     assert_eq!(refused["ok"], false, "{refused}");
     let error = refused.to_string();
-    for reason in ["untracked", "stash"] {
+    for reason in ["untracked", "stash", "locked"] {
         assert!(error.contains(reason), "{reason} is missing from {refused}");
     }
     assert_eq!(
@@ -213,4 +224,132 @@ fn suspension_keeps_added_plain_directory_and_resume_refuses_path_collision() {
     let resumed = app.handle(req("workspace.resume", params));
     assert_eq!(resumed["ok"], true, "{resumed}");
     assert_eq!(std::fs::read(retained.join("local-data")).unwrap(), b"keep");
+}
+
+#[test]
+fn suspension_round_trips_all_project_workspaces_with_simulated_low_space() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = init_repo_named(tmp.path(), "first");
+    let second = init_repo_named(tmp.path(), "second");
+    let mut app = rooted(tmp.path());
+    let project = app.handle(req(
+        "project.create",
+        open_folder(json!({
+            "name": "two sources", "sources": [{"path": first}, {"path": second}],
+        })),
+    ));
+    assert_eq!(project["ok"], true, "{project}");
+    let project = project["result"]["project_id"].as_str().unwrap();
+    let ids = [
+        workspace(&mut app, project, "first-workspace"),
+        workspace(&mut app, project, "second-workspace"),
+    ];
+    let mut checkouts = Vec::new();
+    for id in &ids {
+        let row = app.workspaces.get(id).unwrap();
+        for directory in &row.directories {
+            checkouts.push((
+                directory.path.clone(),
+                git_answer(&directory.path, &["rev-parse", "HEAD"]),
+            ));
+        }
+        let suspended = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
+        assert_eq!(suspended["ok"], true, "{suspended}");
+    }
+    assert_eq!(checkouts.len(), 4);
+    assert!(checkouts.iter().all(|(path, _)| !path.exists()));
+    for id in &ids {
+        let row = app.workspaces.get(id).unwrap();
+        let anchor = app.workspaces.storage_anchor_for(&row.root);
+        let boundary = crate::workspace::suspension::boundary(row, anchor).unwrap();
+        let refused =
+            crate::workspace::suspension::resume(row, &boundary, app.reclaim_stop.clone(), Some(0))
+                .unwrap_err();
+        assert!(refused.contains("Not enough disk space"), "{refused}");
+    }
+    assert!(checkouts.iter().all(|(path, _)| !path.exists()));
+    for id in &ids {
+        let row = app.workspaces.get(id).unwrap();
+        let anchor = app.workspaces.storage_anchor_for(&row.root);
+        let boundary = crate::workspace::suspension::boundary(row, anchor).unwrap();
+        let ready = crate::workspace::suspension::resume(
+            row,
+            &boundary,
+            app.reclaim_stop.clone(),
+            Some(9 * 1024 * 1024),
+        )
+        .unwrap();
+        assert_eq!(ready.status, crate::workspace::WorkspaceStatus::Ready);
+    }
+    for (path, head) in checkouts {
+        assert_eq!(git_answer(&path, &["rev-parse", "HEAD"]), head);
+    }
+}
+
+#[test]
+fn suspension_saves_unique_private_branches_and_preserves_clone_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    for index in 0..30 {
+        git_in(&source, &["branch", &format!("inherited-{index}")]);
+    }
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "private");
+    let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    git_in(&source, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git_in(
+        &source,
+        &[
+            "clone",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    git_in(
+        &checkout,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.invalid/fixture",
+        ],
+    );
+    git_in(&checkout, &["checkout", "-b", "private-topic"]);
+    std::fs::write(checkout.join("private.txt"), "workspace commit").unwrap();
+    git_in(&checkout, &["add", "private.txt"]);
+    git_in(&checkout, &["commit", "-m", "Private work"]);
+    let head = git_answer(&checkout, &["rev-parse", "HEAD"]);
+    git_in(&checkout, &["branch", "private-side"]);
+    let params = json!({ "workspace_id": id });
+    let suspended = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert_eq!(
+        git_answer(&source, &["rev-parse", "refs/heads/private-topic"]),
+        head
+    );
+    assert_eq!(
+        git_answer(&source, &["rev-parse", "refs/heads/private-side"]),
+        head
+    );
+    assert!(!checkout.exists());
+    assert!(crate::workspace::suspension::branch_protected(
+        &source,
+        "private-side"
+    ));
+
+    let resumed = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(git_answer(&checkout, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git_answer(&checkout, &["rev-parse", "private-side"]), head);
+    assert_eq!(
+        git_answer(&checkout, &["remote", "get-url", "origin"]),
+        "https://example.invalid/fixture"
+    );
+    assert!(!crate::workspace::suspension::branch_protected(
+        &source,
+        "private-side"
+    ));
+    let again = app.handle(req("workspace.suspend", params));
+    assert_eq!(again["ok"], true, "{again}");
 }

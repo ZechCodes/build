@@ -2,6 +2,8 @@
 //! The workspace root and manifest keep their identities throughout.
 mod git;
 mod inventory;
+#[cfg(test)]
+mod tests;
 pub(crate) use git::branch_protected;
 
 use self::inventory::Inventory;
@@ -49,6 +51,7 @@ struct Checkout {
     original: DiskId,
     restore: Option<DiskId>,
     git: git::Checkout,
+    rift: Option<crate::isolation::SuspendedCheckout>,
     retained: Vec<RelativePath>,
     restore_bytes: u64,
 }
@@ -150,6 +153,7 @@ struct Probe<'a> {
     workspace: &'a Workspace,
     root: &'a Path,
     budget: &'a Budget,
+    rift_root: &'a Path,
     shared: &'a HashSet<String>,
     blockers: &'a mut Vec<Blocker>,
 }
@@ -207,6 +211,7 @@ pub(crate) fn inspect(
     workspace: &Workspace,
     boundary: &WorkspaceBoundary,
     shared: &HashSet<String>,
+    rift_root: &Path,
     blockers: &mut Vec<Blocker>,
     stop: Arc<AtomicBool>,
 ) -> Result<Prepared> {
@@ -220,6 +225,7 @@ pub(crate) fn inspect(
         root: guard.expected_root(),
         budget: &budget,
         shared,
+        rift_root,
         blockers,
     };
     let (checkouts, inventories): (Vec<_>, Vec<_>) = workspace
@@ -327,12 +333,19 @@ impl Probe<'_> {
             retained.extend(inventory.private_metadata(rift)?);
         }
         let restore_bytes = inventory.restore_bytes(&local, git.private())?;
+        let rift = rift
+            .then(|| {
+                crate::isolation::SuspendedCheckout::capture(self.rift_root, &git.source, &path)
+            })
+            .transpose()
+            .map_err(display)?;
         Ok((
             Checkout {
                 mount,
                 original,
                 restore: None,
                 git,
+                rift,
                 retained,
                 restore_bytes,
             },
@@ -521,7 +534,7 @@ impl Suspension {
                     path.display()
                 ));
             }
-            if let Err(error) = checkout.git.check_resume(&path, &self.lock_reason()) {
+            if let Err(error) = checkout.check_resume(&path, &self.lock_reason()) {
                 blockers.push(format!("{}: {error}", checkout.mount.display()));
             }
         }
@@ -679,7 +692,11 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         let expected = checkout
             .restore
             .ok_or("Resumed checkout identity is missing from the journal.")?;
-        require_id(&guard.expected_root().join(&checkout.mount), expected)?;
+        let path = guard.expected_root().join(&checkout.mount);
+        require_id(&path, expected)?;
+        if let Some(rift) = &checkout.rift {
+            rift.restore(&checkout.git.source, &path).map_err(display)?;
+        }
         checkout.git.unlock(&record.lock_reason())?;
         checkout.git.unprotect(&record.transaction)?;
     }
@@ -771,4 +788,14 @@ fn budget(stop: Arc<AtomicBool>) -> Budget {
 
 fn display(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+impl Checkout {
+    fn check_resume(&self, path: &Path, lock_reason: &str) -> Result<()> {
+        self.git.check_resume(path, lock_reason)?;
+        if let Some(rift) = &self.rift {
+            rift.check(&self.git.source, path).map_err(display)?;
+        }
+        Ok(())
+    }
 }

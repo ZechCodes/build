@@ -13,6 +13,7 @@ use super::{
 use crate::git_process::{git_failure, run_command_with_deadline, run_git, run_git_with_deadline};
 
 mod registry;
+pub(crate) use registry::SuspendedCheckout;
 use registry::{BuildRegistries, SourceMarker};
 
 pub(crate) fn preflight_rift_source(root: &Path, source: &Path) -> Result<(), WorktreeError> {

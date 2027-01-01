@@ -1544,6 +1544,9 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             "error": directory.error,
         })).collect::<Vec<_>>()
     });
+    if let Some(suspension) = &workspace.suspension {
+        value["suspension_size"] = json!(suspension.space);
+    }
     if workspace.archived_at.is_none() {
         value
             .as_object_mut()

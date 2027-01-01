@@ -31,8 +31,9 @@ struct Probe {
     claim: Arc<Claim>,
     aliases: RemovalAliases,
     shared: HashSet<String>,
+    rift_root: std::path::PathBuf,
     action: Action,
-    prepared: Mutex<Option<Result<Prepared, String>>>,
+    prepared: Mutex<Option<(Result<Prepared, String>, Vec<Blocker>)>>,
 }
 
 struct Change {
@@ -56,21 +57,16 @@ impl DeferredGitWork for Probe {
             &self.claim.row,
             &self.claim.boundary,
             &self.shared,
+            &self.rift_root,
             &mut blockers,
             self.claim.stop.clone(),
         );
-        if !self.aliases.reclaim_physically_current() {
-            blockers.push(Blocker::workspace("Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts."));
+        if !self.claim.row.locked && !self.aliases.reclaim_physically_current() {
+            blockers.push(Blocker::workspace(
+                "Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts.",
+            ));
         }
-        let measured = match result {
-            Ok(prepared) if blockers.is_empty() => Ok(prepared),
-            Ok(_) => Err(suspension::refusal(&self.claim.row, &blockers)),
-            Err(error) => {
-                blockers.push(Blocker::workspace(error));
-                Err(suspension::refusal(&self.claim.row, &blockers))
-            }
-        };
-        *self.prepared.lock().unwrap() = Some(measured);
+        *self.prepared.lock().unwrap() = Some((result, blockers));
         Ok(Value::Null)
     }
 
@@ -81,18 +77,21 @@ impl DeferredGitWork for Probe {
     }
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<VerbReply, String> {
-        let blockers = self.final_blockers(app);
-        if !blockers.is_empty() {
-            self.claim.release(app);
-            return Err(suspension::refusal(&self.claim.row, &blockers));
-        }
-        let prepared = self
+        let (prepared, mut blockers) = self
             .prepared
             .lock()
             .unwrap()
             .take()
-            .expect("probe prepared a plan");
-        let prepared = prepared.inspect_err(|_| self.claim.release(app))?;
+            .expect("probe completed");
+        blockers.extend(self.final_blockers(app));
+        if let Err(error) = &prepared {
+            blockers.push(Blocker::workspace(error));
+        }
+        if !blockers.is_empty() {
+            self.claim.release(app);
+            return Err(suspension::refusal(&self.claim.row, &blockers));
+        }
+        let prepared = prepared?;
         if matches!(self.action, Action::Preview) {
             self.claim.release(app);
             return Ok(response(&self.claim.row, prepared.space()).into());
@@ -114,7 +113,7 @@ impl Probe {
     fn final_blockers(&self, app: &AppState) -> Vec<Blocker> {
         let mut blockers = app.suspension_blockers(&self.claim.row, true);
         if !self.claim.lease.live()
-            || !self.aliases.registry_current(app)
+            || (!self.claim.row.locked && !self.aliases.registry_current(app))
             || app.workspaces.get(&self.claim.row.id) != Some(&self.claim.row)
         {
             blockers.push(Blocker::workspace(
@@ -126,8 +125,33 @@ impl Probe {
 }
 
 impl DeferredGitWork for Change {
-    fn blocks_unrelated_filesystem(&self) -> bool {
-        false
+    fn filesystem_paths(&self) -> Option<Vec<&Path>> {
+        Some(
+            std::iter::once(self.claim.row.root.as_path())
+                .chain(
+                    self.claim
+                        .row
+                        .directories
+                        .iter()
+                        .map(|directory| directory.path.as_path()),
+                )
+                .chain(self.git_removal_sources())
+                .collect(),
+        )
+    }
+
+    fn git_removal_sources(&self) -> Vec<&Path> {
+        self.claim
+            .row
+            .directories
+            .iter()
+            .filter(|directory| directory.is_git)
+            .map(|directory| directory.source_path.as_path())
+            .collect()
+    }
+
+    fn checkout_removal_root(&self) -> Option<&Path> {
+        Some(self.claim.boundary.expected_root())
     }
 
     fn reclaim_probe(&self) -> Option<&str> {
@@ -237,12 +261,20 @@ impl AppState {
             };
             return Err(suspension::refusal(&row, &[Blocker::workspace(error)]));
         }
-        let blockers = self.suspension_blockers(&row, false);
-        if !blockers.is_empty() {
-            return Err(suspension::refusal(&row, &blockers));
+        if self.workspace_reserved(id)
+            || self.workspace_removal_busy(id)
+            || self.workspace_has_moving_source(&row)
+        {
+            return Err(suspension::refusal(
+                &row,
+                &[Blocker::workspace(
+                    "Another checkout operation is in progress. Wait for it to finish.",
+                )],
+            ));
         }
         let aliases = RemovalAliases::capture(self, id, &row.root);
         let shared = self.shared_suspension_directories(&row);
+        let rift_root = self.project_worktrees_root(&row.project_id);
         let claim = self.claim_suspension(row)?;
         Ok(VerbReply::deferred(deferred(
             false,
@@ -250,6 +282,7 @@ impl AppState {
                 claim,
                 aliases,
                 shared,
+                rift_root,
                 action,
                 prepared: Mutex::new(None),
             },

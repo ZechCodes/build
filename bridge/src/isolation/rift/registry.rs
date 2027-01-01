@@ -778,3 +778,150 @@ mod real_rift_tests {
         assert_eq!(fs::read(source.join(".rift")).unwrap(), saved_marker);
     }
 }
+
+/// The one proven Rift registration of a private checkout. A Rift GC may
+/// remove it while this checkout is suspended. Reattach it only after Build
+/// restores the matching marker at the original path.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SuspendedCheckout {
+    project_root: PathBuf,
+    id: String,
+    parent: String,
+    created_at: i64,
+}
+
+impl SuspendedCheckout {
+    pub(crate) fn capture(
+        root: &Path,
+        source: &Path,
+        checkout: &Path,
+    ) -> Result<Self, WorktreeError> {
+        let project_root = fs::canonicalize(root)?;
+        let database = project_database(&project_root);
+        let catalog =
+            BuildRegistries::for_project(&project_root).ok_or_else(|| unowned(checkout))?;
+        if !catalog.check_project_path(&database)? {
+            return Err(unowned(checkout));
+        }
+        let parent = SourceMarker::read(source)?.ok_or_else(|| unowned(source))?;
+        let child = SourceMarker::read(checkout)?.ok_or_else(|| unowned(checkout))?;
+        let db = known_checkpointed_registry(&database)?;
+        if find_root_source(&db, &parent)?.is_none() {
+            return Err(unowned(source));
+        }
+        let created_at =
+            checkout_time(&db, &child, &parent.id)?.ok_or_else(|| unowned(checkout))?;
+        let children: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM rift WHERE parent_id = ?1)",
+                [&child.id],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        if children {
+            return Err(WorktreeError::Refused("This Rift checkout has dependent snapshots. Move or safely remove them before suspending.".into()));
+        }
+        Ok(Self {
+            project_root,
+            id: child.id,
+            parent: parent.id,
+            created_at,
+        })
+    }
+
+    pub(crate) fn check(&self, source: &Path, checkout: &Path) -> Result<(), WorktreeError> {
+        let (database, parent) = self.database(source)?;
+        let db = known_checkpointed_registry(&database)?;
+        self.can_restore(&db, &parent, &self.marker(checkout)?)
+    }
+
+    pub(crate) fn restore(&self, source: &Path, checkout: &Path) -> Result<(), WorktreeError> {
+        let (database, parent) = self.database(source)?;
+        let catalog =
+            BuildRegistries::for_project(&self.project_root).ok_or_else(|| unowned(checkout))?;
+        let _lock = catalog.lock_checkout(source)?;
+        let marker = SourceMarker::read(checkout)?.ok_or_else(|| unowned(checkout))?;
+        if marker.id != self.id {
+            return Err(unowned(checkout));
+        }
+        let mut db = connect(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let write = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(database_error)?;
+        validate_schema(&write)?;
+        self.can_restore(&write, &parent, &marker)?;
+        if checkout_time(&write, &marker, &self.parent)?.is_none() {
+            write
+                .execute(
+                    "INSERT INTO rift (id, parent_id, path, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![marker.id, self.parent, marker.path, self.created_at],
+                )
+                .map_err(database_error)?;
+        }
+        write.commit().map_err(database_error)
+    }
+
+    fn marker(&self, checkout: &Path) -> Result<SourceMarker, WorktreeError> {
+        let path = checkout
+            .to_str()
+            .ok_or_else(|| unowned(checkout))?
+            .to_owned();
+        Ok(SourceMarker {
+            id: self.id.clone(),
+            path,
+        })
+    }
+
+    fn database(&self, source: &Path) -> Result<(PathBuf, SourceMarker), WorktreeError> {
+        if self.project_root.canonicalize()? != self.project_root {
+            return Err(unowned(source));
+        }
+        let parent = SourceMarker::read(source)?.ok_or_else(|| unowned(source))?;
+        let database = project_database(&self.project_root);
+        let catalog =
+            BuildRegistries::for_project(&self.project_root).ok_or_else(|| unowned(source))?;
+        if parent.id != self.parent || !catalog.check_project_path(&database)? {
+            return Err(unowned(source));
+        }
+        Ok((database, parent))
+    }
+
+    fn can_restore(
+        &self,
+        db: &Connection,
+        parent: &SourceMarker,
+        child: &SourceMarker,
+    ) -> Result<(), WorktreeError> {
+        if find_root_source(db, parent)?.is_none() {
+            return Err(parent.unowned());
+        }
+        if checkout_time(db, child, &self.parent)? == Some(self.created_at) {
+            return Ok(());
+        }
+        let conflict: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM rift WHERE id = ?1 OR path = ?2)",
+                child.params(),
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        if conflict {
+            return Err(child.unowned());
+        }
+        Ok(())
+    }
+}
+
+fn checkout_time(
+    db: &Connection,
+    child: &SourceMarker,
+    parent: &str,
+) -> Result<Option<i64>, WorktreeError> {
+    db.query_row(
+        "SELECT created_at FROM rift WHERE id = ?1 AND path = ?2 AND parent_id = ?3",
+        params![child.id, child.path, parent],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(database_error)
+}

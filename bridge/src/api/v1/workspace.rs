@@ -192,6 +192,13 @@ pub struct WorkspaceSuspendParams {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspensionSize {
+    pub before_bytes: u64,
+    pub freed_bytes: u64,
+    pub retained_bytes: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 pub struct WorkspaceSuspensionResult {
     pub workspace_id: String,
     pub status: String,
@@ -356,8 +363,10 @@ pub struct WorkspaceRow {
     pub project_id: String,
     pub name: String,
     pub root: String,
-    /// `provisioning`, `ready`, `finished`, `failed` or `recovery_blocked`.
+    /// Includes suspend and resume states on a bridge with those verbs.
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_size: Option<WorkspaceSuspensionSize>,
     /// Whether an agent created this workspace. Older peers omit the field.
     #[serde(default)]
     pub created_by_agent: bool,

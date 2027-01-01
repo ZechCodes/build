@@ -91,6 +91,21 @@ export const workspaceCheckoutUnavailable = (workspace) =>
 export const workspaceTakesAgents = (workspace) =>
   workspace.status !== "finished" && !workspaceCheckoutUnavailable(workspace);
 
+/** Agent destinations in a single project, in name order. */
+export function workspaceChoices(workspaces) {
+  // The feed comes first. A just-created workspace from a draft only fills
+  // a gap until the feed knows its name and whether it still takes agents.
+  const byId = new Map();
+  for (const workspace of workspaces || []) {
+    const id = workspace.workspace_id || workspace.id;
+    if (!byId.has(id)) byId.set(id, workspace);
+  }
+  return [...byId]
+    .filter(([, workspace]) => workspaceTakesAgents(workspace))
+    .map(([id, workspace]) => ({ id, label: workspace.label || workspaceDisplayName(workspace) }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+}
+
 /** What a workspace's state says wherever it is listed — the rail's rows and
  * the toolbar's switcher. The bridge's own word for a state that is going
  * well; for one that is not, the one wording above, so the two lists never

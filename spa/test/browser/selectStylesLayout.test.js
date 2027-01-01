@@ -119,7 +119,7 @@ async function assertOpenPicker(page, surface) {
     const checked = select.querySelector("option:checked");
     const options = [...select.querySelectorAll("option")].map((option) => {
       const box = option.getBoundingClientRect();
-      return { left: box.left, right: box.right, height: box.height, background: getComputedStyle(option).backgroundColor };
+      return { left: box.left, right: box.right, height: box.height, highlighted: option.matches(":hover, :focus-visible"), background: getComputedStyle(option).backgroundColor };
     });
     const answer = { appearance: style.appearance, background: style.backgroundColor, expectedBackground: color("--raised"),
       border: style.borderColor, expectedBorder: color("--line"), radius: style.borderRadius,
@@ -136,6 +136,7 @@ async function assertOpenPicker(page, surface) {
   expect(picker.font, surface).toBe(picker.bodyFont);
   expect(picker.check, surface).toBe(picker.expectedCheck);
   for (const option of picker.options) {
+    if (!option.highlighted) expect(option.background, surface).toBe(picker.background);
     expect(option.left, surface).toBeGreaterThanOrEqual(-1);
     expect(option.right, surface).toBeLessThanOrEqual(picker.viewport + 1);
   }

@@ -2,6 +2,12 @@ import { expect, it } from "vitest";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { mountChatMenu, settled } from "./chatMenuSeed.mjs";
 
+const reachable = (button) => button.evaluate(node => {
+  const { left, right, top, bottom } = node.getBoundingClientRect();
+  return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
+    node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+});
+
 for (const [layout, width] of [["desktop", 1280], ["phone", 390]]) {
   it(`edits a running agent from the chat menu on ${layout}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
@@ -12,10 +18,17 @@ for (const [layout, width] of [["desktop", 1280], ["phone", 390]]) {
         deviceId: "menu-device", entityId: "", kind: "device-method-support",
       }, { methods: ["inbox.pin", "agent.rename"] }));
       await rename.waitFor({ state: "attached", timeout: 4000 });
-      await page.locator("[data-inbox-pin]:visible").first().waitFor({ timeout: 4000 });
+      const pin = page.locator("[data-inbox-pin]:visible").first();
+      const menu = page.locator(".rail-surface-menu .caret");
+      await pin.waitFor({ timeout: 4000 });
       for (const theme of ["light", "dark"]) {
         await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-        await page.locator(".rail-surface-menu .caret").click();
+        expect(await reachable(pin)).toBe(true);
+        expect(await reachable(menu)).toBe(true);
+        await menu.click();
+        await settled(page);
+        expect(await reachable(rename)).toBe(true);
+        await captureLayout(page, `rename-menu-${layout}-${theme}.png`);
         await rename.click();
         const dialog = page.getByRole("dialog", { name: "Edit agent" });
         const input = dialog.getByRole("textbox", { name: "Name" });

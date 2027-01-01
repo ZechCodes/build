@@ -27,7 +27,7 @@ async function seed(page, basePath) {
     const { cache, tracker, alerts, layout } = window.__layoutModules;
     const entityId = "panel-project-run";
     await alerts.rememberAlertSupport(deviceId, { alerts: { v1: true } });
-    await cache.writeCached({ deviceId, entityId: "", kind: "device-method-support" }, { methods: ["inbox.pin", "inbox.snooze", "inbox.completeChat"] });
+    await cache.writeCached({ deviceId, entityId: "", kind: "device-method-support" }, { methods: ["inbox.pin", "agent.rename", "inbox.snooze", "inbox.completeChat"] });
     const address = { deviceId, entityId, kind: "row" };
     const row = (await cache.readCached(address)).value;
     const [lead, reviewer] = row.agents;
@@ -70,6 +70,18 @@ for (const viewport of sizes) {
         await page.mouse.move(0, 0);
         await capture(face);
       }
+      const agentRow = rows.first();
+      await revealActions(page, agentRow, viewport);
+      await rowAction(agentRow, "rename").waitFor();
+      expect(await actionsAreReachable(agentRow)).toBe(true);
+      const actions = await agentRow.locator("[data-row-action]").evaluateAll(nodes => nodes.map(node => node.dataset.rowAction));
+      expect(actions[actions.indexOf("unpin") + 1]).toBe("rename");
+      await capture("rename");
+      await rowAction(agentRow, "rename").click();
+      const editor = page.getByRole("dialog", { name: "Edit agent" });
+      expect(await editor.getByRole("textbox", { name: "Name" }).inputValue()).toBe("Build");
+      await editor.getByRole("button", { name: "Cancel" }).click();
+      await editor.waitFor({ state: "detached" });
       await revealActions(page, taskRow, viewport);
       expect(await actionsAreReachable(taskRow)).toBe(true);
       await rowAction(taskRow, "unpin").waitFor();

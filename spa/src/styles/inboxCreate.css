@@ -29,43 +29,6 @@
   margin: -4px 0 12px;
 }
 
-.inbox-create-placements {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 12px;
-  padding: 0;
-  border: 0;
-}
-
-.inbox-create-placements legend {
-  margin-bottom: 6px;
-  padding: 0;
-}
-
-.inbox-create-placement {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  cursor: pointer;
-}
-
-.inbox-create-placement:has(:checked) {
-  border-color: var(--accent);
-}
-
-.inbox-create-placement:has(input:disabled) {
-  cursor: default;
-  opacity: .6;
-}
-
-.inbox-create-placement > span {
-  display: grid;
-  gap: 2px;
-}
-
 .inbox-create-recovery[hidden] { display: none; }
 
 .inbox-create-recovery {
@@ -102,10 +65,6 @@
   .inbox-create-panel > * {
     animation: inbox-create-in 160ms ease-out;
   }
-
-  .inbox-create-placement {
-    transition: border-color 120ms ease-out;
-  }
 }
 
 @keyframes inbox-create-in {
@@ -125,4 +84,3 @@
   background: transparent;
   box-shadow: none;
 }
-.inbox-create-placement input { accent-color: var(--accent); }

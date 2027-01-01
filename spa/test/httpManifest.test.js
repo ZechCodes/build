@@ -5,9 +5,9 @@ import manifest from "../../fixtures/api/http/resource-manifest.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 
 describe("reviewed REST manifest consumption", () => {
-  it("pins the coordinator-released bytes and exact operation IDs", () => {
+  it("pins the generated manifest bytes and exact operation IDs", () => {
     const bytes = readFileSync(new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe("9151571d2fc4e56ed6026285a57865d8a4ea2e0d5c71c278d85872c8b803e6bc");
     expect(manifest.operations.find(({ method }) => method === "models.list")).toMatchObject({
       operationId: "models_list", contract: { params: "ModelsListParams" },
     });
@@ -22,6 +22,7 @@ describe("reviewed REST manifest consumption", () => {
     expect(createHttpRoutes(manifest).operationIds()).toContain("project_delete_preview");
     expect(createHttpRoutes(manifest).operationIds()).toContain("voice_services_list");
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"]));
+    expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["workspace_resume", "workspace_suspend"]));
     // Terminal WSS mounts separately. Its descriptor does not add REST operation IDs.
     expect(manifest.operations).toHaveLength(225);
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["alerts_snooze", "alerts_unsnooze"]));

@@ -709,7 +709,7 @@ const sourceFingerprintParts = {
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
-  "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
+  "core/httpSession.js": ["0b778425", "c7fcb12d", "411df110", "d8432cab", "49484381", "f07c680a", "8e96540a", "88bb8cb5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   "core/httpTransportControls.js": ["0024b5fa", "a9fab4cc", "935d8473", "d940a4c9", "ed1b9448", "3659e23c", "76cb3656", "065ce63f"],

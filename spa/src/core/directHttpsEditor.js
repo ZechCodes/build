@@ -171,6 +171,12 @@ function editAddress(view, inventory, address) {
     result.textContent = "";
     update();
   };
+  const conflict = (origin) => {
+    if (!view.registeredElsewhere(origin)) return false;
+    reset();
+    result.textContent = "This address is registered to a different device. Check the domain or IP address and port for this device.";
+    return true;
+  };
   form.oninput = reset;
   form.elements.profile.onchange = reset;
   form.onsubmit = async (event) => {
@@ -192,18 +198,20 @@ function editAddress(view, inventory, address) {
       return;
     }
     if (typeof response?.ok !== "boolean") return;
+    if (!response.ok && conflict(request.origin)) return;
     result.textContent = response.ok
       ? "The certificate matches and the bridge verified the address."
-      : "The certificate matches, but the bridge couldn’t reach this address. It may work from another network.";
+      : "Build couldn’t confirm that this address reaches this device. You can save it now, but you can’t use this address until the bridge answers there.";
     save.textContent = response.ok ? "Save" : "Save anyway";
-    tested = request;
+    tested = { request, verified: response.ok };
     save.disabled = false;
   };
   save.onclick = () => {
     if (!tested || save.disabled) return;
+    if (!tested.verified && conflict(tested.request.origin)) return;
     save.disabled = inputs.disabled = test.disabled = true;
     result.textContent = "";
-    void view.write({ action: address ? "edit" : "add", ...tested, accept_direct: true });
+    void view.write({ action: address ? "edit" : "add", ...tested.request, accept_direct: true });
   };
   form.elements.host.focus();
 }
@@ -228,7 +236,7 @@ function manageAddresses(view, inventory) {
   };
 }
 
-function openEditor({ trigger, title, current, request, didSave, done, activeOrigin }) {
+function openEditor({ trigger, title, current, request, didSave, done, activeOrigin, registeredElsewhere }) {
   const controller = new AbortController();
   const modal = openModal({
     dialogHtml: modalDialogHtml(`<header><h3>${title}</h3><button type="button" class="btn" data-direct-close>Cancel</button></header>
@@ -239,7 +247,7 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
   const status = modal.body.querySelector("[data-direct-status]");
   modal.body.querySelector("[data-direct-close]").onclick = modal.close;
   const view = {
-    signal: controller.signal, close: modal.close, busy: false, activeOrigin,
+    signal: controller.signal, close: modal.close, busy: false, activeOrigin, registeredElsewhere,
     title(text) {
       modal.body.querySelector("[data-direct-close]").textContent = text === "Manage HTTPS addresses" ? "Close" : "Cancel";
       modal.body.querySelector("h3").textContent = text;
@@ -272,7 +280,7 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
   return view;
 }
 
-export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope, activeOrigin = () => null }) {
+export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope, registeredElsewhere = () => false, activeOrigin = () => null }) {
   host.innerHTML = `<button type="button" class="btn" data-direct-add>Add Direct HTTPS</button>
     <button type="button" class="btn" data-direct-manage>Manage addresses</button>
     <span class="sub" role="status"></span>`;
@@ -291,7 +299,7 @@ export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope, 
     pairing = scope();
     notice.textContent = "";
     const dialog = openEditor({
-      trigger, title, current, didSave, activeOrigin, done: () => { view = null; },
+      trigger, title, current, didSave, activeOrigin, registeredElsewhere, done: () => { view = null; },
       request: (data, options) => setup(deviceId, data, options),
     });
     view = dialog;

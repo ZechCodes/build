@@ -47,6 +47,7 @@ const terminalHints = new Map([
 
 const pickerHtml = `<h3>Connection options</h3>
   <div class="connection-actions direct-controls" hidden></div>
+  <p class="sub" data-direct-update hidden>Update the bridge on this device to add or manage Direct HTTPS addresses.</p>
   <div class="connection-recovery" data-connection-recovery hidden>
     <div role="status">
       <p class="connection-recovery-title" data-recovery-title></p>
@@ -201,10 +202,19 @@ export function mountHttpTransportControls(host, deviceId) {
       if (!current?.pairing_generation || current.approved === false || !deviceMethodSupport(deviceId, "connections.setup")) return null;
       return JSON.stringify([App.accountEpoch, current.pairing_generation, current.transport_public_key_b64]);
     },
+    registeredElsewhere: (origin) => App.devices.some(other => other.id !== deviceId
+      && connectionOptionsFor(other.id).options.some(option => option.kind === "http"
+        && option.state === "ready" && option.source !== "manual" && option.origin === origin)),
     activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
     setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
     refresh: () => readPresence().catch(() => {}),
   });
+  const updateHint = host.querySelector("[data-direct-update]");
+  const paintSetup = () => {
+    editor.paint();
+    const device = deviceFor(deviceId);
+    updateHint.hidden = !device || device.approved === false || deviceMethodSupport(deviceId, "connections.setup") !== false;
+  };
   const paintRecovery = (context) => {
     const problem = recoveryFor(model, context);
     recovery.hidden = !problem;
@@ -225,7 +235,7 @@ export function mountHttpTransportControls(host, deviceId) {
   const paint = () => {
     if (!active) return;
     model = connectionOptionsFor(deviceId);
-    editor.paint();
+    paintSetup();
     const context = contextFor(deviceId);
     const firstDirect = model.options.find((option) => option.source === "direct");
     paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
@@ -310,7 +320,7 @@ export function mountHttpTransportControls(host, deviceId) {
 
   const stops = [
     onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint),
-    onDeviceMethodSupportChanged((id) => { if (id === deviceId) editor.paint(); }),
+    onDeviceMethodSupportChanged((id) => { if (id === deviceId) paintSetup(); }),
   ];
   void readDeviceMethodSupport(deviceId);
   void restoreHttpConnections().then(paint).catch(() => {});

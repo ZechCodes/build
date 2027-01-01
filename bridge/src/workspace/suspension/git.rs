@@ -605,7 +605,22 @@ impl Checkout {
     }
 
     pub(super) fn recreate(&self, scratch: &Path) -> Result<()> {
-        let repo = open(scratch)?;
+        let repo = Repository::open_ext(
+            scratch,
+            git2::RepositoryOpenFlags::NO_SEARCH,
+            &[] as &[&Path],
+        )
+        .map_err(display)?;
+        let git_dir = repo.path().canonicalize().map_err(display)?;
+        let owns_git_dir = match &self.kind {
+            Kind::Linked {
+                admin, admin_id, ..
+            } => &git_dir == admin && DiskId::read(admin)? == *admin_id,
+            Kind::Private => git_dir == scratch.join(".git"),
+        };
+        if !owns_git_dir {
+            return Err("The staged checkout has different Git metadata. Restore its original registration before retrying.".into());
+        }
         let (branch, head) = branch_tip(&repo)?;
         if branch != self.branch || head.to_string() != self.head {
             return Err(
@@ -613,7 +628,19 @@ impl Checkout {
             );
         }
         self.verify_objects(&repo)?;
-        command(scratch, &["checkout-index", "--all"])?;
+        // The linked-worktree registration keeps the original path. Pin both
+        // Git metadata and the output directory while restoring into staging.
+        command_os(
+            scratch,
+            &[
+                "--git-dir".as_ref(),
+                git_dir.as_os_str(),
+                "--work-tree".as_ref(),
+                scratch.as_os_str(),
+                "checkout-index".as_ref(),
+                "--all".as_ref(),
+            ],
+        )?;
         Ok(())
     }
 

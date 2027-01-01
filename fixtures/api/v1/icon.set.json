@@ -1,0 +1,9 @@
+{
+  "method": "icon.set",
+  "since": "3.93.0",
+  "params": { "project_id": "proj-1", "kind": "emoji", "emoji": "🌱" },
+  "result": {
+    "icon": { "project_id": "proj-1", "kind": "emoji", "emoji": "🌱", "revision": "r1" }
+  },
+  "errors": ["invalid_params", "not_found", "project_archived", "unavailable", "internal"]
+}

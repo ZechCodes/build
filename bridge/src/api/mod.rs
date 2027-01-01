@@ -129,7 +129,8 @@ use std::collections::BTreeSet;
 /// 3.88.0 lets Voice know which calls wait for an approval, `voice.approvals.v1` (#2129).
 /// 3.89.0 adds optional processor temperature and clock readings and history (#2190).
 /// 3.90.0 adds sealed, owner-authorized Direct HTTPS setup.
-pub const API_VERSION: &str = "3.90.0";
+/// 3.93.0 adds optional project and agent icons (#950).
+pub const API_VERSION: &str = "3.93.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.
@@ -185,6 +186,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     // last_comment_at on task summaries (#1611).
     INBOX_MESSAGE_FACTS_CAPABILITY,
     // Since 3.55.0: webhook settings (#1519), advertised once delivery is wired (#1520).
+    v1::icons::CAPABILITY,
     v1::webhooks::WEBHOOKS_CAPABILITY,
     "tasks.asks",    // Since 3.51.0: pending ask comments and dismissal (#1464).
     "tasks.stalled", // Since 3.50.0: task stall markers and project thresholds (#1460).

@@ -1,5 +1,5 @@
 //! The pushes `session.hello` starts for a greeted session:
-//! `bridge.update_status`, `models.changed`, `harnesses.changed`,
+//! `bridge.update_status`, `models.changed`, `icons.changed`, `harnesses.changed`,
 //! `project.library_changed` and, while webhooks and alerts are offered,
 //! `webhooks.changed` and `alerts.changed`. Each follows a service of its own,
 //! so registering them needs nothing of `AppState`. The registry is a leaf
@@ -50,6 +50,8 @@ fn registry(producers: &Producers) -> MutexGuard<'_, ProducerMap> {
 pub(in crate::app) struct SessionPushes {
     pub(in crate::app) update: Producers,
     pub(in crate::app) models: Producers,
+    icons: Producers,
+    icon_changes: tokio::sync::watch::Sender<()>,
     pub(in crate::app) harnesses: Producers,
     pub(in crate::app) webhooks: Producers,
     pub(in crate::app) library: Producers,
@@ -75,6 +77,7 @@ impl SessionPushes {
         if let Some(updates) = &sources.updates {
             self.subscribe_update_status(updates, sender, runtime);
         }
+        self.subscribe_icons_changed(sender, runtime);
         self.subscribe_models_changed(&sources.readings, sender, runtime);
         self.subscribe_harnesses_changed(&sources.inventory, sender, runtime);
         self.subscribe_library_changed(&sources.library, sender, runtime);
@@ -109,15 +112,33 @@ impl SessionPushes {
         }
     }
 
-    fn all(&self) -> [&Producers; 6] {
+    fn all(&self) -> [&Producers; 7] {
         [
             &self.update,
             &self.models,
+            &self.icons,
             &self.harnesses,
             &self.webhooks,
             &self.library,
             &self.alerts,
         ]
+    }
+
+    /// A single outstanding notification suffices. Every listener reads the
+    /// current descriptor set, even after several changes in quick succession.
+    fn subscribe_icons_changed(&self, sender: &SessionSender, runtime: &Handle) {
+        let mut changes = self.icon_changes.subscribe();
+        Self::replace(&self.icons, sender, |sender| {
+            runtime.spawn(async move {
+                while changes.changed().await.is_ok() {
+                    if !sender
+                        .push(serde_json::json!({"type": crate::changes::ICONS_CHANGED_EVENT}))
+                    {
+                        break;
+                    }
+                }
+            })
+        });
     }
 
     fn subscribe_update_status(
@@ -263,6 +284,10 @@ impl SessionPushes {
 }
 
 impl super::AppState {
+    pub(crate) fn notify_icons_changed(&self) {
+        self.session_pushes.icon_changes.send_replace(());
+    }
+
     /// The services a greeted session's pushes follow.
     pub(in crate::app) fn push_sources(&self) -> PushSources {
         PushSources {

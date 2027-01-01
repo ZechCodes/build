@@ -101,7 +101,7 @@ fn retired_legacy_writes_keep_http_routes_for_structured_refusals() {
             "missing compatibility route {method}"
         );
     }
-    assert_eq!(manifest["operations"].as_array().unwrap().len(), 223);
+    assert_eq!(manifest["operations"].as_array().unwrap().len(), 226);
 }
 
 #[test]
@@ -225,5 +225,32 @@ fn secret_management_resources_are_post_with_distinct_caps() {
         assert_eq!(operation["path"], path);
         assert_eq!(operation["requestMaxBytes"], max_bytes);
         assert_eq!(operation["requires_events"], false);
+    }
+}
+
+#[test]
+fn icons_use_optional_routes_with_bounded_uploads() {
+    let manifest = json(root().join("fixtures/api/http/resource-manifest.json"));
+    let optional = json(root().join("fixtures/api/http/optional-operations.json"));
+    for (method, verb, path) in [
+        ("icon.list", "GET", "/v1/icons"),
+        ("icon.read", "POST", "/v1/icon-queries"),
+        ("icon.set", "PUT", "/v1/icons"),
+    ] {
+        let route = manifest["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|route| route["method"] == method)
+            .unwrap();
+        assert_eq!(route["verb"], verb);
+        assert_eq!(route["path"], path);
+        assert!(optional["legacy_client_optional"]
+            .as_array()
+            .unwrap()
+            .contains(&route["operationId"]));
+        if method == "icon.set" {
+            assert_eq!(route["requestMaxBytes"], 196608);
+        }
     }
 }

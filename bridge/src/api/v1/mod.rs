@@ -63,6 +63,7 @@ pub mod environment;
 pub mod git;
 pub mod github;
 pub mod harnesses;
+pub mod icons;
 pub mod lifecycle;
 pub mod project_details;
 pub mod project_library;
@@ -498,7 +499,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 27] {
+fn families() -> [&'static [(&'static str, Handler)]; 28] {
     [
         alerts::methods(),
         board::methods(),
@@ -509,6 +510,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 27] {
         github::methods(),
         device_metrics::methods(),
         harnesses::methods(),
+        icons::methods(),
         tasks::methods(),
         reviews::methods(),
         rift_install::methods(),

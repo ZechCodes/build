@@ -1,5 +1,8 @@
 {
   "legacy_client_optional": [
+    "icon_list",
+    "icon_read",
+    "icon_set",
     "connections_setup",
     "tasks_secretDetail",
     "secrets_inventory",

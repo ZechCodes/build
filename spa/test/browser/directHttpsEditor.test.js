@@ -29,11 +29,15 @@ const device = {
 };
 
 async function openSettings(page, basePath, theme, supported = true) {
+  const other = { ...device, id: "other", name: "Other", http_endpoints: [
+    { ...addresses[0], origin: "https://other.example.com" },
+    { ...addresses[1], origin: "https://home.example.com", enabled: false },
+  ] };
   await page.route("https://**", (route) => route.abort("internetdisconnected"));
-  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [device] } }));
+  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [device, other] } }));
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ device, theme, profile, supported }) => {
+  await page.evaluate(async ({ device, other, theme, profile, supported }) => {
     document.documentElement.dataset.theme = theme;
     const { app, cache, ring, rail, toolbar } = window.__layoutModules;
     const meta = document.createElement("meta");
@@ -41,9 +45,9 @@ async function openSettings(page, basePath, theme, supported = true) {
     meta.content = "00000000-0000-4000-8000-000000000895";
     document.head.append(meta);
     history.replaceState(null, "", "#/device/workstation/settings/connection");
-    await cache.writeCached(cache.DEVICES_ADDRESS, [device]);
+    await cache.writeCached(cache.DEVICES_ADDRESS, [device, other]);
     if (supported) await window.__layoutModules.support.rememberDeviceMethodSupport(device.id, ["connections.setup"]);
-    app.App.devices = [device];
+    app.App.devices = [device, other];
     app.App.gated = false;
     const used = { label: "Studio certificate", bind: "192.168.1.12:8443", id: "studio", used_by: [device.http_endpoints[1].option_id] };
     const replacement = { ...used, label: "Replacement certificate", id: "replacement" };
@@ -59,7 +63,7 @@ async function openSettings(page, basePath, theme, supported = true) {
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { device, theme, profile, supported });
+  }, { device, other, theme, profile, supported });
 }
 
 it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
@@ -92,6 +96,11 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
       await editor.getByRole("button", { name: "Test address" }).click();
       await editor.getByRole("button", { name: "Save anyway" }).waitFor();
       await capture("failed");
+      await editor.getByLabel("Domain or IPv4").fill("other.example.com");
+      await editor.getByRole("button", { name: "Test address" }).click();
+      await editor.getByText(/registered to a different device/).waitFor();
+      expect(await editor.locator("[data-direct-save]").isDisabled()).toBe(true);
+      expect(await editor.getByText("Save anyway").count()).toBe(0);
       await editor.getByLabel("Domain or IPv4").fill("office.example.com");
       await editor.getByRole("button", { name: "Test address" }).click();
       await editor.getByText(/certificate matches/).waitFor();
@@ -147,13 +156,18 @@ it("only offers setup when the cached greeting advertises it and closes the draf
     expect(await add.isVisible()).toBe(false);
     const remember = (methods) => page.evaluate((names) =>
       window.__layoutModules.support.rememberDeviceMethodSupport("workstation", names), methods);
+    const update = page.getByText(/Update the bridge on this device/);
+    expect(await update.isVisible()).toBe(false);
     await remember(["device.metrics"]);
+    await update.waitFor();
     expect(await manage.isVisible()).toBe(false);
     await remember(["connections.setup"]);
+    expect(await update.isVisible()).toBe(false);
     await add.click();
     const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
     await editor.getByLabel("Domain or IPv4").waitFor();
     await remember([]);
+    await update.waitFor();
     await editor.waitFor({ state: "hidden" });
     expect(await add.isVisible()).toBe(false);
     expect(await manage.isVisible()).toBe(false);

@@ -72,7 +72,8 @@ it("reports the difference between a valid profile and a failed network check", 
   setup.mockResolvedValueOnce({ ok: false });
   press("test");
   await vi.waitFor(() => expect(get("[data-direct-save]").textContent).toMatch(/Save anyway/));
-  expect(document.body.textContent).toMatch(/network/);
+  expect(get("[data-direct-result]").textContent).toContain("can’t use this address until the bridge answers");
+  expect(get("[data-direct-save]").disabled).toBe(false);
 });
 
 it("prevents saving after a failed profile check and never renders raw errors", async () => {
@@ -205,3 +206,19 @@ it.each([{ reason: "in_use" }, { ok: false, reason: "in_use" }])(
     expect(setup).toHaveBeenCalledTimes(2);
   },
 );
+
+it("rechecks other devices before saving an unverified address", async () => {
+  const registeredElsewhere = vi.fn(() => false);
+  editor = mountDirectHttpsEditor(get("#editor"), "device", { setup, refresh, scope: () => "pair", registeredElsewhere });
+  await launch();
+  fill("host", "desk.example");
+  setup.mockResolvedValueOnce({ ok: false });
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-save]").disabled).toBe(false));
+  registeredElsewhere.mockReturnValue(true);
+  press("save");
+  expect(registeredElsewhere).toHaveBeenCalledWith(row.origin);
+  expect(get("[data-direct-result]").textContent).toContain("different device");
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  expect(setup).toHaveBeenCalledTimes(2);
+});

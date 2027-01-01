@@ -12,11 +12,11 @@ pub(super) struct Bucket {
 }
 
 impl Bucket {
-    pub fn of(value: f64, total: Option<u64>, at: i64) -> Self {
+    pub fn of(value: f64, maximum: f64, total: Option<u64>, at: i64) -> Self {
         Self {
             samples: 1,
             sum: value,
-            maximum: value,
+            maximum,
             first_at: at,
             last_at: at,
             total,

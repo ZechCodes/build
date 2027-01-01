@@ -1,8 +1,8 @@
-//! Whole-machine CPU, memory and drive readings for `device.metrics`.
+//! Whole-machine CPU, memory, drive and processor readings for `device.metrics`.
 //!
 //! Lives outside the app mutex. CPU and memory come from kernel counters that
 //! cannot block; drives can, so each is read on its own thread and a reply
-//! waits only briefly for it. Nothing here walks a directory.
+//! waits only briefly for it. Processor sensor discovery only visits kernel files.
 
 mod drives;
 pub mod history;
@@ -13,10 +13,13 @@ mod load;
 mod mounts;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod proc;
+mod processor;
 #[cfg(test)]
 mod tests;
 
 use history::{HistoryRange, MetricHistory, MetricHistoryReply, Moment};
+pub use processor::{ClockReading, TemperatureReading};
+use processor::{ClockSpeed, Processor, Temperature};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,6 +27,8 @@ use std::time::{Duration, Instant};
 
 /// How often the bridge samples CPU and memory with no client asking.
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
+/// Keep brief processor peaks even while no client is asking.
+pub const PROCESSOR_SAMPLE_INTERVAL: Duration = processor::SAMPLE_INTERVAL;
 /// Requests closer together than this share one sample.
 const REUSE_FOR: Duration = Duration::from_secs(2);
 
@@ -36,6 +41,10 @@ pub struct DeviceMetrics {
     pub cpu: CpuReading,
     pub memory: MemoryReading,
     pub disks: DiskReadings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_temperature: Option<TemperatureReading>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_clock: Option<ClockReading>,
 }
 
 /// The busy share of all cores between two samples.
@@ -121,9 +130,15 @@ pub(crate) struct Space {
 
 /// What the readings need from the operating system. `canonicalize` and
 /// `space` may block on a drive for good; the rest may not.
-pub(crate) trait Machine: Send + Sync + 'static {
+trait Machine: Send + Sync + 'static {
     fn cpu(&self) -> Option<proc::CpuTimes>;
     fn memory(&self) -> Option<proc::MemoryUse>;
+    fn temperature(&self, _now: Instant) -> Option<Temperature> {
+        None
+    }
+    fn clock_speed(&self) -> Option<ClockSpeed> {
+        None
+    }
     fn mounts(&self) -> Option<mounts::MountTable>;
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf>;
     fn space(&self, mount_point: &Path) -> std::io::Result<Space>;
@@ -139,13 +154,14 @@ pub struct DeviceMetricsService {
 struct Supported {
     machine: Arc<dyn Machine>,
     load: Mutex<load::Load>,
+    processor: Mutex<Processor>,
     drives: drives::DriveMonitor,
 }
 
 impl DeviceMetricsService {
     #[cfg(target_os = "linux")]
     pub fn this_machine() -> Self {
-        Self::on(Arc::new(linux::Linux))
+        Self::on(Arc::new(linux::Linux::default()))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -165,6 +181,7 @@ impl DeviceMetricsService {
         Self {
             supported: Some(Supported {
                 load: Mutex::default(),
+                processor: Mutex::default(),
                 drives: drives::DriveMonitor::new(machine.clone()),
                 machine,
             }),
@@ -195,6 +212,28 @@ impl DeviceMetricsService {
         }
     }
 
+    /// Keep processor readings fresh independently of history writes.
+    pub fn sample_processor(&self) {
+        if let Some(supported) = &self.supported {
+            self.refresh_processor(supported, Instant::now());
+        }
+    }
+
+    fn refresh_processor(
+        &self,
+        supported: &Supported,
+        now: Instant,
+    ) -> (Option<TemperatureReading>, Option<ClockReading>) {
+        let mut processor = supported.processor.lock().unwrap();
+        let fresh = processor.refresh(supported.machine.as_ref(), now);
+        let temperature = processor.temperature();
+        let clock = processor.clock();
+        if let Some(history) = self.history.as_ref().filter(|_| fresh) {
+            history.record_processor(temperature.as_ref(), clock.as_ref());
+        }
+        (temperature, clock)
+    }
+
     /// Past readings. May block on the disk that holds them.
     pub fn history(&self, range: HistoryRange) -> MetricHistoryReply {
         let now = Moment::now();
@@ -214,7 +253,17 @@ impl DeviceMetricsService {
         let Some(supported) = &self.supported else {
             return unsupported();
         };
-        let read = supported.read(roots, now);
+        let (cpu_temperature, cpu_clock) = self.refresh_processor(supported, now);
+        let (cpu, memory) = supported.sample(now);
+        let disks = supported.drives.read(roots, now);
+        let read = DeviceMetrics {
+            now: crate::store::now_rfc3339(),
+            cpu,
+            memory,
+            disks,
+            cpu_temperature,
+            cpu_clock,
+        };
         if let Some(history) = &self.history {
             history.record_load(&read.cpu, &read.memory);
             history.record_drives(&read.disks);
@@ -228,17 +277,6 @@ impl Supported {
         let mut load = self.load.lock().unwrap();
         load.refresh(self.machine.as_ref(), now);
         (load.cpu(), load.memory())
-    }
-
-    fn read(&self, roots: &[StorageRoot], now: Instant) -> DeviceMetrics {
-        let (cpu, memory) = self.sample(now);
-        let disks = self.drives.read(roots, now);
-        DeviceMetrics {
-            now: crate::store::now_rfc3339(),
-            cpu,
-            memory,
-            disks,
-        }
     }
 }
 
@@ -262,5 +300,7 @@ fn unsupported() -> DeviceMetrics {
             partial: false,
             unavailable,
         },
+        cpu_temperature: None,
+        cpu_clock: None,
     }
 }

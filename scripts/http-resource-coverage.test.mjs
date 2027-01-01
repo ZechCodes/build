@@ -647,7 +647,7 @@ const sourceFingerprintParts = {
   "core/composeView.js": ["fd29ecaa", "47bf0725", "8bc752d4", "dc8fda43", "f2943b7c", "2f3c18f4", "a0c28c30", "21dcf970"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
-  "core/connectionMenuRows.js": ["d9d5aa27", "c43ae1f7", "bef4b63e", "66d5f613", "63caede0", "05076b05", "514fd467", "815fda6b"],
+  "core/connectionMenuRows.js": ["e639362b", "43ae4643", "3623adf9", "1074d5cf", "1ff0df5f", "e1adc7e7", "643934aa", "cb86a445"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],

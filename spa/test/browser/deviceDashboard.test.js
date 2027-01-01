@@ -32,7 +32,9 @@ beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
 /** The app over a cache an earlier visit filled. `live` devices answer. */
-async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serves = ["device.metrics"], cached = true, live = false, readAgo = 4000 } = {}) {
+async function openApp(page, basePath, {
+  theme = "light", hash = "#/inbox", serves = ["device.metrics"], cached = true, live = false, readAgo = 4000, cachedReading = reading,
+} = {}) {
   page.setDefaultTimeout(15_000);
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: DEVICES } }));
   await mountLayout(page, body, { basePath });
@@ -77,7 +79,7 @@ async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serv
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices: DEVICES, theme, hash, serves, cached, live, readAgo, reading, projects: PROJECTS });
+  }, { devices: DEVICES, theme, hash, serves, cached, live, readAgo, reading: cachedReading, projects: PROJECTS });
 }
 
 const OVERVIEW = "#/device/workstation/overview";
@@ -95,6 +97,54 @@ async function expectFits(page, selectors) {
     .map((element) => `${element.className || element.tagName} ${element.scrollWidth} > ${element.clientWidth}`), selectors);
   expect(wide).toEqual([]);
 }
+
+it.each([390, 1280])("shows cached processor readings and history at %s px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const cachedReading = {
+      ...reading,
+      cpu_temperature: { celsius: 48, limit_celsius: 85, sampled_at: reading.now },
+      cpu_clock: { fastest_mhz: 4210, average_mhz: 3250, sampled_at: reading.now },
+    };
+    await openApp(page, basePath, { serves: ["device.metrics", "device.metrics_history"], cachedReading });
+    await page.evaluate(async (reply) => {
+      const { cache, history } = window.__layoutModules;
+      await cache.writeCached(history.metricHistoryAddress("workstation", "24h"), { reply, problem: "" });
+    }, historyReply({ processor: true }));
+
+    await openMenu(page);
+    const row = menuRow(page, "workstation");
+    await row.getByText("48 °C", { exact: false }).waitFor({ timeout: 5000 });
+    expect(await row.textContent()).toContain("4.21 GHz fastest · 3.25 GHz average");
+    await expectFits(page, ".connection-menu");
+    await captureLayout(page, `processor-menu-${width}.png`);
+
+    await page.locator('[data-device-overview="workstation"]').click();
+    await hashIs(page, OVERVIEW);
+    const dashboard = page.locator(".device-dashboard");
+    const temperature = dashboard.locator('[data-reading="cpu_temperature"]');
+    await temperature.getByText("48 °C", { exact: true }).waitFor();
+    expect(await temperature.textContent()).toContain("Sensor limit 85 °C");
+    const clock = dashboard.locator('[data-reading="cpu_clock"]');
+    expect(await clock.textContent()).toMatch(/4\.21 GHz\s+Fastest core · 3\.25 GHz average/);
+    await expectFits(page, "#view, .device-dashboard, .device-dashboard *");
+    await captureLayout(page, `processor-readings-${width}.png`);
+
+    const temperatureChart = dashboard.locator(".mh-chart").filter({ has: page.getByRole("heading", { name: "CPU temperature" }) });
+    await temperatureChart.getByText("70 °C", { exact: true }).waitFor();
+    expect(await temperatureChart.locator(".mh-readout").textContent()).toMatch(/Average .*°C, highest .*°C/);
+    const clockChart = dashboard.locator(".mh-chart").filter({ has: page.getByRole("heading", { name: "CPU clock speed" }) });
+    expect(await clockChart.locator(".mh-top").textContent()).toContain("4.5 GHz");
+    await expectFits(page, ".metric-history, .mh-chart");
+    await temperatureChart.evaluate((chart) => chart.scrollIntoView({ block: "start" }));
+    await captureLayout(page, `processor-history-${width}.png`);
+
+    await clockChart.locator("summary").click();
+    expect(await clockChart.locator("tbody tr").first().innerText()).toContain("975 MHz");
+    expect(await clockChart.locator("tbody tr").first().innerText()).toContain("4.21 GHz");
+    expect(await page.evaluate(() => window.__asked)).toEqual([]);
+  }, { width, height: 900, hasTouch: width <= 760 });
+}, 45_000);
 
 const LOOKS = [320, 390, 760, 761, 1280].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
 
@@ -166,6 +216,7 @@ it("stands from the cache after a cold load with the device away, and links on t
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath, { hash: OVERVIEW });
     await page.locator('[data-reading="cpu"]').waitFor();
+    expect(await page.locator('[data-reading="cpu_temperature"], [data-reading="cpu_clock"]').count()).toBe(0);
     expect(await page.locator("[data-device-connection]").textContent()).toBe("Offline");
     await page.locator("#device-dashboard-settings").click();
     await hashIs(page, "#/device/workstation/settings");

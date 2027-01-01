@@ -2848,7 +2848,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.88.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.89.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
+  and optional `processor_series` to `device.metrics_history` (#2190).
+  The operation list is unchanged.
   3.88.0 adds `voice.approvals.v1` to authorized Voice Openings and a verified
   peer's greeting, wherever `voice.clock.v1` is offered (#2129).
   3.87.0 adds `agents.projectWorkerSurfaces` for opt-in project roster detail (#2131).
@@ -4815,15 +4818,27 @@ its definition changed (`store/user_messages.rs`); it is no schema version.
 #### Machine readings
 
 `bridge/src/device_metrics/` answers `device.metrics` for the whole machine,
-outside the app mutex. It never walks a directory: the inputs are `/proc/stat`,
-`/proc/meminfo`, `/proc/self/mountinfo`, udev's by-uuid and by-label links, and
-one `statvfs` per drive. Only Linux is supported; elsewhere each group answers
-`unavailable: "unsupported"` and clients should stop asking.
+outside the app mutex. The inputs are kernel interfaces in `/proc` and `/sys`,
+udev's by-uuid and by-label links, and one `statvfs` per drive. Only Linux is
+supported. Elsewhere the original groups answer `unavailable: "unsupported"`
+and the processor fields are omitted.
 
 - **CPU and memory** are sampled every 15 seconds and again on a request when
   the last sample is at least two seconds old. CPU is the busy share between
   two samples, so it is `warming_up` until there are two, and again after a
   counter reset.
+- **Processor temperature and clock speed** are sampled every two seconds, on a
+  separate schedule from history writes. Linux hwmon sensor paths are discovered
+  once a minute. Each AMD `k10temp` chip contributes `Tdie` as reported by the
+  driver, or `Tctl` if the chip has no `Tdie` channel. Intel `coretemp` contributes
+  its package reading, or the hottest core if no package channel exists. Build
+  takes the hottest of the chosen readings and carries the same channel's critical
+  or maximum limit if it has one. If hwmon produces no reading, clearly identified
+  CPU thermal zones can supply one. Clock speed is the fastest and the mean of
+  the positive `cpu MHz` readings from `/proc/cpuinfo` on a host that can report
+  them. A guest's nominal frequency is omitted. A missing initial reading has
+  no field, and a later read failure retains the timestamped last value. Replies
+  carry no sensor paths, labels or device names.
 - **Drives** are read only when a client asks, so an idle bridge does not wake
   a sleeping disk. The roots are the bridge's own directories, the folders
   holding checkouts, and project sources
@@ -4866,6 +4881,14 @@ range, and `views/deviceDashboard/metricHistory.js` draws it.
 - **Only what was read.** A bucket holds the first and last sample times, the
   average, the maximum and the sample count. Reused, stale or failed readings
   are not recorded, and a span with none has no bucket. Clients show it as a gap.
+  For temperature, both the average and maximum use the hottest sensor reading
+  at each sample. For clock speed, each sample contributes the mean across
+  reported cores to the average and the fastest core to the maximum.
+- **Compatibility.** Processor history uses the same bucket format and
+  retention. Its fixed series IDs are kept out of the legacy series catalogue,
+  so old bridges can still read CPU, memory and drive history in the same file.
+  The reply carries the new charts in optional `processor_series` so older apps
+  render only the units they understand.
 - **Drives** enter history only when a client reads them, because nothing else
   reads them.
 - **Retention:** one-second buckets for 48 hours and 15-minute buckets for 31

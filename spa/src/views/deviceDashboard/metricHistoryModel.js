@@ -1,6 +1,7 @@
 // What the history charts say, worked out from one device.metrics_history
 // reply. A bar with no readings is a gap: never zero, never filled in.
 
+import { celsiusText, clockSpeedText } from "../../core/processorUnits.js";
 import { humanBytes } from "../../core/workspaceLifecycle.js";
 
 const MINUTE = 60_000;
@@ -9,7 +10,14 @@ const DAY = 24 * HOUR;
 /** Older than this, a series or a saved copy says how old it is. */
 export const STALE_AFTER = 5 * MINUTE;
 
-export const valueText = (unit, value) => (unit === "percent" ? `${Math.round(value)}%` : humanBytes(value));
+export function valueText(unit, value) {
+  switch (unit) {
+    case "percent": return `${Math.round(value)}%`;
+    case "celsius": return celsiusText(value);
+    case "mhz": return clockSpeedText(value);
+    default: return humanBytes(value);
+  }
+}
 
 export function ageText(ms) {
   if (ms < MINUTE) return "less than a minute";
@@ -48,10 +56,19 @@ function barsOf(series, reply) {
   return bars;
 }
 
-/** The top of the axis: all of it for a share, the capacity for bytes. */
-function ceilingOf(series) {
-  if (series.unit === "percent") return 100;
-  return Math.max(1, ...series.points.map((point) => Math.max(point.total_bytes || 0, point.maximum)));
+const roundedPeak = (points, step) => Math.ceil(Math.max(step, ...points.map(({ maximum }) => maximum)) / step) * step;
+
+/** Fit processor peaks to round ticks in their own units. Capacity applies to bytes. */
+function scaleOf({ unit, points }) {
+  switch (unit) {
+    case "percent": return { floor: 0, ceiling: 100 };
+    case "celsius": return {
+      floor: Math.floor(Math.min(0, ...points.map(({ average }) => average)) / 10) * 10,
+      ceiling: roundedPeak(points, 10),
+    };
+    case "mhz": return { floor: 0, ceiling: roundedPeak(points, 500) };
+    default: return { floor: 0, ceiling: Math.max(1, ...points.map((point) => Math.max(point.total_bytes || 0, point.maximum))) };
+  }
 }
 
 const readingsText = (count) => `${count} ${count === 1 ? "reading" : "readings"}`;
@@ -86,7 +103,7 @@ function chartOf(series, reply) {
     label: series.label,
     unit: series.unit,
     range: reply.range,
-    ceiling: ceilingOf(series),
+    ...scaleOf(series),
     bars: barsOf(series, reply),
     interval: intervalText(series.bucket_seconds),
     summary: summaryOf(series),
@@ -96,9 +113,11 @@ function chartOf(series, reply) {
 
 /** The charts of a reply. A drive with no reading in the range is left out:
  *  it may be long gone. */
-export const chartsOf = (reply) => reply.series
-  .filter((series) => series.kind !== "drive" || series.points.length)
-  .map((series) => chartOf(series, reply));
+export function chartsOf(reply) {
+  const cpu = reply.series.filter(({ kind }) => kind === "cpu");
+  const others = reply.series.filter(({ kind, points }) => kind !== "cpu" && (kind !== "drive" || points.length));
+  return [...cpu, ...(reply.processor_series || []), ...others].map((series) => chartOf(series, reply));
+}
 
 /** Table rows, with neighbouring gaps told as one. */
 export function tableRows(chart) {

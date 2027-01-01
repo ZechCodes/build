@@ -36,6 +36,46 @@
   background: var(--selected);
 }
 
+[data-connection-choice="automatic"] > .connection-option {
+  border-radius: 8px 8px 0 0;
+  border-bottom: 0;
+}
+
+.connection-encryption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  min-height: 44px;
+  padding: .55rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+  text-align: start;
+}
+
+[data-selected] > .connection-encryption {
+  background: var(--selected);
+  border-color: var(--selected-border);
+}
+
+#connection-encryption-note {
+  display: block;
+  margin-top: .25rem;
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.connection-encryption-label {
+  color: var(--text);
+  font-weight: 550;
+}
+
 .connection-option:hover:not([aria-disabled="true"]) {
   border-color: var(--accent);
 }

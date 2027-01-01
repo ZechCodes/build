@@ -11730,7 +11730,8 @@ terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [pairing decision](#independent-connection-grants)
 `transport.build_webrtc` takes precedence when present. If absent, the picker
 uses `transport.rtc_allowed`. A saved choice remains pinned. A new independent
-listing alone never imports a tunnel as the default.
+listing can make an already assigned Build HTTPS tunnel eligible for Automatic.
+It never pins that tunnel or reserves a slot.
 The device listing also includes per-address HTTPS registrations. Only an
 explicit direct termination declaration on a current registration can create
 a Direct HTTPS option. Unknown termination still requires tunnel consent.
@@ -11766,19 +11767,57 @@ ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try only registrations marked Direct and policy-allowed WebRTC. If neither is available, offer the picker. Tunnels, added URLs and unknown termination always require a choice. |
+| Automatic | Try ready Direct HTTPS addresses first, then an existing ready Build HTTPS tunnel, then policy-allowed WebRTC. Personal HTTPS, manually added URLs and unknown termination still require a specific choice. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
 | Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
 | First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto a tunnel. |
+| New client, new pairing or later tunnel assignment | Default to Automatic on a new pairing. A later assignment can join a future dial without replacing a live eligible winner. |
 
-Automatic remembers the last successful eligible option for each account, device
-and pairing generation. Otherwise the first Direct address goes first. After
-100 ms, start WebRTC if available, then stagger remaining Direct addresses by
-100 ms. Advance immediately after failure. Each attempt owns provisional
-resources until a supported, authenticated `session.hello` wins. Cancel the
-other dials before adoption. An origin excluded by the current document policy
-is skipped without navigation. Run the controlled first and repeat timing
+**Only use end-to-end encrypted connections** is off by default. The switch
+chooses restricted Automatic in one write, including from a pin. Its distinct
+stored ID `automatic-e2ee` makes the preceding reader block an unknown choice.
+The switch applies to this account and device pairing on this client. Explicit
+pins replace Automatic. While a choice read can still succeed, the app
+withholds new dials, including delayed candidates in an Automatic race.
+If IndexedDB is absent or the local UI store stops retrying for this page,
+the app uses encrypted-only Automatic in memory, without overwriting any
+saved choice. The same rule applies when a change notice arrives in another
+tab. An eligible live WebRTC session keeps serving the same pairing and
+the app closes a live HTTPS session. The picker reports failed saves.
+
+`automaticEligible` filters the authenticated offers before looking up
+history, scheduling attempts or probing a route. Turning on the switch
+retires an active session that no longer qualifies. Reconnect, wake and
+HTTP recovery use the same selection. An empty restricted plan blocks with a message in the picker.
+
+WebRTC qualifies even when TURN relays the traffic. The Cloudflare tunnel
+never qualifies. Today's Direct registrations declare termination but do not
+carry a separate owner assurance bound to the current address and key. The
+app treats them as unmarked, including Tailscale names. No URL, certificate
+name or local hint supplies that assurance.
+
+**Open before production (#968).** The dev picker and setup dialog explain
+that Cloudflare can read or change tunnel traffic. Older setup promised a
+separate choice and some account grants required no setup at all. Decide how
+existing users learn of the change before their first Automatic tunnel dial,
+including a losing race. A ready assignment and a promotion notice prove no
+consent. Add any required gate to `automaticEligible` before release.
+
+On a fresh dial, history can move a Direct address ahead of other Direct
+addresses only. A live WebRTC session can survive a new or withdrawn tunnel.
+A wake must not start a speculative WebRTC replacement ahead of a ready tunnel.
+On withdrawal the live HTTP endpoint must still match the current selection,
+even if a retry retained an earlier WebRTC dial key.
+
+`automaticRoutes.js` staggers starts by 100 ms and advances immediately on
+ordinary failure. WebRTC can authenticate in parallel with the tunnel. If
+WebRTC passes its greeting first, hold it until the tunnel succeeds, fails
+or reaches 1,500 ms from its own start. On failure or expiry, a ready WebRTC
+candidate can take over immediately. A slow tunnel can still win if no other
+candidate is ready. Recheck authority and link health before adoption.
+Cancel losing attempts before publishing the authenticated `session.hello`.
+An origin excluded by the current document policy is skipped without
+navigation. Run the controlled first and repeat timing
 fixture from `spa` with `BUILD_ROUTE_TIMINGS=1 ../scripts/heavy-build.sh --short-test test/connectionOffline.test.js`.
 
 `connectionChoices.js` saves a local choice under the authenticated account,

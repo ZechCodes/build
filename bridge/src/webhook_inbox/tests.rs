@@ -70,6 +70,7 @@ impl WebhookTargets for Targets {
 #[derive(Default)]
 struct Sink {
     posted: RefCell<BTreeMap<String, String>>,
+    next_error: Option<EnqueueError>,
     lose_replies: bool,
     refuse: bool,
     /// Agents whose posts fail transiently every time.
@@ -85,6 +86,9 @@ impl WebhookMessageSink for Sink {
 
     fn enqueue(&mut self, message: &PendingWebhookMessage) -> Result<(), EnqueueError> {
         self.attempts += 1;
+        if let Some(error) = self.next_error.take() {
+            return Err(error);
+        }
         if self.refuse || self.unreachable.contains(&message.binding.target.agent_id) {
             return Err(EnqueueError::Retry("downstream unavailable".into()));
         }
@@ -107,6 +111,76 @@ fn run_once(inbox: &WebhookInbox<'_>, targets: &Targets, output: Result<&str, We
     inbox
         .complete(&claimed, output.map(str::to_string), 200)
         .unwrap();
+}
+
+#[test]
+fn each_failed_post_logs_only_the_operation_and_a_safe_reason() {
+    const CHILD: &str = "BUILD_TEST_WEBHOOK_POST_LOG";
+    let call = call("d1", "agent-1");
+    if std::env::var_os(CHILD).is_some() {
+        let (_dir, store) = store();
+        let inbox = WebhookInbox::new(&store);
+        let targets = Targets::with_agents(&["agent-1"]);
+        let mut sink = Sink::default();
+        store.webhook_accept(&call).unwrap();
+        run_once(&inbox, &targets, Ok("private handler output"));
+        for (attempt, error) in [
+            EnqueueError::Retry(
+                "stale unversioned mutation: cleared conversation requires current thread_id"
+                    .into(),
+            ),
+            EnqueueError::Retry("run store: private credential\nforged line".into()),
+            EnqueueError::Retry(crate::api::v1::reviews::errors::encode(
+                "busy",
+                "Run recovery is in progress; try again",
+                serde_json::json!({"context": "private detail"}),
+            )),
+            EnqueueError::Retry("unclassified private error".into()),
+            EnqueueError::Refused(WebhookFailureCode::TargetClosed),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sink.next_error = Some(error);
+            let now = 300 + attempt as u64 * MAX_POST_RETRY_MS;
+            inbox.drain_messages(&targets, &mut sink, now, 1).unwrap();
+        }
+        assert_eq!(sink.attempts, 5);
+        return;
+    }
+
+    // Capture this drain's stderr without redirecting concurrent tests.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "webhook_inbox::tests::each_failed_post_logs_only_the_operation_and_a_safe_reason",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("private") && !stderr.contains("forged"));
+    let operation = webhook_operation_id(&call.id);
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| {
+            line.split_once(" webhook post failed ")
+                .map(|(_, fields)| fields)
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "missing_thread_id",
+            "run_store",
+            "run_recovery_in_progress",
+            "internal",
+            "target_closed"
+        ]
+        .map(|reason| format!("operation_id={operation} reason={reason}"))
+    );
 }
 
 #[test]

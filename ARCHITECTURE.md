@@ -204,6 +204,7 @@ the relay binary `bridge/src/bin/relay.rs`.
 | Subcommand | What it does |
 | --- | --- |
 | `serve` (default) | runs the daemon |
+| `connections help` | manage the local Direct HTTPS address, test the files and recover access without an app, pairing connection or running daemon |
 | `secrets get --id <id> [--env <channel>]` | reads a value from the private release socket using only launch-supplied `BRIDGE_SECRET_*` context; exact stdout bytes, fixed stderr errors |
 | `secrets stage-task --env <channel> --stdin --target <target> --draft-id <uuid> --request-id <uuid> --name <name>` | sends a bounded stdin value after `ready` on the purpose-specific staging socket. Existing targets require `--task-id`, and `--ttl-seconds` is optional. Stdout is tagged metadata. Exit 0 means `staged`, and exit 3 means `already_staged`. |
 | `secrets stage-status --env <channel> --request-id <uuid>` | looks up task-stage metadata and state using the current staging authority. Exit 0 reports `stage_status`. |
@@ -292,6 +293,52 @@ keeping the daemon policy across fork. Their own pre-exec hook sets both core
 limits to `min(1, current hard)` and the dump filter to zero. Marker cleanup
 runs even when spawn fails; concurrent ordinary forks use their own thread's
 policy.
+
+### Files the daemon maps, and a bus error's trace
+
+Reading a mapped page past the end of a file raises SIGBUS and ends the
+process, and every agent with it. Agents truncate and rewrite files at any
+moment, so the daemon must not map a file an agent can change (#901). It reads
+them into memory instead: a file that shrinks partway through is then a short
+read, which is an error or a retry for that one view.
+
+libgit2 was the code that did it. Upstream maps working files while a diff
+renders, and packs, their indexes, `packed-refs`, the commit graph and loose
+objects. Every build therefore compiles the copy in `bridge/vendor/libgit2-sys`
+with `NO_MMAP` and never links the machine's own; `bridge/vendor/README.md` has
+the patch. `packed_repository_reads_keep_no_file_mappings` fails if a build
+goes back to mapping.
+
+What the daemon still maps:
+
+| what | why it stays |
+| --- | --- |
+| its own program and shared libraries (the loader, and std's symbolizer when it prints a panic backtrace) | installed files, replaced by rename and not edited in place |
+| the `-shm` file beside each SQLite database in WAL mode | private state, not workspace files. SQLite itself only truncates it while nobody else is connected. Database files are not mapped: `mmap_size` stays 0 |
+
+`bridge/src/fatal_trace/linux.rs` covers what is left. On Linux, `serve` installs a
+SIGBUS handler that writes one line to the bridge's log and then lets the
+signal end the process; it never resumes. Core dumps stay off. The line holds
+numbers only:
+
+    fatal SIGBUS tid=… code=2 addr=0x… base=0x… libc=0x… pc=0x…
+
+- `code` is the kernel's reason. 2 fits a page past the end of a truncated
+  file, but doesn't prove it: other bad mappings give 2 as well. Zero or less
+  means a process sent the signal, and then there is no `addr`.
+- `pc` is the faulting instruction. If it lies in the bridge, subtract `base`
+  and pass the result to `addr2line -Cfie` with the same binary. It may instead
+  lie in libc, in `memcpy` for one: subtract `libc` and use that machine's
+  `libc.so.6` with its debug symbols.
+
+There is no backtrace. The unwinder can take a lock, and a handler stuck on one
+would hold the bridge up and hide the cause. For the same reason the line is
+dropped if stderr is a full pipe or socket. A second SIGBUS at the same moment
+can also end the process before the line is out. A forked child logs nothing.
+
+The handler replaces Rust's own for SIGBUS, which prints a message when a stack
+overflow arrives as one. Rust's SIGSEGV handler, which reports the stack
+overflows Linux normally raises, stays.
 
 Exactly 1 is Linux's recursion sentinel: the kernel aborts a piped dump before
 writing any ELF bytes. For file cores, 1 is below the ELF minimum, so no core
@@ -1780,6 +1827,10 @@ shared identity. A subsequent delivery or parent edit copies a retained row
 before changing it.
 
 ### Bridge memory diagnostics
+
+On glibc Linux, the bridge lowers the default arena limit to 32 before starting
+its worker threads when the CPU-derived limit exceeds 32. An explicit
+`MALLOC_ARENA_MAX` or `glibc.malloc.arena_max` in `GLIBC_TUNABLES` takes precedence.
 
 Periodic watched-task maintenance retains only the comment fields needed by
 inbox rows. It reuses those fields while the SQLite comment revision stays the
@@ -8681,6 +8732,43 @@ the trackers left on tasks that finished before this rule. The user's watch
 (`watched`, the inbox) is a separate field and does not change on Done.
 
 ### Relay and direct connection
+
+On first startup the bridge imports the personal `BRIDGE_HTTP_*` settings
+into `connections.json` under the channel state root. Version 1 stores a
+revision, the hosted or personal mode, and up to one direct route with a
+stable ID, enabled flag, bind, origin, app origins and absolute TLS file
+references. Keys stay in their original files. A present origin reserves
+the personal slot even when disabled. The daemon leaves the old service
+environment and endpoint record format intact for rollback. The settings
+store shares the endpoint transaction lock and durable replacement code,
+with its own lock file. A digest of the imported environment detects
+changes and removal at startup. Only saved settings control the listener.
+Invalid settings keep HTTPS off at startup. If a hosted first start cannot
+create the file, the bridge runs hosted and retries on the next start.
+
+`build-bridge connections` edits the channel's local settings by expected
+revision. Only the CLI accepts paths or binds. The daemon checks the saved
+selection every two seconds and retires the affected listener before
+applying a valid change. Missing, unreadable or malformed settings leave the
+running selection intact and produce one warning until reads recover.
+Disabling or removing Direct HTTPS leaves the slot
+personal. After removal, `connections hosted --confirm-hosted` explicitly
+returns to account-managed setup. See the [local example](docs/how-to/tailscale.md).
+
+The personal listener checks the key, certificate usage, validity, DNS or IP
+SAN, and offline chain against system roots and any local CA file. On an
+imported address without a CA file, an unknown issuer alone gives a warning
+once per leaf. The deadline includes every intermediate supplied in the
+file. This exception survives restarts and ends at the first successful
+edit. Client trust requirements stay unchanged.
+
+Parent directory watches, `connections reload` and a one-minute poll recheck the
+files. Partial replacements leave a valid serving pair alone. Replacing the
+chain for the same leaf updates the TLS resolver atomically. A new leaf
+fences all openings on this listener, registers a successor against its
+predecessor and waits for durable acknowledgement before accepting again.
+At leaf or intermediate expiry the listener closes even offline and retries
+withdrawal. The hosted connector keeps its own TLS lifecycle.
 
 The optional HTTPS listener prepares on the liveness runtime, independently of
 relay, MCP and agent startup (`http/supervisor.rs`). The bridge registers its

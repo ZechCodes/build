@@ -1,0 +1,459 @@
+use super::*;
+use crate::execution::FrameHandler;
+use crate::http::connections::Direct;
+use crate::http::discovery::unix_now;
+use crate::timing::FrameClock;
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
+use rcgen::{BasicConstraints, Certificate, CertificateParams, IsCa, KeyPair, KeyUsagePurpose};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::net::SocketAddr;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+const ISSUER: &str = "https://issuer.example";
+const DEADLINE: Duration = Duration::from_secs(12);
+
+#[tokio::test]
+async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() {
+    let directory = tempfile::tempdir().unwrap();
+    let ca = TestCa::new(directory.path().join("ca.pem"));
+    let mut issuer = Issuer::start().await;
+    let mut primary = Listener::start(&directory, &ca, &issuer, "localhost", "127.0.0.1", false);
+    let initial = issuer.next(&primary, true).await;
+    primary.assert_not_listening().await;
+    let original_epoch = initial.acknowledge();
+    primary.wait_ready(true).await;
+    primary
+        .assert_serves(&ca, &primary.leaf, &original_epoch)
+        .await;
+
+    let mut sibling = Listener::start(&directory, &ca, &issuer, "[::1]", "::1", false);
+    let sibling_epoch = issuer.next(&sibling, true).await.acknowledge();
+    sibling.wait_ready(true).await;
+
+    let renewed = ca.leaf("localhost");
+    replace(&primary.cert_path, renewed.cert.pem().as_bytes());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1250), issuer.requests.recv())
+            .await
+            .is_err(),
+        "a partial certificate replacement must never register"
+    );
+    assert!(*primary.ready.borrow());
+    primary
+        .assert_serves(&ca, &primary.leaf, &original_epoch)
+        .await;
+
+    replace(
+        &primary.key_path,
+        renewed.key_pair.serialize_pem().as_bytes(),
+    );
+    let renewal = issuer.next(&primary, true).await;
+    assert_ne!(renewal.epoch(), original_epoch);
+    assert!(renewal.claims["previous_endpoint_epochs"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(original_epoch)));
+    primary.wait_ready(false).await;
+    primary.assert_not_listening().await;
+    assert!(*sibling.ready.borrow());
+    sibling
+        .assert_serves(&ca, &sibling.leaf, &sibling_epoch)
+        .await;
+
+    let renewed_epoch = renewal.acknowledge();
+    primary.wait_ready(true).await;
+    primary.assert_serves(&ca, &renewed, &renewed_epoch).await;
+    sibling
+        .assert_serves(&ca, &sibling.leaf, &sibling_epoch)
+        .await;
+
+    primary.stop(&mut issuer).await;
+    sibling.stop(&mut issuer).await;
+}
+
+#[tokio::test]
+async fn offline_expiry_fences_serving_and_reconciles_a_lost_withdrawal() {
+    expiry_and_renewal(false).await;
+}
+
+#[tokio::test]
+async fn imported_private_ca_serves_renews_and_stops_at_expiry() {
+    expiry_and_renewal(true).await;
+}
+
+async fn expiry_and_renewal(imported: bool) {
+    let directory = tempfile::tempdir().unwrap();
+    let ca = TestCa::new(directory.path().join("ca.pem"));
+    let mut issuer = Issuer::start().await;
+    let mut listener =
+        Listener::start(&directory, &ca, &issuer, "127.0.0.1", "127.0.0.1", imported);
+    let epoch = issuer.next(&listener, true).await.acknowledge();
+    listener.wait_ready(true).await;
+    listener.assert_serves(&ca, &listener.leaf, &epoch).await;
+
+    let near_expiry = time::OffsetDateTime::now_utc() + time::Duration::seconds(6);
+    let expiring = ca.issue("127.0.0.1", Some(near_expiry));
+    listener.install(&expiring);
+    let short_epoch = issuer.next(&listener, true).await.acknowledge();
+    listener.wait_ready(true).await;
+    listener.assert_serves(&ca, &expiring, &short_epoch).await;
+    // Neither a wrong SAN nor an incomplete pair can extend the serving lifetime.
+    if imported {
+        listener.install(&ca.leaf("wrong.example"));
+    } else {
+        std::fs::remove_file(&listener.key_path).unwrap();
+    }
+    check_expiry_and_recovery(listener, issuer, &ca, near_expiry).await;
+}
+
+async fn check_expiry_and_recovery(
+    mut listener: Listener,
+    mut issuer: Issuer,
+    ca: &TestCa,
+    near_expiry: time::OffsetDateTime,
+) {
+    let pending = issuer.next(&listener, false).await;
+    assert!(time::OffsetDateTime::now_utc() >= near_expiry.replace_nanosecond(0).unwrap());
+    listener.wait_ready(false).await;
+    listener.assert_not_listening().await;
+    let uncertain = pending.epoch().to_owned();
+    drop(pending);
+    let retry = issuer.next(&listener, false).await;
+    assert_eq!(retry.epoch(), uncertain);
+    listener.assert_not_listening().await;
+
+    let recovered = ca.leaf("127.0.0.1");
+    listener.install(&recovered);
+    let registration = issuer.next(&listener, true).await;
+    assert!(registration.claims["previous_endpoint_epochs"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(uncertain)));
+    listener.assert_not_listening().await;
+    let epoch = registration.acknowledge();
+    listener.wait_ready(true).await;
+    listener.assert_serves(ca, &recovered, &epoch).await;
+    listener.stop(&mut issuer).await;
+}
+
+struct TestCa {
+    cert: Certificate,
+    key: KeyPair,
+    path: PathBuf,
+}
+
+impl TestCa {
+    fn new(path: PathBuf) -> Self {
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        let key = KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        replace(&path, cert.pem().as_bytes());
+        Self { cert, key, path }
+    }
+
+    fn leaf(&self, host: &str) -> rcgen::CertifiedKey {
+        self.issue(host, None)
+    }
+
+    fn issue(&self, host: &str, expires: Option<time::OffsetDateTime>) -> rcgen::CertifiedKey {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let mut params = CertificateParams::new([host.to_owned()]).unwrap();
+        if let Some(expiry) = expires {
+            params.not_after = expiry;
+        }
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        let key_pair = KeyPair::generate().unwrap();
+        let cert = params.signed_by(&key_pair, &self.cert, &self.key).unwrap();
+        rcgen::CertifiedKey { cert, key_pair }
+    }
+}
+
+struct Listener {
+    identity: StoredIdentity,
+    address: SocketAddr,
+    origin: String,
+    state_path: PathBuf,
+    cert_path: PathBuf,
+    key_path: PathBuf,
+    leaf: rcgen::CertifiedKey,
+    shutdown: watch::Sender<bool>,
+    ready: watch::Receiver<bool>,
+    task: JoinHandle<Result<(), String>>,
+}
+
+impl Listener {
+    fn start(
+        directory: &tempfile::TempDir,
+        ca: &TestCa,
+        issuer: &Issuer,
+        host: &str,
+        bind: &str,
+        imported: bool,
+    ) -> Self {
+        let mut identity = crate::identity::generate("live renewal test");
+        identity.approved = true;
+        identity.approved_by = Some(ISSUER.into());
+        let device_dir = directory.path().join(&identity.device_id);
+        std::fs::create_dir(&device_dir).unwrap();
+        let cert_path = device_dir.join("cert.pem");
+        let key_path = device_dir.join("key.pem");
+        let state_path = device_dir.join("endpoint.json");
+        let leaf = ca.leaf(host);
+        replace(&cert_path, leaf.cert.pem().as_bytes());
+        replace(&key_path, leaf.key_pair.serialize_pem().as_bytes());
+
+        let address = std::net::TcpListener::bind((bind, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let origin = format!("https://{host}:{}", address.port());
+        let direct = Direct {
+            id: "direct-test".into(),
+            enabled: true,
+            settings: HttpSettings {
+                bind: address,
+                origin: origin.clone(),
+                tls_cert: cert_path.clone(),
+                tls_key: key_path.clone(),
+                allowed_origins: None,
+            },
+            ca: (!imported).then(|| ca.path.clone()),
+            imported,
+        };
+        let endpoint = super::renewal::Endpoint {
+            identity: identity.clone(),
+            issuer: ISSUER.into(),
+            web_origin: ISSUER.into(),
+            state_path: state_path.clone(),
+            execution: ExecutionService::new(FrameHandler::new(FrameClock::new(), |_, _, _| {
+                Value::Null
+            })),
+            state_root: device_dir,
+            test_issuer: Some(issuer.base.clone()),
+        };
+        let (shutdown, stopped) = watch::channel(false);
+        let (ready_signal, ready) = watch::channel(false);
+        let signals = HttpSignals {
+            shutdown: stopped,
+            ready: Some(ready_signal),
+            voice: None,
+        };
+        let task = tokio::spawn(async move { endpoint.run(direct, signals).await });
+        Self {
+            identity,
+            address,
+            origin,
+            state_path,
+            cert_path,
+            key_path,
+            leaf,
+            shutdown,
+            ready,
+            task,
+        }
+    }
+
+    fn install(&self, next: &rcgen::CertifiedKey) {
+        replace(&self.cert_path, next.cert.pem().as_bytes());
+        replace(&self.key_path, next.key_pair.serialize_pem().as_bytes());
+    }
+
+    async fn wait_ready(&mut self, expected: bool) {
+        tokio::time::timeout(DEADLINE, self.ready.wait_for(|ready| *ready == expected))
+            .await
+            .expect("readiness should follow the registration fence")
+            .unwrap();
+    }
+
+    async fn assert_not_listening(&self) {
+        let error = tokio::time::timeout(DEADLINE, TcpStream::connect(self.address))
+            .await
+            .expect("loopback connection should settle")
+            .expect_err("TCP listener must be fenced before registration is acknowledged");
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+    }
+
+    async fn assert_serves(&self, ca: &TestCa, expected: &rcgen::CertifiedKey, epoch: &str) {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("localhost", self.address)
+            .http1_only()
+            .timeout(DEADLINE)
+            .tls_certs_only([reqwest::Certificate::from_der(ca.cert.der()).unwrap()])
+            .tls_info(true)
+            .build()
+            .unwrap();
+        let challenge_id = uuid::Uuid::new_v4().to_string();
+        let response = client
+            .post(format!("{}/.well-known/build-bridge", self.origin))
+            .json(&json!({"challenge_id": challenge_id, "nonce": "n".repeat(43)}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let peer = response
+            .extensions()
+            .get::<reqwest::tls::TlsInfo>()
+            .unwrap();
+        assert_eq!(peer.peer_certificate(), Some(expected.cert.der().as_ref()));
+        let body: Value = response.json().await.unwrap();
+        let claims = verify_proof(
+            &self.identity,
+            &body,
+            "build-http-discovery+jwt",
+            &format!("{ISSUER}/api/bridge-discovery/complete"),
+        );
+        assert_eq!(claims["challenge_id"], challenge_id);
+        assert_eq!(claims["origin"], self.origin);
+        assert_eq!(claims["endpoint_epoch"], epoch);
+        let record = EndpointRecord::current(&self.state_path).unwrap().unwrap();
+        assert_eq!(record.registered_epoch.as_deref(), Some(epoch));
+    }
+
+    async fn stop(mut self, issuer: &mut Issuer) {
+        self.shutdown.send_replace(true);
+        let withdrawal = issuer.next(&self, false).await;
+        self.assert_not_listening().await;
+        withdrawal.acknowledge();
+        tokio::time::timeout(DEADLINE, &mut self.task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.shutdown.send_replace(true);
+        self.task.abort();
+    }
+}
+
+fn replace(path: &Path, contents: &[u8]) {
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    file.write_all(contents).unwrap();
+    file.persist(path).unwrap();
+}
+
+struct Issuer {
+    base: String,
+    requests: mpsc::Receiver<(Value, oneshot::Sender<Value>)>,
+    task: JoinHandle<()>,
+}
+
+impl Issuer {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, requests) = mpsc::channel(8);
+        let app = Router::new()
+            .route(
+                "/api/devices/{device}/http-endpoint/challenge",
+                post(challenge),
+            )
+            .route("/api/devices/{device}/http-endpoint", post(register))
+            .with_state(sender);
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            base,
+            requests,
+            task,
+        }
+    }
+
+    async fn next(&mut self, listener: &Listener, enabled: bool) -> PendingRegistration {
+        let (body, answer) = tokio::time::timeout(DEADLINE, self.requests.recv())
+            .await
+            .expect("listener should submit endpoint registration")
+            .unwrap();
+        let audience = format!(
+            "{ISSUER}/api/devices/{}/http-endpoint",
+            listener.identity.device_id
+        );
+        let claims = verify_proof(
+            &listener.identity,
+            &body,
+            "build-http-registration+jwt",
+            &audience,
+        );
+        assert_eq!(claims["enabled"], enabled);
+        assert_eq!(claims["origin"], listener.origin);
+        assert_eq!(claims["iss"], listener.identity.device_id);
+        PendingRegistration { claims, answer }
+    }
+}
+
+impl Drop for Issuer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct PendingRegistration {
+    claims: Value,
+    answer: oneshot::Sender<Value>,
+}
+
+impl PendingRegistration {
+    fn epoch(&self) -> &str {
+        self.claims["endpoint_epoch"].as_str().unwrap()
+    }
+
+    fn acknowledge(self) -> String {
+        let epoch = self.epoch().to_owned();
+        self.answer
+            .send(json!({
+                "origin": self.claims["origin"],
+                "endpoint_epoch": epoch,
+                "enabled": self.claims["enabled"],
+            }))
+            .unwrap();
+        epoch
+    }
+}
+
+async fn challenge() -> Json<Value> {
+    Json(json!({
+        "challenge_id": "registration-fixture",
+        "nonce": "registration-nonce",
+        "expires_at": unix_now().unwrap() + 60,
+    }))
+}
+
+async fn register(
+    State(requests): State<mpsc::Sender<(Value, oneshot::Sender<Value>)>>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let (answer, pending) = oneshot::channel();
+    requests.send((body, answer)).await.unwrap();
+    Json(pending.await.unwrap_or(Value::Null))
+}
+
+fn verify_proof(identity: &StoredIdentity, body: &Value, purpose: &str, audience: &str) -> Value {
+    let proof = body["proof"].as_str().unwrap();
+    let header = jsonwebtoken::decode_header(proof).unwrap();
+    assert_eq!(header.typ.as_deref(), Some(purpose));
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::EdDSA);
+    validation.set_audience(&[audience]);
+    let public = STANDARD_NO_PAD
+        .decode(identity.identity_public_key_b64.trim_end_matches('='))
+        .unwrap();
+    jsonwebtoken::decode::<Value>(
+        proof,
+        &jsonwebtoken::DecodingKey::from_ed_der(&public),
+        &validation,
+    )
+    .unwrap()
+    .claims
+}

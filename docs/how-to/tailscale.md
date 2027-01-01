@@ -58,6 +58,11 @@ These steps assume a standard bridge installation on Linux or Mac and a
 Build account using the default WebRTC settings. Your tailnet must allow
 your other device to reach the bridge on TCP port `9443`.
 
+These steps require the Direct HTTPS build of the bridge. The published
+0.2.17 release lacks these commands. On the bridge computer, run
+`"$HOME/.local/bin/build-bridge" connections help` and check that it lists
+both `add` and `reload` before continuing.
+
 ## Get a certificate
 
 **The computer’s full DNS name will be public** in certificate transparency
@@ -84,22 +89,41 @@ and `chmod 600 key.pem`. The bridge user must own the key.
 
 ## Save the address on the bridge
 
-Finish any agent and terminal work before restarting the bridge.
-Replace both examples and run this as one command. If you installed with
-custom `BRIDGE_*` settings, supply those again too.
+Run these commands on the bridge machine as the bridge user. Replace the
+name and IP with yours. The test checks the local configuration.
+It cannot establish whether a phone can reach the address.
 
-```
-BRIDGE_HTTP_ENABLED=true \
-BRIDGE_HTTP_BIND=100.101.102.103:9443 \
-BRIDGE_HTTP_ORIGIN=https://bridge.tailNNNN.ts.net:9443 \
-BRIDGE_HTTP_TLS_CERT="$HOME/.config/build-tailnet/cert.pem" \
-BRIDGE_HTTP_TLS_KEY="$HOME/.config/build-tailnet/key.pem" \
-"$HOME/.local/bin/build-bridge" install-service
+```bash
+bridge="$HOME/.local/bin/build-bridge"
+"$bridge" connections list
+"$bridge" connections test \
+  --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
+  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem"
 ```
 
-On Linux, run `systemctl --user restart build-bridge.service`. On a Mac,
-the command restarts the bridge for you. The settings survive in-app
-updates. Repeat the setup after a manual reinstall.
+The bridge terminates TLS. The app and bridge can read your work, prompts
+and terminal traffic. The issuer learns the address, including private
+addresses. Clients that support Automatic can use Direct HTTPS. Adding it
+occupies the single HTTPS slot and can disconnect a hosted tunnel.
+If you agree, save the same address and files.
+
+```bash
+"$bridge" connections add \
+  --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
+  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem" \
+  --accept-direct
+```
+
+The running bridge picks up changes automatically. Keep the ID printed by
+`connections list` for `connections edit ID` and `connections test ID`. See
+`connections help` for the options. You can repair settings even if the app
+cannot connect. To re-enable a disabled address, use
+`connections edit ID --enable --accept-direct`.
+
+Upgrading imports the old service's `BRIDGE_HTTP_*` settings once. Leave
+those settings and files intact while you might roll back. The previous
+version ignores changes made with this CLI and uses its original service
+environment, including the old enabled flag.
 
 ## Connect from your phone or laptop
 
@@ -108,8 +132,8 @@ updates. Repeat the setup after a manual reinstall.
 3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for the hostname next to your computer in the ring menu.
 
 If verification fails, check the full name, port and certificate. If the
-bridge started before Tailscale connected, restart the bridge once the
-address is available.
+bridge started before Tailscale connected, it retries when the address
+becomes available.
 
 ## Renew the certificate
 
@@ -118,11 +142,20 @@ need manual renewal. In the certificate folder, run
 `openssl x509 -in cert.pem -noout -enddate` to see the expiry date.
 With less than 30 days left, repeat the certificate command with
 `--min-validity=720h` before the hostname. Check the key permissions and
-new expiry date. Restart the service on Linux. On a Mac, repeat the full
-`install-service` command with all five settings.
+new expiry date. The bridge watches both files and checks again every
+minute. To request a check immediately, run `build-bridge connections reload`
+after replacing both files. An ACME client can run that command as a local
+deploy hook. The bridge does not issue certificates.
+
+A renewed leaf closes the old HTTPS sessions. Reconnect after registration
+completes. If a replacement fails verification, the bridge warns in its log
+and can keep serving the previous valid chain until it expires. Run
+`build-bridge connections test` to check the files. For a private CA, use
+`--ca /absolute/path/to/ca.pem` on add or edit and configure trust on
+each client separately.
 
 ## Switch back to WebRTC
 
 1. In **Devices & keys**, press **Settings…** beside the computer and open **Connection**. Set **Views and actions** to **WebRTC** and press **Remove HTTPS address**.
-2. To stop the listener, open a fresh terminal without the `BRIDGE_HTTP_*` settings. Run `"$HOME/.local/bin/build-bridge" install-service`. On Linux, restart the service again.
+2. On the bridge machine, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
 3. Check that a task opens. You can now delete the certificate and key files you made.

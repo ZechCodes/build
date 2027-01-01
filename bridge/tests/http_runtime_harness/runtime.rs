@@ -149,8 +149,7 @@ fn http_flag_and_limits_fail_closed_on_malformed_configuration() {
     .is_none());
 }
 
-#[path = "../../src/http/tls.rs"]
-mod tls;
+use build_bridge::http::tls;
 
 #[test]
 fn native_tls_requires_matching_key_and_owner_only_permissions() {

@@ -211,3 +211,72 @@ def test_discovery_routes_require_membership_and_json_and_bound_body(monkeypatch
         assert client.post(
             "/api/bridge-discovery/challenges", json={"origin": "a" * 3000}
         ).status_code in (400, 413)
+
+
+def test_named_listener_discovery_and_renewal_require_the_selected_option(monkeypatch):
+    """An old client can use its legacy address, never someone else's new family."""
+    from uuid import uuid4
+    from buildapp.devices_controller import DevicesController
+
+    monkeypatch.setattr(
+        BridgeHttpController, "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    app = asgi_app(
+        [BridgeHttpController, DevicesController], session_maker=in_memory_session_maker(),
+        session_config=session_backend_config(),
+    )
+    with TestClient(app=app, session_config=session_backend_config()) as client:
+        user = authenticated_adapter_context(client)
+
+        async def seed():
+            async with app.state.make_session() as db:
+                _, device, key = await paired(db)
+                device.owner_user_id = user
+                await db.commit()
+                return device, key
+
+        with client.portal() as portal:
+            device, key = portal.call(seed)
+        base = f"/api/devices/{device.id}"
+        option = str(uuid4())
+        challenge = client.post(
+            f"{base}/http-endpoint/challenge", json={"proof": signed(key, device, "registration-challenge")},
+        ).json()
+        assert challenge["http_options"] is True
+        proof = signed(
+            key, device, "option-registration", option_id=option, termination="direct",
+            challenge_id=challenge["challenge_id"], nonce=challenge["nonce"],
+            origin=ORIGIN, endpoint_epoch="one", previous_endpoint_epoch=None, enabled=True,
+        )
+        registered = client.post(f"{base}/http-endpoint", json={"proof": proof})
+        assert registered.json()["option_id"] == option
+        rows = client.get("/api/devices").json()["devices"]
+        assert len(rows) == 1 and rows[0]["transport"]["origin"] is None
+        assert rows[0]["http_endpoints"] == [{
+            "option_id": option, "origin": ORIGIN, "endpoint_epoch": "one",
+            "termination": "direct", "enabled": True, "assignment_revision": None,
+        }]
+        selector = dict(origin=ORIGIN, endpoint_epoch="one", option_id=option,
+                        pairing_generation=rows[0]["pairing_generation"])
+        assert client.post(f"{base}/http-discovery", json={**selector, "pairing_generation": "stale"}).status_code == 401
+        assert client.post(f"{base}/http-discovery", json={"origin": ORIGIN, "option_id": option}).status_code == 400
+        pending = client.post(f"{base}/http-discovery", json=selector).json()
+        assert selector.items() <= pending.items()
+        assert client.get(pending["resume_url"].replace(
+            "/app/?bridge_discovery=", "/api/bridge-discovery/challenges/"
+        )).json() == pending
+        proof = signed(
+            key, device, "discovery", option_id=option,
+            challenge_id=pending["challenge_id"], nonce=pending["nonce"],
+            origin=ORIGIN, endpoint_epoch="one", issuer=ISSUER,
+        )
+        minted = client.post("/api/bridge-discovery/complete", json={
+            "proof": proof, "challenge_id": pending["challenge_id"],
+        }).json()
+        assert minted["issuer"] == ISSUER and minted["option_id"] == option
+        renewal = {"family_id": minted["family_id"], "endpoint_epoch": "one"}
+        assert client.post(f"{base}/http-credentials", json=renewal).status_code == 401
+        assert client.post(f"{base}/http-credentials", json={**renewal, "option_id": str(uuid4())}).status_code == 401
+        result = client.post(f"{base}/http-credentials", json={**renewal, "option_id": option})
+        assert result.json()["option_id"] == option

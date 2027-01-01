@@ -2,4 +2,5 @@
 # patch's context lines repeat it. `git diff --check` skips both.
 webrtc/** -whitespace
 rtc/** -whitespace
+libgit2-sys/** -whitespace
 *.patch -whitespace

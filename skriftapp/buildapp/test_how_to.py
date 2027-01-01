@@ -32,9 +32,19 @@ def test_tailscale_guide_starts_with_the_connection_check_before_optional_https(
         html = response.text
         assert "<h1>Use Build with Tailscale</h1>" in html
         for label in ("WebRTC", "TURN", "Transport unknown"):
-            assert html.index(f"<strong>{label}</strong>") < html.index("tailscale cert")
-        assert "BRIDGE_HTTP_BIND=100.101.102.103:9443" in html
-        assert "BRIDGE_HTTP_ORIGIN=https://bridge.tailNNNN.ts.net:9443" in html
+            assert html.index(f"<strong>{label}</strong>") < html.index(
+                "tailscale cert"
+            )
+        assert "0.2.17" in html
+        assert "connections help" in html
+        assert "connections test" in html
+        assert "connections add" in html
+        assert "--accept-direct" in html
+        assert "connections reload" in html
+        assert "connections disable ID --confirm-last-route" in html
+        assert "install-service" not in html
+        assert "--bind 100.101.102.103:9443" in html
+        assert "--origin https://bridge.tailNNNN.ts.net:9443" in html
         assert "Add by URL" in html
         assert "Remove HTTPS address" in html
 
@@ -46,10 +56,21 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         html = response.text
         assert html.index("Cloudflare can read") < html.index("<h2>")
         assert html.index("WebRTC") < html.index("<h2>")
-        assert "<pre><code>" in html
-        assert "BRIDGE_HTTP_BIND=127.0.0.1:9443" in html
-        assert "BRIDGE_HTTP_ORIGIN=https://bridge.example.com" in html
-        assert "install-service" in html
+        assert '<pre><code class="language-bash">' in html
+        assert "0.2.17" in html
+        assert "connections help" in html
+        assert "connections test" in html
+        assert "connections add" in html
+        assert "--accept-direct" in html
+        assert "connections reload" in html
+        assert "connections disable ID --confirm-last-route" in html
+        assert "install-service" not in html
+        assert "--bind 127.0.0.1:9443" in html
+        assert "--origin https://bridge.example.com" in html
+        assert "--ca " in html
+        assert "connections edit ID --ca" in html
+        assert "keeps serving" in html
+        assert "root.pem" in html
         assert "Remove HTTPS address" in html
         assert "Add by URL" in html
 

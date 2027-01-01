@@ -36,7 +36,7 @@ that a package can have no undiscovered vulnerability.
 ## Hosted interface
 
 All absolute audiences derive from the configured approving origin, never a request
-Host or a proof's key/URL. All four compact-JWS types use paired-device Ed25519
+Host or a proof's key/URL. The compact-JWS types use paired-device Ed25519
 keys, `iss=sub=device UUID`, a scalar exact audience, integer `iat/exp`, positive
 lifetime at most 30 seconds, at most five seconds skew and a 16–128 character jti.
 Registration allocation, final registration, discovery and introspection types are disjoint.
@@ -44,7 +44,7 @@ Registration allocation, final registration, discovery and introspection types a
 * `POST /api/devices/{id}/http-endpoint/challenge`, JSON `{proof}`, requires
   fixed `build-http-registration-challenge+jwt` with this exact route audience.
   Proof/JTI spend, capacity check and nonce creation share one locked transaction.
-  It returns `{challenge_id, nonce, expires_at}` (Unix seconds, 60 seconds).
+  It returns `{challenge_id, nonce, expires_at, http_options: true}` (Unix seconds, 60 seconds).
   Unsigned callers allocate no state; no old-client fallback exists.
 * `POST /api/devices/{id}/http-endpoint`, `{proof}`, accepts signed registration
   claims `challenge_id, nonce, origin, endpoint_epoch, previous_endpoint_epoch,
@@ -76,6 +76,47 @@ Times are Unix seconds. Scope is the OAuth space-delimited string
 `bridge:read bridge:write`; event subscriptions require read authority. Tokens use
 32 random bytes and a separate `bhttp_` prefix, are stored only by SHA-256 hash,
 and expire in five minutes at most. Every credential response is no-store.
+
+## Several HTTPS addresses
+
+`GET /api/devices` preserves the singular `transport` projection for older clients.
+Each approved device also includes `pairing_generation` and `http_endpoints`.
+The generation covers the owner, device, creation time, authorization epoch and
+paired keys. A removed and recreated pairing gets a different generation even
+when the same keys are used and the epoch starts over. Each active descriptor
+contains `option_id`, canonical `origin`, `endpoint_epoch`, `termination`,
+`enabled` and `assignment_revision`. Only the legacy slot may be hosted.
+Missing declarations mean unknown termination. Automatic may consider only
+an explicit direct declaration bound to the current pairing, origin and epoch.
+Disabled options keep their predecessor for recovery and disappear from discovery.
+
+New listeners require `http_options: true` on the registration challenge and use
+`build-http-option-registration+jwt` at the same registration audience. The
+signed claims and acknowledgement include a canonical UUID `option_id`. The
+distinct type prevents an older worker from treating a named registration as
+a legacy replacement during a rolling upgrade. A signed `termination` declaration
+of `direct` or `unknown` applies to a personal listener. Changing it requires a
+new endpoint epoch. All registrations take the device lock before checking the
+predecessor, uniqueness of active origins and the 16 active named option limit.
+
+For a selected address, POST `{origin, option_id, endpoint_epoch, pairing_generation}`
+to `/api/devices/{id}/http-discovery`. The challenge echoes the selection and
+binds it through completion. Each selection has its own eight outstanding
+challenges per pairing, independent of Add by URL. Pending recovery can add one
+exact origin to the document's normal 16. Legacy requests without a selector
+work only with the original slot. Its selector is `legacy`. Bridge proofs omit
+`option_id` there. Named discovery and introspection proofs include the option
+UUID. Credential responses, renewal requests and active introspections include
+that UUID too. A family is valid only for its issuing option and current epoch.
+Only the affected option's families and pending selections end on rotation.
+Loss of shared authority still ends all of them.
+
+Migration `b14ffd35377c` leaves the single legacy row in `bridge_http_endpoints`
+and adds `bridge_http_options`. Older workers still read at most one row per
+device. Named families store a separate issuer namespace so an older worker
+cannot renew or introspect them as legacy grants. On the wire the issuer is
+always the approving origin. A schema downgrade discards named options and
+their grants and pending challenges while preserving the legacy slot.
 
 ## Issuing client and logout boundary
 

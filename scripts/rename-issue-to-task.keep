@@ -25,6 +25,7 @@ github	spa/test/previewText.test.js	\| Issue \| Verdict \||Issue Verdict Evidenc
 @third-party	Another product's issue: vendored dependency code, Linear's MCP tool, and the Do documents the 2026-08 redesign was planned in.
 third-party	bridge/vendor/rtc/*
 third-party	bridge/vendor/webrtc/*
+third-party	bridge/vendor/libgit2-sys/*
 third-party	bridge/src/harness/adk/tests/protocol_reader.rs	mcp__linear__create_issue
 third-party	planning/v2/UX Redesign Decisions.md	five Do issues|an issue doc|the issue doc|the issue docs
 

@@ -65,8 +65,12 @@ impl SourceRefAnchor {
             let (Some(name), Some(target)) = (reference.name(), reference.target()) else {
                 continue;
             };
-            // A symbolic alias can lead back to the branch we're replacing.
-            if name == branch_ref || pins::owns_ref_name(name) {
+            // Review cleanup can delete receiving branches in the source.
+            let durable = (name.starts_with("refs/heads/")
+                && !name.starts_with("refs/heads/review/"))
+                || name.starts_with("refs/tags/")
+                || remote_tracking::is_remote_tracking(name.as_bytes());
+            if name == branch_ref || !durable {
                 continue;
             }
             let Ok(commit) = reference.peel_to_commit() else {

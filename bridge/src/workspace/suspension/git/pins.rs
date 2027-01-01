@@ -12,13 +12,6 @@ pub(super) const ZERO: &str = "0000000000000000000000000000000000000000";
 
 const REF_DIRECTORY: &str = "refs/build/suspension";
 
-pub(super) fn owns_ref_name(name: &str) -> bool {
-    name == REF_DIRECTORY
-        || name
-            .strip_prefix(REF_DIRECTORY)
-            .is_some_and(|suffix| suffix.starts_with('/'))
-}
-
 pub(super) fn object_tips(repo: &Repository, head: Oid, budget: &Budget) -> Result<Vec<String>> {
     let mut tips = BTreeSet::from([head]);
     for reference in repo.references().map_err(display)? {

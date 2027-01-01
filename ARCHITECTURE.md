@@ -6341,9 +6341,10 @@ stash and receive a suspension lock. For private clones, the source's
 reachable commits determine which
 named branches need saving. A guarded branch update verifies the old tip,
 refuses occupied branches and records ownership of the change in the reflog.
-A diverged source copy can move only when an independent source ref still
-reaches its old tip. Build holds that ref through the update, and temporary
-suspension pins do not count as independent. Build branch deletion checks the source guard before and after removal.
+A diverged source copy can move only when another source branch, tag or
+remote-tracking ref reaches its old tip. Build excludes review receiving
+branches and holds the qualifying ref through the update. Build branch
+deletion checks the source guard before and after removal.
 The saved clone metadata includes origin, branches, index, reflogs and local
 Git config. The journal pins the linked checkout's expected commit and the
 private clone's local refs, local reflogs, and recoverable `ORIG_HEAD` under

@@ -1,5 +1,5 @@
 //! Rebuild a private checkout's fetched-ref cache from its local source.
-use super::{display, run, run_with_input, Budget, Result, SHORT_GIT};
+use super::{display, run, run_with_input, Budget, Result, LONG_GIT, SHORT_GIT};
 use git2::Repository;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -112,7 +112,7 @@ fn replace_refs(path: &Path, budget: &Budget, deletes: &[u8], creates: &[u8]) ->
         path,
         &["update-ref", "--no-deref", "--stdin", "-z"].map(OsStr::new),
         budget,
-        SHORT_GIT,
+        LONG_GIT,
         &input,
     )?;
     Ok(())

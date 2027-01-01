@@ -209,7 +209,9 @@ function agentHolder(target, agent, reading) {
   const id = agent?.id || target.agent_id;
   const saved = target.identity || reading.identities[id];
   const workspace = reading.workspaces.get(id);
-  const identity = workspace ? { ...workspace, ordinal: agent?.ordinal || workspace.ordinal, ...saved } : saved;
+  const identity = workspace ? {
+    ...workspace, ...saved, name: workspace.name, ordinal: agent?.ordinal || saved?.ordinal || workspace.ordinal,
+  } : saved;
   const actor = { ...target, agent_id: id, identity };
   const holder = holderName(actor, agent, reading);
   return { holder, actor, provider: agent?.provider };

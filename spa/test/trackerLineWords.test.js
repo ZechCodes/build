@@ -131,3 +131,17 @@ it("uses a captured coordinator name for an assignment that carries only the rol
     "project-pin": { project_role: "coordinator", name: "Scout" },
   } })).toBe("Scout");
 });
+
+it("uses the current roster for assigned and commenting agents while retaining missing actors", () => {
+  const reading = {
+    agentLabels: { "agent-1": "Editor · Agent 2", "project-worker": "Scout" },
+    identities: {
+      "agent-1": { workspace_name: "Editor", name: "Old" },
+      "project-worker": { name: "Old", project_role: "worker" },
+      "agent-gone": { name: "Archived", available: false },
+    },
+  };
+  expect(actorName({ kind: "agent", agent_id: "agent-1" }, reading)).toBe("Editor · Agent 2");
+  expect(actorName({ kind: "agent", agent_id: "project-worker", identity: { name: "Old" } }, reading)).toBe("Scout");
+  expect(actorName("agent-gone", reading)).toBe("Archived");
+});

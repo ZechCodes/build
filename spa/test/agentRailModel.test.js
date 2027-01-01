@@ -71,6 +71,11 @@ describe("the conversation's cached model signature", () => {
     }
   });
 
+  it("tracks names from the roster of an unwatched sender", () => {
+    expect(agentModelsSignature({ ...models, "ag-1": { ...sender, name: "Scout" } }))
+      .not.toBe(agentModelsSignature(models));
+  });
+
   it("changes when the roster learns which agent is the project's own", () => {
     expect(agentModelsSignature({ ...models, "ag-1": { ...sender, project_role: "coordinator" } }))
       .not.toBe(agentModelsSignature(models));

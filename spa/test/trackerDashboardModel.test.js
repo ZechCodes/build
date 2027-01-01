@@ -274,6 +274,19 @@ describe("Dashboard cache projection", () => {
     expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].activity).toBe("");
   });
 
+  it("updates an idle holder from the roster after a rename or clear", () => {
+    const work = task("work", { assignee: { kind: "agent", agent_id: "one" },
+      identities: { one: { workspace_name: "Editor", name: "Old", ordinal: 2 } } });
+    const feed = {
+      workspaces: [{ projectKey: PROJECT, entity_id: "run", name: "Editor" }],
+      items: [{ projectKey: PROJECT, entity_id: "run", agents: [{ id: "one", ordinal: 2, name: "Scout" }] }],
+    };
+    const holder = () => dashboardSections([work], { feed, projectKey: PROJECT }).active[0].holder;
+    expect(holder()).toBe("Scout");
+    delete feed.items[0].agents[0].name;
+    expect(holder()).toBe("Agent 2");
+  });
+
   it("qualifies only distinct visible namesakes, including a child and an offline assignee", () => {
     const agent = (agent_id) => ({ kind: "agent", agent_id });
     const name = "Review · Docs";

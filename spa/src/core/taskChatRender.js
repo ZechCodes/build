@@ -151,7 +151,7 @@ function speakerHtml(actor, context) {
 }
 const commentHeadHtml = (item, context) => `<div class="task-entry-head">
     ${speakerHtml(item.actor, context)}
-    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context.domId)}${commentCopyButtonHtml(item.row, context)}${commentReplyButtonHtml(item.row, context)}
+    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context)}${commentCopyButtonHtml(item.row, context)}${commentReplyButtonHtml(item.row, context)}
   </div>`;
 
 /** The day as well as the time once it was filed before today: no day line

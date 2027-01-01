@@ -305,3 +305,25 @@ describe("when device support arrives after the page opens", () => {
     await followsSchedule(2);
   });
 });
+
+it("updates reviewer and author names from the feed while preserving saved identities", async () => {
+  const task = { id: scope.taskId, assignee: { kind: "agent", agent_id: "agent-1" },
+    identities: { "agent-1": { name: "Old" }, "project-pin": { name: "Old bot", project_role: "coordinator" } } };
+  const projectKey = "review-page/proj-1";
+  const pin = { id: "project-pin", project_role: "coordinator" };
+  const agent = { id: "agent-1", name: "Scout", ordinal: 2 };
+  const feed = () => ({
+    projects: [{ projectKey, name: "Build", projectRoster: { pinned_agent_id: pin.id, agents: [pin] } }],
+    items: [{ projectKey, entity_id: "run", agents: [agent] }],
+  });
+  const pr = prFixture.result.review;
+  await mount({ ...pr, pull_request: { ...pr.pull_request, author: pin.id } }, { ...support, pullRequests: true, author: true },
+    { task: () => task, projectKey, feed });
+  const people = () => document.querySelector("[data-review-people]").textContent;
+  expect(people()).toContain("by @Build Bot · Deciding reviewer: @Scout");
+  pin.name = "Guide";
+  delete agent.name;
+  page.feedMoved();
+  expect(people()).toContain("by @Guide · Deciding reviewer: @Agent 2");
+  expect(task.identities["agent-1"].name).toBe("Old");
+});

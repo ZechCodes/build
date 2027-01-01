@@ -32,13 +32,12 @@ import { conversationIsWatched, conversationUnreadCount, rosterUnreadCount } fro
 // the same harness.
 export { projectPin, providerLabel };
 
-/** Only the cached badge values, and which agent is the project's own, can
- *  change how the timeline draws a sender.
+/** Only a name, badge or role change affects how the timeline draws a sender.
  *  Roster activity and ordering must not make it rebuild Markdown. */
 export const agentModelsSignature = (models) => JSON.stringify(
   Object.entries(models)
     .sort(([left], [right]) => (left < right ? -1 : 1))
-    .map(([id, agent]) => [id, agentModelBadge(agent), agent?.project_role === "coordinator"]),
+    .map(([id, agent]) => [id, agentName(agent), agentModelBadge(agent), agent?.project_role === "coordinator"]),
 );
 
 /** What the header over the conversation says: the topic the agent named its

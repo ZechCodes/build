@@ -20,6 +20,14 @@ impl Trace {
         Self
     }
 
+    pub(crate) fn nominated(&self, login: u64) {
+        let full = QUEUE_FULL.load(Ordering::Relaxed);
+        let disconnected = QUEUE_DISCONNECTED.load(Ordering::Relaxed);
+        crate::logline::say(format_args!(
+            "soak login={login} queue_full={full} queue_disconnected={disconnected}"
+        ));
+    }
+
     pub(crate) fn verify(&self, expected: u64) {
         let counts = ACTIVE.lock().unwrap().take().unwrap();
         let full = QUEUE_FULL.load(Ordering::Relaxed);

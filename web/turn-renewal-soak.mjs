@@ -22,6 +22,9 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
   args: ["--disable-background-timer-throttling", "--disable-renderer-backgrounding"] });
 try {
   const page = await browser.newPage();
+  await page.exposeFunction("nominated", (login) => {
+    process.stdout.write(JSON.stringify({ login }) + "\n");
+  });
   const waiting = new Map();
   let seq = 0;
   await page.exposeFunction("signal", (method, params) => new Promise((resolve) => {
@@ -205,7 +208,7 @@ async function soak({ bootstrap, logins, duration, accelerate, legacy }) {
     if (rounds === login || ports.some((port) => !port)) return;
     if (previous && ports.some((port, i) => port === previous.ports[i])) return;
     previous = { id: pair.id, ports };
-    rounds++;
+    await window.nominated(++rounds);
     report = 0;
   };
   do {

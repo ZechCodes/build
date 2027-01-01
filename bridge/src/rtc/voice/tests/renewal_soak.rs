@@ -46,6 +46,10 @@ async fn chromium_turn_renewal_soak() {
             line = input.next_line() => {
                 let Some(line) = line.unwrap() else { break };
                 let request: Value = serde_json::from_str(&line).unwrap();
+                if let Some(login) = request["login"].as_u64() {
+                    trace.nominated(login);
+                    continue;
+                }
                 if let Some(count) = request["finished"].as_u64() {
                     expected = Some(count);
                     break;

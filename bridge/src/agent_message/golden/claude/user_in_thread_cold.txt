@@ -88,11 +88,10 @@ whoever checks on the task will read it:
   your task back to In progress, and continue.
 - Blocked on the user's decision: ask on your task with `comment_task` and
   an ask alert, as the ask note below describes, then stop.
-- Blocked on something only your coordinator can fix (the environment, access,
+- Blocked on something only your Project Builder can fix (the environment, access,
   a broken tool): say on your task with `comment_task` what is wrong and what
-  would fix it, then send status="Blocked". If you are the project's
-  coordinator and cannot fix it yourself, ask the user on the task instead,
-  with an ask alert.
+  would fix it, then send status="Blocked". If you are the Project Builder and
+  cannot fix it yourself, ask the user on the task instead, with an ask alert.
 
 **When work needs the user**
 

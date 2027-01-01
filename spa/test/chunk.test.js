@@ -3,7 +3,7 @@
 // by the same values.
 
 import { describe, it, expect } from "vitest";
-import { CHUNK_BYTES, MAX_REASSEMBLED_BYTES, ChunkError, createReassembler, splitEnvelope } from "../src/core/chunk.js";
+import { CHUNK_BYTES, MAX_REASSEMBLED_BYTES, ChunkError, createReassembler, splitEnvelope, wireText } from "../src/core/chunk.js";
 
 const envelopeOf = (bytes) => "e".repeat(bytes);
 
@@ -22,6 +22,18 @@ describe("a channel with a lower limit of its own", () => {
     };
     expect(accept(CHUNK_BYTES * 2)).toBe(envelopeOf(CHUNK_BYTES * 2));
     expect(() => accept(CHUNK_BYTES * 2 + 1)).toThrow(ChunkError);
+  });
+});
+
+describe("wireText", () => {
+  it("writes half a character as the replacement a strict reader accepts", () => {
+    expect(wireText({ text: "a\ud83d", "\ude42": ["\udfffz"] })).toBe('{"text":"a\ufffd","\ufffd":["\ufffdz"]}');
+  });
+
+  it("changes nothing else, including text that only looks like half a character", () => {
+    const value = { whole: "\u{1f642}", typed: "\\ud83d", after: "\\\\ud83d\n\u0001" };
+    expect(wireText(value)).toBe(JSON.stringify(value));
+    expect(JSON.parse(wireText({ text: "\\\ud83d" }))).toEqual({ text: "\\\ufffd" });
   });
 });
 

@@ -5,7 +5,7 @@
 // the order of what is being written and a message part received both do.
 // Anything it cannot read closes the channel, which only voice uses.
 
-import { createReassembler, splitEnvelope } from "./chunk.js";
+import { createReassembler, splitEnvelope, wireText } from "./chunk.js";
 import { createPeerVoiceCodec } from "./peerVoiceCodec.js";
 
 /** The bridge holds a voice message to the same size. */
@@ -71,7 +71,7 @@ export function createPeerVoiceLine({ channel, codec: sealed }) {
       if (!live() || !wanted()) return;
       const write = await codec.prepare(message);
       if (!live() || !wanted()) return;
-      for (const part of splitEnvelope(JSON.stringify(write()))) channel.send(part);
+      for (const part of splitEnvelope(wireText(write()))) channel.send(part);
     });
   }
 

@@ -86,6 +86,19 @@ function slices(text) {
   return cut;
 }
 
+/** An escaped backslash, or the escape JSON.stringify writes for half a
+ *  surrogate pair: a whole character is never written as one. */
+const ESCAPE = /\\(?:\\|ud[89a-f][0-9a-f]{2})/g;
+
+/** `value` as the JSON a channel carries. Half a character, as from text cut
+ *  inside an emoji, becomes U+FFFD: the bridge refuses a frame holding one, and
+ *  on a clear channel that fails everything else in flight. */
+export function wireText(value) {
+  const text = JSON.stringify(value);
+  if (!text.includes("\\ud")) return text;
+  return text.replace(ESCAPE, (escape) => (escape === "\\\\" ? escape : "\ufffd"));
+}
+
 /** One envelope as the messages that carry it: itself, when it fits, else its
  *  ordered parts. Every part of one envelope shares an id, so a receiver that
  *  is handed a part of another message knows before it appends. */

@@ -9,7 +9,7 @@
 // Every carrier in the SPA is built by openCarrier, and the test that picks the
 // implementation lives in it and nowhere else.
 
-import { ChunkError, createReassembler, splitEnvelope } from "./chunk.js";
+import { ChunkError, createReassembler, splitEnvelope, wireText } from "./chunk.js";
 
 /** How many bytes a channel may hold undelivered before its writer waits (spec
  *  §Backpressure). The limit is per channel, so a terminal flood cannot stall
@@ -333,7 +333,7 @@ function channelCarrier(channel, frames) {
   };
 
   const write = async (envelope) => {
-    for (const part of splitEnvelope(JSON.stringify(envelope))) {
+    for (const part of splitEnvelope(wireText(envelope))) {
       await drained();
       if (channel.readyState !== "open") throw new Error("the channel closed");
       channel.send(part);
@@ -359,7 +359,7 @@ function channelCarrier(channel, frames) {
     try {
       await drained(signal);
       current();
-      const parts = splitEnvelope(JSON.stringify(prepare()));
+      const parts = splitEnvelope(wireText(prepare()));
       current();
       for (const part of parts) {
         if (attempted) { await drained(signal); current(); }

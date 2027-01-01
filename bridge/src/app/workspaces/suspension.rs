@@ -116,7 +116,7 @@ impl DeferredGitWork for Probe {
 
 impl Probe {
     fn final_blockers(&self, app: &AppState) -> Vec<Blocker> {
-        let mut blockers = app.suspension_blockers(&self.claim.row, true);
+        let mut blockers = app.suspension_blockers(&self.claim.row);
         if !self.claim.lease.live()
             || (!self.claim.row.locked
                 && self
@@ -341,7 +341,7 @@ impl AppState {
         }))
     }
 
-    fn suspension_blockers(&self, row: &Workspace, reserved: bool) -> Vec<Blocker> {
+    fn suspension_blockers(&self, row: &Workspace) -> Vec<Blocker> {
         let root = self.cached_snapshot_root(&row.root);
         [
             (
@@ -353,9 +353,7 @@ impl AppState {
                 "Workspace is not ready. Finish provisioning it first.",
             ),
             (
-                (!reserved && self.workspace_reserved(&row.id))
-                    || self.workspace_removal_busy(&row.id)
-                    || self.workspace_has_moving_source(row),
+                self.workspace_removal_busy(&row.id) || self.workspace_has_moving_source(row),
                 "Another checkout operation is in progress. Wait for it to finish.",
             ),
             (

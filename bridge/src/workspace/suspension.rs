@@ -378,7 +378,7 @@ impl Probe<'_> {
             }
             (Err(error), _) | (_, Err(error)) => return Err(error),
         };
-        let (mut retained, _) = inventory.retained(&local, rift.then(|| Path::new(".rift")))?;
+        let mut retained = inventory.retained(&local, rift.then(|| Path::new(".rift")))?;
         if git.private() {
             retained.extend(inventory.private_metadata(rift)?);
         }

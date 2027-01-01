@@ -104,11 +104,10 @@ impl Inventory {
         &self,
         repository: &git2::Repository,
         marker: Option<&Path>,
-    ) -> Result<(Vec<RelativePath>, u64)> {
+    ) -> Result<Vec<RelativePath>> {
         let tracked = tracked_paths(repository)?;
         let mut covered = BTreeSet::<PathBuf>::new();
         let mut retained = Vec::new();
-        let mut bytes: u64 = 0;
         for (path, entry) in &self.0 {
             if tracked.contains(path) || path.starts_with(".git") || marker == Some(path) {
                 continue;
@@ -128,9 +127,8 @@ impl Inventory {
                 continue;
             }
             retained.push(RelativePath::new(path)?);
-            bytes = bytes.saturating_add(self.subtree_bytes(path));
         }
-        Ok((retained, bytes))
+        Ok(retained)
     }
 
     pub(super) fn bytes_for(&self, paths: &[RelativePath]) -> u64 {

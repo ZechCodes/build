@@ -206,9 +206,13 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
         "blocked",
     );
     let ws = app.workspaces.get(&id).unwrap().clone();
-    let [clean, dirty, detached, unborn] = ws.directories.as_slice() else {
-        panic!("expected four checkout directories");
-    };
+    assert_eq!(ws.directories.len(), 4);
+    let [clean, dirty, detached, unborn] = paths.each_ref().map(|source| {
+        ws.directories
+            .iter()
+            .find(|directory| &directory.source_path == source)
+            .expect("registered source has a checkout")
+    });
 
     let dirty_file = dirty.path.join("README.md");
     std::fs::write(&dirty_file, "staged\n").unwrap();
@@ -235,6 +239,13 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
 
     let manifest = ws.root.join(crate::workspace::MANIFEST_FILE);
     let before = std::fs::read(&manifest).unwrap();
+    let entries_at_root = || {
+        std::fs::read_dir(&ws.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before_entries = entries_at_root();
     let branch_and_checkout_state = |source: &Path| {
         [
             git_answer(
@@ -284,6 +295,7 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
         );
     }
     assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    assert_eq!(entries_at_root(), before_entries);
     assert_eq!(
         paths
             .each_ref()

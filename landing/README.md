@@ -15,6 +15,8 @@ preview command. It accepts the form and discards the address.
 
 For a finished web delivery like Riverwalk, copy `day.mp4`, `day-phone.mp4`
 and the two matching WebP posters into `src/media/` without re-encoding.
+The dark posters are `evening.webp` and `evening-phone.webp`. Use the same
+dimensions as daylight. The desktop fade to `#14191f` is applied by CSS.
 Astro fingerprints each import in `Day.astro`. The server caches those
 URLs for one year and supports byte ranges for the MP4s. Keep the films
 out of `public/`, where they would also ship under unversioned names.
@@ -41,7 +43,7 @@ on, the poster should remain until the visitor presses Play.
 With motion enabled, scroll from the hero to the footer at 1440 × 900 and
 390 × 844. Stop on the two glass assignments and check the lettering. Follow
 #208 from Tasks through the agents’ feedback, the phone answer and resumed work,
-then the voice exchange, editor, tests and review.
+then the voice exchange, editor, tests, question to Codex and review.
 Scrub backwards as well. The chat has a pause and replay control. Later steps
 follow the scroll position, and choosing a radio button takes manual control
 of that example. Tabbing into an example should bring it into view.
@@ -52,7 +54,11 @@ under 650 pixels high also use this layout.
 
 ### Replacing app captures
 
-Keep the light theme and update the dimensions in
+Capture the same frame in both app themes, with identical crops. Save the
+light WebPs in `public/app/` and their dark counterparts under
+`public/app/dark/` with the same filenames. The atrium is also paired.
+Switch the system theme with a view open and check the enlarged image,
+the composer and the animated masks. Update the dimensions in
 `src/components/Capture.astro` if the crop changes. For new diff frames,
 check the percentage bounds in `review()` in `src/scripts/journey.js` and
 the desktop and phone masks in `src/styles/journey.css`. They follow the

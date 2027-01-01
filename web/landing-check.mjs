@@ -11,9 +11,9 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 const widths = [320, 390, 760, 768, 1024, 1440, 1920, 2560];
 const viewport = width => ({ width, height: width === 1920 ? 1080 : width <= 760 ? 844 : 900 });
 
-async function open(width, mode = "motion") {
+async function open(width, mode = "motion", colorScheme = "light") {
   const page = await browser.newPage({
-    viewport: viewport(width),
+    viewport: viewport(width), colorScheme,
     javaScriptEnabled: mode !== "static",
     reducedMotion: mode === "still" ? "reduce" : "no-preference",
   });
@@ -25,7 +25,7 @@ async function open(width, mode = "motion") {
     if (message.type() === "error") errors.push(message.text());
   });
   page.on("request", request => {
-    const asset = request.url().match(/\/(day(?:-phone)?)\.[\w-]{8}\.(mp4|webp)$/);
+    const asset = request.url().match(/\/((?:day|evening)(?:-phone)?)\.[\w-]{8}\.(mp4|webp)$/);
     if (asset) media.push(asset[1] + "." + asset[2]);
   });
   if (mode === "save") {
@@ -353,6 +353,46 @@ async function checkPreferences() {
   await page.close();
 }
 
+async function checkTheme(width, mode) {
+  const { page, errors, media } = await open(width, mode, "dark");
+  const phone = width <= 760;
+  const suffix = phone ? "-phone" : "";
+  const film = page.locator("video");
+  async function expectTheme(dark) {
+    const file = (dark ? "evening" : "day") + suffix;
+    const root = dark ? "rgb(20, 25, 31)" : "rgb(255, 255, 255)";
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), root);
+    await page.waitForFunction(({ dark, file }) => [...document.images].every(img => {
+      if (img.closest(".day")) return img.currentSrc.includes("/" + file + ".");
+      if (!img.closest(".capture, .sky")) return true;
+      const link = img.closest(".capture");
+      return img.complete && img.naturalWidth && img.currentSrc.includes("/app/dark/") === dark
+        && (!link || link.href === img.currentSrc);
+    }), { dark, file });
+    if (mode === "motion" && !dark) {
+      await page.waitForFunction(file => {
+        const video = document.querySelector("video");
+        return !video.hidden && !video.paused && video.currentSrc.includes("/" + file + ".");
+      }, file);
+    } else {
+      assert.ok(await film.evaluate(v => v.hidden && !v.hasAttribute("src")));
+    }
+  }
+  await expectTheme(true);
+  assert.ok(media.length > 0 && media.every(f => f.startsWith("evening" + suffix + ".")));
+  await page.emulateMedia({ colorScheme: "light" });
+  await expectTheme(false);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expectTheme(true);
+  if (mode === "motion") {
+    assert.ok(await page.locator(".day button").isHidden());
+    await checkJourney(page, width);
+    await checkStory(page);
+  } else assert.ok(media.every(file => file.endsWith(".webp")));
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function checkSignup() {
   const { page } = await open(390, "still");
   const attempts = [];
@@ -390,6 +430,13 @@ try {
   for (const mode of ["static", "still", "save"]) {
     console.log(`Checking ${mode} mode`);
     await checkPoster(mode);
+  }
+  for (const width of [390, 1440]) {
+    for (const mode of ["motion", "still", "save"]) await checkTheme(width, mode);
+    const { page, media } = await open(width, "static", "dark");
+    assert.equal(media[0], width === 390 ? "evening-phone.webp" : "evening.webp");
+    assert.ok(await page.locator(".capture img").evaluateAll(images => images.every(img => img.currentSrc.includes("/app/dark/"))));
+    await page.close();
   }
   await checkShortWindow();
   await checkPreferences();

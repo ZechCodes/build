@@ -88,6 +88,7 @@
   background: #e5f4ff;
 }
 [data-motion] .sky, [data-motion] .portal { display: block; position: absolute; inset: 0; pointer-events: none; }
+.sky picture { height: 100%; }
 .sky img { width: 100%; height: 100%; object-fit: cover; }
 .portal i {
   position: absolute;
@@ -342,3 +343,40 @@
   overflow: hidden;
 }
 [data-waiting] :is(.outgoing,.reply,.composer i) { visibility: hidden; }
+
+@media (prefers-color-scheme: dark) {
+  [data-motion] .stage { background: var(--page); }
+  [data-motion] .intro::before {
+    background: linear-gradient(90deg, var(--page) 35%, #14191ffb 49%, #182332ec 69%, transparent);
+  }
+  [data-motion] .overview::before { background: linear-gradient(var(--page), #14191ffa 14%, transparent 39%); }
+  [data-motion] .overview p, [data-motion] .intro p, .task-face b { color: var(--copy); }
+  .morning-control, [data-motion] .steps label:not(:has(:checked)) { background: var(--surface); }
+  .morning-control { border-color: #788591; }
+  .bevel, .tasks .screens::before {
+    border-color: #f3d2b4a8;
+    background: linear-gradient(116deg, #d3dff650, #45597270 30%, #c5d9ff26 52%, #ffcc9f8f 54%, #f3bd9244 56%, #5c668b42);
+    box-shadow: inset 0 0 0 2px #91a9cc7d, inset 0 0 8px 4px #ceddf657, 0 3px 0 #27324b99, 0 5px 1px #d1c8dc7a, 0 23px 45px -10px #070e1e99;
+  }
+  [data-motion] .face, [data-motion] .task-face { background: linear-gradient(112deg, #17222ef5, #1a2634ed 62%, #302827f2); }
+  .stream, .performance::before, [data-waiting] .performance { background: var(--chat); color: #eee; }
+  :is([data-playing], [data-paused]) .performance, .outgoing, .reply {
+    background-color: var(--chat);
+    background-image: url("/landing/generated/app/dark/project.webp");
+  }
+  .composer { background: var(--chat) url("/landing/generated/app/dark/composer.webp") top / 100% auto no-repeat; }
+  .draft { background: #212121; color: #eee; }
+  .task-list, .active-count:not([hidden]) { background: var(--tasks); color: #aaa; }
+  .task-list div { background-image: url("/landing/generated/app/dark/dashboard.webp"); }
+}
+@media (prefers-color-scheme: dark) and (width > 760px) {
+  [data-motion] .bevel::before {
+    background: linear-gradient(135deg,#14191f60,#191e2511 46%,#ffd792aa 48%,#fff8 49%,#95cced52 51%),
+                url("/landing/generated/app/dark/atrium.webp") 70% 20% / cover;
+  }
+}
+@media (prefers-color-scheme: dark) and (max-width: 760px) {
+  [data-motion] .intro::before { background: linear-gradient(var(--page) 13%, #14191ffc 52%, #14191fec 76%, transparent); }
+  [data-motion] .overview::before { background: linear-gradient(var(--page), #14191ffc 23%, transparent 46%); }
+  .task-list div { background-image: url("/landing/generated/app/dark/dashboard-phone.webp"); }
+}

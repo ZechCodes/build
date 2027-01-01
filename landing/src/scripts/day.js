@@ -2,7 +2,8 @@ const day = document.querySelector(".day");
 const video = day.querySelector("video");
 const button = day.querySelector("button");
 const still = matchMedia("(prefers-reduced-motion: reduce), (prefers-reduced-data: reduce)");
-const phone = matchMedia(day.querySelector("picture source").media);
+const phone = matchMedia("(max-width: 760px)");
+const dark = matchMedia("(prefers-color-scheme: dark)");
 const connection = navigator.connection;
 let paused = false;
 let visible = false;
@@ -17,8 +18,14 @@ function posterOnly() {
   return !optedIn && (still.matches || connection?.saveData);
 }
 
+function selectedFilm() {
+  const files = video.dataset;
+  if (dark.matches) return phone.matches ? files.eveningPhoneFilm : files.eveningFilm;
+  return phone.matches ? files.phoneFilm : files.film;
+}
+
 function updateFilm() {
-  const file = phone.matches ? video.dataset.phoneFilm : video.dataset.film;
+  const file = selectedFilm();
   // Drop the previous download on a breakpoint or preference change.
   if (video.getAttribute("src") !== file || posterOnly()) {
     video.hidden = true;
@@ -27,9 +34,9 @@ function updateFilm() {
       video.load();
     }
   }
-  if (posterOnly() || !visible || paused) {
+  if (!file || posterOnly() || !visible || paused) {
     video.pause();
-    button.hidden = Boolean(video.error);
+    button.hidden = !file || Boolean(video.error);
     showPlayback(false);
     return;
   }
@@ -67,6 +74,7 @@ day.querySelector("img").decode().catch(() => {}).then(() => {
     updateFilm();
   }
   phone.addEventListener("change", resetChoice);
+  dark.addEventListener("change", resetChoice);
   still.addEventListener("change", resetChoice);
   let saveData = connection?.saveData;
   connection?.addEventListener("change", () => {

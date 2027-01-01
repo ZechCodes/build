@@ -62,9 +62,9 @@ EMAIL_ASSET_CACHE_CONTROL = "public, max-age=31536000"
 #: Litestar's session-middleware opt-out key (its configs' default ``exclude_opt_key``).
 SKIP_SESSION = "skip_session"
 
-# Astro fingerprints the two Day films and their posters on import.
-DAY_MEDIA = re.compile(r"generated/_astro/day(?:-phone)?\.[A-Za-z0-9_-]{8}\.(?:mp4|webp)")
-DAY_CACHE_CONTROL = "public, max-age=31536000, immutable"
+# Astro fingerprints the daylight and evening films and their posters on import.
+HERO_MEDIA = re.compile(r"generated/_astro/(?:day|evening)(?:-phone)?\.[A-Za-z0-9_-]{8}\.(?:mp4|webp)")
+HERO_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 LANDING_MEDIA_TYPES = {
     ".js": "text/javascript",
@@ -141,7 +141,7 @@ async def _film_chunks(asset: Path, start: int, remaining: int) -> AsyncGenerato
 
 def _film_response(asset: Path, requested: str) -> Response:
     """Serve a browser's playback probe or seek without reading the entire film."""
-    headers = {"Cache-Control": DAY_CACHE_CONTROL, "Accept-Ranges": "bytes"}
+    headers = {"Cache-Control": HERO_CACHE_CONTROL, "Accept-Ranges": "bytes"}
     media_type = LANDING_MEDIA_TYPES[".mp4"]
     size = asset.stat().st_size
     offsets = _film_range(requested, size)
@@ -252,13 +252,13 @@ class RootController(Controller):
         resolved = requested.resolve()
         if not resolved.is_relative_to(root) or not resolved.is_file():
             raise NotFoundException()
-        day_media = resolved == requested and DAY_MEDIA.fullmatch(name) is not None
+        hero_media = resolved == requested and HERO_MEDIA.fullmatch(name) is not None
         if requested.suffix.lower() == ".mp4" or resolved.suffix.lower() == ".mp4":
             # Both the URL and its filesystem target must name the same shipped film.
-            if not day_media:
+            if not hero_media:
                 raise NotFoundException()
             # No validator to match against If-Range, so send a fresh copy in that case.
             return _film_response(resolved, "" if if_range else range_header or "")
         media_type = LANDING_MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")
-        headers = {"Cache-Control": DAY_CACHE_CONTROL} if day_media else landing_cache_headers(resolved)
+        headers = {"Cache-Control": HERO_CACHE_CONTROL} if hero_media else landing_cache_headers(resolved)
         return Response(resolved.read_bytes(), media_type=media_type, headers=headers)

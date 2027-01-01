@@ -376,3 +376,42 @@ footer .brand { font-size: 22px; }
   .clients { grid-template-columns: 1fr; gap: 32px; margin-top: 36px; }
   .clients::before { left: 50%; right: auto; border: 0; background: var(--green); width: 1px; height: 18px; }
 }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #f3f6f8;
+    --copy: #c4cdd7;
+    --line: #3a4552;
+    --green: #66edc0;
+    --page: #14191f;
+    --surface: #232c36;
+    --chat: #1c1c1c;
+    --tasks: #131313;
+    background: var(--page);
+  }
+  ::selection { color: var(--page); }
+  .tools { color: var(--copy); }
+  .tools li:last-child svg { filter: invert(1); }
+  .signin { border-color: #64707e; }
+  .cta, .steps label:has(:checked) { color: var(--page); }
+  .cta:hover { color: var(--page); background: var(--green); }
+  .day button { background: #14191fe8; }
+  .day button:hover { background: var(--surface); }
+  .frames {
+    mask-image: linear-gradient(90deg, transparent, #0000000d 14%, #0003 22%, #0009 33%, #000e 46%, black 58%);
+  }
+  .capture {
+    background: var(--chat);
+    box-shadow: 0 20px 56px #0003, 0 3px 8px #0002, 0 0 0 1px #c3d9f32b;
+  }
+  .steps label { background: var(--surface); color: var(--copy); }
+  .steps label:hover { background: #364657; }
+  .experimental small { color: #ffbf85; }
+  .waitlist-input { background: var(--surface); border-color: #71808e; }
+  .waitlist-input::placeholder { color: #aebbc9; }
+  .waitlist-error { color: #ffada7; }
+}
+@media (prefers-color-scheme: dark) and (max-width: 760px) {
+  .frames { mask-image: none; }
+}

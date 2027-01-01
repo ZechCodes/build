@@ -27,6 +27,7 @@ use tokio::process::{Child, Command};
 use crate::provider_recovery::RecoveryScope;
 
 use super::dynamic_catalog::{Auth, DynamicModelId};
+use super::installation::Program;
 use super::{HarnessContext, SpawnOptions};
 
 pub use catalog::Catalog;
@@ -58,7 +59,9 @@ const MODEL_SELECTION_UNAVAILABLE: &str =
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[error("An absolute native Pi executable is required.")]
+    #[error(
+        "Install Pi or check its executable and Node.js version (22.19.0 or newer for npm Pi)."
+    )]
     Unavailable,
     #[error("Pi 1.4.0 or a compatible newer 1.x release is required.")]
     Unsupported,
@@ -97,30 +100,38 @@ pub enum Error {
 }
 
 pub struct PiBinary {
-    path: PathBuf,
+    program: Program,
     version: semver::Version,
 }
 
 impl PiBinary {
     pub async fn probe(path: &Path) -> Result<Self, Error> {
-        let path = native_executable(path)?;
+        Self::probe_program(&Program::Native(native_executable(path)?)).await
+    }
+
+    pub(super) async fn probe_program(program: &Program) -> Result<Self, Error> {
+        validate(program)?;
         let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
-        let mut command = Command::from(crate::core_dump::command(&path));
+        let mut command = Command::from(crate::core_dump::command(program.path()));
         command
             .env_clear()
             .env("HOME", home.path())
             .env("PI_OFFLINE", "1")
             .current_dir(home.path())
+            .args(program.entry())
             .arg("--version")
             .kill_on_drop(true);
         let (text, status) = probe_output(command, false).await?;
         let version = std::str::from_utf8(&text)
             .ok()
             .and_then(|value| semver::Version::parse(value.trim()).ok())
-            .filter(supports_version)
+            .filter(|v| supports_version(v) && program.matches_version(v))
             .filter(|_| status.success())
             .ok_or(Error::Unsupported)?;
-        Ok(Self { path, version })
+        Ok(Self {
+            program: program.clone(),
+            version,
+        })
     }
 
     pub fn version(&self) -> &semver::Version {
@@ -177,7 +188,7 @@ impl PiBinary {
         let (notices, mut signals) = mcp::StartupNotices::new(notice.clone());
         let bridge = context.bridge_exe.clone();
         let cwd = options.cwd.clone();
-        let binary = self.path.clone();
+        let binary = self.program.clone();
         let launch_root = root.path().to_owned();
         let mut rpc = tokio::task::spawn_blocking(move || {
             spawn_placed(
@@ -260,20 +271,23 @@ impl PiBinary {
     }
 
     fn supervised(&self, bridge: &Path, cwd: &Path) -> Result<Command, Error> {
-        super::child_process::check_native_binary(&self.path).map_err(|_| Error::Unavailable)?;
+        validate(&self.program)?;
         if !bridge.is_absolute() || !cwd.is_absolute() {
             return Err(Error::Startup);
         }
         let mut command = crate::core_dump::command(bridge);
         configure_supervisor(&mut command, cwd);
-        command.arg(supervisor::COMMAND).arg(&self.path);
+        command
+            .arg(supervisor::COMMAND)
+            .arg(self.program.path())
+            .args(self.program.entry());
         Ok(Command::from(command))
     }
 }
 
 fn spawn_placed(
     bridge: &Path,
-    binary: &Path,
+    binary: &Program,
     cwd: &Path,
     root: &Path,
     notice: &str,
@@ -282,16 +296,18 @@ fn spawn_placed(
 ) -> Result<PiRpc, Error> {
     use crate::priority::{ChildKind, ChildPlacement, Launch};
 
-    super::child_process::check_native_binary(binary).map_err(|_| Error::Unavailable)?;
+    validate(binary)?;
     let command_path = |path: &Path| path.to_str().map(str::to_owned).ok_or(Error::Startup);
-    let mut arguments = vec![
-        supervisor::COMMAND.to_owned(),
-        command_path(binary)?,
+    let mut arguments = vec![supervisor::COMMAND.to_owned(), command_path(binary.path())?];
+    if let Some(entry) = binary.entry() {
+        arguments.push(command_path(entry)?);
+    }
+    arguments.extend([
         "--mode".to_owned(),
         "rpc".to_owned(),
         "--extension".to_owned(),
         command_path(&root.join("launch.ts"))?,
-    ];
+    ]);
     if let Some(session) = &session {
         let file = session.file();
         let directory = file.parent().ok_or(Error::SessionIdentity)?;
@@ -338,6 +354,9 @@ fn configure_supervisor(command: &mut std::process::Command, cwd: &Path) {
     super::child_process::strip_bridge_authority(command);
     command
         .current_dir(cwd)
+        .env("PI_SKIP_VERSION_CHECK", "1")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
         .env_remove(supervisor::LAUNCH_DIR_ENV)
         .env_remove(supervisor::SESSION_DIR_ENV)
         .env_remove("BUILD_PI_RPC_PROXY")
@@ -358,11 +377,17 @@ pub(super) fn supports_version(version: &semver::Version) -> bool {
     version.major == 1 && version.minor >= 4 && version.pre.is_empty()
 }
 
-pub(super) fn qualify_native(path: &Path) -> Result<PathBuf, Error> {
-    let binary = native_executable(path)?;
+fn validate(binary: &Program) -> Result<(), Error> {
+    binary.valid().then_some(()).ok_or(Error::Unavailable)
+}
+
+pub(super) fn qualify(binary: Program) -> Result<Program, Error> {
+    validate(&binary)?;
     let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
     let version = super::installed::probe::pi_rpc_version(&binary, home.path());
-    version.filter(supports_version).ok_or(Error::Unsupported)?;
+    version
+        .filter(|v| supports_version(v) && binary.matches_version(v))
+        .ok_or(Error::Unsupported)?;
     Ok(binary)
 }
 

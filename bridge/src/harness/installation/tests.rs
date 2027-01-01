@@ -1,0 +1,180 @@
+use super::*;
+use std::os::unix::fs::{symlink, PermissionsExt};
+
+fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, contents).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+fn search(home: &Path, path: &OsStr) -> Search {
+    Search::new(home, path, None, None, home)
+}
+
+#[test]
+fn service_paths_find_the_native_file_without_invoking_package_wrappers() {
+    for (id, name, relative) in [
+        (PiRpc, "pi", "usr/lib/pi-coding-agent/pi"),
+        (OpenCode, "opencode", "usr/lib/opencode/opencode"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let files = search(home, OsStr::new(":relative"));
+        assert_eq!(files.find(id), Ok(None));
+        let wrapper = executable(home.join("usr/bin").join(name), b"#!/bin/sh\nexit 1\n");
+        assert_eq!(files.find(id), Err(Invalid));
+        let native = executable(home.join(relative), b"\x7fELF");
+        assert_eq!(files.find(id), Ok(Some(Program::Native(native))));
+        assert_eq!(
+            files.select(id, Some(&wrapper.into_os_string())),
+            Err(Invalid)
+        );
+        assert_eq!(files.select(id, Some(OsStr::new("off"))), Ok(None));
+    }
+}
+
+#[test]
+fn discovers_user_installs_and_rejects_pi_node_launchers() {
+    for (id, file) in [
+        (PiRpc, ".local/bin/pi"),
+        (PiRpc, ".local/share/mise/installs/pi/latest/pi/pi"),
+        (PiRpc, ".local/share/mise/installs/pi/1.10.0/bin/pi"),
+        (OpenCode, ".opencode/bin/opencode"),
+        (
+            OpenCode,
+            ".local/share/mise/installs/opencode/latest/opencode",
+        ),
+        (OpenCode, "home/linuxbrew/.linuxbrew/bin/opencode"),
+        (
+            OpenCode,
+            ".npm-global/lib/node_modules/@opencode/cli/bin/opencode.exe",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let native = executable(root.path().join(file), b"\x7fELF");
+        assert_eq!(
+            search(root.path(), OsStr::new("")).find(id),
+            Ok(Some(Program::Native(native))),
+            "{file}"
+        );
+    }
+    for file in [
+        ".pi/agent/bin/pi",
+        ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+        "home/linuxbrew/.linuxbrew/bin/pi",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        executable(root.path().join(file), b"#!/usr/bin/env node\n");
+        assert_eq!(
+            search(root.path(), OsStr::new("")).find(PiRpc),
+            Err(Invalid),
+            "{file}"
+        );
+    }
+}
+#[test]
+fn path_lookup_skips_wrappers_and_native_manager_shims() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    executable(home.join("wrappers/opencode"), b"#!/bin/sh\nexit 1\n");
+    let mise = executable(home.join("managers/mise"), b"\x7fELF");
+    symlink(&mise, home.join("managers/opencode")).unwrap();
+    std::fs::create_dir(home.join("shims")).unwrap();
+    std::fs::hard_link(&mise, home.join("shims/opencode")).unwrap();
+    std::fs::create_dir(home.join("aliases")).unwrap();
+    symlink(home.join("shims/opencode"), home.join("aliases/opencode")).unwrap();
+    let path = std::env::join_paths([
+        home.join("wrappers"),
+        home.join("managers"),
+        home.join("shims"),
+        home.join("aliases"),
+        home.join("selected"),
+    ])
+    .unwrap();
+    assert_eq!(find_native(home, &path, None, None), None);
+    assert!(resolve_native(&home.join("managers/opencode"), &[]).is_none());
+
+    let native = executable(home.join("native/opencode-2.6.7"), b"\x7fELF");
+    std::fs::create_dir(home.join("selected")).unwrap();
+    symlink(&native, home.join("selected/opencode")).unwrap();
+    assert_eq!(find_native(home, &path, None, None), Some(native));
+}
+
+#[test]
+fn a_manager_hard_link_is_skipped_before_a_later_native_install() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let manager = executable(home.join("managers/mise"), b"\x7fELF");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::hard_link(&manager, bin.join("mise")).unwrap();
+    std::fs::hard_link(&manager, bin.join("opencode")).unwrap();
+    assert!(resolve_native(&bin.join("opencode"), &[]).is_none());
+    assert_eq!(find_native(home, OsStr::new(""), None, None), None);
+
+    std::fs::remove_file(bin.join("mise")).unwrap();
+    let native = executable(home.join("native/opencode"), b"\x7fELF");
+    let path = std::env::join_paths([bin, home.join("native"), home.join("managers")]).unwrap();
+    assert_eq!(find_native(home, &path, None, None), Some(native));
+}
+
+#[test]
+fn lookup_finds_an_existing_npm_native_file_behind_a_global_entry() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    executable(home.join("npm/bin/opencode"), b"#!/bin/sh\nexit 1\n");
+    let native = executable(
+        home.join("npm/lib/node_modules").join(NPM_EXECUTABLE),
+        b"\x7fELF",
+    );
+    assert_eq!(
+        find_native(home, home.join("npm/bin").as_os_str(), None, None),
+        Some(native)
+    );
+}
+
+#[test]
+fn lookup_finds_the_native_user_install_without_path() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let native = executable(home.join(".opencode/bin/opencode"), b"\x7fELF");
+    assert_eq!(
+        find_native(home, OsStr::new(":relative"), None, None),
+        Some(native)
+    );
+}
+
+#[test]
+fn new_lookup_follows_mise_latest_after_an_upgrade() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let data = home.join("custom-data");
+    let installs = data.join("mise/installs/opencode");
+    let first = executable(installs.join("2.6.7/bin/opencode"), b"\x7fELF");
+    let second = executable(
+        installs.join("2.7.0/node_modules").join(NPM_EXECUTABLE),
+        b"\x7fELF",
+    );
+    let latest = installs.join("latest");
+    let lookup = || find_native(home, OsStr::new(""), None, Some(&data));
+    symlink("2.6.7", &latest).unwrap();
+    let resolved = lookup().unwrap();
+    assert_eq!(resolved, first);
+    std::fs::remove_file(&latest).unwrap();
+    symlink("2.7.0", &latest).unwrap();
+    assert_eq!(lookup(), Some(second));
+    assert_eq!(resolved, first);
+}
+
+fn find_native(
+    home: &Path,
+    path: &OsStr,
+    mise: Option<&Path>,
+    data: Option<&Path>,
+) -> Option<PathBuf> {
+    match Search::new(home, path, mise, data, home).find(OpenCode) {
+        Ok(Some(Program::Native(path))) => Some(path),
+        _ => None,
+    }
+}

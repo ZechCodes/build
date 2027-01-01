@@ -50,6 +50,8 @@ pub mod compaction;
 pub mod dynamic_catalog;
 #[cfg(test)]
 mod identity_env_tests;
+#[cfg(target_os = "linux")]
+mod installation;
 pub mod installed;
 pub mod inventory;
 mod live_model;

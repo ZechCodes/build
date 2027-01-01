@@ -537,3 +537,18 @@ it("does not submit an environment that disappeared while the form was open", as
   await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
   expect(mocks.submit.mock.calls[0][0]).toMatchObject({target:{id:"e3"},name:"Existing draft"});
 });
+
+it("restores the project agent after a device comes online without replacing the folder list", async () => {
+  const current=snapshot();
+  current.features={d1:{createProject:true,projectOnly:true,addedSources:true}};
+  mocks.read.mockResolvedValue(current);
+  await open({projectOnly:true});
+  const folders=dialog().querySelector("[data-folder-drafts]");
+  expect(dialog().textContent).toMatch(/offline/i);
+  const devices=current.devices.map(device=>({...device,status:"online"}));
+  mocks.read.mockResolvedValue({...current,devices});
+  mocks.follow();
+  await vi.waitFor(()=>expect(dialog().querySelector(".project-agent-picker-trigger")).not.toBeNull());
+  expect(dialog().querySelectorAll("[data-folder-drafts]")).toHaveLength(1);
+  expect(dialog().querySelector("[data-folder-drafts]")).toBe(folders);
+});

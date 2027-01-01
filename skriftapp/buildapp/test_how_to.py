@@ -25,6 +25,7 @@ def test_docs_link_to_the_published_guides(channel):
     assert 'href="/docs/cloudflare-tunnel"' in page
     assert 'href="/docs/run-on-a-server"' in page
     assert 'href="/docs/tailscale"' in page
+    assert 'href="/docs/voice-agent"' in page
     for source in GUIDES.glob("*.md"):
         assert f'href="/docs/{source.stem}"' in page
 

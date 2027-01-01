@@ -28,7 +28,7 @@ const form = `
     <p class="voice-settings-status" id="voice-agent-settings-status" role="status"></p>
     <fieldset disabled>
       <section class="panel">
-        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own device. The original EdgeIn model allows noncommercial use only.</p>
+        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own device. Its makers set the terms for using it.</p>
         <label class="voice-settings-toggle">
           <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-enable-reason voice-agent-enabled-status voice-agent-licence-note voice-agent-reliability-note voice-agent-trust-note voice-agent-mic-note voice-agent-disclosure"> Enable experimental voice
         </label>
@@ -55,7 +55,7 @@ const form = `
         </div>
         <p id="voice-agent-readiness" class="settings-intro voice-settings-readiness"></p>
         <p id="voice-agent-provider-note" class="settings-intro"></p>
-        <p class="settings-intro" id="voice-agent-install" hidden><a href="https://github.com/ZechCodes/build/blob/dev/docs/voice-agent.md">Install or register on this device</a></p>
+        <p class="settings-intro" id="voice-agent-install" hidden><a href="https://github.com/ZechCodes/build/blob/dev/docs/how-to/voice-agent.md">Install or register on this device</a></p>
         <p class="settings-intro" id="voice-agent-registration" hidden>Some voice settings on this device could not be read. Check the registration files, their permissions and the bridge log.</p>
         <p class="settings-intro" id="voice-agent-access"></p>
         <p class="settings-intro" id="voice-agent-features"></p>

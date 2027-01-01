@@ -1,3 +1,4 @@
+import { loadDirectSetup } from "./appChunks.js";
 import {
   cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
@@ -193,7 +194,7 @@ export function mountHttpTransportControls(host, deviceId) {
       && connectionOptionsFor(other.id).options.some(option => option.kind === "http"
         && option.state === "ready" && option.source !== "manual" && option.origin === origin)),
     activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
-    setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
+    setup: async (...args) => (await loadDirectSetup()).directHttpsSetup(...args),
     refresh: () => readPresence().catch(() => {}),
   });
   const updateHint = host.querySelector("[data-direct-update]");

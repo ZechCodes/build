@@ -230,7 +230,7 @@ const offer = {
       { id: "opus", label: "Opus", supports_effort: true, efforts: ["high"] },
       { id: "sonnet", label: "Sonnet", supports_effort: false },
     ], efforts: ["low", "high"] },
-    { id: "codex", models: [{ id: "gpt", label: "GPT", supports_effort: true }], efforts: ["medium"] },
+    { id: "codex_app_server", models: [{ id: "gpt", label: "GPT", supports_effort: true }], efforts: ["medium"] },
   ],
 };
 const greeting = { api_version: "3.24.0", capabilities: ["bridge.epoch"], bridge_epoch: "epoch", journal_incarnation: "journal" };
@@ -320,7 +320,7 @@ it.each(["WebRTC", "HTTPS"])("fills the second project's open New task model and
   choose("choice-model", "opus");
   expect(values("effort")).toEqual(["", "high"]);
   choose("choice-effort", "high");
-  choose("choice-provider", "codex");
+  choose("choice-provider", "codex_app_server");
   expect(values("model")).toEqual(["", "gpt"]);
   expect(values("effort")).toEqual(["", "medium"]);
   expect(selectField("choice-model").value).toBe("");
@@ -332,7 +332,7 @@ it.each(["WebRTC", "HTTPS"])("fills the second project's open New task model and
   await called(callRpc, () => callRpc.mock.calls.some(([method]) => method === "tasks.create"));
   expect(callRpc).toHaveBeenCalledWith("tasks.create", expect.objectContaining({
     project_id: "proj-2",
-    assignee: { kind: "new_workspace", provider: "codex", model: "gpt", effort: "medium" },
+    assignee: { kind: "new_workspace", provider: "codex_app_server", model: "gpt", effort: "medium" },
   }));
 });
 

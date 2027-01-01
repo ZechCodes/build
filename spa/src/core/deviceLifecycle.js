@@ -55,6 +55,7 @@ function createOwner(deviceId) {
   let lastBlock = null;
   let securityStop = null;
 
+  const retryingAfter = () => state === "away" && lastBlock?.startsWith("http-") ? lastBlock : null;
   const snapshot = () => ({
     state,
     session: bundle?.session || null,
@@ -65,7 +66,7 @@ function createOwner(deviceId) {
     // Retrying releases the block for dialers. The picker and ring can
     // still explain the last HTTPS failure until adoption or a new mark.
     blocked: state === "away" ? null : lastBlock,
-    retryingAfter: state === "away" && lastBlock?.startsWith("http-") ? lastBlock : null,
+    retryingAfter: retryingAfter(),
     securityStop,
   });
 

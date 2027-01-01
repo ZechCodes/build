@@ -14,6 +14,10 @@ function requireSetupSupport(context) {
   }
 }
 
+function needsBrowserCheck(request, reply) {
+  return request.action === "test" && request.diagnostics === true && reply.ok === true;
+}
+
 export async function directHttpsSetup(deviceId, request, { signal } = {}) {
   const epoch = App.accountEpoch;
   const row = () => App.devices.find(d => d.id === deviceId && d.approved !== false);
@@ -63,7 +67,7 @@ export async function directHttpsSetup(deviceId, request, { signal } = {}) {
     }
     if (result.pending) throw setupError("timeout");
     const reply = proof.open(result.sealed);
-    if (request.action !== "test" || request.diagnostics !== true || reply.ok !== true) return reply;
+    if (!needsBrowserCheck(request, reply)) return reply;
     const browser = await browserCheck(request.origin, reply.probe, signal);
     check();
     return { ok: true, browser };

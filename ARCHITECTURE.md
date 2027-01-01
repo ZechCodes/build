@@ -82,6 +82,43 @@ See [Connection state machine](#connection-state-machine) for selection policy,
 [REST and Application SSE](#rest-and-application-sse) for the HTTP lifecycle
 and [Terminal WebSockets](#terminal-websockets) for the terminal route.
 
+### Independent connection grants
+
+Account admission, approval and ownership still gate every route. The issuer
+reads `AccountPolicy.build_webrtc` (default true within those gates) and
+`build_tunnel` independently. An explicit false denies the corresponding
+service. A null tunnel override inherits legacy `tunnel_access` or the
+[invite rollout](skriftapp/README.md#independent-grants-rollout). The
+migration leaves existing false policies denied for operator review. Neither
+the Build role nor the preview plan enables a service. Grant revisions are
+audited independently. The heartbeat combines revisions into a change hint
+that prompts another claim.
+
+The bridge adds `independent_rtc: true` inside the signed one-use
+`hosted-tunnel-claim` proof. Challenge binding, the proof-only request body
+and strict reply JSON stay compatible. The issuer matches device, owner,
+creation time and authorization epoch. Every valid claim replaces support.
+Only literal true counts. Revocation removes the report. The issuer echoes
+`X-Build-RTC-Independent: true` alongside `X-Build-RTC-Allowed`. Only a
+positive pair of headers permits simultaneous signaling after hosted
+readiness. A legacy answer restores bootstrap behavior. No application
+wire version or relay protocol changes.
+
+The issuer checks WebRTC at gateway and ICE mint, renewable session binding,
+TURN credential release, session checks and relay admission and routing.
+A WebRTC withdrawal queues outstanding logins for revocation. The worker
+also reconciles missed withdrawals. Existing peer authorization, heartbeat
+refusal and outage bounds still apply. A tunnel withdrawal fences hosted
+claims and HTTP grants and lets normal cleanup run. It leaves personal
+registrations alone.
+
+A bridge that has signed support once requires explicit tunnel setup for
+this pairing, even after a bridge downgrade. A capability report allocates
+nothing. Pending and ready assignments retain their hostname and generation.
+The existing setup action reserves a slot. Using the tunnel requires a
+separate choice and Cloudflare disclosure. Legacy pairings keep their
+previous provisioning policy.
+
 ### Connection usage
 
 The issuer reports the **Invite preview** allowances of 10 GB of TURN egress
@@ -8886,11 +8923,11 @@ not the protocol, sessions or network behavior.
   `/ws/device` (default `wss://relay.getbuild.ing`, `DEFAULT_RELAY_URL` in
   `bridge/src/config.rs`) and authenticates with the device's Ed25519 identity.
   `relay_forever` in `bridge/src/main.rs` reconnects with backoff while the
-  local RTC gate is open. A hosted bridge keeps bootstrap signaling until its
-  enabled HTTPS endpoint registration is acknowledged. That acknowledgement
-  closes signaling and fences new dials, and the persisted latch restores the
-  fence for the same pairing after restart. Established WebRTC channels can
-  finish. Bridges without hosted access and personal bridges retain the existing reconnect behavior.
+  local RTC gate is open. With a legacy issuer, a hosted bridge closes
+  bootstrap signaling when its HTTPS registration is acknowledged. The
+  persisted latch restores that fence on restart. With a compatible issuer
+  and bridge, the signed claim below lets signaling stay up alongside HTTPS.
+  A local HTTPS acknowledgement cannot override an issuer denial.
 - **Relay broker**: `bridge/src/bin/relay.rs` and `bridge/src/relay_server.rs`
   serve `/ws/device`, `/ws/client` and `/health`. They validate against skriftapp
   over `/internal/*` and forward opaque envelopes for WebRTC signaling.
@@ -9225,7 +9262,10 @@ relay contract.
 2. `GET /api/devices` returns `{devices, transport_policy}` for the authenticated
    account. Each device includes `device_id`, `approved`, `status`,
    `transport_public_key_b64` and a `transport` projection with `source`,
-   `rtc_allowed`, `reason`, `origin` and `assignment_revision`. The top-level
+   `rtc_allowed`, `reason`, `origin` and `assignment_revision`. On compatible
+   pairings it also contains `build_webrtc` for the picker. Released clients
+   still read the legacy `rtc_allowed`. The relay's internal device lookup
+   receives the live decision under its existing `rtc_allowed` key. The top-level
    `transport_policy` carries `tunnel_access` and `promotion_revision` for
    the disclosure. Older issuers omit that metadata. Presence and transport
    keys come from this listing. `status` is `online` iff the
@@ -11509,8 +11549,10 @@ Terminal ownership for HTTPS devices is negotiated separately below.
 `spa/src/core/deviceTransportSelection.js` projects the authenticated device
 list and Add by URL settings into the Connection picker. Actions, files,
 terminals, wake and voice use the resulting selection. The app renders the
-list from disk before refreshing. The [hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-still supplies the WebRTC decision and the legacy personal or hosted endpoint.
+list from disk before refreshing. The [pairing decision](#independent-connection-grants)
+`transport.build_webrtc` takes precedence when present. If absent, the picker
+uses `transport.rtc_allowed`. A saved choice remains pinned. A new independent
+listing alone never imports a tunnel as the default.
 The device listing also includes per-address HTTPS registrations. Only an
 explicit direct termination declaration on a current registration can create
 a Direct HTTPS option. Unknown termination still requires tunnel consent.

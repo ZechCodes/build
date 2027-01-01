@@ -97,16 +97,46 @@ Separate admission, device approval, signaling, `build_webrtc` and `build_tunnel
 
 | Population | Rollout |
 | --- | --- |
-| Active redeemed invite | Both grants after rollout gates, respecting explicit denials. A grant never creates a tunnel or disables WebRTC. Hosted setup requires a supported Linux bridge. |
+| Active redeemed invite | WebRTC by default. The issuer switch `BUILD_INVITE_TUNNELS=1` adds setup on a compatible Linux bridge after capacity approval. The switch defaults off. No new grant creates a tunnel or disables WebRTC. |
 | Existing `tunnel_access=true` member | Grant both. Preserve assignments, generations, hostnames and personal addresses. Require a deliberate tunnel pick on upgrade. |
-| Existing `tunnel_access=false` member | Preserve WebRTC. Distinguish audited denials from defaults before enabling tunnel setup. Hold ambiguous cases for operator review. |
+| Existing `tunnel_access=false` member | Preserve WebRTC. Migration records a tunnel denial on existing false policy rows, including ambiguous ones. A missing policy row can inherit the invite default. A previous legacy withdrawal stays denied. |
 | Active Skrift administrator without invite | Preserve existing access and grants explicitly. Build `account_type` confers neither. |
 | Never invited | No grants. No app access until the final bridge-only stage. |
 | Disabled, revoked or removed | Deny access, including after opening bridge-only sign-in. |
 
-**First release.** Project existing `transport`, `transport_policy` and URL settings into the picker. Show Build WebRTC, a registered personal address and an existing hosted tunnel wherever present. Persist the choice even if only one route works. Keep existing explicit URL settings but require tunnel disclosure where consent is missing. Honor `rtc_allowed`, showing the issuer restriction on a disabled option. Until support is advertised, offer only the existing verified flows. Never infer support from a timeout or send speculative parameters.
+**Independent grants (#944).** Migration `ce359d17a944` adds independent
+account grants and revisions. Existing legacy grants remain the source of
+inherited access. Never copy new defaults into `tunnel_access`. The operator
+can grant or deny either service with an audited change. The previous
+issuer can read and write the expanded schema. See the [release order and
+rollback boundary](../../skriftapp/README.md#independent-grants-rollout).
 
-**Migration.** Keep the old single endpoint, claim header, `promotion_revision` and `hosted_ready_once` behavior for legacy pairings. Never copy new defaults into `tunnel_access`. Backfill one endpoint ID and restrict old writes to that slot. Keep legacy mints subject to current grants and limits. Require upgrades for new capabilities. Once migrated, reject old mode writes, unscoped authority, legacy offers and automatic tunnel selection. Preserve this minimum on rollback. Stop new setup first and keep cleanup and revocation running.
+| Combination | Effective behavior |
+| --- | --- |
+| Older issuer, any bridge | The issuer ignores the extra claim in the signed proof. Legacy response headers and HTTPS acknowledgement enforce bootstrap. |
+| Current issuer, older bridge | Missing or malformed support restores the old WebRTC rule on the next valid claim. Preserve any existing assignment. A pairing that once required explicit setup keeps that restriction. |
+| Current issuer and bridge, older app | Stable legacy `transport.rtc_allowed`, origin, source and promotion disclosure. An older app does not see a reason to leave its tunnel. |
+| Current issuer, bridge and picker | A signed `independent_rtc: true` final claim enables the pairing's additive `transport.build_webrtc`. Automatic can use Direct HTTPS and WebRTC. A saved pin stays pinned. Each tunnel requires a separate choice. |
+| Either supported relay | The issuer supplies its live decision under `rtc_allowed` for device admission and owner routing checks. No new relay or application wire format. |
+
+The new decision is advisory in the app. Gateway and ICE issuance, renewable
+sessions, TURN release and revocation recheck authority on the issuer. Only
+legacy bootstrap consults `BUILD_RTC_BOOTSTRAP`, personal configuration and
+`hosted_ready_once`. Losing a grant affects just that service. The heartbeat
+revision prompts a fresh claim. A bridge must receive affirmative permission
+and the independent header to keep signaling after hosted readiness.
+
+**Setup.** A capability report alone reserves no resources. The existing
+owner action binds a reservation to the signed mode revision. After an
+upgrade a pending or ready assignment keeps its generation, hostname and
+credentials. Disabling invite expansion preserves those reservations.
+Provisioning for untouched legacy pairings still follows the legacy switch.
+Never use promotion or setup confirmation as consent to send traffic.
+
+**Later stages.** Require upgrades for new endpoint and private ICE
+capabilities. Once migrated, reject old mode writes, unscoped authority,
+legacy offers and automatic tunnel selection. Preserve this minimum on
+rollback. Stop new setup first and keep cleanup and revocation running.
 
 Version pre-dial reports separately from [application wire capabilities](../../ARCHITECTURE.md#wire-versioning-and-capabilities). Gate settings and invalidations by named verbs and subscription kinds. Update minor version, hello, opening and contract fixtures. Verify JS, Rust and reference interoperability.
 
@@ -148,7 +178,7 @@ Each row can ship in small reviews. Start observation and the picker together. R
 | 1. Picker | Existing APIs only. Show and save current choices on web and desktop. | Legacy issuer restrictions, cache and reader consent. |
 | 2. Direct HTTPS | Develop endpoint migration, owner proofs and CLI alongside 1. Ship app setup and certificate reload after 1. Add concurrent addresses and personal tunnels next. | Grant isolation, certificate rotation and lockout. |
 | 3. Own STUN/TURN | Develop signaling after the owner proof contract in 2. Ship after 2 with sealed discovery and private settings. | Unauthorized server requests and credential disclosure. |
-| Independent grants | Prepare in parallel with 2. Activate per pairing after picker and compatible signaling. | Legacy automatic provisioning or transport lockout. |
+| Independent grants | Implemented in #944. Activate per pairing after picker and compatible signaling. Invite-based tunnel expansion remains off by default. | Legacy automatic provisioning or transport lockout. |
 | Limits and idle release | In parallel after grants. TURN requires measurements checked against provider totals. Tunnel release requires endpoint isolation, client activity evidence and approved policy. | Overspend, false inactivity and dangling DNS. |
 | Last. Bridge-only access | After the invited alpha runs reliably, review recovery, costs and failure rates. Ship behind a separate switch. | Re-admitting revoked users or leaking paid services. |
 

@@ -6237,7 +6237,8 @@ operation. The bridge reads that journal at startup before run recovery. It
 reuses the workspace and Git source reservations and stops idle agents and
 terminals after preflight. Source directories added after workspace creation
 carry explicit provenance. Shared and unrecoverable additions stay in place.
-Legacy records without provenance receive the inherited-directory checks.
+Legacy directory IDs matching their recorded addition mounts also identify
+additions. Other legacy records receive the inherited-directory checks.
 
 Suspension requires a verifiably clean, named checkout. It reports dirty
 files, stashes, ongoing Git operations and unsafe paths with actions to fix

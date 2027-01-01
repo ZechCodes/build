@@ -495,7 +495,10 @@ impl AppState {
             .get(&workspace_id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {workspace_id}"))?;
-        if let Some(run_id) = self.workspace_conversation_owner(&workspace) {
+        if let Some(run_id) = self.workspace_conversation_owner(&workspace).filter(|_| {
+            workspace.status == crate::workspace::WorkspaceStatus::Ready
+                || workspace.suspension.is_some()
+        }) {
             return Ok(json!({
                 "workspace_id": workspace_id,
                 "entity_id": run_id,

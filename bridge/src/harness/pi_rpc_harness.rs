@@ -1,4 +1,4 @@
-//! Build's headless Pi carrier for Linux bridges and isolated fixtures.
+//! Build's headless Pi carrier for Linux and macOS bridges and isolated fixtures.
 
 use std::path::{Path, PathBuf};
 
@@ -296,7 +296,9 @@ impl Harness for PiRpcHarness {
         _options: &SpawnOptions,
         _context: &HarnessContext,
     ) -> Result<HarnessSpec, HarnessError> {
-        Err(HarnessError::Unsupported("Pi RPC requires Linux.".into()))
+        Err(HarnessError::Unsupported(
+            "Pi RPC requires Linux or macOS.".into(),
+        ))
     }
 
     fn open_session(&self, request: SessionOpenRequest) -> Result<OpenedSession, HarnessError> {
@@ -307,7 +309,9 @@ impl Harness for PiRpcHarness {
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = request;
-            Err(HarnessError::Unsupported("Pi RPC requires Linux.".into()))
+            Err(HarnessError::Unsupported(
+                "Pi RPC requires Linux or macOS.".into(),
+            ))
         }
     }
 

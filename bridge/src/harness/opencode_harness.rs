@@ -357,5 +357,5 @@ impl Harness for OpenCodeHarness {
 }
 
 fn platform() -> HarnessError {
-    HarnessError::Unsupported("The private OpenCode harness requires Linux.".into())
+    HarnessError::Unsupported("OpenCode requires Linux or macOS.".into())
 }

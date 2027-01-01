@@ -1,4 +1,4 @@
-//! Private Linux transport for Pi's native RPC and MCP.
+//! Native transport for Pi's native RPC and MCP.
 
 mod catalog;
 mod dialogs;

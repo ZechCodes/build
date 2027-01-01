@@ -376,7 +376,7 @@ mod tests {
     fn lease_closed_before_launch_never_starts_an_agent() {
         let (reader, writer) = io::pipe().unwrap();
         drop(writer);
-        let mut command = crate::core_dump::command("/bin/true");
+        let mut command = crate::core_dump::command("/usr/bin/true");
         let error = supervise(&mut command, &reader, true).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }

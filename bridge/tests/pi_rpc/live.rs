@@ -56,8 +56,10 @@ fn native_pi_rpc_scopes_tools_and_reaps_the_process_tree() {
 
 fn isolated(binary: &Path, home: &Path, mode: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
+    let bridge = std::env::var_os("BUILD_TEST_BRIDGE_BIN").unwrap_or_else(|| BRIDGE.into());
     command
         .env_clear()
+        .env("BUILD_TEST_BRIDGE_BIN", bridge)
         .env("HOME", home)
         .env("PI_CODING_AGENT_DIR", home.join("pi"))
         .env("XDG_CACHE_HOME", home.join("cache"))
@@ -92,7 +94,7 @@ async fn case(mode: &str) {
     let daemon = UnixListener::bind(&daemon_socket).unwrap();
     let context = HarnessContext {
         channel: Channel::Prod,
-        bridge_exe: PathBuf::from(BRIDGE),
+        bridge_exe: PathBuf::from(std::env::var_os("BUILD_TEST_BRIDGE_BIN").unwrap()),
         mcp_socket: daemon_socket,
         state_root: home.join("build-state"),
     };

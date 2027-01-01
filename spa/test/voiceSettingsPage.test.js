@@ -62,9 +62,9 @@ const precedes = (first, second) =>
   Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 const describesSwitch = (note) => enableSwitch().getAttribute("aria-describedby").split(" ").includes(note.id);
 
-it("says the model is separate and noncommercial before the switch", () => {
+it("says the model is separate and has its own terms before the switch", () => {
   const licence = root.querySelector("#voice-agent-licence-note");
-  expect(licence?.textContent).toMatch(/noncommercial use only/);
+  expect(licence?.textContent).toMatch(/makers set the terms/);
   expect(licence.textContent).toMatch(/isn't part of Build/);
   expect(licence.textContent).toMatch(/your own device/);
   expect(precedes(licence, enableSwitch())).toBe(true);

@@ -788,7 +788,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 
 - **Goal** — Publish measured limits, startup including warmup, recovery and rollback instructions.
 - **Depends** — V1–V5 for the full matrix. Qualify only paths demonstrated.
-- **Owns** — `docs/voice-agent.md`, architecture notes, checklist and `fixtures/voice/`.
+- **Owns** — `docs/how-to/voice-agent.md`, architecture notes, checklist and `fixtures/voice/`.
 - **Tests** — Recorded or synthetic NVIDIA contract fixture, timing and memory trials, compatibility,
   security checklist and **Human B**. Separate #1885's lab figures from end-to-end results.
 - **Parallel** — Prepare fixtures and measurements alongside V2–V5.

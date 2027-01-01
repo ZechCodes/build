@@ -64,9 +64,9 @@ const type = (selector, value) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const choosePlacement = (value) => {
-  const radio = field(`[name=inbox-create-placement][value=${value}]`);
-  radio.checked = true;
-  radio.dispatchEvent(new Event("change", { bubbles: true }));
+  const select = field("[name=workspace]");
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
 };
 const pick = (value) => {
   picker().value = value;
@@ -103,18 +103,46 @@ afterEach(async () => {
 });
 
 describe("the project picker", () => {
-  it("opens on the inbox's filter, lists projects by name and offers a new one", async () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [true, ["Choose a project", "Atlas", "Build", "New project…"]],
+    [false, ["Choose a project", "New project…", "Atlas", "Build"]],
+  ])("keeps the filter and puts creation within reach (base-select supported: %s)", async (supported, labels) => {
+    vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => supported });
     await open("agent", { projectKey: "dev-1/proj-1" });
     expect(field("#inbox-create-title").textContent).toBe("New agent");
     expect(picker().value).toBe("dev-1/proj-1");
     expect([...picker().options].map((option) => option.textContent.trim()))
-      .toEqual(["Choose a project", "Atlas", "Build", "New project…"]);
+      .toEqual(labels);
+  });
+
+  it.each([
+    [true, ["Project (no workspace)", "HR", "wire", "New workspace…"]],
+    [false, ["Project (no workspace)", "New workspace…", "HR", "wire"]],
+  ])("offers workspace placement in a single menu (base-select supported: %s)", async (supported, labels) => {
+    vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => supported });
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    expect(field('input[type="radio"]')).toBeNull();
+    const select = field("[name=workspace]");
+    expect(select.value).toBe("project");
+    expect([...select.children].map(el => el.label || el.tagName)).toEqual(labels);
+  });
+
+  it.each(["project", "new_workspace"])("keeps real workspace %s distinct from the special choices", async (id) => {
+    await open("agent", { projectKey: "dev-1/proj-1", workspaces: [{ id, name: id, projectKey: "dev-1/proj-1" }] });
+    choosePlacement(`workspace:${id}`);
+    field("form").requestSubmit();
+    await flush();
+    expect(mocks.call.mock.calls[0].slice(0, 2)).toEqual(["workspace.ensure_conversation", { workspace_id: id }]);
   });
 
   it("asks for a project when there is no filter and more than one", async () => {
     await open("agent");
     expect(picker().value).toBe("");
-    expect(field("[data-create-panel]").hidden).toBe(true);
+    expect(field("[name=workspace]").disabled).toBe(true);
+    expect(field("[name=workspace]").closest("[hidden]")).toBeNull();
+    expect(field(".inbox-create-agent")).toBeNull();
   });
 });
 
@@ -122,11 +150,9 @@ describe("making an agent", () => {
   it("never carries a workspace assignment into a different project", async () => {
     const other = { id: "ws-2", name: "other", projectKey: "dev-1/proj-2" };
     await open("agent", { projectKey: "dev-1/proj-1", workspaces: [...workspaces, other] });
-    choosePlacement("workspace");
-    type("[name=workspace]", "ws-1");
+    choosePlacement("workspace:ws-1");
     pick("dev-1/proj-2");
-    expect(field("[name=inbox-create-placement]:checked").value).toBe("project");
-    expect(field("[name=workspace]").value).toBe("");
+    expect(field("[name=workspace]").value).toBe("project");
   });
 
   describe("on a device that keeps levels", () => {
@@ -284,7 +310,7 @@ describe("making an agent", () => {
         await new Promise((done) => setTimeout(done, 220));
         await flush(20);
         await open("agent");
-        expect(field("[name=inbox-create-placement]:checked").value).toBe("new_workspace");
+        expect(field("[name=workspace]").value).toBe("new_workspace");
         expect(field("[name=workspace-label]").value).toBe("second");
         expect(mocks.navigate).not.toHaveBeenCalled();
         expect(methods().filter((method) => method === "workspace.create")).toHaveLength(1);
@@ -340,10 +366,7 @@ describe("making an agent", () => {
 
   it("joins an existing workspace", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
-    choosePlacement("workspace");
-    const select = field("[name=workspace]");
-    select.value = "ws-1";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    choosePlacement("workspace:ws-1");
     field("form").requestSubmit();
     await flush();
     expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
@@ -352,8 +375,9 @@ describe("making an agent", () => {
 
   it("will not cut a new workspace without a name", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
+    field("[name=workspace]").focus();
     choosePlacement("new_workspace");
-    expect(field("[name=workspace-label]").closest("[data-for]").hidden).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(field("[name=workspace-label]")));
     field("form").requestSubmit();
     await flush();
     expect(field(".inbox-create-error").textContent).toBe("A new workspace needs a name.");
@@ -377,8 +401,8 @@ describe("making an agent", () => {
     field("form").requestSubmit();
     await flush();
     expect(field(".inbox-create-error").textContent).toBe("The device is busy.");
-    expect(field("[name=inbox-create-placement]:checked").value).toBe("workspace");
-    expect(field("[name=workspace]").value).toBe("ws-new");
+    expect(field("[name=workspace]").value).toBe("workspace:ws-new");
+    expect(field("[name=workspace]").selectedOptions[0].label).toBe("fresh");
 
     mocks.call.mockClear();
     mocks.call.mockImplementation(async (method) => answers[method]);
@@ -470,7 +494,7 @@ describe("making an agent", () => {
 
     await open("agent");
     expect(picker().value).toBe("dev-1/proj-1");
-    expect(field("[name=inbox-create-placement]:checked").value).toBe("new_workspace");
+    expect(field("[name=workspace]").value).toBe("new_workspace");
     expect(field("[name=workspace-label]").value).toBe("half-typed");
   });
 });
@@ -607,8 +631,9 @@ describe("making a project on the way", () => {
 
     it("adds a project worker after creating the first project with no workspace", async () => {
       await makeProject("agent", { projects: [] });
-      expect(field("[name=inbox-create-placement]:checked").value).toBe("project");
-      expect(field("[name=inbox-create-placement][value=workspace]").disabled).toBe(true);
+      expect(field("[name=workspace]").value).toBe("project");
+      expect([...field("[name=workspace]").options].map(option => option.label)).toEqual(["Project (no workspace)", "New workspace…"]);
+      expect(field("[name=workspace] hr")).toBeNull();
       type("[name=agent-label]", "Keeper");
       field("form").requestSubmit();
       await flush();
@@ -632,8 +657,7 @@ describe("making a project on the way", () => {
     it("preselects the workspace a legacy wizard created with the project", async () => {
       const getProjects = () => [{ id: "proj-7", name: "Nova", deviceId: "dev-1", projectKey: "dev-1/proj-7" }];
       await makeProject("agent", { projects: [], getProjects, workspaceId: "ws-7" });
-      expect(field("[name=inbox-create-placement]:checked").value).toBe("workspace");
-      expect(field("[name=workspace]").value).toBe("ws-7");
+      expect(field("[name=workspace]").value).toBe("workspace:ws-7");
     });
   });
 });

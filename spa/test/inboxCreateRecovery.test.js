@@ -122,14 +122,11 @@ const type = (selector, value) => {
   field(selector).value = value;
   field(selector).dispatchEvent(new Event("input", { bubbles: true }));
 };
-const placeIn = (placement) => {
-  field(`[name=inbox-create-placement][value=${placement}]`).checked = true;
-  field(`[name=inbox-create-placement][value=${placement}]`).dispatchEvent(new Event("change", { bubbles: true }));
-};
-const chooseWorkspace = (id) => {
-  placeIn("workspace");
-  field("[name=workspace]").value = id;
-  field("[name=workspace]").dispatchEvent(new Event("change", { bubbles: true }));
+const PLACEMENT_VALUES = { project: "project", workspace: "workspace:ws-1", new_workspace: "new_workspace" };
+const placeIn = (placement, form = field("form")) => {
+  const picker = form.querySelector("[name=workspace]");
+  picker.value = PLACEMENT_VALUES[placement];
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
 };
 const pressCreate = async () => {
   field("form").requestSubmit();
@@ -145,22 +142,17 @@ const paramsOf = (method) => asked.filter(([name]) => name === method).map(([, p
 const recovery = () => field("[data-create-recovery]");
 const error = () => field(".inbox-create-error").textContent;
 
-const FILL = {
-  project: () => placeIn("project"),
-  workspace: () => chooseWorkspace("ws-1"),
-  new_workspace: () => { placeIn("new_workspace"); type("[name=workspace-label]", "fresh"); },
-};
 const fill = (placement, name = "Rail") => {
-  FILL[placement]();
+  placeIn(placement);
+  if (placement === "new_workspace") type("[name=workspace-label]", "fresh");
   type("[name=agent-label]", name);
 };
 
 /** The form still shows what `fill(placement)` put in it. */
 function expectDraft(placement) {
   expect(field("form").closest("[hidden]")).toBe(null);
-  expect(field("[name=inbox-create-placement]:checked").value).toBe(placement);
+  expect(field("[name=workspace]").value).toBe(PLACEMENT_VALUES[placement]);
   expect(field("[name=agent-label]").value).toBe("Rail");
-  if (placement === "workspace") expect(field("[name=workspace]").value).toBe("ws-1");
   if (placement === "new_workspace") expect(field("[name=workspace-label]").value).toBe("fresh");
 }
 
@@ -232,7 +224,7 @@ afterEach(async () => {
 });
 
 describe("a reload while the agent is being added", () => {
-  it.each(Object.keys(FILL))("finishes the %s create under its own creation id", async (placement) => {
+  it.each(Object.keys(PLACEMENT_VALUES))("finishes the %s create under its own creation id", async (placement) => {
     answers["agent.add"] = never;
     await open({ projectKey: "dev-1/proj-1" });
     fill(placement);
@@ -330,7 +322,7 @@ describe("a new workspace on a bridge that keeps durable writes", () => {
     await pressCreate();
     expect(methods()).toEqual([]);
 
-    chooseWorkspace("ws-1");
+    placeIn("workspace");
     await pressCreate();
     expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
     expect(paramsOf("agent.add")[0]).toMatchObject({ creation_id: creationId, name: "Rail" });
@@ -366,7 +358,7 @@ describe("a new workspace on a bridge that cannot say what became of it", () => 
     await pressCreate();
     expect(error()).toContain("may already exist");
     expect(methods()).toEqual([]);
-    chooseWorkspace("ws-1");
+    placeIn("workspace");
     await pressCreate();
     expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
   });
@@ -460,7 +452,7 @@ describe("what is saved", () => {
     expect(field("[name=workspace-label]").value).toBe("fresh");
   });
 
-  it.each(Object.keys(FILL).flatMap((placement) => [[placement, "with"], [placement, "without"]]))(
+  it.each(Object.keys(PLACEMENT_VALUES).flatMap((placement) => [[placement, "with"], [placement, "without"]]))(
     "keeps the %s draft in view and says why when its create could not be saved, %s browser locks", async (placement, locks) => {
       if (locks === "without") delete navigator.locks;
       const put = IDBObjectStore.prototype.put;
@@ -557,7 +549,7 @@ describe("two live tabs", () => {
     expect(field("[name=agent-label]").value).toBe("Rail");
     first.form.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
-    chooseWorkspace("ws-1");
+    placeIn("workspace");
     await pressCreate();
     await confirm();
     await flush();
@@ -586,15 +578,12 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
   beforeEach(() => { if (!locks) delete navigator.locks; });
 
   const saved = () => new Promise((done) => setTimeout(done, 250));
-  const place = (form, placement, workspaceId = "") => {
-    form.querySelector(`[name=inbox-create-placement][value=${placement}]`).checked = true;
-    form.querySelector("[name=workspace]").value = workspaceId;
+  const place = (form, placement) => {
     if (placement === "new_workspace") form.querySelector("[name=workspace-label]").value = "stale";
-    form.dispatchEvent(new Event("change"));
+    placeIn(placement, form);
   };
   const submit = (form) => form.dispatchEvent(new Event("submit", { cancelable: true }));
   const errorIn = (form) => form.querySelector(".inbox-create-error").textContent;
-  const STALE_MOVES = { project: ["project"], workspace: ["workspace", "ws-1"], new_workspace: ["new_workspace"] };
 
   /** Two tabs on one unsent draft, so both forms hold the same creation id. */
   const sameDraftTwice = async () => {
@@ -607,26 +596,26 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     return form;
   };
 
-  it.each(Object.keys(STALE_MOVES))("sends nothing when a stale tab submits a finished create again, to a %s", async (placement) => {
+  it.each(Object.keys(PLACEMENT_VALUES))("sends nothing when a stale tab submits a finished create again, to a %s", async (placement) => {
     const stale = await sameDraftTwice();
     await pressCreate();
     await flush();
     expect(bridge.agents.size).toBe(1);
     const before = asked.length;
 
-    place(stale, ...STALE_MOVES[placement]);
+    place(stale, placement);
     submit(stale);
     await flush();
     expect(asked.slice(before)).toEqual([]);
     expect([bridge.workspaces.length, bridge.agents.size]).toEqual([0, 1]);
     expect(errorIn(stale)).toContain("already");
     expect(stale.querySelector(".inbox-create-error").hidden).toBe(false);
-    expect(stale.querySelector("[name=inbox-create-placement]:checked").value).toBe(placement);
+    expect(stale.querySelector("[name=workspace]").value).toBe(PLACEMENT_VALUES[placement]);
     expect(stale.querySelector("[name=agent-label]").value).toBe("Rail");
     expect(stale.querySelector("[data-create-recovery]").hidden).toBe(false);
   });
 
-  it.each(Object.keys(STALE_MOVES))("cuts one workspace when a stale tab submits to a %s while the request is in flight", async (placement) => {
+  it.each(Object.keys(PLACEMENT_VALUES))("cuts one workspace when a stale tab submits to a %s while the request is in flight", async (placement) => {
     let answer;
     answers["workspace.create"] = ({ name }) => new Promise((done) => { answer = () => done(madeWorkspace("ws-new", name)); });
     const stale = await sameDraftTwice();
@@ -634,7 +623,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     await pressCreate();
     expect(methods()).toEqual(["workspace.create"]);
 
-    place(stale, ...STALE_MOVES[placement]);
+    place(stale, placement);
     submit(stale);
     await flush();
     expect(methods()).toEqual(["workspace.create"]);
@@ -663,7 +652,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
 
   it("lets one of two simultaneous submissions choose the destination", async () => {
     const other = await sameDraftTwice();
-    place(other, "workspace", "ws-1");
+    place(other, "workspace");
     submit(other);
     submit(field("form"));
     await flush(60);
@@ -681,7 +670,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     await reload();
     answers["agent.add"] = addAgent;
     await open();
-    chooseWorkspace("ws-1");
+    placeIn("workspace");
     await pressCreate();
     expect(asked).toEqual([]);
     expect(error()).toContain("nothing was sent");
@@ -702,7 +691,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     fill("project");
     await pressCreate();
     const before = asked.length;
-    chooseWorkspace("ws-1");
+    placeIn("workspace");
     await pressCreate();
     expect(asked.slice(before)).toEqual([]);
     expect(bridge.agents.size).toBe(1);
@@ -723,7 +712,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     await pressCreate();
     expect(error()).toBe("The device is busy.");
     answers["agent.add"] = addAgent;
-    chooseWorkspace("ws-1");
+    placeIn("workspace");
     await pressCreate();
     expect([...bridge.agents.keys()]).toEqual([expect.stringContaining("run-ws-1 ")]);
   });
@@ -737,7 +726,7 @@ it("stops a tab whose workspace is confirmed after another tab sent the create e
   await pressCreate();
   const waiting = await openTab({ durable: true });
   await open();
-  chooseWorkspace("ws-1");
+  placeIn("workspace");
   await pressCreate();
   await confirm();
   await flush(60);
@@ -798,7 +787,7 @@ describe.each([["with", true], ["without", false]])("a newer draft saved in anot
 
   const expectSecond = () => {
     expect(field("[name=agent-label]").value).toBe("Second");
-    expect(field("[name=workspace]").value).toBe("ws-1");
+    expect(field("[name=workspace]").value).toBe("workspace:ws-1");
     expect(recovery().hidden).toBe(true);
   };
 

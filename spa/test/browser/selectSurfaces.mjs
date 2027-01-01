@@ -20,7 +20,7 @@ export const SELECT_SOURCES = {
   "core/dynamicModelPicker.js": "dynamic model picker",
   "core/harnessDefaults.js": "local settings / workspace settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",
-  "core/inboxCreateAgentForm.js": "groupedInbox.test.js / workspace picker",
+  "core/inboxCreateAgentForm.js": "inboxCreateAgent.test.js / workspace picker",
   "core/inboxFilterPanel.js": "groupedInbox.test.js / type filter",
   "core/isolation.js": "device settings / project settings",
   "core/levelField.js": "alertBubblesLayout.test.js / level of a new agent or task",

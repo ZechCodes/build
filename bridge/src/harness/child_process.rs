@@ -74,10 +74,10 @@ pub(super) fn bind_parent(parent_env: &str) -> io::Result<()> {
 
 pub(super) enum NativeBinaryError {
     Unavailable,
-    NotElf,
+    NotNative,
 }
 
-pub(super) fn check_native_elf(binary: &std::path::Path) -> Result<(), NativeBinaryError> {
+pub(super) fn check_native_binary(binary: &std::path::Path) -> Result<(), NativeBinaryError> {
     use std::io::Read;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
@@ -99,7 +99,7 @@ pub(super) fn check_native_elf(binary: &std::path::Path) -> Result<(), NativeBin
     file.read_exact(&mut magic)
         .map_err(|_| NativeBinaryError::Unavailable)?;
     if magic != *b"\x7fELF" {
-        return Err(NativeBinaryError::NotElf);
+        return Err(NativeBinaryError::NotNative);
     }
     Ok(())
 }

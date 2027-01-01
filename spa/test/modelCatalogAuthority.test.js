@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createModelCatalog } from "../src/core/modelCatalog.js";
-import { dynamicModelIssue } from "../src/core/dynamicModelCatalog.js";
+import { dynamicDiscoveryNote, dynamicHarnesses, dynamicModelIssue } from "../src/core/dynamicModelCatalog.js";
 import { readCached, wipeCache, writeCached } from "../src/core/localCache.js";
 import { deviceModelsAddress } from "../src/core/settingsRecords.js";
 
@@ -12,6 +12,23 @@ const address = deviceModelsAddress("dev-a");
 let catalog;
 beforeEach(wipeCache);
 afterEach(() => catalog?.disposeModelCatalog());
+
+it.each([
+  ["pi_rpc", "unsupported_version", "Update Pi to a stable 1.x release (1.4.0 or newer)."],
+  ["opencode", "unsupported_version", "Update OpenCode to a stable 2.x release (2.6.7 or newer)."],
+  ["pi_rpc", "unavailable", "Check that Pi can run. If you installed Pi with npm, use Node.js 22.19.0 or newer."],
+  ["opencode", "unavailable", "Check that the native OpenCode executable is installed and can run."],
+  ["pi_rpc", "unknown", "Model discovery failed."],
+])("explains %s discovery error %s for defaults and saved models", (id, code, expected) => {
+  const [offer] = dynamicHarnesses({
+    dynamic_catalog_supported: true,
+    dynamic_harnesses_with_completeness: [
+      { id, complete: false, discovery: { state: "error", code }, providers: [] },
+    ],
+  }, "dev-a");
+  expect(dynamicDiscoveryNote(offer)).toBe(expected);
+  expect(dynamicModelIssue(offer, "saved/model")).toBe(expected);
+});
 
 it("rechecks the answer's authority at the cache write, and reasks after supersession", async () => {
   await writeCached(address, offering("cached"));

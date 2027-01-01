@@ -11,6 +11,7 @@ export const INPUT_SOURCES = {
   "commentPop.js": "comment popover",
   "core/agentMenuView.js": "toolbar agents",
   "core/agentRail.js": "new conversation",
+  "core/editAgent.js": "Edit agent name (covered by editAgentLayout)",
   "core/agentRolesPanel.js": "device settings",
   "core/alertCard.js": "alert answer (covered by alertPanelLayout browser test)",
   "core/captureDecision.js": "task controls",

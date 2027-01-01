@@ -100,6 +100,219 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
     assert!(git_answer(&checkout, &["stash", "list"]).contains("WIP"));
 }
 
+#[tokio::test]
+async fn suspension_refuses_a_working_agent_then_stops_the_workspace_terminal() {
+    use super::support::{agent_pid, call, insert_agent_tab, qa_state, DictatedSession};
+    use crate::harness::{AgentStatus, SessionStatusSnapshot};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let mut app = qa_state(&source, tmp.path());
+    app.term_shell = "/bin/sh".into();
+    let project = app.project_at(0).id.clone();
+    let id = workspace(&mut app, &project, "working");
+    let ws = app.workspaces.get(&id).unwrap().clone();
+    let checkout = &ws.directories[0];
+    let params = json!({ "workspace_id": id });
+    let owner = app.handle(req("workspace.ensure_conversation", params.clone()));
+    let owner = owner["result"]["entity_id"].as_str().unwrap();
+    let added = app.handle(req("agent.add", json!({ "entity_id": owner })));
+    let agent = added["result"]["agent"]["id"].as_str().unwrap();
+    let (status, observed) =
+        tokio::sync::watch::channel(SessionStatusSnapshot::new(AgentStatus::Working));
+    let agent_tab = insert_agent_tab(
+        &mut app,
+        &ws.root,
+        owner,
+        agent,
+        DictatedSession::reporting(AgentStatus::Working).watching_status(observed),
+    );
+    let state = app.shared();
+    let handler = AppState::handler(Arc::clone(&state));
+    let term = call(
+        &handler,
+        "term.create",
+        json!({ "workspace_id": id, "source_id": checkout.source_id }),
+    );
+    assert_eq!(term["ok"], true, "{term}");
+    let term_id = term["result"]["term_id"].as_str().unwrap();
+    let (term_tab, pid) = {
+        let app = state.lock().unwrap();
+        let key = app.tab_key_of_wire_id(term_id).unwrap();
+        let pid = agent_pid(app.session_registry.test_tab(&key).unwrap()).unwrap();
+        (key, pid)
+    };
+    let manifest = ws.root.join(crate::workspace::MANIFEST_FILE);
+    let before = std::fs::read(&manifest).unwrap();
+    let tracked = checkout.path.join("README.md");
+    let contents = std::fs::read(&tracked).unwrap();
+    let registrations = git_answer(&source, &["worktree", "list", "--porcelain"]);
+
+    for preview in [true, false] {
+        let refused = call(
+            &handler,
+            "workspace.suspend",
+            json!({ "workspace_id": id, "preview": preview }),
+        );
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("An agent is working"),
+            "{refused}"
+        );
+    }
+    assert_eq!(std::fs::read(&tracked).unwrap(), contents);
+    assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    assert_eq!(
+        git_answer(&source, &["worktree", "list", "--porcelain"]),
+        registrations
+    );
+    {
+        let app = state.lock().unwrap();
+        assert!(app.session_registry.test_tab(&agent_tab).unwrap().live);
+        assert_eq!(
+            agent_pid(app.session_registry.test_tab(&term_tab).unwrap()),
+            Some(pid)
+        );
+    }
+
+    status.send_replace(SessionStatusSnapshot::new(AgentStatus::Waiting));
+    let suspended = call(&handler, "workspace.suspend", params);
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert!(!checkout.path.exists());
+    assert!(state.lock().unwrap().tab_key_of_wire_id(term_id).is_err());
+    assert!(super::runtime::terminals::process_reaped(pid));
+}
+
+#[test]
+fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths =
+        ["clean", "dirty", "detached", "unborn"].map(|name| init_repo_named(tmp.path(), name));
+    let mut app = rooted(tmp.path());
+    let project = app.handle(req(
+        "project.create",
+        open_folder(json!({
+            "name": "multiple blockers",
+            "sources": paths.iter().map(|path| json!({ "path": path })).collect::<Vec<_>>(),
+        })),
+    ));
+    assert_eq!(project["ok"], true, "{project}");
+    let id = workspace(
+        &mut app,
+        project["result"]["project_id"].as_str().unwrap(),
+        "blocked",
+    );
+    let ws = app.workspaces.get(&id).unwrap().clone();
+    let [clean, dirty, detached, unborn] = ws.directories.as_slice() else {
+        panic!("expected four checkout directories");
+    };
+
+    let dirty_file = dirty.path.join("README.md");
+    std::fs::write(&dirty_file, "staged\n").unwrap();
+    git_in(&dirty.path, &["add", "README.md"]);
+    std::fs::write(&dirty_file, "unstaged\n").unwrap();
+    let dirty_git = git2::Repository::open(&dirty.path).unwrap();
+    let merge_head = dirty_git.path().join("MERGE_HEAD");
+    let merge_tip = format!("{}\n", git_answer(&dirty.path, &["rev-parse", "HEAD"]));
+    std::fs::write(&merge_head, &merge_tip).unwrap();
+    assert_eq!(dirty_git.state(), git2::RepositoryState::Merge);
+
+    git_in(&detached.path, &["checkout", "--detach"]);
+    let detached_tip = git_answer(&detached.path, &["rev-parse", "HEAD"]);
+    let nested = init_repo_named(&detached.path, "nested");
+    let nested_tip = git_answer(&nested, &["rev-parse", "HEAD"]);
+    git_in(
+        &unborn.path,
+        &["symbolic-ref", "HEAD", "refs/heads/unborn-fixture"],
+    );
+    let clean_file = clean.path.join("README.md");
+    let clean_contents = std::fs::read(&clean_file).unwrap();
+    let unborn_file = unborn.path.join("README.md");
+    let unborn_contents = std::fs::read(&unborn_file).unwrap();
+
+    let manifest = ws.root.join(crate::workspace::MANIFEST_FILE);
+    let before = std::fs::read(&manifest).unwrap();
+    let branch_and_checkout_state = |source: &Path| {
+        [
+            git_answer(
+                source,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname) %(objectname)",
+                    "refs/heads",
+                ],
+            ),
+            git_answer(source, &["worktree", "list", "--porcelain"]),
+        ]
+    };
+    let before_git = paths
+        .each_ref()
+        .map(|source| branch_and_checkout_state(source));
+
+    for preview in [true, false] {
+        let refused = app.handle(req(
+            "workspace.suspend",
+            json!({ "workspace_id": id, "preview": preview }),
+        ));
+        assert_eq!(refused["ok"], false, "{refused}");
+        let blockers = refused["details"]["blockers"].as_array().unwrap();
+        for (directory, reason) in [
+            (dirty, "There are staged changes."),
+            (dirty, "There are unstaged changes."),
+            (dirty, "Git operation is in progress."),
+            (detached, "HEAD is detached"),
+            (detached, "belongs to a nested repository."),
+            (unborn, "HEAD is unborn"),
+        ] {
+            assert!(
+                blockers
+                    .iter()
+                    .any(|entry| entry["directory"] == directory.name
+                        && entry["reason"].as_str().unwrap().contains(reason)),
+                "{} missing {reason} in {refused}",
+                directory.name,
+            );
+        }
+        assert!(
+            blockers
+                .iter()
+                .all(|entry| entry["directory"] != clean.name),
+            "{refused}"
+        );
+    }
+    assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    assert_eq!(
+        paths
+            .each_ref()
+            .map(|source| branch_and_checkout_state(source)),
+        before_git
+    );
+    for directory in &ws.directories {
+        assert!(directory.path.is_dir());
+        assert!(!crate::workspace::suspension::branch_protected(
+            &directory.source_path,
+            directory.branch.as_deref().unwrap(),
+        ));
+    }
+    assert_eq!(std::fs::read(&clean_file).unwrap(), clean_contents);
+    assert_eq!(std::fs::read(&dirty_file).unwrap(), b"unstaged\n");
+    assert_eq!(git_answer(&dirty.path, &["show", ":README.md"]), "staged");
+    assert_eq!(std::fs::read_to_string(&merge_head).unwrap(), merge_tip);
+    assert_eq!(
+        git_answer(&detached.path, &["rev-parse", "HEAD"]),
+        detached_tip
+    );
+    assert_eq!(git_answer(&nested, &["rev-parse", "HEAD"]), nested_tip);
+    assert_eq!(
+        git_answer(&unborn.path, &["symbolic-ref", "HEAD"]),
+        "refs/heads/unborn-fixture"
+    );
+    assert_eq!(std::fs::read(&unborn_file).unwrap(), unborn_contents);
+}
+
 #[test]
 fn suspension_tools_return_space_and_list_the_project_agents_suspended_workspace() {
     use crate::mcp::BridgeAction;

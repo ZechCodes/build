@@ -253,8 +253,7 @@ fn suspension_restart_rolls_back_a_private_branch_create_and_fast_forward() {
     }
 }
 
-#[test]
-fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
+fn fixture_with_two_checkouts() -> (Fixture, PathBuf) {
     let mut fixture = Fixture::new();
     let source = init_repo_named(fixture._temp.path(), "second-source");
     let mut registry = WorkspaceRegistry::load(&fixture.storage).unwrap();
@@ -291,7 +290,12 @@ fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
             })
         })
         .unwrap();
+    (fixture, second.path)
+}
 
+#[test]
+fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
+    let (fixture, second) = fixture_with_two_checkouts();
     let Prepared { mut record, .. } = fixture.prepare();
     let boundary = fixture.boundary();
     let guard = boundary.validate().unwrap();
@@ -318,7 +322,7 @@ fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
         .suspension_move(&discard.join(".env"), &saved.join(".env"))
         .unwrap();
     assert!(!fixture.root.join("source").exists());
-    assert!(second.path.join("README.md").is_file());
+    assert!(second.join("README.md").is_file());
 
     let recovered = fixture.read_after_restart();
     assert_eq!(recovered.status, WorkspaceStatus::Ready);
@@ -326,6 +330,67 @@ fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
         fs::read(fixture.root.join("source/.env")).unwrap(),
         b"protected"
     );
-    assert!(second.path.join("README.md").is_file());
+    assert!(second.join("README.md").is_file());
+    assert!(!fixture.root.join(area).exists());
+}
+
+#[test]
+fn suspension_recovers_when_resume_is_interrupted_between_destinations() {
+    let (fixture, second) = fixture_with_two_checkouts();
+    let first = fixture.root.join("source");
+    let second_source = &fixture.row.directories[1].source_path;
+    fs::write(second_source.join(".git/info/exclude"), ".local-state\n").unwrap();
+    fs::write(second.join(".local-state"), "keep the second checkout").unwrap();
+    let boundary = fixture.boundary();
+    let guard = boundary.validate().unwrap();
+    let mut row = fixture
+        .prepare()
+        .suspend(&fixture.row, &boundary, stop())
+        .unwrap();
+    set_phase(&mut row, Phase::Resuming);
+    publish(&guard, &row).unwrap();
+    apply_resume(&guard, &mut row, &budget(stop())).unwrap();
+
+    // Recreate the durable state after only the first checkout was published.
+    // The journal still identifies both staging directories by inode.
+    let record = row.suspension.as_ref().unwrap();
+    let area = record.area().unwrap();
+    let second_mount = &record.checkouts[1].mount;
+    let second_staging = slot(&area, "restore", 1);
+    guard
+        .suspension_move(second_mount, &second_staging)
+        .unwrap();
+    assert_eq!(fs::read(first.join(".env")).unwrap(), b"protected");
+    assert!(!second.exists());
+    assert_eq!(
+        fs::read(fixture.root.join(&second_staging).join(".local-state")).unwrap(),
+        b"keep the second checkout"
+    );
+
+    let recovered = fixture.read_after_restart();
+    assert_eq!(
+        recovered.suspension.as_ref().unwrap().phase,
+        Phase::Suspended
+    );
+    assert!(!first.exists());
+    assert!(!second.exists());
+    assert!(!fixture.root.join(&second_staging).exists());
+    for (index, file, contents) in [
+        (0, ".env", b"protected".as_slice()),
+        (1, ".local-state", b"keep the second checkout".as_slice()),
+    ] {
+        assert_eq!(
+            fs::read(fixture.root.join(slot(&area, "saved", index)).join(file)).unwrap(),
+            contents
+        );
+    }
+
+    let ready = resume(&recovered, &boundary, stop(), None).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert_eq!(fs::read(first.join(".env")).unwrap(), b"protected");
+    assert_eq!(
+        fs::read(second.join(".local-state")).unwrap(),
+        b"keep the second checkout"
+    );
     assert!(!fixture.root.join(area).exists());
 }

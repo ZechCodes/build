@@ -4,9 +4,7 @@
 use super::deferred_delivery::{DeliveryGit, TaskDeliveryWork};
 use super::delivery_admission::{DeliveryPhase, SettlementAdmission};
 use super::AssignTarget;
-use crate::app::projects::{
-    new_project_conversation, recut_project_scratch, scratch_dir_for_project,
-};
+use crate::app::projects::{recut_project_scratch, scratch_dir_for_project};
 use crate::app::scopes::{Reservation, ScopeKey, ScopeMode};
 use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState};
@@ -196,21 +194,19 @@ fn ensure_delivery_project_owner<'a>(
         return Ok(());
     }
     let row = app.project_for(project)?;
-    let name = row.name.clone();
     let scratch = scratch_dir_for_project(&app.state_root, row);
-    let choice = app.project_agent_choice_job();
+    let prepare = app.project_conversation_job(row)?;
     let grant = Reservation::from(app);
-    let choice = choice();
     recut_project_scratch(&scratch)?;
     let canonical = std::fs::canonicalize(&scratch)
         .map_err(|error| format!("observe project scratch: {error}"))?;
+    let run = prepare(scratch.clone());
     let mut app = timer.lock_reserved(state, grant);
     let (current, _, _) = app.guard_task_delivery(intent)?;
     let row = app.project_for(&current)?;
     if current != project || scratch_dir_for_project(&app.state_root, row) != scratch {
         return Err("task delivery project changed while preparing its conversation".into());
     }
-    let run = new_project_conversation(name, scratch, choice);
     AgentWrite::reserved(state, timer, app).save_new_project_run(project, run, &canonical, None)
 }
 

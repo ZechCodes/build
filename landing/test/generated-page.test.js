@@ -32,8 +32,8 @@ it("draws the GitHub arrow in the link colour without a fallback glyph", () => {
   assert.equal(link.replace(/<[^>]+>/g, ""), "GitHub ↗");
 });
 
-it("shares the same 1200 by 630 walking image on Open Graph and Twitter", () => {
-  const path = "assets/build-anywhere.png";
+it("shares the same 1200 by 630 Trailhead image on Open Graph and Twitter", () => {
+  const path = "assets/your-agents.png";
   const url = `https://getbuild.ing/landing/${path}`;
   assert.ok(html.includes(`property="og:image" content="${url}"`));
   assert.ok(html.includes(`name="twitter:image" content="${url}"`));
@@ -69,13 +69,13 @@ it("shows shipped features and identifies the experimental voice agent", () => {
   for (const name of ["project", "dashboard", "alerts", "voice", "editor", "devices", "terminal", "review"]) {
     assert.ok(html.includes(`/${name}.webp`), name);
   }
-  assert.match(html, /Experimental/);
-  assert.doesNotMatch(html, /screen concept|editor concept|\b(?:boards?|kanban)\b/i);
+  assert.match(html, /Already experimental/);
+  assert.doesNotMatch(html, /screen concept|editor concept|kanban/i);
   assert.ok(!existsSync(new URL("generated/app/board.webp", landing)));
 });
 
 it("follows the offline map from an assignment through the phone reply and merge", () => {
-  for (const scene of ["dashboard-review", "selected", "answered", "commented", "merged"]) {
+  for (const scene of ["feedback", "why", "selected", "answered", "resumed", "commented", "merged"]) {
     assert.ok(html.includes(`/${scene}.webp`), scene);
   }
   for (const group of ["tasks", "answer", "workspace", "changes"]) {
@@ -97,7 +97,7 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
 });
 
 it("answers the cost question and explains invite preview limits", () => {
-  assert.doesNotMatch(html, /\b(?:free|alpha)\b/i);
+  assert.doesNotMatch(html, /\bfree\b/i);
   assert.match(html, /<summary>What does it cost\?<\/summary>/);
   assert.ok(html.includes(
     "Build is in an invite preview. Preview accounts have usage limits, which may change. " +
@@ -108,7 +108,7 @@ it("answers the cost question and explains invite preview limits", () => {
 });
 
 it("ships the phone layouts and describes access on each platform", () => {
-  for (const name of ["dashboard", "dashboard-review", "review", "commented", "merged", "editor", "terminal"]) {
+  for (const name of ["dashboard", "review", "commented", "merged", "editor", "terminal"]) {
     assert.ok(html.includes(`/${name}-phone.webp`), name);
   }
   assert.ok(html.includes("Voice is off by default. It uses a voice service you set up on one of your computers."));
@@ -145,6 +145,44 @@ it("keeps the film in the hero and ships no retired scene pictures", () => {
     }
   }
   assert.doesNotMatch(html, /At the café/);
-  assert.match(html, /A question/);
-  assert.match(html, /Merge the change/);
+
+});
+
+it("carries the promise from the first screen into the share card", () => {
+  const promise = "Your agents. Your machines. Your life.";
+  const description = "Orchestrate coding agents on your own hardware. Keep your projects moving wherever life takes you.";
+  assert.ok(html.includes(`<title>Build — ${promise}</title>`));
+  assert.equal(html.match(/<h1[^>]*>(.*?)<\/h1>/s)[1].replace(/<br\s*\/?>/g, " ").trim(), promise);
+  assert.ok(html.includes(`<p>${description}</p>`));
+  for (const prefix of ["og:", "twitter:"]) {
+    assert.ok(html.includes(`"${prefix}title" content="Build — ${promise}"`));
+    assert.ok(html.includes(`"${prefix}description" content="${description}"`));
+  }
+});
+
+it("follows Trailhead through six chapters and separates alpha, experiments and plans", () => {
+  let position = 0;
+  for (const title of [
+    "Start with an outcome.", "Let the agents work together.", "Get on with your day.",
+    "Go as deep as you want.", "Ship with confidence.", "All of it happens on your terms.",
+    "This is just the beginning.", "Try it in the alpha", "Already experimental", "What’s coming",
+    'id="waitlist"',
+  ]) {
+    position = html.indexOf(title, position);
+    assert.ok(position > 0, title);
+  }
+  assert.ok(html.includes('href="#privacy-summary"'));
+  assert.match(html, /Project Builder/);
+  assert.match(html, /local transcription/i);
+});
+
+it("shows the working machine and both remote views, with explicit rollout stages", () => {
+  const machines = html.match(/<section[^>]*aria-labelledby="terms"[^>]*>(.*?)<\/section>/s)[1];
+  for (const pane of ["devices", "dashboard", "resumed", "review"]) {
+    assert.ok(machines.includes(`/${pane}.webp`), pane);
+  }
+  assert.ok(html.includes("#209</span> Test downloads in airplane mode"));
+  const roadmap = html.match(/<section[^>]*aria-labelledby="future"[^>]*>(.*?)<\/section>/s)[1];
+  assert.equal(roadmap.match(/<ul>/g).length, 3);
+  for (const status of ["Available now", "Experimental", "Planned"]) assert.ok(roadmap.includes(status));
 });

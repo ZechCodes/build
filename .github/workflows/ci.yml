@@ -908,7 +908,7 @@ jobs:
           verify() {
             local page stem ext asset
             page=$(curl -sf https://getbuild.ing/) || return 1
-            grep -F "<title>Build — Build software from anywhere</title>" <<< "$page" >/dev/null || return 1
+            grep -F "<title>Build — Your agents. Your machines. Your life.</title>" <<< "$page" >/dev/null || return 1
             # Follow this release's fingerprinted URLs without downloading both movies.
             for stem in day day-phone; do
               for ext in mp4 webp; do

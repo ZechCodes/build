@@ -108,11 +108,12 @@ impl AppState {
                 let last_quiet = match outcomes.get(&workspace.id) {
                     Some(AutomaticOutcome::Active) => return None,
                     Some(AutomaticOutcome::Failed { last_quiet, .. }) => {
-                        if self
-                            .conversation_activity_of(workspace)
-                            .is_some_and(|activity| {
-                                now_ms.saturating_sub(activity) < policy.idle_after_ms()
-                            })
+                        if workspace.suspension.is_none()
+                            && self
+                                .conversation_activity_of(workspace)
+                                .is_some_and(|activity| {
+                                    now_ms.saturating_sub(activity) < policy.idle_after_ms()
+                                })
                         {
                             return None;
                         }
@@ -121,13 +122,13 @@ impl AppState {
                     None if workspace.suspension.is_some() => return None,
                     None => None,
                 };
-                // A checkout change can invalidate its lifecycle cache even
-                // when the transaction rolls back. Keep that attempt in this report.
+                // A size walk can repopulate the lifecycle cache after
+                // rollback without measuring whether the workspace is quiet.
                 let record = self
                     .workspace_lifecycle
                     .get(&workspace.id)
-                    .or(last_quiet)
-                    .filter(|record| record.idle)?;
+                    .filter(|record| record.idle)
+                    .or(last_quiet)?;
                 Some((workspace, record.clone(), None))
             })
             .collect();

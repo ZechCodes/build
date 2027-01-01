@@ -103,16 +103,32 @@ bridge="$HOME/.local/bin/build-bridge"
 
 The bridge terminates TLS. The app and bridge can read your work, prompts
 and terminal traffic. The issuer learns the address, including private
-addresses. Clients that support Automatic can use Direct HTTPS. Adding it
-occupies the single HTTPS slot and can disconnect a hosted tunnel.
-If you agree, save the same address and files.
+addresses. If `connections help` lists `--direct-termination`, the bridge
+can keep several addresses alongside an existing hosted tunnel. Each needs
+a distinct bind socket. Use this flag only if the bridge terminates TLS
+directly. It lets Automatic try this address. If you agree, run
 
 ```bash
 "$bridge" connections add \
   --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
   --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem" \
-  --accept-direct
+  --direct-termination --accept-direct
 ```
+
+Alternatively, to let the signed-in owner set up this address in the app,
+register the certificate and its permitted bind locally. Use a short label
+that contains no file paths.
+
+```bash
+"$bridge" connections profile add --label Tailnet --bind 100.101.102.103:9443 \
+  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem"
+```
+
+In **Devices & keys**, open the device’s **Connection** → **Add Direct HTTPS**.
+Enter the name and port, then
+choose **Tailnet**. Test before saving. A test from the computer cannot
+guarantee that your phone can reach the address. For a second address,
+register another profile with a different bind.
 
 The running bridge picks up changes automatically. Keep the ID printed by
 `connections list` for `connections edit ID` and `connections test ID`. See
@@ -121,11 +137,17 @@ cannot connect. To re-enable a disabled address, use
 `connections edit ID --enable --accept-direct`.
 
 Upgrading imports the old service's `BRIDGE_HTTP_*` settings once. Leave
-those settings and files intact while you might roll back. The previous
-version ignores changes made with this CLI and uses its original service
-environment, including the old enabled flag.
+those settings and files intact while you might roll back. Versions before
+`connections` use the original service environment, including the old enabled
+flag. Versions with only one HTTPS slot cannot read the new profile and
+multi-address settings. Back up `connections.json` privately before using
+those features if you need to restore the previous setup.
 
 ## Connect from your phone or laptop
+
+With Tailscale connected, choose the address in the device's **Connection**
+picker. If you use an older bridge with only one address, you can also add
+it by URL.
 
 1. With Tailscale connected, open the ring in Build. Choose **App settings** → **Devices & keys** → **Add by URL…**.
 2. Enter your full address, including the port, such as `https://bridge.tailNNNN.ts.net:9443`. Press **Verify address**. Allow local network access if your browser asks.
@@ -150,7 +172,7 @@ deploy hook. The bridge does not issue certificates.
 A renewed leaf closes the old HTTPS sessions. Reconnect after registration
 completes. If a replacement fails verification, the bridge warns in its log
 and can keep serving the previous valid chain until it expires. Run
-`build-bridge connections test` to check the files. For a private CA, use
+`build-bridge connections test ID` to check the files. For a private CA, use
 `--ca /absolute/path/to/ca.pem` on add or edit and configure trust on
 each client separately.
 

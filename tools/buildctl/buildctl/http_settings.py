@@ -61,7 +61,7 @@ def parse_saved_http_status(document):
     if (
         not isinstance(document, dict)
         or not required <= document.keys()
-        or document.keys() - (required | {"imported_environment"})
+        or document.keys() - (required | {"imported_environment", "profiles"})
     ):
         raise ValueError("invalid connection settings")
     version, revision, direct = (
@@ -80,13 +80,23 @@ def parse_saved_http_status(document):
     if (
         mode not in ("personal", "hosted")
         or not isinstance(direct, list)
-        or len(direct) > 1
-        or (mode == "hosted" and direct)
+        or len(direct) > 16
+        or not isinstance(document.get("profiles", []), list)
+        or len(document.get("profiles", [])) > 16
     ):
         raise ValueError("invalid direct connection list")
-    if not direct:
+    statuses = [saved_route_status(route) for route in direct]
+    legacy = sum(not route.get("named", False) for route in direct)
+    if legacy > int(mode == "personal"):
+        raise ValueError("invalid legacy HTTPS slot")
+    if len({route["id"] for route in direct}) != len(direct):
+        raise ValueError("duplicate direct connection")
+    active = [status for status in statuses if status["configured"]]
+    if not active:
         return {"configured": False}
-    return saved_route_status(direct[0])
+    if len(active) == 1:
+        return active[0]
+    return {"configured": True, "addresses": active}
 
 
 def validate_imported_environment(value):
@@ -102,8 +112,11 @@ def saved_route_status(route):
     if (
         not isinstance(route, dict)
         or not {"id", "enabled", "settings"} <= route.keys()
-        or route.keys() - {"id", "enabled", "settings", "ca", "imported"}
+        or route.keys()
+        - {"id", "enabled", "settings", "ca", "imported", "named", "direct_termination"}
         or not isinstance(route.get("imported", False), bool)
+        or not isinstance(route.get("named", False), bool)
+        or not isinstance(route.get("direct_termination", False), bool)
         or not isinstance(route["id"], str)
         or not isinstance(route["enabled"], bool)
     ):

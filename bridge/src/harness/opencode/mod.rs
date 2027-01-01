@@ -45,8 +45,6 @@ const PASSWORD_ENV: &str = "OPENCODE_PASSWORD";
 pub enum Error {
     #[error("An installed OpenCode executable is required.")]
     Unavailable,
-    #[error("No native OpenCode executable was found. Install OpenCode or set its absolute binary path in opencode.toml.")]
-    NoNativeInstallation,
     #[error(
         "Install a native OpenCode executable or set BRIDGE_OPENCODE_BIN to its absolute path."
     )]
@@ -357,12 +355,17 @@ pub(super) fn qualify_native(binary: PathBuf, state_root: &Path) -> Result<PathB
     let version = super::installed::probe::opencode_version(executable, &home);
     let _ = std::fs::remove_dir_all(home);
     let version = version.ok_or(Error::Unsupported)?;
+    if binary.ends_with(super::installation::NPM_EXECUTABLE)
+        && super::installation::opencode_package(&binary).as_ref() != Some(&version)
+    {
+        return Err(Error::InvalidNativeSelection);
+    }
     supports_version(&version)
         .then_some(binary)
         .ok_or(Error::Unsupported)
 }
 
-fn supports_version(version: &semver::Version) -> bool {
+pub(super) fn supports_version(version: &semver::Version) -> bool {
     version.major == 2 && *version >= semver::Version::new(2, 6, 7) && version.pre.is_empty()
 }
 

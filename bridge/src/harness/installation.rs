@@ -22,7 +22,7 @@ const NATIVE_FIXTURE: &[u8] = b"\x7fELF";
 #[cfg(all(test, target_os = "macos"))]
 const NATIVE_FIXTURE: &[u8] = include_bytes!("/usr/bin/true");
 
-const NPM_EXECUTABLE: &str = "@opencode/cli/bin/opencode.exe";
+pub(super) const NPM_EXECUTABLE: &str = "@opencode/cli/bin/opencode.exe";
 const PI_ENTRY: &str = "@earendil-works/pi-coding-agent/dist/bundle/cli.js";
 const MANAGERS: [&str; 7] = ["mise", "rtx", "asdf", "node", "bun", "npm", "npx"];
 
@@ -159,8 +159,13 @@ impl Search {
             return None;
         }
         if let Some(binary) = resolve_native(file, &self.bins) {
-            if !explicit && !native_name(id, binary.file_name()?.to_str()?) {
+            if binary.ends_with("node")
+                || !explicit && !native_name(id, binary.file_name()?.to_str()?)
+            {
                 return None;
+            }
+            if id == OpenCode && binary.ends_with(NPM_EXECUTABLE) {
+                opencode_package(&binary)?;
             }
             return Some(Program::Native(binary));
         }
@@ -286,4 +291,35 @@ pub(super) fn resolve_native(candidate: &Path, bins: &[PathBuf]) -> Option<PathB
         return None;
     }
     Some(binary)
+}
+
+fn bounded_text(path: &Path, limit: u64) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(limit + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= limit).then_some(text)
+}
+
+// The npm link points at a platform executable after postinstall. A package
+// installed without scripts can have a shell error stub at the same path.
+pub(super) fn opencode_package(entry: &Path) -> Option<semver::Version> {
+    let root = entry.parent()?.parent()?;
+    let raw = bounded_text(&root.join("package.json"), 64 * 1024)?;
+    let manifest: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let version = semver::Version::parse(manifest["version"].as_str()?).ok()?;
+    let bin = manifest["bin"]["opencode"].as_str()?;
+    (manifest["name"] == "@opencode/cli"
+        && matches!(bin, "bin/opencode.exe" | "./bin/opencode.exe")
+        && super::opencode::supports_version(&version))
+    .then_some(version)
 }

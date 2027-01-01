@@ -39,14 +39,14 @@ pub(crate) fn readings_for_context(context: &HarnessContext) -> Arc<Readings> {
         let bridge = context.bridge_exe.clone();
         schedule(&owner, "discover-pi", move || {
             let harness = PiRpcHarness::configured(&home, pi.as_deref());
-            move |owner| publish_pi(owner, harness, bridge)
+            move |owner: &Arc<Readings>| publish_pi(owner, harness, bridge)
         });
     }
     if owner.opencode.get().is_none() {
         let context = context.clone();
         schedule(&owner, "discover-opencode", move || {
             let harness = OpenCodeHarness::configured(&context, &home, oc.as_deref());
-            move |owner| publish_opencode(owner, harness, context.bridge_exe)
+            move |owner: &Arc<Readings>| publish_opencode(owner, harness, context.bridge_exe)
         });
     }
     owner.keep_fresh();
@@ -138,4 +138,40 @@ fn unavailable(owner: &Readings, id: DynamicHarness, code: DiscoveryError) {
         dropped_models: 0,
         providers: Vec::new(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::AgentProvider;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_slow_probe_never_holds_the_catalog_or_grants_creation() {
+        let mut owner = Readings::inert();
+        Arc::get_mut(&mut owner).unwrap().pi_rpc = OnceLock::new();
+        let (release, wait) = mpsc::channel();
+        let (done, published) = mpsc::channel();
+        schedule(&owner, "delayed-probe", move || {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            move |owner: &Arc<Readings>| {
+                publish_pi(owner, None, PathBuf::new());
+                done.send(()).unwrap();
+            }
+        });
+        assert!(owner.dynamic_picker_enabled());
+        assert!(!owner.pi_rpc_mcp_creation_enabled());
+        assert!(owner
+            .session_harness(AgentProvider::PiRpc)
+            .admit_device_default()
+            .is_err());
+        assert!(owner
+            .dynamic_catalog_snapshot()
+            .offer(DynamicHarness::PiRpc)
+            .is_none());
+        release.send(()).unwrap();
+        published.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!owner.dynamic_picker_enabled());
+    }
 }

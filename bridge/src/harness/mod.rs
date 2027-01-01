@@ -36,7 +36,7 @@ use crate::orchestrator::SpawnOptions;
 use crate::pty::{HarnessSpec, PtySession};
 
 pub(crate) mod adk;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod child_process;
 pub(crate) mod claude;
 #[cfg(test)]
@@ -50,25 +50,27 @@ pub mod compaction;
 pub mod dynamic_catalog;
 #[cfg(test)]
 mod identity_env_tests;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod installation;
 pub mod installed;
 pub mod inventory;
 mod live_model;
 #[cfg(test)]
 mod mcp_surface_tests;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod opencode;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[path = "opencode/unsupported.rs"]
 pub mod opencode;
 pub(crate) mod opencode_harness;
 pub(crate) mod pi;
 pub mod pi_compaction;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod pi_rpc;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[doc(hidden)]
 pub use pi_rpc::run_internal_command as run_pi_rpc_command;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[doc(hidden)]
 pub fn run_pi_rpc_command(_: &str) -> Option<std::io::Result<()>> {
     None

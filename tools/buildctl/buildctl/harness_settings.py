@@ -8,12 +8,12 @@ import tomllib
 from .runtime import BuildctlError
 
 
-def load_harness_settings(env, *, filename, name, variable, allow_auto=False):
+def load_harness_settings(env, *, filename, name, variable):
     if env.channel != "dev":
         return {}
     path = env.state_root / filename
     try:
-        binary = read_harness_binary(env.path(path), allow_auto=allow_auto)
+        binary = read_harness_binary(env.path(path))
         return {variable: binary} if binary is not None else {}
     except BuildctlError as error:
         reason = str(error)
@@ -25,11 +25,11 @@ def load_harness_settings(env, *, filename, name, variable, allow_auto=False):
         reason = "cannot read configuration or inspect executable"
     raise BuildctlError(
         f"invalid {name} configuration in {path}: {reason}; "
-        f"fix it or move it aside to run without {name}"
+        "fix it or move it aside to restore automatic discovery"
     ) from None
 
 
-def read_harness_binary(path, *, allow_auto=False):
+def read_harness_binary(path):
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -43,14 +43,14 @@ def read_harness_binary(path, *, allow_auto=False):
         ):
             raise BuildctlError("configuration must be a regular mode 0600 file you own")
         raw = tomllib.load(stream)
-    return executable_path(raw, allow_auto=allow_auto)
+    return executable_path(raw)
 
 
-def executable_path(raw, *, allow_auto=False):
+def executable_path(raw):
     if set(raw) != {"binary"}:
         raise BuildctlError("configuration must contain exactly one binary key")
     binary = raw["binary"]
-    if allow_auto and binary == "auto":
+    if binary in ("auto", "off"):
         return binary
     if (
         not isinstance(binary, str)

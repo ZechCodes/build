@@ -386,7 +386,7 @@ fn project_discard_retires_only_the_automatic_untouched_conversation() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn retired_project_model_is_refused_before_creation_or_conversation_retry() {
     let f = Fixture::new();
@@ -501,7 +501,7 @@ fn project_creation_refuses_a_model_the_installed_cli_cannot_run() {
     assert!(f.store.writer().pending_creations().unwrap().is_empty());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn restart_with_discovery_loading_preserves_the_admitted_project_choice() {
     use crate::harness::installed::Readings;
@@ -528,7 +528,7 @@ fn restart_with_discovery_loading_preserves_the_admitted_project_choice() {
     assert_project_agent(&f, &outcome["result"], &choice);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn dynamic_harness_default_is_supported_while_discovery_is_incomplete() {
     let f = Fixture::new();

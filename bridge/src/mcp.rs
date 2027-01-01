@@ -1056,7 +1056,7 @@ impl DoneServer {
         }
     }
 
-    #[cfg(all(target_os = "linux", feature = "testing"))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "testing"))]
     pub(crate) fn with_private_pi_rpc(mut self) -> Self {
         self.offer_private_pi_rpc = true;
         self
@@ -3347,7 +3347,7 @@ pub fn daemon_action_result(value: Value) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[cfg(all(target_os = "linux", feature = "testing"))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "testing"))]
     #[test]
     fn private_pi_rpc_changes_only_the_agent_creation_harness_choices() {
         let tools_list = |server: DoneServer| {

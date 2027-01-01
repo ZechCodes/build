@@ -188,7 +188,7 @@ fn startup_rejects_a_fifo_without_waiting_for_a_writer() {
 fn late_validation_cannot_spawn_a_supervisor() {
     use std::time::{Duration, Instant};
 
-    let mut command = crate::core_dump::command("/bin/true");
+    let mut command = crate::core_dump::command("/usr/bin/true");
     let deadline = Instant::now() - Duration::from_millis(1);
     // Model filesystem validation returning once its caller has timed out.
     match super::spawn_supervisor(&mut command, deadline) {

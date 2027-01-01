@@ -1,4 +1,5 @@
 import { httpFailure } from "../httpEndpoint.js";
+import { plainVoiceProtocol } from "../peerVoiceCodec.js";
 import { createPeerVoiceLine } from "../peerVoiceLine.js";
 import { supportedVoice, voicePeerSupport } from "./descriptor.js";
 import { openPeerVoice } from "./peerVoice.js";
@@ -15,6 +16,7 @@ import { createSoleVoice } from "./soleVoice.js";
 export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) {
   const sole = createSoleVoice();
   let accepted = null;
+  let payloadProtocol;
   let link = null;
   let line = null;
 
@@ -37,7 +39,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
         line ??= createPeerVoiceLine({ channel: link.voiceChannel(), codec });
         return openPeerVoice({
           line, deviceId, sessionId, bridgeEpoch: bridgeEpoch.current()?.bridge_epoch,
-          signal: session.signal, isCurrent: session.isCurrent, selection,
+          signal: session.signal, isCurrent: session.isCurrent, selection, payloadProtocol,
           ...supportedVoice(support, session),
           voiceMode: session.voiceMode,
           onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
@@ -56,6 +58,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
     greeted(greeting) {
       sole.retire();
       accepted = voicePeerSupport(greeting);
+      payloadProtocol = plainVoiceProtocol(greeting?.voice_datachannel);
     },
     /** The session ended. */
     end() {

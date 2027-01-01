@@ -54,6 +54,10 @@ function sendControls(channel, wire, lifetime, close) {
   return (id, make, sent, wanted) => outgoing.add({ id, make, sent, wanted });
 }
 
+/** The bridge's answer must name exactly the protocol this client asked for. */
+const isBound = ({ id, control }, payloadProtocol) =>
+  id === 0 && control?.type === "bound" && control.payload_protocol === payloadProtocol;
+
 function requests(lifetime, send, close) {
   const streams = new Map();
   const pending = [];
@@ -104,7 +108,9 @@ function requests(lifetime, send, close) {
   };
 }
 
-export function createRtcAssetClient(channel, wire) {
+/** `payloadProtocol` is what the bridge offered for the records after `bound`,
+ * or nothing for one that only seals. */
+export function createRtcAssetClient(channel, wire, payloadProtocol) {
   const lifetime = new AbortController();
   let bound = false;
   let told = false;
@@ -120,14 +126,15 @@ export function createRtcAssetClient(channel, wire) {
     const record = await wire.receive(bytes);
     lifetime.signal.throwIfAborted();
     if (bound) return reads.receive(record);
-    if (record.id !== 0 || record.control?.type !== "bound" || !told) throw protocol();
+    if (!told || !isBound(record, payloadProtocol)) throw protocol();
+    if (payloadProtocol) wire.goClear();
     bound = true;
     clearTimeout(timer);
   }, close);
   const onOpen = () => {
     if (told || lifetime.signal.aborted || channel.readyState !== "open") return;
     told = true;
-    send(0, { type: "bind" });
+    send(0, { type: "bind", ...(payloadProtocol && { payload_protocol: payloadProtocol }) });
   };
   lifetime.signal.addEventListener("abort", () => { clearTimeout(timer); incoming.close(); }, { once: true });
   const options = { signal: lifetime.signal };

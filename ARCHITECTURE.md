@@ -43,12 +43,13 @@ A WebRTC session goes like this:
 3. Two negotiated DataChannels open, `app` (id 0) and `term` (id 1)
    (`NEGOTIATED_CHANNELS` in `bridge/src/rtc.rs`, `spa/src/core/peerLink.js`). The
    SPA then closes the relay socket. Every RPC, push and terminal byte from then
-   on goes peer to peer, directly or through TURN.
+   on goes peer to peer, directly or through TURN. DTLS is the only encryption
+   on those channels ([below](#what-encrypts-webrtc-traffic-2186)).
 4. The bridge refuses application traffic that arrives over the relay: the
    relay is a rendezvous, not a data plane (`bridge/src/carrier.rs`). A device
    using WebRTC is shown as blocked when both direct and TURN paths fail.
 
-Verified app greetings can offer a separate [encrypted asset channel](docs/bridge-rtc-asset-stream.md)
+Verified app greetings can offer a separate [asset channel](docs/bridge-rtc-asset-stream.md)
 for preview ranges and file saves. The same negotiated channel works on a
 direct connection or on TURN.
 
@@ -1105,10 +1106,10 @@ events the bridge announces are `ANNOUNCED_EVENTS` in the same file
 (`term.output`, `term.reset`, `term.closed`) comes from `bridge/src/screen.rs`.
 Example pushes are in `fixtures/api/v1/events.json`.
 
-Each WebRTC terminal attachment has an 8 MiB budget for encrypted output and
-reset envelopes. The writer holds the bytes through the last chunk. If a
-frame would exceed the budget, that attachment pauses while the PTY keeps
-painting. The pump sends a fresh screen at the live cursor after the writer
+Each WebRTC terminal attachment has an 8 MiB budget for output and reset
+frames, sealed or not, at their size on the wire. The writer holds the bytes
+through the last chunk. If a frame would exceed the budget, that attachment
+pauses while the PTY keeps painting. The pump sends a fresh screen at the live cursor after the writer
 drains, even if output has stopped. Clients that send `term.ack` also have a
 1 MiB cursor window and must acknowledge their last sent cursor to resume.
 
@@ -2864,12 +2865,35 @@ page offers voice only when the preload has the voice methods, so an older app
 shows no controls. In a newer app, as in a browser, the controls stay away
 until the user turns voice on in App settings.
 
+#### What encrypts WebRTC traffic (#2186)
+
+DTLS alone. Messages used to be sealed a second time under the session key and
+carried as base64. A new app and a new bridge no longer do that, so if DTLS
+itself were broken, whoever carries the traffic could read it. Setup messages
+(`session_init`, `rtc.*`), push notifications and secret uploads keep their own
+encryption.
+
+The seal on each message also proved who sent it. Each channel now proves that
+once, before anything on it is accepted:
+
+| Channel | Agreed in | Proof |
+| --- | --- | --- |
+| `app` (0), `term` (1) | `payload_protocols` and `payload_protocol` in the sealed offer and answer, `dtls-json-v1` | A sealed answer to the bridge's one-use challenge, over the peer, the channel and the hashes and DTLS fingerprints of the sealed offer and answer. The terminal proves its own session (`rtc/clear.rs`, `rtc/binding.rs`) |
+| `voice` (2) | `payload_protocols` in the greeting's `voice_datachannel`, `payload_protocol` in the sealed proof, `dtls-json-v1` | The voice exchange below, for every voice session |
+| `assets` (3) | `payload_protocols` in the greeting's `asset_datachannel`, `payload_protocol` in the sealed bind, `dtls-binary-v1` | The [sealed bind](docs/bridge-rtc-asset-stream.md#encryption) |
+
+Plain frames still carry their channel's binding and a sequence that counts up
+by one. A missing, late, repeated or failed proof, or a frame in the wrong form,
+closes the channel. Nothing falls back to another form, and an ICE restart
+keeps the one its peer began with. An end that does not offer or choose the
+plain form gets sealed messages as before.
+
 #### Voice over WebRTC (#1909)
 
 A verified peer advertises `voice.services.list`, `voice.services.v1`, the
 scoped voice tool and control capabilities, and
-`voice_datachannel: {version: 1, protocol: "build.voice.v1"}` on its own app
-channel's `session.hello` reply. A valid legacy registration also adds the
+`voice_datachannel: {version: 1, protocol: "build.voice.v1", payload_protocols:
+["dtls-json-v1"]}` on its own app channel's `session.hello` reply. A valid legacy registration also adds the
 `voice` descriptor and `voice.duplex.v1`. The shared registry fixture gives
 both greeting variants. Only the greeted app channel can request the list.
 
@@ -2880,10 +2904,14 @@ connection by it, keeps a session alive with it or reports it in signaling
 diagnostics. If it fails, voice is unavailable until the next peer, Start says
 so, and the app and terminal channels carry on.
 
-`bridge/src/rtc/voice.rs` serves it. Each message is one JSON object sealed
-under the app session's key (`carrier/voice_codec.rs`, which hands out no key),
-split by `rtc/chunk.rs` and limited to 64 KiB reassembled. Being on the peer
-grants nothing. Each voice session starts with a fresh exchange
+`bridge/src/rtc/voice.rs` serves it. Each message is one JSON object, split by
+`rtc/chunk.rs` and limited to 64 KiB reassembled. The exchange that admits a
+voice session is sealed under the app session's key (`carrier/voice_codec.rs`,
+which hands out no key). A client that asks for it in its sealed proof sends
+plain frames from then on, and so does the bridge once it has accepted, so
+audio and captions are under DTLS alone. Each side seals again after its own
+`voice_end_v1`, so the next session proves itself from the start
+(`rtc/voice/wire.rs`). Being on the peer grants nothing. Each voice session starts with a fresh exchange
 (`rtc/voice/admission.rs`): `voice_begin_v1`, a one-use `voice_challenge_v1`
 that expires after 5 seconds, then `voice_proof_v1`, which names the voice role,
 device, session, bridge epoch, attempt, challenge and peer. It also names the
@@ -2904,7 +2932,8 @@ across paths.
 
 In the SPA, `core/voiceAgent/sessionVoice.js` gives a peer session the same
 `voiceSupport` and `openVoice` an HTTPS session has, over
-`core/peerVoiceLine.js` (order, sealing and bounds) and
+`core/peerVoiceLine.js` (order and bounds), `core/peerVoiceCodec.js` (the form
+of each message) and
 `core/voiceAgent/peerVoice.js` (the exchange above). A direct or TURN pair may
 change under a running session. An ICE restart after a failure, a new greeting,
 a replaced peer or the end of the session ends voice, and only a user gesture
@@ -2917,7 +2946,7 @@ app shows no controls on either path.
 
 The relay carries signaling only and never audio. With no direct or TURN
 connection there is no greeted session, so voice is unavailable and Start says
-what it needs. Audio on this path is encrypted between the browser and the
+what it needs. DTLS encrypts audio on this path between the browser and the
 bridge; a TURN server forwards it without being able to read it.
 
 ### Wire versioning and capabilities
@@ -3447,7 +3476,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   Nested objects keep their own rules: a message context item's unknown
   field is still ignored, and its unknown kind refused.
 - `PROTOCOL_VERSION` in `bridge/src/transport.rs` is a different number: the
-  version of the WebRTC E2EE envelope.
+  version of the sealed envelope that carries WebRTC setup messages, and all
+  traffic with an app or bridge from before #2186.
 - Hosted HTTPS uses a signed bridge claim capability independent of the
   application wire version (`bridge/src/http/hosted/claim.rs`). The issuer
   uses it to determine whether the device can claim a hosted address before

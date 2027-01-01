@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::Instant;
 
+use super::wire::ClearPayloads;
 use crate::carrier::voice_codec::VoiceCodec;
 use crate::rtc::binding::{fresh_token, validate_token};
 use crate::voice::{ToolDefinitions, VoiceDestination, VoiceSelection, TOOL_REQUEST_BYTES};
@@ -50,6 +51,19 @@ pub(super) struct Proof {
     binding: Option<Value>,
     #[serde(default, deserialize_with = "present_value")]
     local_debug: Option<Value>,
+    /// Asks that the session's own messages travel under DTLS alone. A name
+    /// this bridge does not know makes the proof unreadable, never sealed.
+    #[serde(default)]
+    payload_protocol: Option<ClearPayloads>,
+}
+
+impl Proof {
+    /// The attempt and challenge of a proof whose sender now writes plain
+    /// frames, whether or not the proof turns out to fit.
+    pub(super) fn asks_for_clear(&self) -> Option<(&str, &str)> {
+        self.payload_protocol
+            .map(|_| (self.attempt.as_str(), self.challenge.as_str()))
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -61,6 +75,13 @@ pub(super) enum ServerMessage<'a> {
         challenge: &'a str,
         bridge_epoch: &'a str,
         peer: &'a str,
+    },
+    /// The proof fits, and the bridge writes plain frames from here to its end
+    /// message. Only a proof that asked for them is answered with this.
+    #[serde(rename = "voice_accepted_v1")]
+    Accepted {
+        attempt: &'a str,
+        payload_protocol: ClearPayloads,
     },
     #[serde(rename = "voice_frame_v1")]
     Frame { attempt: &'a str, frame: &'a str },
@@ -74,17 +95,13 @@ pub(super) enum ServerMessage<'a> {
     },
 }
 
-/// The client message `text` opens to for this session, or nothing.
-pub(super) fn read(codec: &VoiceCodec, text: &str) -> Option<ClientMessage> {
-    serde_json::from_value(codec.open(text)?).ok()
-}
-
 pub(super) struct Admitted {
     pub(super) attempt: String,
     pub(super) tools: ToolDefinitions,
     pub(super) destination: Option<VoiceDestination>,
     pub(super) legacy: Option<VoiceSelection>,
     pub(super) local_debug: bool,
+    pub(super) payloads: Option<ClearPayloads>,
 }
 
 pub(super) enum Step {
@@ -181,6 +198,7 @@ impl Admission {
             service_id,
             binding,
             local_debug,
+            payload_protocol,
         } = proof;
         let answers = pending.as_ref().is_some_and(|pending| {
             pending.attempt == attempt && pending.challenge == challenge && now < pending.expires
@@ -210,6 +228,7 @@ impl Admission {
             destination,
             legacy: pending.and_then(|pending| pending.legacy),
             local_debug,
+            payloads: payload_protocol,
         })
     }
 }

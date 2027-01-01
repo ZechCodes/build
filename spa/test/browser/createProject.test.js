@@ -78,6 +78,13 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
       const rows = page.locator("[data-agent-picker-model], [data-agent-picker-provider]");
       await rows.first().waitFor();
       await captureLayout(page, `project-picker-${width}-${theme}.png`);
+      if (width === 390) {
+        const effort = page.locator(".project-agent-picker-effort select");
+        await effort.click();
+        await page.keyboard.press("Escape");
+        expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+        expect(await effort.evaluate(row => row.matches(":open"))).toBe(false);
+      }
       expect(await rows.evaluateAll(buttons => buttons.flatMap(button => {
         const r = button.getBoundingClientRect();
         return r.height >= 44 && r.width >= 44 && r.left >= 0 && r.right <= innerWidth

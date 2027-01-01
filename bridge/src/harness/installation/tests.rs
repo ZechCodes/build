@@ -21,6 +21,17 @@ fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
     path
 }
 
+impl Search {
+    fn find(&self, id: DynamicHarness) -> Selection {
+        self.select_with(id, None, Instant::now() + SEARCH_LIMIT, |_, _| {
+            Some(match id {
+                OpenCode => Version::new(2, 6, 7),
+                PiRpc => Version::new(1, 10, 0),
+            })
+        })
+    }
+}
+
 fn search(home: &Path, path: &OsStr) -> Search {
     Search::new(home, path, None, None, home)
 }
@@ -37,12 +48,12 @@ fn service_paths_find_the_native_file_without_invoking_package_wrappers() {
         let files = search(home, OsStr::new(":relative"));
         assert_eq!(files.find(id), Ok(None));
         let wrapper = executable(home.join("usr/bin").join(name), b"#!/bin/sh\nexit 1\n");
-        assert_eq!(files.find(id), Err(Invalid));
+        assert_eq!(files.find(id), Err(Failure::Invalid(None)));
         let native = executable(home.join(relative), NATIVE_FIXTURE);
         assert_eq!(files.find(id), Ok(Some(Program::Native(native))));
         assert_eq!(
             files.select(id, Some(&wrapper.into_os_string())),
-            Err(Invalid)
+            Err(Failure::Invalid(None))
         );
         assert_eq!(files.select(id, Some(OsStr::new("off"))), Ok(None));
     }
@@ -94,7 +105,7 @@ fn discovers_user_installs_and_rejects_unverified_scripts() {
         executable(root.path().join(file), b"#!/usr/bin/env node\n");
         assert_eq!(
             search(root.path(), OsStr::new("")).find(PiRpc),
-            Err(Invalid),
+            Err(Failure::Invalid(None)),
             "{file}"
         );
     }
@@ -223,11 +234,19 @@ fn opencode_npm_requires_its_own_manifest_and_declared_bin() {
     for json in [
         r#"{"name":"other","version":"2.6.7","bin":{"opencode":"./bin/opencode.exe"}}"#,
         r#"{"name":"@opencode/cli","version":"2.6.7","bin":{"opencode":"other"}}"#,
-        r#"{"name":"@opencode/cli","version":"1.0.0","bin":{"opencode":"./bin/opencode.exe"}}"#,
     ] {
         fs::write(&manifest, json).unwrap();
-        assert_eq!(search.find(OpenCode), Err(Invalid));
+        assert_eq!(search.find(OpenCode), Err(Failure::Invalid(None)));
     }
+    fs::write(
+        &manifest,
+        r#"{"name":"@opencode/cli","version":"1.0.0","bin":{"opencode":"./bin/opencode.exe"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        search.find(OpenCode),
+        Err(Failure::Unsupported(Version::new(1, 0, 0)))
+    );
 }
 
 #[test]
@@ -237,7 +256,7 @@ fn an_unknown_pi_script_cannot_hide_a_known_native_install() {
     let wrapper = executable(home.join("first/pi"), b"#!/bin/sh\nexit 1");
     let bin = home.join(".local/bin/pi");
     let search = search(home, wrapper.parent().unwrap().as_os_str());
-    assert_eq!(search.find(PiRpc), Err(Invalid));
+    assert_eq!(search.find(PiRpc), Err(Failure::Invalid(None)));
     let pi = executable(bin, NATIVE_FIXTURE);
     assert_eq!(search.find(PiRpc), Ok(Some(Program::Native(pi))));
 }
@@ -266,5 +285,63 @@ fn project_installer_precedes_both_homebrew_fallbacks() {
     assert_eq!(
         search.find(DynamicHarness::OpenCode),
         Ok(Some(Program::Native(selected)))
+    );
+}
+
+#[test]
+fn automatic_search_skips_old_versions_and_aliases_but_an_override_is_final() {
+    for (id, name, good) in [(PiRpc, "pi", "1.4.0"), (OpenCode, "opencode", "2.6.7")] {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let old = executable(home.join("old").join(name), NATIVE_FIXTURE);
+        let first = executable(home.join("first").join(name), NATIVE_FIXTURE);
+        executable(home.join("later").join(name), NATIVE_FIXTURE);
+        fs::create_dir(home.join("alias")).unwrap();
+        symlink(&old, home.join("alias").join(name)).unwrap();
+        let path =
+            std::env::join_paths(["old", "alias", "first", "later"].map(|p| home.join(p))).unwrap();
+        let search = search(home, &path);
+        let deadline = Instant::now() + SEARCH_LIMIT;
+        let mut tried = Vec::new();
+        let result = search.select_with(id, None, deadline, |program, end| {
+            assert_eq!(deadline, end);
+            tried.push(program.path().to_owned());
+            Some(Version::parse(if program.path() == old { "1.0.0" } else { good }).unwrap())
+        });
+        assert_eq!(tried, [old.clone(), first.clone()]);
+        assert_eq!(result, Ok(Some(Program::Native(first))));
+        let result = search.select_with(id, Some(old.as_os_str()), deadline, |program, _| {
+            assert_eq!(program.path(), old);
+            Some(Version::new(1, 0, 0))
+        });
+        assert_eq!(result, Err(Failure::Unsupported(Version::new(1, 0, 0))));
+    }
+}
+
+#[test]
+fn newest_known_failure_wins_and_expired_search_does_not_start_a_probe() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let path = std::env::join_paths(["first", "second", "third", "broken"].map(|dir| {
+        executable(home.join(dir).join("opencode"), NATIVE_FIXTURE);
+        home.join(dir)
+    }))
+    .unwrap();
+    let search = search(home, &path);
+    let mut versions = [
+        Some(Version::new(1, 0, 0)),
+        Some(Version::new(2, 6, 6)),
+        Some(Version::new(1, 9, 0)),
+        None,
+    ]
+    .into_iter();
+    let result = search.select_with(OpenCode, None, Instant::now() + SEARCH_LIMIT, |_, _| {
+        versions.next().unwrap()
+    });
+    assert_eq!(versions.len(), 0);
+    assert_eq!(result, Err(Failure::Unsupported(Version::new(2, 6, 6))));
+    assert_eq!(
+        search.select_with(OpenCode, None, Instant::now(), |_, _| unreachable!()),
+        Err(Failure::TimedOut)
     );
 }

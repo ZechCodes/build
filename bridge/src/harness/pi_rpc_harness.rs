@@ -57,31 +57,21 @@ impl PiRpcHarness {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn configured(home: &Path, setting: Option<&std::ffi::OsStr>) -> Option<Self> {
-        use super::pi_rpc::Error;
-        let found = super::installation::select(home, DynamicHarness::PiRpc, setting);
-        let qualified = match found {
-            Ok(None) => return None,
-            Ok(Some(program)) => super::pi_rpc::qualify(program),
-            Err(_) => Err(Error::Unavailable),
-        };
-        Some(match qualified {
-            Ok(binary) => Self {
-                binary: Some(binary),
-                offer_mcp_creation: true,
-                home: Some(home.into()),
-                ..Self::DISABLED
+        Some(
+            match super::installation::select(home, DynamicHarness::PiRpc, setting) {
+                Ok(None) => return None,
+                Ok(Some(binary)) => Self {
+                    binary: Some(binary),
+                    offer_mcp_creation: true,
+                    home: Some(home.into()),
+                    ..Self::DISABLED
+                },
+                Err(error) => Self {
+                    failure: Some(error.reason(DynamicHarness::PiRpc)),
+                    ..Self::DISABLED
+                },
             },
-            Err(error) => Self {
-                failure: Some((
-                    match error {
-                        Error::Unsupported => DiscoveryError::UnsupportedVersion,
-                        _ => DiscoveryError::Unavailable,
-                    },
-                    error.to_string(),
-                )),
-                ..Self::DISABLED
-            },
-        })
+        )
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

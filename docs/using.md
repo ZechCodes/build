@@ -56,10 +56,10 @@ when the LaunchAgent starts with a short PATH. Native executables must
 include a slice for the architecture of the running bridge.
 
 Build checks absolute directories on the bridge's PATH first, followed by
-the project installers and common fallback locations. If an older Homebrew
-OpenCode comes first on PATH, set `BRIDGE_OPENCODE_BIN` to the absolute
-path of the installed v2 executable. Build skips manager shims and never
-evaluates a shell launcher to
+the project installers and common fallback locations. It uses the first supported installation, so an old copy earlier
+on PATH does not hide a compatible release. If none qualifies, the reason
+refers to the newest version Build could identify within ten seconds.
+Build skips manager shims and never evaluates a shell launcher to
 find its target. If your CLI is elsewhere, set `BRIDGE_PI_BIN` or
 `BRIDGE_OPENCODE_BIN` to an absolute path. Choose the native executable or
 Pi's installed package link. An invalid explicit selection disables launch

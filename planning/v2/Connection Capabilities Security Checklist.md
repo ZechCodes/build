@@ -18,3 +18,55 @@ Assume a relay that can misroute or replay envelopes, a readable HTTPS edge, sta
 | 10 | Compatibility and admission | Test old and new bridge, SPA, desktop, issuer and relay in both rollout directions. Ship the picker with existing APIs and Direct HTTPS without sealed discovery. Verify strict fixtures, no probes, no backfill allocations, no legacy bypass or tunnel switch on rollback. Deny uninvited entry until the alpha is stable. In the last stage allow only active bridge-only access without invites. Deny paid endpoints and revoked or disabled users. Repeat with the switch off. |
 
 Record supported platforms, accounting lag, approved limits, rollback results and [hosted release gates](<Account Types and Hosted Tunnels Plan.md#capacity-and-operator-inputs>). The score authorizes no spending, new membership or deployment.
+
+## Independent grants (#944)
+
+**Scope** — The checks below cover the grant, compatibility and routing changes
+against `9ef47f87e`. The broader #877 controls above remain release gates for
+their respective stages. This review grants no capacity, deployment or
+membership approval.
+
+| Points | Check | Local evidence |
+| --- | --- | --- |
+| 10 | Account authority | `test_account_policy.py` and `test_hosted_tunnel_setup.py` cover missing policy, active invite, Skrift admin, suspension, legacy withdrawal, operator denial and the default-off switch. The operator records separate revisions and audit history. |
+| 10 | Pairing authority | `test_device_transport.py`, `test_devices_heartbeat.py` and `test_disabled_account_access.py` exercise owner, approval, membership, replacement and heartbeat revision changes. The picker projection grants no server access. |
+| 10 | Upgrade and rollback | `test_independent_grants_migration_and_safe_rollback` and a disposable PostgreSQL 16 rehearsal preserve current assignments and ambiguous denials. The previous ORM reads and writes the expanded schema. Unsupported downgrades stop before dropping data. |
+| 10 | Signed capability | `test_new_claim_is_accepted_by_legacy_contract_and_signature_covers_capability` also ran against the archived issuer. Editing or deleting the signed flag returns 401. The unmodified proof returns the same assignment and credentials. |
+| 10 | Compatibility | `test_signed_capability_follows_current_bridge_and_pairing` and bridge hosted tests cover omitted and mistyped claims, revocation, issuer rollback, strict headers, acknowledgement order and refusal. Legacy listings keep the original route. |
+| 10 | Independent access | `test_independent_withdrawals_preserve_sibling_authority` exercises all four combinations, HTTP introspection and renewal. Hosted readiness and personal addresses leave WebRTC available on an authorized pairing. |
+| 10 | TURN and signaling withdrawal | `test_rtc_sessions.py` covers web and desktop gateway validation after withdrawal, ICE mint, a renewal race, active session checks, the revoke queue and reconciliation. Provider cutoff remains asynchronous. |
+| 10 | Relay | Relay unit and broker tests cover owner routing, admission, simultaneous openings, failed and delayed lookups, late denial and replacement sockets. A confirmed denial clears the connection and routes. An outage preserves prior socket authorization. |
+| 10 | Setup and worker | `test_independent_setup_is_explicit_and_reservations_survive_rollbacks` and the last-slot race cover reservation, worker reconciliation and pending or ready assignments. A signed capability alone reserves nothing. |
+| 10 | Picker and disclosure | `deviceTransportSelection.test.js`, `connectionChoices.test.js` and Chromium `connectionPicker.test.js` cover old and new projections, web and desktop, saved choices, explicit URLs, disclosure and Automatic excluding tunnels. |
+
+See the [rollout sequence](../../skriftapp/README.md#independent-grants-rollout)
+before using independent denials or granting new reservations. The previous
+image can run on the expanded schema but cannot enforce policies it predates.
+
+**Independent grants score — 100/100** for the ten scoped checks at
+`84a50325b` on Linux x86_64, Python 3.13, Node 22.23.4, Chromium 159
+and Rust 1.100.1. The release-wide checklist above remains open.
+
+* `uv run --frozen pytest -q --disable-warnings -rs buildapp` with disposable
+  PostgreSQL 16.16 and temporary files in `/dev/shm` exited 0 with 2,406
+  passes and one unbuilt landing-page skip. Rechecking the affected issuer
+  tests after the gateway change passed 140. The old issuer proof passed.
+* Gated `cargo test --lib http::hosted` passed 39 with three ignored
+  entries, including the isolated real connector test. Relay and presence
+  library tests passed 56. The relay broker and presence integration tests
+  passed 32. The session tests include an issuer denial 250 ms after startup
+  and a stalled request past the five-second HTTP deadline.
+* Chromium and unit picker tests passed 63. The full gated SPA run exited 1
+  with 24,454 passes, 12 skips and seven failures reproduced on the base.
+  After separate fixes for the legacy greeting fixture, Direct HTTPS port
+  field and dictation focus timing, all 33 tests in the three affected files
+  passed together three consecutive times. SPA build, lint, HTTP coverage,
+  desktop and buildctl tests exited 0.
+* Local issuer HTTP lookup took 5.30 ms median and 7.07 ms p95 across 100
+  warm requests. The relay waits up to 30 ms before using prior socket
+  authorization. A late refusal still removes the connection. Recheck
+  latency on dev after release.
+
+The full bridge suite belongs to review. Live rollout, real connector
+validation, Cloudflare usage comparison and provider cutoff measurements
+are outside this local check. No limits or invite expansion were enabled.

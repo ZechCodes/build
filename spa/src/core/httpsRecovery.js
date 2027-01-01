@@ -14,23 +14,23 @@ export const connectionProblems = new Map([
 
 export const recoveryReason = (context) => context?.blocked || context?.retryingAfter;
 
+function describeFailure(origin, reason, name) {
+  const { hostname, host } = new URL(origin);
+  const tailscale = isTailscaleHostname(hostname);
+  const unreachable = reason === "http-network" || reason === "http-failed";
+  const hint = tailscale ? "Check that Tailscale is on and connected to the same network on both devices."
+    : "Check your network access and whether this device trusts the certificate.";
+  const target = tailscale ? name + " over Tailscale" : host;
+  return {
+    title: unreachable ? "Can’t reach " + target : "Couldn’t connect to " + target,
+    address: tailscale ? origin : null,
+    message: unreachable ? hint : connectionProblems.get(reason) || "Try again or switch to Automatic.",
+  };
+}
+
 // The selection only carries a canonical origin after validating the listing
 // and the saved choice. A failed Automatic candidate is never a pin.
 export function pinnedHttpsProblem({ selectedOption, selection, needsConsent }, reason, name = "this device") {
   if (!selectedOption || needsConsent || selection.kind !== "http" || !reason?.startsWith("http-")) return null;
-  const { hostname, host } = new URL(selection.origin);
-  const unreachable = reason === "http-network" || reason === "http-failed";
-  if (isTailscaleHostname(hostname)) {
-    return {
-      title: unreachable ? `Can’t reach ${name} over Tailscale` : `Couldn’t connect to ${name} over Tailscale`,
-      address: selection.origin,
-      message: unreachable ? "Check that Tailscale is on and connected to the same network on both devices."
-        : connectionProblems.get(reason) || "Try again or switch to Automatic.",
-    };
-  }
-  return {
-    title: unreachable ? "This device can’t reach or verify " + host : "Couldn’t connect to " + host,
-    message: unreachable ? "Check your network access and whether this device trusts the certificate."
-      : connectionProblems.get(reason) || "Try again or switch to Automatic.",
-  };
+  return describeFailure(selection.origin, reason, name);
 }

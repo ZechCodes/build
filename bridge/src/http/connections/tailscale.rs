@@ -175,7 +175,8 @@ fn cli_error(bytes: &[u8]) -> &'static str {
 
 // A timeout or cancellation drops the child. Never surface CLI text, the
 // machine inventory or any certificate output to logs or the caller.
-async fn run(command: &mut Command, status: bool) -> Result<Vec<u8>> {
+async fn run(command: &mut Command, staging: Option<&Path>) -> Result<Vec<u8>> {
+    let status = staging.is_none();
     let seconds = if status { 2 } else { 12 };
     command
         .kill_on_drop(true)
@@ -188,6 +189,9 @@ async fn run(command: &mut Command, status: bool) -> Result<Vec<u8>> {
         } else {
             Stdio::null()
         });
+    if let Some(directory) = staging {
+        command.env("TMPDIR", directory);
+    }
     if let Some(home) = std::env::var_os("HOME") {
         command.env("HOME", home);
     }
@@ -221,7 +225,7 @@ async fn run(command: &mut Command, status: bool) -> Result<Vec<u8>> {
 async fn discover_with(binary: &Path) -> Result<Offer> {
     let mut command = Command::new(binary);
     command.args(["status", "--json", "--peers=false"]);
-    parse_status(&run(&mut command, true).await?)
+    parse_status(&run(&mut command, None).await?)
 }
 
 pub(in crate::http) async fn discover() -> Result<Offer> {
@@ -327,8 +331,8 @@ async fn replace(dir: &Path, route: &Direct, binary: &Path) -> Result<()> {
         arg.push(path);
         command.arg(arg);
     }
-    command.env("TMPDIR", staged.path()).arg(name);
-    run(&mut command, false).await?;
+    command.arg(name);
+    run(&mut command, Some(staged.path())).await?;
     tokio::task::spawn_blocking(move || tls::validate(&candidate).map(|_| ()).map_err(|_| FAILED))
         .await
         .map_err(|_| FAILED)??;

@@ -264,6 +264,24 @@ mod tests {
             404
         );
         assert_eq!(image("https://other.example").await.unwrap().status(), 404);
+        assert_eq!(client.get(&path).send().await.unwrap().status(), 404);
+        for (header, value) in [
+            ("Cookie", "session=unused"),
+            ("Authorization", "Bearer unused"),
+            ("Host", "other.example"),
+        ] {
+            let rejected = client
+                .get(&path)
+                .header("Origin", "https://app.example")
+                .header(header, value)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(rejected.status(), 404);
+            assert!(!rejected
+                .headers()
+                .contains_key("access-control-allow-origin"));
+        }
         let response = image("https://app.example").await.unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(
@@ -275,7 +293,7 @@ mod tests {
         assert!(!image("https://app.example")
             .await
             .is_ok_and(|r| r.status().is_success()));
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        release(&opening, None).await;
         assert!(reached(route, false).await);
         assert!(TcpListener::bind(addr).await.is_ok());
     }

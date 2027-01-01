@@ -131,6 +131,7 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
       base=$(dirname "$0")
       if [ "$1" = status ]; then cat "$base/status"; exit; fi
       [ "$1" = cert ] && [ "$2" = "--min-validity=720h" ] && [ "$5" = "{HOST}" ] || exit 1
+      [ "$TMPDIR/cert.pem" = "${{3#--cert-file=}}" ] || exit 1
       umask 077
       cp "$base/cert" "${{3#--cert-file=}}"
       cp "$base/key" "${{4#--key-file=}}"

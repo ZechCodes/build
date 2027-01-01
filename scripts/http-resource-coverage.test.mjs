@@ -592,7 +592,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["3d86d752", "eff09443", "d66de3a6", "f3ca07b4", "3623e52f", "2aff15ed", "60ae0a4a", "178cb50d"],
+  "core/agentRail.js": ["090d268a", "2f335ee9", "2f0f8805", "48cab866", "9eab7288", "59501724", "59f60f8d", "174d6c7d"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -799,7 +799,7 @@ const sourceFingerprintParts = {
   "core/projectAgentsCache.js": ["df092d26", "8fdabdd1", "668840f8", "93c32b41", "b6767aca", "8a31e047", "37a5ab43", "22b0a7b9"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   // #960 also reads settings.get on first use of New project, on its selected device.
-  "core/projectAgentSetting.js": ["7515f1f5", "af4f4862", "9d4ced16", "308f89f4", "f242ad37", "bca14698", "9aec51b7", "253b9601"],
+  "core/projectAgentSetting.js": ["6499356e", "869804f2", "299a10b9", "761a6a63", "8e681351", "4096beca", "f10e5b57", "6a3be397"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
   "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],

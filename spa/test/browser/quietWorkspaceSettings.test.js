@@ -69,3 +69,59 @@ it.each(widths)("paints and saves machine-wide quiet workspace settings at %i px
     expect(await time.inputValue()).toBe("17:30");
   }, { width, height: 800 });
 }, 30_000);
+
+it.each(widths)("keeps manual Suspend available with the workspace opted out at %i px", async width => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLayout(page, '<div id="scrim"><div id="sheet"></div></div>', { basePath });
+    await loadBrowserModules(page, {
+      sheet: "src/sheets/workspaceSettings.js", support: "src/core/workspaceSizeSupport.js",
+    }, basePath);
+    await page.evaluate(async () => {
+      const { sheet, support } = window.__layoutModules;
+      const deviceId = "fixture-quiet";
+      const workspace = {
+        id: "fixture-workspace", workspace_id: "fixture-workspace", workspaceKey: `${deviceId}/fixture-workspace`,
+        project_id: "fixture-project", name: "Workspace fixtures", status: "ready", auto_suspend: true, directories: [],
+      };
+      await support.rememberWorkspaceSizeSupport(deviceId, { workspaces: { suspends: true, setAutoSuspend: true } });
+      window.__preferenceCalls = [];
+      const catalog = {
+        default_provider: "claude_adk",
+        providers: [{ id: "claude_adk", label: "Claude Code", models: [{ id: "claude-sonnet-4-6", label: "Sonnet" }] }],
+      };
+      sheet.openWorkspaceSettings(workspace, {
+        deviceId, catalog,
+        callRpc: async (method, params) => {
+          if (method === "workspace.get") return workspace;
+          if (method === "workspace.set_auto_suspend") {
+            window.__preferenceCalls.push(params);
+            return { ...workspace, auto_suspend: params.enabled };
+          }
+          if (method === "project.list") return { projects: [] };
+          return {};
+        },
+      });
+    });
+
+    const suspension = page.locator("[data-suspension-controls]");
+    const preference = suspension.getByLabel("Suspend automatically when quiet");
+    const manual = suspension.getByRole("button", { name: "Suspend" });
+    await expect.poll(() => preference.isChecked()).toBe(true);
+    await suspension.scrollIntoViewIfNeeded();
+    const bounds = await preference.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    await preference.uncheck();
+    await expect.poll(() => page.evaluate(() => window.__preferenceCalls)).toEqual([
+      { workspace_id: "fixture-workspace", enabled: false },
+    ]);
+    await expect.poll(() => manual.isEnabled()).toBe(true);
+    expect(await preference.isChecked()).toBe(false);
+    await suspension.evaluate(async element => {
+      const scrim = element.closest("#scrim");
+      await new Promise(requestAnimationFrame);
+      await Promise.all(scrim.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
+    });
+    await captureLayout(page, `workspace-opt-out-${width}.png`);
+  }, { width, height: 800 });
+}, 30_000);

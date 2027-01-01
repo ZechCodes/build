@@ -1100,7 +1100,7 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
-  "core/workspaceSuspension.js": ["6e4372b4", "fe424e21", "afaabc33", "f45a26eb", "c67862f4", "df3c2a73", "62d4ba98", "ba551290"],
+  "core/workspaceSuspension.js": ["771fec4f", "d4dc4554", "b40ef642", "87773024", "fd74bdf7", "e4a2cdd3", "6426d5c3", "f12ecc75"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],
@@ -1128,7 +1128,7 @@ const sourceFingerprintParts = {
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
   // #997 workspaceSettings.js:292: the existing project.list catalog loader delegates to owned device recovery.
-  "sheets/workspaceSettings.js": ["9089f1b6", "2cbf5423", "f8f7c6dc", "51f55219", "3ea6ee9d", "84f9f188", "bfe222d5", "0f6ec864"],
+  "sheets/workspaceSettings.js": ["c4ac8e29", "66726ef9", "15b8ac67", "635ce96c", "1ed7db7a", "f0f803d0", "4e7d25fe", "9fdfe0b2"],
   "terminal/manager.js": ["7a1131c9", "bcdc852d", "85b2e194", "bfafdea3", "f7860398", "5791771b", "7cd93d1f", "75544a65"],
   "terminal/paneSession.js": ["a94889d2", "8b930957", "1441340d", "a24769b2", "36bb050f", "cbfb2350", "76340436", "76442c39"],
   "terminal/session.js": ["9243910d", "807bb2d7", "f42ae6b3", "8d16a483", "056ccbea", "7717cf1b", "1211a1f7", "2a85b224"],

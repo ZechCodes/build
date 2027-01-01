@@ -509,12 +509,16 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
   let pending = "";
   let error;
   let savingPreference = false;
+  let painted = "";
   const paint = () => {
     const button = suspensionButtonHtml(row, support.supportsSuspension, pending || (savingPreference ? "Saving…" : ""));
     const preference = autoSuspendWorkspaceHtml(row, support.setsAutoSuspend, pending || savingPreference);
     host.hidden = !button && !preference;
-    host.innerHTML = host.hidden ? "" : `<h4>Workspace suspension</h4>${button}${preference}
+    const html = host.hidden ? "" : `<h4>Workspace suspension</h4>${button}${preference}
       ${suspensionSpaceHtml(row)}${suspensionErrorHtml(error)}`;
+    if (html === painted) return;
+    host.innerHTML = html;
+    painted = html;
   };
   const read = async () => {
     support = await readWorkspaceSuspensionCapabilities(deviceId);
@@ -545,7 +549,8 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
   host.onchange = async (event) => {
     if (!event.target.matches("[data-workspace-auto-suspend]") || pending || savingPreference) return;
     const enabled = event.target.checked;
-    const changed = event.target;
+    const document = host.ownerDocument;
+    const restoreFocus = event.target === document.activeElement;
     savingPreference = true;
     error = undefined;
     paint();
@@ -566,7 +571,9 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
       savingPreference = false;
       if (!abort.signal.aborted) {
         paint();
-        if (!changed.isConnected) host.querySelector("[data-workspace-auto-suspend]")?.focus();
+        if (restoreFocus && document.activeElement === document.body) {
+          host.querySelector("[data-workspace-auto-suspend]")?.focus();
+        }
       }
     }
   };

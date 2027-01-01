@@ -15,8 +15,8 @@ export function suspensionButtonHtml(workspace, support, pending) {
 export function autoSuspendWorkspaceHtml(workspace, supported, pending) {
   if (!supported || typeof workspace.auto_suspend !== "boolean") return "";
   const canChange = workspace.status === "ready" || workspace.status === "suspended";
-  return `<label class="field-row" style="display:flex;gap:8px;align-items:center;margin-top:8px">
-    <input type="checkbox" data-workspace-auto-suspend${workspace.auto_suspend ? " checked" : ""}${pending || !canChange ? " disabled" : ""} />
+  return `<label style="display:flex;gap:8px;align-items:center;margin-top:8px">
+    <input type="checkbox" style="width:auto;margin:0" data-workspace-auto-suspend${workspace.auto_suspend ? " checked" : ""}${pending || !canChange ? " disabled" : ""} />
     <span>Suspend automatically when quiet</span>
   </label>`;
 }

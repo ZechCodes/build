@@ -297,11 +297,12 @@ it("fits a long list in one answer, with the total and how to see the rest", asy
   expect(next.rows[0].id).not.toBe(first.rows.at(-1).id);
 });
 
-it("tells every project agent apart, and sends to the one that was named", async () => {
+it.each(["project builder", "project agent"])("tells every %s apart and sends to the one that was named", async (query) => {
   const call = await voice();
-  const { rows } = await call("list_agents", { query: "project agent" });
+  const { rows } = await call("list_agents", { query });
   expect(new Set(rows.map(({ project, device }) => `${project} ${device}`)).size).toBe(6);
   expect(new Set(rows.map(({ id }) => id)).size).toBe(6);
+  expect(rows.every(({ role }) => role === "Project Builder")).toBe(true);
   expect(await call("send_instruction", { agent: "Project agent for Relay Tools", text: "Run the tests" }))
     .toEqual({ status: "delivered", sent_to: { agent: "Relay Tools Builder", project: "Relay Tools", device: "Goblin" } });
   expect(world.sent).toEqual([{ agent: "agent-relay", body: "Run the tests" }]);

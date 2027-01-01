@@ -55,7 +55,7 @@ function projectAgentWords({ project, device, context }) {
     `${project}'s project builder`, `${project}'s project agent`];
   const aliases = [PROJECT_AGENT, LEGACY_PROJECT_AGENT].flatMap((role) =>
     [role, `${role} for ${project}`, `${project} ${role}`, `${role} for ${project} on ${device}`]);
-  return { role: PROJECT_AGENT, context: joined(context, PROJECT_AGENT), aliases, exactAliases };
+  return { role: PROJECT_AGENT, context: joined(context, PROJECT_AGENT, LEGACY_PROJECT_AGENT), aliases, exactAliases };
 }
 
 /** Tell apart rows that would otherwise read the same, by what else is known of them. */

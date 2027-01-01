@@ -175,7 +175,7 @@ mod fiemap {
         let mut start = 0;
         let mut shared = 0u64;
         loop {
-            if budget.spend().is_err() {
+            if budget.check().is_err() {
                 return Ok(None);
             }
             let map = read(file, start)?;

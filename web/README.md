@@ -188,3 +188,42 @@ are in its header.
 `PREFER_DEVICE_ID` pins one machine when the account has several
 (`deploy/compose.two-bridges.yml`); without it the harness takes the first
 device the api reports online.
+
+### Renewable TURN on a local relay
+
+The ignored `chromium_turn_renewal_soak` bridge test starts
+`web/turn-renewal-soak.mjs` in Chromium. Install the web, SPA and JS transport
+dependencies first. Run a disposable UDP coturn on loopback, with a loopback
+relay address, permission for loopback peers only, a realm, long-term
+credentials, an explicit `listening-port=...` and at least twelve different
+`user=name:password` lines. Keep the config private and use only test logins.
+From `bridge/`, with Node on the path, run
+
+```sh
+TURN_SOAK_CONFIG=/absolute/path/to/turn.conf CHROMIUM_PATH=/usr/bin/chromium \
+  ../scripts/heavy-build.sh cargo test --locked --lib chromium_turn_renewal_soak -- --ignored --nocapture
+```
+
+Allow an hour. Run the same test again on a quiet machine with
+`TURN_SOAK_LEGACY=1` for a single-login control. It supplies the old array
+response and fails if the peer requests a second login. Each block embeds its
+absolute ordinal in the first four bytes. Check generated and completed writes
+in the browser metrics against decrypted frames, uplink checks, provider writes
+and provider reads in the test log. A late or rate-limited block reports its
+ordinal, reason, measured age and cutoff and still fails the strict provider
+check. Compare its UTC timestamp against the TURN permission, binding and
+allocation refresh replies. Every failed channel event enqueue logs a counter
+and channel ID. The expected final count is zero.
+
+Set `TURN_SOAK_SECONDS=20` for a startup check only, or
+`TURN_SOAK_FAST=1 TURN_SOAK_SECONDS=35` for a forced restart every eight
+seconds. The acceleration is disabled for runs of two minutes or more. Every
+renewal uses a different login. The test requires new nominated relay ports
+at both ends, the original peer and channels, intact encrypted chat-sized
+and multi-chunk upload echoes, concurrent terminal traffic and ordered PCM
+blocks at a synthetic voice provider. In parallel the production asset client
+downloads a 1.6 MB test file repeatedly. The test checks every byte and
+requires a download to span a renewal. The renewable run also leaves one
+download waiting for credit and checks that a sign-in refusal frees the
+bridge reader without help from the browser. It uses local signaling and fixed
+logins. Test provider expiry and revocation separately on dev.

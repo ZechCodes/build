@@ -136,6 +136,14 @@ describe("createRelayRendezvous", () => {
     rendezvous.close();
   });
 
+  it("uses only the sealed bridge answer to discover support for short TURN logins", async () => {
+    const { session, rendezvous } = await minted({ transport: {
+      ...fakeTransport, openSessionAccept: async ({ envelope }) => ({ sessionId: envelope.for, turnRenewal: true }),
+    } });
+    expect(session.turnRenewal).toBe(true);
+    rendezvous.close();
+  });
+
   it("seals the session key to the api-pinned transport key", async () => {
     const sealedTo = [];
     const { rendezvous } = await minted({

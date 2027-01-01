@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { python } from "../testing/python.mjs";
@@ -114,4 +115,24 @@ test("cross-language bootstrap and messaging interop", async () => {
     envelope: pythonReply
   });
   assert.deepEqual(decryptedByJs.payload, { hello: "js" });
+});
+
+test("only a sealed boolean advertises TURN renewal", async () => {
+  const sodium = createRequire(import.meta.url)("libsodium-wrappers");
+  await sodium.ready;
+  const sessionKeyB64 = await generateSessionKey();
+  const variant = sodium.base64_variants.ORIGINAL_NO_PADDING;
+  const key = sodium.from_base64(sessionKeyB64, variant);
+  const sessionId = "session";
+  for (const turn_renewal of [undefined, "true", false, true]) {
+    const nonce = sodium.randombytes_buf(sodium.crypto_secretbox_NONCEBYTES);
+    const payload = JSON.stringify({ session_id: sessionId, turn_renewal });
+    const envelope = {
+      version: 1, session_id: sessionId, route_to: "client", turn_renewal: true,
+      nonce: sodium.to_base64(nonce, variant),
+      ciphertext: sodium.to_base64(sodium.crypto_secretbox_easy(payload, nonce, key), variant)
+    };
+    assert.deepEqual(await openSessionAccept({ sessionKeyB64, envelope }),
+      turn_renewal === true ? { sessionId, turnRenewal: true } : { sessionId });
+  }
 });

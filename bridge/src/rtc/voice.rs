@@ -466,6 +466,8 @@ impl<'a> VoiceLink<'a> {
     fn hear(&self, text: &str) -> Heard {
         match self.line.wire.read(self.line.codec, text) {
             Some(ClientMessage::Frame { attempt, frame }) if attempt == self.attempt => {
+                #[cfg(test)]
+                crate::voice::soak_trace::received(&frame);
                 Heard::Message(Message::Binary(frame.into_bytes()))
             }
             Some(ClientMessage::Pong { attempt }) if attempt == self.attempt => {

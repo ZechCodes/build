@@ -10,7 +10,9 @@ use crate::plan::StageDoc;
 use crate::pty::HarnessSpec;
 use crate::run::{Run, RunEvent, RunId};
 use crate::store::Store;
-use crate::templates::{Templates, BLOCKER_NOTE, DEFAULT_PLAN_PATH, USER_ASK_NOTE};
+use crate::templates::{
+    Templates, AGENT_PLACEMENT_NOTE, BLOCKER_NOTE, DEFAULT_PLAN_PATH, USER_ASK_NOTE,
+};
 use crate::worktree::{derive_adoption_goal, ExternalWorktree, Worktree, WorktreeManager};
 use std::path::{Path, PathBuf};
 
@@ -300,9 +302,11 @@ pub(crate) fn conversation_prompt(prompt: &str) -> String {
     ));
     // Direct workspace deliveries (a task assignment among them) have no
     // phase template, so the standing notes come from here. Rendered phases
-    // already carry both, and the ask note stands for the pair.
+    // already carry these notes, and the ask note stands for all of them.
     if !prompt.contains(USER_ASK_NOTE.trim()) {
         out.push('\n');
+        out.push_str(AGENT_PLACEMENT_NOTE);
+        out.push_str("\n\n");
         out.push_str(BLOCKER_NOTE);
         out.push_str("\n\n");
         out.push_str(USER_ASK_NOTE);

@@ -85,13 +85,14 @@ impl PageClock {
 
     /// Whether what the page recorded `at` this time comes too late to be heard.
     pub(super) fn is_late(&self, at: u64, now: i64) -> bool {
-        let ahead = self.answers.iter().map(|answer| answer.ahead).max();
-        let trip = self.answers.iter().map(|answer| answer.trip).min();
-        let (Some(ahead), Some(trip)) = (ahead, trip) else {
-            return true;
-        };
+        self.timing(at, now).is_none_or(|(age, limit)| age >= limit)
+    }
+
+    pub(super) fn timing(&self, at: u64, now: i64) -> Option<(i64, i64)> {
+        let ahead = self.answers.iter().map(|answer| answer.ahead).max()?;
+        let trip = self.answers.iter().map(|answer| answer.trip).min()?;
         let oldest = now.saturating_sub(page_ms(at)).saturating_sub(ahead);
-        oldest >= trip.min(LONGEST_USUAL_TRIP_MS) + LATE_BY_MS
+        Some((oldest, trip.min(LONGEST_USUAL_TRIP_MS) + LATE_BY_MS))
     }
 }
 

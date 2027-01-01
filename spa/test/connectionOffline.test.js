@@ -132,7 +132,7 @@ const { boot, holdAppWhileNoDeviceAnswers } = await import("../src/views/gate.js
 const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
 const { deviceWatch } = await import("../src/core/deviceReconnect.js");
 const { createReadRetry } = await import("../src/core/transientRead.js");
-const { rememberRtcClientSupport, rtcClientId } = await import("../src/core/rtcClientHint.js");
+const { rememberRtcClientSupport, rtcClientId, turnRenewalHint } = await import("../src/core/rtcClientHint.js");
 const { clearConnectionDiagnosticHistory, connectionDiagnosticHistory } = await import("../src/core/connectionDiagnostics.js");
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -384,15 +384,27 @@ beforeEach(async () => {
   unsubscribe = subscribeFeed((snapshot) => (feed = snapshot));
 });
 
-it("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption", async () => {
+it.each([false, true])("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption (renewal %s)", async (turnRenewal) => {
   const direct = { key: "home", source: "direct", kind: "http" };
   const rtc = { key: "webrtc", kind: "webrtc" };
   http.resolved.set("dev-a", automaticPlan([direct], rtc));
   const pending = Promise.withResolvers();
   http.open.mockImplementationOnce(() => pending.promise);
+  wire.openSession.mockImplementationOnce(async ({ deviceId, onLost }) => {
+    const session = fakeSession(deviceId, onLost);
+    if (turnRenewal) session.turnRenewal = true;
+    return session;
+  });
+  // With no cached hint the peer requests ICE after session acceptance.
+  wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers, signal }) => {
+    await fetchIceServers();
+    const { deviceId } = await signal("rtc.offer", { sdp: "v=0" });
+    return fakePeerLink(deviceId);
+  });
   const connecting = connectDevice("dev-a");
   await vi.advanceTimersByTimeAsync(99);
   expect(wire.openPeerLink).not.toHaveBeenCalled();
+  expect(account.fetchIceServers).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   await connecting;
   const candidate = http.open.mock.calls[0][2].candidate;
@@ -402,7 +414,7 @@ it("Automatic opens WebRTC during stalled HTTPS and greets exactly once before a
   const session = contextFor("dev-a").session;
   expect(session).toBe(handedOut.get("dev-a")[0]);
   expect(session.call.mock.calls.filter(([method]) => method === "session.hello")).toHaveLength(1);
-  expect(account.fetchIceServers).toHaveBeenCalledOnce();
+  expect(account.fetchIceServers.mock.calls).toEqual([turnRenewal ? ["dev-a", { turnRenewal: true }] : ["dev-a"]]);
 });
 
 describe("dial failure diagnostics", () => {
@@ -440,7 +452,102 @@ describe("dial failure diagnostics", () => {
     expect(wire.openPeerLink.mock.calls.at(-1)[0].binding).toBe(peerBinding);
   });
 
-  it("overlaps the first ICE credential request with minting and gets fresh credentials on restart", async () => {
+  const setAccount = () => {
+    const account = document.createElement("meta");
+    account.name = "build-account-id";
+    account.content = "f8cb4615-d5e7-41f4-8558-54a5cbea0432";
+    document.head.append(account);
+    App.devices[0].transport_public_key_b64 = "key-a";
+    return account;
+  };
+
+  it.each([true, false])("overlaps a cached bridge dial with the appropriate ICE mint (renewal %s)", async (turnRenewal) => {
+    const accountMeta = setAccount();
+    try {
+      turnRenewalHint(App.devices[0]).remember(turnRenewal);
+      wire.openSession.mockImplementationOnce(async (options) => {
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        return { ...fakeSession(options.deviceId, options.onLost), turnRenewal };
+      });
+      account.fetchIceServers.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        return ["first"];
+      });
+      wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers }) => {
+        expect(await fetchIceServers()).toEqual(["first"]);
+        return fakePeerLink("dev-a");
+      });
+      const started = Date.now();
+      const pending = connectDevice("dev-a");
+      await vi.advanceTimersByTimeAsync(179);
+      expect(account.fetchIceServers.mock.calls).toEqual([turnRenewal ? ["dev-a", { turnRenewal: true }] : ["dev-a"]]);
+      expect(wire.openPeerLink).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(Date.now() - started).toBe(180);
+      expect(account.fetchIceServers).toHaveBeenCalledOnce();
+    } finally { accountMeta.remove(); }
+  });
+
+  it("counts the time spent waiting for the sealed answer against a prefetched login", async () => {
+    const accountMeta = setAccount();
+    try {
+      const requestedAt = Date.now();
+      turnRenewalHint(App.devices[0]).remember(true);
+      const login = { iceServers: [], turn_ttl_s: 600, rtc_session_id: "60d9a8d8-475d-4822-aeb5-b6378f7a9ea2" };
+      account.fetchIceServers.mockResolvedValueOnce(login);
+      wire.openSession.mockImplementationOnce(async (options) => {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        return { ...fakeSession(options.deviceId, options.onLost), turnRenewal: true };
+      });
+      wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers }) => {
+        expect(await fetchIceServers()).toMatchObject({ ...login, requestedAt });
+        return fakePeerLink("dev-a");
+      });
+      const pending = connectDevice("dev-a");
+      await vi.advanceTimersByTimeAsync(5000);
+      await pending;
+    } finally { accountMeta.remove(); }
+  });
+
+  it("replaces a short login that expired while waiting for the sealed answer", async () => {
+    const accountMeta = setAccount();
+    try {
+      turnRenewalHint(App.devices[0]).remember(true);
+      const login = { iceServers: ["old"], turn_ttl_s: 600, rtc_session_id: "60d9a8d8-475d-4822-aeb5-b6378f7a9ea2" };
+      account.fetchIceServers.mockResolvedValueOnce(login).mockResolvedValueOnce({ ...login, iceServers: ["fresh"] });
+      wire.openSession.mockImplementationOnce(async (options) => {
+        vi.setSystemTime(Date.now() + 620000);
+        return { ...fakeSession(options.deviceId, options.onLost), turnRenewal: true };
+      });
+      wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers }) => {
+        expect(await fetchIceServers()).toMatchObject({ iceServers: ["fresh"] });
+        return fakePeerLink("dev-a");
+      });
+      await connectDevice("dev-a");
+      expect(account.fetchIceServers).toHaveBeenCalledTimes(2);
+    } finally { accountMeta.remove(); }
+  });
+
+  it.each([true, false])("drops the speculative mint when the sealed answer overrides a stale hint (%s)", async (turnRenewal) => {
+    const accountMeta = setAccount();
+    try {
+      turnRenewalHint(App.devices[0]).remember(!turnRenewal);
+      wire.openSession.mockImplementationOnce(async (options) => ({ ...fakeSession(options.deviceId, options.onLost), turnRenewal }));
+      account.fetchIceServers.mockResolvedValueOnce(["wrong"]).mockResolvedValueOnce(["fresh"]);
+      wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers }) => {
+        expect(await fetchIceServers()).toEqual(["fresh"]);
+        return fakePeerLink("dev-a");
+      });
+      await connectDevice("dev-a");
+      expect(account.fetchIceServers.mock.calls).toEqual(turnRenewal
+        ? [["dev-a"], ["dev-a", { turnRenewal: true }]]
+        : [["dev-a", { turnRenewal: true }], ["dev-a"]]);
+      expect(turnRenewalHint(App.devices[0]).known).toBe(turnRenewal);
+    } finally { accountMeta.remove(); }
+  });
+
+  it("waits for the signed capability before requesting ICE and gets fresh credentials on restart", async () => {
     slowMs.set("dev-a", 180);
     account.fetchIceServers.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 180));
@@ -452,20 +559,30 @@ describe("dial failure diagnostics", () => {
     });
     const pending = connectDevice("dev-a");
     await vi.advanceTimersByTimeAsync(179);
-    expect(account.fetchIceServers).toHaveBeenCalledExactlyOnceWith("dev-a");
+    expect(account.fetchIceServers).not.toHaveBeenCalled();
     expect(wire.openPeerLink).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(181);
+    expect(account.fetchIceServers).toHaveBeenCalledExactlyOnceWith("dev-a");
     expect(contextFor("dev-a").session).toBeDefined();
     await pending;
     account.fetchIceServers.mockResolvedValueOnce(["fresh"]);
     expect(await wire.openPeerLink.mock.calls[0][0].fetchIceServers()).toEqual(["fresh"]);
   });
 
-  it("keeps a security refusal authoritative if an overlapping ICE request also fails", async () => {
+  it("negotiates short logins on capable sessions only, including subsequent restarts", async () => {
+    wire.openSession.mockImplementationOnce(async (options) => ({ ...fakeSession(options.deviceId, options.onLost), turnRenewal: true }));
+    await connectDevice("dev-a");
+    const { fetchIceServers } = wire.openPeerLink.mock.calls.at(-1)[0];
+    await fetchIceServers();
+    await fetchIceServers();
+    expect(account.fetchIceServers.mock.calls).toEqual([["dev-a", { turnRenewal: true }], ["dev-a", { turnRenewal: true }]]);
+  });
+
+  it("never requests a login when the bridge failed authentication", async () => {
     impostors.add("dev-a");
-    account.fetchIceServers.mockRejectedValueOnce(new Error("ICE failed"));
     await expect(connectDevice("dev-a")).rejects.toMatchObject({ securityCritical: true });
     expect(wire.openPeerLink).not.toHaveBeenCalled();
+    expect(account.fetchIceServers).not.toHaveBeenCalled();
   });
 
   it("forwards the exact ICE round cancellation signal to the session call", async () => {

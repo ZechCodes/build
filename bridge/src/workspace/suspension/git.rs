@@ -1,0 +1,752 @@
+use super::DiskId;
+use crate::git_process::{git_failure, run_git_with_deadline};
+use git2::{ErrorCode, Oid, Repository};
+use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Checkout {
+    pub(super) source: PathBuf,
+    source_id: DiskId,
+    objects: Vec<String>,
+    pub(super) branch: String,
+    head: String,
+    kind: Kind,
+    pub(super) saves: Vec<BranchSave>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Kind {
+    Linked { admin: PathBuf, admin_id: DiskId },
+    Private,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct BranchSave {
+    pub(super) branch: String,
+    previous: Option<String>,
+    tip: String,
+}
+
+pub(super) fn open(path: &Path) -> Result<Repository> {
+    let repo = Repository::open_ext(path, git2::RepositoryOpenFlags::NO_SEARCH, &[] as &[&Path])
+        .map_err(display)?;
+    if repo
+        .workdir()
+        .and_then(|root| root.canonicalize().ok())
+        .as_deref()
+        != Some(path)
+    {
+        return Err("Git's working directory differs from the managed checkout. Restore its original Git configuration.".into());
+    }
+    Ok(repo)
+}
+
+pub(super) fn checkout(
+    local_path: &Path,
+    source_path: &Path,
+    local: &Repository,
+    blockers: &mut Vec<String>,
+) -> Result<Checkout> {
+    inspect_changes(local_path, local, source_path, blockers);
+    let (branch, head) = branch_tip(local)?;
+    let source = source_path
+        .canonicalize()
+        .map_err(|_| "Source is missing. Restore its registered path before suspending.")?;
+    if source.starts_with(local_path) {
+        return Err("The source is inside this checkout. Move it to a registered folder outside the workspace.".into());
+    }
+    let source_repo = open(&source).map_err(|error| {
+        format!("Cannot read the source repository. Restore it before suspending. {error}")
+    })?;
+    let source_admin = source_repo.commondir().canonicalize().map_err(display)?;
+    let source_id = DiskId::read(&source_admin)?;
+    let (kind, saves) = if local.is_worktree() {
+        let admin = linked_admin(local_path, local, &source_admin)?;
+        if tip(&source_repo, &branch)? != Some(head) {
+            return Err("The source branch does not name this commit. Restore the branch tip before suspending.".into());
+        }
+        let admin_id = DiskId::read(&admin)?;
+        (Kind::Linked { admin, admin_id }, Vec::new())
+    } else {
+        independent(local_path, local)?;
+        let saves = private_saves(local, &source, &source_repo, &branch, head, blockers)?;
+        (Kind::Private, saves)
+    };
+    let objects = if matches!(kind, Kind::Private) {
+        object_tips(local)?
+    } else {
+        Vec::new()
+    };
+    Ok(Checkout {
+        source,
+        source_id,
+        objects,
+        branch,
+        head: head.to_string(),
+        kind,
+        saves,
+    })
+}
+
+fn independent(path: &Path, local: &Repository) -> Result<()> {
+    if !path
+        .join(".git")
+        .symlink_metadata()
+        .is_ok_and(|info| info.is_dir())
+        || local.path().canonicalize().map_err(display)? != path.join(".git")
+        || local.commondir().canonicalize().map_err(display)? != path.join(".git")
+        || path
+            .join(".git/objects/info/alternates")
+            .symlink_metadata()
+            .is_ok()
+    {
+        return Err("Git storage is shared or outside the checkout. Restore an independent Git directory first.".into());
+    }
+    let registrations = path.join(".git/worktrees");
+    if registrations.symlink_metadata().is_ok()
+        && (!registrations
+            .symlink_metadata()
+            .is_ok_and(|info| info.is_dir())
+            || fs::read_dir(registrations)
+                .map_err(display)?
+                .next()
+                .is_some())
+    {
+        return Err("This private repository owns other Git worktrees. Move or safely remove those worktrees first.".into());
+    }
+    Ok(())
+}
+
+fn linked_admin(path: &Path, local: &Repository, source: &Path) -> Result<PathBuf> {
+    let admin = local.path().canonicalize().map_err(display)?;
+    if local.commondir().canonicalize().map_err(display)? != source
+        || admin.parent() != Some(source.join("worktrees").as_path())
+        || !path
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|info| info.is_file())
+    {
+        return Err("Linked worktree does not belong to its recorded source. Repair its Git registration first.".into());
+    }
+    let back = fs::read_to_string(admin.join("gitdir")).map_err(display)?;
+    if Path::new(back.trim()) != path.join(".git") {
+        return Err(
+            "The source worktree registration points elsewhere. Repair it before suspending."
+                .into(),
+        );
+    }
+    if admin.join("locked").symlink_metadata().is_ok() {
+        return Err("Git worktree is locked. Unlock it before suspending.".into());
+    }
+    Ok(admin)
+}
+
+fn inspect_changes(path: &Path, local: &Repository, source: &Path, blockers: &mut Vec<String>) {
+    if local.state() != git2::RepositoryState::Clean
+        || local.path().join("index.lock").symlink_metadata().is_ok()
+    {
+        blockers.push(
+            "A Git operation is in progress. Finish or abort it and release the index lock.".into(),
+        );
+    }
+    if local.find_reference("refs/stash").is_ok() {
+        blockers.push("A stash would be lost or unavailable. Apply it and commit the work, or move it to another repository and drop it here.".into());
+    }
+    match command(path, &["ls-files", "-v", "-z"]) {
+        Ok(output) if output.split(|byte| *byte == 0).any(|record| {
+            record.first().is_some_and(|tag| tag.is_ascii_lowercase() || *tag == b'S')
+        }) => blockers.push("The index uses assume-unchanged or skip-worktree. Clear these flags, expand sparse checkout, then verify and commit changes.".into()),
+        Ok(_) => {}
+        Err(error) => blockers.push(format!("Git index flags could not be read. Repair the index. {error}")),
+    }
+    match command(
+        path,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
+    ) {
+        Ok(output) => report_status(
+            &output,
+            crate::isolation::rift_marker_names(path, source),
+            blockers,
+        ),
+        Err(error) => blockers.push(format!(
+            "Git status could not be read. Repair the checkout. {error}"
+        )),
+    }
+}
+
+fn report_status(output: &[u8], rift: bool, blockers: &mut Vec<String>) {
+    let mut records = output
+        .split(|byte| *byte == 0)
+        .filter(|record| record.len() >= 3);
+    let mut staged = false;
+    let mut unstaged = false;
+    let mut untracked = false;
+    while let Some(record) = records.next() {
+        if record.starts_with(b"?? ") {
+            untracked |= !(rift && record == b"?? .rift");
+            continue;
+        }
+        staged |= record[0] != b' ';
+        unstaged |= record[1] != b' ';
+        if matches!(record[0], b'R' | b'C') || matches!(record[1], b'R' | b'C') {
+            records.next();
+        }
+    }
+    for (blocked, reason) in [
+        (staged, "There are staged changes. Commit them."),
+        (
+            unstaged,
+            "There are unstaged changes. Commit them or restore the tracked files.",
+        ),
+        (
+            untracked,
+            "There are untracked files. Commit them, ignore them, or move them elsewhere.",
+        ),
+    ] {
+        if blocked {
+            blockers.push(reason.to_owned());
+        }
+    }
+}
+
+fn branch_tip(repo: &Repository) -> Result<(String, Oid)> {
+    let head = repo
+        .head()
+        .map_err(|_| "HEAD is unborn or missing. Commit the initial work on a named branch.")?;
+    let branch = head
+        .name()
+        .and_then(|name| name.strip_prefix("refs/heads/"))
+        .ok_or(
+            "HEAD is detached or its branch name cannot be read. Switch to a named local branch.",
+        )?;
+    let oid = head.peel_to_commit().map_err(display)?.id();
+    Ok((branch.to_owned(), oid))
+}
+
+fn tip(repo: &Repository, branch: &str) -> Result<Option<Oid>> {
+    match repo.find_reference(&format!("refs/heads/{branch}")) {
+        Ok(reference) if reference.symbolic_target_bytes().is_none() => reference
+            .peel_to_commit()
+            .map(|commit| Some(commit.id()))
+            .map_err(display),
+        Ok(_) => Err(format!(
+            "Source branch {branch} is symbolic. Choose a regular branch."
+        )),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(display(error)),
+    }
+}
+
+fn private_saves(
+    local: &Repository,
+    source: &Path,
+    source_repo: &Repository,
+    branch: &str,
+    head: Oid,
+    blockers: &mut Vec<String>,
+) -> Result<Vec<BranchSave>> {
+    let mut saves = Vec::new();
+    let roots = reachable_tips(source_repo)?;
+    for reference in local.references().map_err(display)? {
+        let reference = reference.map_err(display)?;
+        let Some(name) = reference.name() else {
+            blockers.push(
+                "A Git ref has a non-UTF-8 name. Preserve or rename it before suspending.".into(),
+            );
+            continue;
+        };
+        let Some(oid) = reference.target() else {
+            continue;
+        };
+        if name == "refs/stash" || name == format!("refs/heads/{branch}") {
+            continue;
+        }
+        if source_covers(source_repo, &roots, &reference, oid)? {
+            continue;
+        }
+        let Some(other) = name.strip_prefix("refs/heads/") else {
+            blockers.push(format!("{name} holds objects the source cannot recover. Preserve this ref in the source or remove it from the clone."));
+            continue;
+        };
+        record_save(local, source, source_repo, other, oid, &mut saves, blockers);
+    }
+    if let Err(error) = require_unoccupied(source, branch, None) {
+        blockers.push(error);
+    } else {
+        record_save(
+            local,
+            source,
+            source_repo,
+            branch,
+            head,
+            &mut saves,
+            blockers,
+        );
+    }
+    Ok(saves)
+}
+
+fn object_tips(repo: &Repository) -> Result<Vec<String>> {
+    let mut objects = Vec::new();
+    for reference in repo.references().map_err(display)? {
+        if let Some(oid) = reference.map_err(display)?.target() {
+            objects.push(oid.to_string());
+        }
+    }
+    objects.sort_unstable();
+    objects.dedup();
+    Ok(objects)
+}
+
+fn reachable_tips(repo: &Repository) -> Result<Vec<Oid>> {
+    let mut tips = Vec::new();
+    for reference in repo.references().map_err(display)? {
+        if let Ok(commit) = reference.map_err(display)?.peel_to_commit() {
+            tips.push(commit.id());
+        }
+    }
+    tips.sort_unstable();
+    tips.dedup();
+    Ok(tips)
+}
+
+fn source_covers(
+    source: &Repository,
+    roots: &[Oid],
+    reference: &git2::Reference<'_>,
+    oid: Oid,
+) -> Result<bool> {
+    if source
+        .references()
+        .map_err(display)?
+        .any(|item| item.is_ok_and(|other| other.target() == Some(oid)))
+    {
+        return Ok(true);
+    }
+    let Ok(commit) = reference.peel_to_commit() else {
+        return Ok(false);
+    };
+    if source.find_commit(commit.id()).is_err() {
+        return Ok(false);
+    }
+    for root in roots {
+        if *root == commit.id()
+            || source
+                .graph_descendant_of(*root, commit.id())
+                .map_err(display)?
+        {
+            return Ok(reference.target() == Some(commit.id()));
+        }
+    }
+    Ok(false)
+}
+
+fn record_save(
+    local: &Repository,
+    source: &Path,
+    repo: &Repository,
+    branch: &str,
+    head: Oid,
+    saves: &mut Vec<BranchSave>,
+    blockers: &mut Vec<String>,
+) {
+    match prepare_save(local, source, repo, branch, head) {
+        Ok(Some(save)) => saves.push(save),
+        Ok(None) => {}
+        Err(error) => blockers.push(error),
+    }
+}
+
+fn prepare_save(
+    local: &Repository,
+    source: &Path,
+    repo: &Repository,
+    branch: &str,
+    head: Oid,
+) -> Result<Option<BranchSave>> {
+    let previous = tip(repo, branch)?;
+    if previous == Some(head) {
+        return Ok(None);
+    }
+    if let Some(old) = previous {
+        if !local.graph_descendant_of(head, old).unwrap_or(false) {
+            return Err(format!("Source branch {branch} has diverged or moved. Reconcile it without discarding work, or rename the clone branch."));
+        }
+    }
+    require_unoccupied(source, branch, None)?;
+    Ok(Some(BranchSave {
+        branch: branch.to_owned(),
+        previous: previous.map(|oid| oid.to_string()),
+        tip: head.to_string(),
+    }))
+}
+
+fn require_unoccupied(source: &Path, branch: &str, own: Option<&Path>) -> Result<()> {
+    if let Some(reason) = crate::app::workspaces::suspension_branch_hold(source, branch, own) {
+        return Err(format!("Cannot use source branch {branch}: {reason}. Switch that checkout to another branch first."));
+    }
+    Ok(())
+}
+
+impl Checkout {
+    fn source_repo(&self) -> Result<Repository> {
+        let current = self
+            .source
+            .canonicalize()
+            .map_err(|_| "Source is missing. Restore its registered path.")?;
+        let repo = open(&current)?;
+        if current != self.source
+            || DiskId::read(&repo.commondir().canonicalize().map_err(display)?)? != self.source_id
+        {
+            return Err(
+                "The registered source changed. Restore the original source repository.".into(),
+            );
+        }
+        Ok(repo)
+    }
+
+    pub(super) fn private(&self) -> bool {
+        matches!(self.kind, Kind::Private)
+    }
+
+    pub(super) fn check_resume(&self, path: &Path, reason: &str) -> Result<()> {
+        let source = self.source_repo()?;
+        self.verify_objects(&source)?;
+        let branch = &self.branch;
+        let head = tip(&source, branch)?;
+        if head.is_none() {
+            return Err(format!(
+                "Source branch {branch} is missing. Restore it at {}.",
+                self.head
+            ));
+        }
+        if head.map(|oid| oid.to_string()).as_ref() != Some(&self.head) {
+            return Err(format!("Source branch {branch} moved. Restore it at {} or preserve its new tip on another branch first.", self.head));
+        }
+        match &self.kind {
+            Kind::Linked { admin, admin_id } => {
+                if DiskId::read(admin)? != *admin_id
+                    || fs::read_to_string(admin.join("locked"))
+                        .is_ok_and(|lock| lock.trim() == reason)
+                        == false
+                {
+                    return Err(
+                        "The linked worktree registration was changed. Restore it before resuming."
+                            .into(),
+                    );
+                }
+                require_unoccupied(&self.source, branch, Some(path))
+            }
+            Kind::Private => require_unoccupied(&self.source, branch, None),
+        }
+    }
+
+    pub(super) fn save_branches(&self, local: &Path, transaction: &str) -> Result<()> {
+        let repo = self.source_repo()?;
+        for save in &self.saves {
+            save.apply(&repo, &self.source, local, transaction)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn rollback_branches(&self, transaction: &str) -> Result<()> {
+        if self.saves.is_empty() {
+            return Ok(());
+        }
+        let repo = self.source_repo()?;
+        for save in self.saves.iter().rev() {
+            save.rollback(&repo, &self.source, transaction)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn lock(&self, original: &Path, reason: &str) -> Result<()> {
+        if let Kind::Linked { .. } = self.kind {
+            command_os(
+                &self.source,
+                &[
+                    "worktree".as_ref(),
+                    "lock".as_ref(),
+                    "--reason".as_ref(),
+                    reason.as_ref(),
+                    "--".as_ref(),
+                    original.as_os_str(),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn unlock(&self, reason: &str) -> Result<()> {
+        let Kind::Linked { admin, admin_id } = &self.kind else {
+            return Ok(());
+        };
+        if DiskId::read(admin)? != *admin_id {
+            return Err("Git worktree registration changed. Restore it before retrying.".into());
+        }
+        let lock = admin.join("locked");
+        match fs::read_to_string(&lock) {
+            Ok(contents) if contents.trim() == reason => fs::remove_file(lock).map_err(display),
+            Ok(_) => Err("Git worktree lock changed. Restore Build's lock before retrying.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(display(error)),
+        }
+    }
+
+    pub(super) fn prepare_restore(&self, scratch: &Path) -> Result<()> {
+        if let Kind::Linked { admin, .. } = &self.kind {
+            use std::os::unix::ffi::OsStrExt;
+            let mut marker = b"gitdir: ".to_vec();
+            marker.extend_from_slice(admin.as_os_str().as_bytes());
+            marker.push(b'\n');
+            return fs::write(scratch.join(".git"), marker).map_err(display);
+        }
+        command_os(
+            scratch,
+            &[
+                "clone".as_ref(),
+                "--local".as_ref(),
+                "--no-checkout".as_ref(),
+                "--".as_ref(),
+                self.source.as_os_str(),
+                ".".as_ref(),
+            ],
+        )?;
+        // Keep only the recovered object store. The workspace owns its
+        // original config, HEAD, branch refs, index and reflogs.
+        for entry in fs::read_dir(scratch.join(".git")).map_err(display)? {
+            let entry = entry.map_err(display)?;
+            if entry.file_name() != "objects" {
+                if entry.file_type().map_err(display)?.is_dir() {
+                    fs::remove_dir_all(entry.path()).map_err(display)?;
+                } else {
+                    fs::remove_file(entry.path()).map_err(display)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn recreate(&self, scratch: &Path) -> Result<()> {
+        let repo = open(scratch)?;
+        let (branch, head) = branch_tip(&repo)?;
+        if branch != self.branch || head.to_string() != self.head {
+            return Err(
+                "Git reopened a different branch tip. Restore the recorded source branch.".into(),
+            );
+        }
+        self.verify_objects(&repo)?;
+        command(scratch, &["checkout-index", "--all"])?;
+        Ok(())
+    }
+
+    fn verify_objects(&self, repo: &Repository) -> Result<()> {
+        for expected in &self.objects {
+            let oid = Oid::from_str(expected).map_err(display)?;
+            if repo.find_object(oid, None).is_err() {
+                return Err(format!("Git object {expected} is missing. Restore the source refs and objects before resuming."));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn protect(&self, transaction: &str) -> Result<()> {
+        let repo = self.source_repo()?;
+        for branch in self.protected_branches() {
+            let marker = guard_path(&repo, branch);
+            match fs::create_dir(&marker) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if !marker.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                        return Err("Source suspension guard is not a directory. Restore its original path.".into());
+                    }
+                }
+                Err(error) => return Err(display(error)),
+            }
+            let owner = marker.join(transaction);
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(owner)
+                .map_err(display)?;
+            file.sync_all().map_err(display)?;
+            fs::File::open(marker)
+                .and_then(|dir| dir.sync_all())
+                .map_err(display)?;
+        }
+        fs::File::open(repo.commondir())
+            .and_then(|dir| dir.sync_all())
+            .map_err(display)
+    }
+
+    pub(super) fn unprotect(&self, transaction: &str) -> Result<()> {
+        let repo = self.source_repo()?;
+        for branch in self.protected_branches() {
+            let marker = guard_path(&repo, branch);
+            if !marker.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                continue;
+            }
+            match fs::remove_file(marker.join(transaction)) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => return Err(display(error)),
+            }
+            match fs::remove_dir(&marker) {
+                Ok(()) => (),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
+                    ) =>
+                {
+                    ()
+                }
+                Err(error) => return Err(display(error)),
+            }
+        }
+        Ok(())
+    }
+
+    fn protected_branches(&self) -> std::collections::BTreeSet<&str> {
+        std::iter::once(self.branch.as_str())
+            .chain(self.saves.iter().map(|save| save.branch.as_str()))
+            .collect()
+    }
+
+    pub(super) fn verify_saved_tip(&self) -> Result<()> {
+        let repo = self.source_repo()?;
+        self.verify_objects(&repo)?;
+        for (branch, expected) in std::iter::once((&self.branch, &self.head))
+            .chain(self.saves.iter().map(|save| (&save.branch, &save.tip)))
+        {
+            if tip(&repo, branch)?.map(|oid| oid.to_string()).as_ref() != Some(expected) {
+                return Err(format!(
+                    "Source branch {branch} changed during suspension. Restore it and retry."
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BranchSave {
+    fn apply(
+        &self,
+        repo: &Repository,
+        source: &Path,
+        local: &Path,
+        transaction: &str,
+    ) -> Result<()> {
+        let branch = &self.branch;
+        let refname = format!("refs/heads/{branch}");
+        if tip(repo, branch)?.map(|oid| oid.to_string()) != self.previous {
+            return Err(format!(
+                "Source branch {branch} moved during suspension. Resolve the move and retry."
+            ));
+        }
+        // Fetch only objects, with no refspec destination, tags or FETCH_HEAD.
+        command_os(
+            source,
+            &[
+                "fetch".as_ref(),
+                "--no-tags".as_ref(),
+                "--no-write-fetch-head".as_ref(),
+                "--no-recurse-submodules".as_ref(),
+                "--".as_ref(),
+                local.as_os_str(),
+                self.tip.as_ref(),
+            ],
+        )?;
+        require_unoccupied(source, branch, None)?;
+        let zero = "0000000000000000000000000000000000000000";
+        let message = format!("Build workspace suspension {transaction}");
+        command(
+            source,
+            &[
+                "update-ref",
+                "--no-deref",
+                "--create-reflog",
+                "-m",
+                &message,
+                &refname,
+                &self.tip,
+                self.previous.as_deref().unwrap_or(zero),
+            ],
+        )?;
+        require_unoccupied(source, branch, None)
+    }
+
+    fn rollback(&self, repo: &Repository, source: &Path, transaction: &str) -> Result<()> {
+        let branch = &self.branch;
+        let refname = format!("refs/heads/{branch}");
+        let current = tip(repo, branch)?.map(|oid| oid.to_string());
+        if current == self.previous {
+            return Ok(());
+        }
+        if current.as_ref() != Some(&self.tip) {
+            return Err(format!(
+                "Source branch {branch} moved during suspension. Build kept it at its current tip."
+            ));
+        }
+        let journal = format!("Build workspace suspension {transaction}");
+        let log = repo.reflog(&refname).map_err(display)?;
+        if log.get(0).and_then(|entry| entry.message()).map(str::trim) != Some(journal.as_str()) {
+            return Err(format!("Source branch {branch} was updated by another operation. Build kept its current tip."));
+        }
+        require_unoccupied(source, branch, None)?;
+        if let Some(previous) = &self.previous {
+            command(source, &["update-ref", &refname, previous, &self.tip])?;
+        } else {
+            command(source, &["update-ref", "-d", &refname, &self.tip])?;
+        }
+        Ok(())
+    }
+}
+
+fn guard_path(repo: &Repository, branch: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    repo.commondir()
+        .join(format!("build-suspended-{:x}", Sha256::digest(branch)))
+}
+
+pub(crate) fn branch_protected(source: &Path, branch: &str) -> bool {
+    Repository::open(source)
+        .ok()
+        .is_some_and(|repo| guard_path(&repo, branch).symlink_metadata().is_ok())
+}
+
+fn command(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    command_os(dir, &args.iter().map(OsStr::new).collect::<Vec<_>>())
+}
+
+fn command_os(dir: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
+    let mut safe = vec![
+        OsStr::new("-c"),
+        OsStr::new("core.hooksPath=/dev/null"),
+        OsStr::new("-c"),
+        OsStr::new("maintenance.auto=false"),
+    ];
+    safe.extend_from_slice(args);
+    let output = run_git_with_deadline(dir, &safe).map_err(display)?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(git_failure(args, &output).to_string())
+    }
+}
+
+fn display(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}

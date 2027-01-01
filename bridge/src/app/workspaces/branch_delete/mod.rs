@@ -30,7 +30,7 @@
 //! never holds the reclaim up. It stays, and each task linking the workspace
 //! or the branch records why (`branch_kept`).
 
-mod checkouts;
+pub(super) mod checkouts;
 mod defaults;
 
 use crate::git_process::{run_git, GitError};
@@ -262,6 +262,9 @@ impl BranchDeletion {
             Moment::BeforeRemoval => Some(self.checkout.as_path()),
             Moment::AfterRemoval => None,
         };
+        if crate::workspace::suspension::branch_protected(&self.repo, &self.branch) {
+            return Err(format!("Build cannot delete the branch {}: a suspended workspace needs it. Resume the workspace first.", self.branch));
+        }
         match checkouts::held_elsewhere(&self.repo, &self.branch, except) {
             Some(reason) => Err(format!(
                 "Build cannot delete the branch {}: {reason}.",

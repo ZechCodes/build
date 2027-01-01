@@ -109,7 +109,8 @@ impl AppState {
     }
 
     fn post_to_thread(&mut self, params: &Value, origin: PostOrigin) -> Result<Value, String> {
-        let posted = AgentWrite::inline(self).prepare_post(params, origin)?;
+        let wake_workspace = origin.from_webhook.is_none();
+        let posted = AgentWrite::inline(self).prepare_post(params, origin, wake_workspace)?;
         self.accept_post(params, posted)
     }
 }
@@ -134,7 +135,7 @@ impl AgentWrite<'_> {
             from_webhook: None,
         };
         let params = &frozen["params"];
-        let posted = self.prepare_post(params, origin)?;
+        let posted = self.prepare_post(params, origin, false)?;
         self.accept_post(params, posted)
     }
 }
@@ -165,11 +166,16 @@ impl AgentWrite<'_> {
     ) -> Result<Value, String> {
         let sender = self.sender_identity(&requester.entity_id, &requester.agent_id);
         let params = self.current_thread_params(params)?;
-        let posted = self.prepare_post(&params, PostOrigin::asked_by(requester, sender))?;
+        let posted = self.prepare_post(&params, PostOrigin::asked_by(requester, sender), true)?;
         self.accept_post(&params, posted)
     }
 
-    fn prepare_post(&mut self, params: &Value, origin: PostOrigin) -> Result<Posted, String> {
+    fn prepare_post(
+        &mut self,
+        params: &Value,
+        origin: PostOrigin,
+        wake_workspace: bool,
+    ) -> Result<Posted, String> {
         let normalized_params = normalize_post_viewing_contexts(params)?;
         let params = &normalized_params;
         super::secrets::require_secret_user(params, &origin)?;
@@ -210,6 +216,9 @@ impl AgentWrite<'_> {
                     address.agent_id
                 ));
             }
+        }
+        if wake_workspace {
+            self.resume_workspace_for(&entity_id)?;
         }
         let mut origin = origin;
         if let Some((claim, metadata)) = self.prepare_post_secrets(params, &address, &origin)? {
@@ -1069,7 +1078,7 @@ impl AgentWrite<'_> {
             thread::{refine, PostReceipt, ThreadPostParams},
         };
         let wire = v1::normalize_as::<ThreadPostParams>(params)?;
-        let prepared = self.prepare_post(&wire, PostOrigin::default());
+        let prepared = self.prepare_post(&wire, PostOrigin::default(), true);
         self.with_rpc_post_attention(THREAD_POST_METHOD, |app| {
             let mark = app.delivery_queue.checkpoint();
             app.device_lifecycle_holds += 1;

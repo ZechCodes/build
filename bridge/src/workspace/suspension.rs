@@ -1,0 +1,774 @@
+//! Transaction record for putting a managed workspace's checkouts away.
+//! The workspace root and manifest keep their identities throughout.
+mod git;
+mod inventory;
+pub(crate) use git::branch_protected;
+
+use self::inventory::Inventory;
+use super::{atomic_write, DirectoryStatus, Workspace, WorkspaceStatus, MANIFEST_FILE};
+use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
+use crate::reclaim::Budget;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{atomic::AtomicBool, Arc};
+use std::time::Duration;
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Suspension {
+    transaction: String,
+    phase: Phase,
+    checkouts: Vec<Checkout>,
+    pub(crate) space: Space,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Suspending,
+    Suspended,
+    Resuming,
+    Resumed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Space {
+    pub(crate) before_bytes: u64,
+    pub(crate) retained_bytes: u64,
+    pub(crate) freed_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Checkout {
+    mount: PathBuf,
+    original: DiskId,
+    restore: Option<DiskId>,
+    git: git::Checkout,
+    retained: Vec<RelativePath>,
+    restore_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct DiskId {
+    device: u64,
+    inode: u64,
+}
+
+impl DiskId {
+    fn of(info: &fs::Metadata) -> Self {
+        Self {
+            device: info.dev(),
+            inode: info.ino(),
+        }
+    }
+
+    fn read(path: &Path) -> Result<Self> {
+        path.symlink_metadata()
+            .map(|info| Self::of(&info))
+            .map_err(display)
+    }
+
+    fn directory(path: &Path) -> Result<Option<Self>> {
+        match path.symlink_metadata() {
+            Ok(info) if info.is_dir() => Ok(Some(Self::of(&info))),
+            Ok(_) => Err(format!(
+                "{} already exists and is not a directory.",
+                path.display()
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(display(error)),
+        }
+    }
+}
+
+/// Git and Unix file names are byte strings. No lossy path can name a move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct RelativePath(Vec<u8>);
+
+impl RelativePath {
+    fn new(path: &Path) -> Result<Self> {
+        validate_relative(path)?;
+        Ok(Self(path.as_os_str().as_bytes().to_vec()))
+    }
+
+    fn path(&self) -> Result<PathBuf> {
+        let path = PathBuf::from(std::ffi::OsString::from_vec(self.0.clone()));
+        validate_relative(&path)?;
+        Ok(path)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Blocker {
+    directory: Option<String>,
+    reason: String,
+}
+
+impl Blocker {
+    pub(crate) fn workspace(reason: impl Into<String>) -> Self {
+        Self {
+            directory: None,
+            reason: reason.into(),
+        }
+    }
+
+    fn directory(directory: &str, reason: impl Into<String>) -> Self {
+        Self {
+            directory: Some(directory.to_owned()),
+            reason: reason.into(),
+        }
+    }
+}
+
+pub(crate) fn refusal(workspace: &Workspace, blockers: &[Blocker]) -> String {
+    let description = blockers
+        .iter()
+        .map(|blocker| match &blocker.directory {
+            Some(directory) => format!("{directory}: {}", blocker.reason),
+            None => blocker.reason.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    crate::api::v1::reviews::errors::encode(
+        "conflict",
+        &format!("Cannot suspend {}.\n{description}", workspace.name),
+        serde_json::json!({ "blockers": blockers }),
+    )
+}
+
+pub(crate) struct Prepared {
+    record: Suspension,
+    inventories: Vec<Inventory>,
+}
+
+struct Probe<'a> {
+    workspace: &'a Workspace,
+    root: &'a Path,
+    budget: &'a Budget,
+    shared: &'a HashSet<String>,
+    blockers: &'a mut Vec<Blocker>,
+}
+
+impl Suspension {
+    pub(crate) fn wire_status(&self) -> &'static str {
+        match self.phase {
+            Phase::Suspending => "suspending",
+            Phase::Suspended => "suspended",
+            Phase::Resuming | Phase::Resumed => "resuming",
+        }
+    }
+
+    fn area(&self) -> Result<PathBuf> {
+        let id = uuid::Uuid::parse_str(&self.transaction).map_err(display)?;
+        Ok(PathBuf::from(format!(".build-suspension-{id}")))
+    }
+
+    fn lock_reason(&self) -> String {
+        format!("Build workspace suspension {}", self.transaction)
+    }
+
+    fn validate(&self, workspace: &Workspace) -> Result<()> {
+        self.area()?;
+        let mut mounts = BTreeSet::new();
+        for checkout in &self.checkouts {
+            validate_relative(&checkout.mount)?;
+            if checkout.mount.components().count() != 1
+                || !mounts.insert(&checkout.mount)
+                || !workspace
+                    .directories
+                    .iter()
+                    .any(|directory| directory.path == workspace.root.join(&checkout.mount))
+            {
+                return Err("Suspension record has an invalid checkout mount. Restore the original manifest.".into());
+            }
+            for retained in &checkout.retained {
+                retained.path()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn boundary(
+    workspace: &Workspace,
+    anchor: crate::reclaim::containment::StorageAnchor,
+) -> Result<WorkspaceBoundary> {
+    WorkspaceBoundary::new(anchor, &workspace.root, Vec::new()).ok_or_else(|| {
+        "Managed workspace root cannot be verified. Restore its storage location.".into()
+    })
+}
+
+pub(crate) fn inspect(
+    workspace: &Workspace,
+    boundary: &WorkspaceBoundary,
+    shared: &HashSet<String>,
+    blockers: &mut Vec<Blocker>,
+    stop: Arc<AtomicBool>,
+) -> Result<Prepared> {
+    let guard = boundary.validate().map_err(display)?;
+    let budget = budget(stop);
+    let before_bytes = guard
+        .size_on_disk(&budget)
+        .map_err(|_| "Workspace size could not be measured. Restore storage access and retry.")?;
+    let mut probe = Probe {
+        workspace,
+        root: guard.expected_root(),
+        budget: &budget,
+        shared,
+        blockers,
+    };
+    let (checkouts, inventories): (Vec<_>, Vec<_>) = workspace
+        .directories
+        .iter()
+        .filter_map(|directory| probe.directory(directory))
+        .unzip();
+    let retained_bytes = before_bytes.saturating_sub(
+        checkouts
+            .iter()
+            .zip(&inventories)
+            .map(|(checkout, inventory)| {
+                inventory
+                    .allocated()
+                    .saturating_sub(inventory.bytes_for(&checkout.retained))
+            })
+            .fold(0, u64::saturating_add),
+    );
+    let space = Space {
+        before_bytes,
+        retained_bytes,
+        freed_bytes: 0,
+    };
+    Ok(Prepared {
+        record: Suspension {
+            transaction: uuid::Uuid::new_v4().to_string(),
+            phase: Phase::Suspending,
+            checkouts,
+            space,
+        },
+        inventories,
+    })
+}
+
+impl Probe<'_> {
+    fn directory(
+        &mut self,
+        directory: &super::WorkspaceDirectory,
+    ) -> Option<(Checkout, Inventory)> {
+        let added = directory.added == Some(true);
+        if added
+            && (self.shared.contains(&directory.id)
+                || !directory.is_git
+                || directory.source_path == directory.path)
+        {
+            return None;
+        }
+        if self.shared.contains(&directory.id) {
+            self.blockers.push(Blocker::directory(
+                &directory.name,
+                "This checkout is shared. Detach the other workspace or project before suspending.",
+            ));
+            return None;
+        }
+        let mut reasons = Vec::new();
+        let result = self.git_directory(directory, &mut reasons);
+        if let Err(error) = &result {
+            reasons.push(error.clone());
+        }
+        if added && !reasons.is_empty() {
+            return None;
+        }
+        self.blockers.extend(
+            reasons
+                .into_iter()
+                .map(|reason| Blocker::directory(&directory.name, reason)),
+        );
+        result.ok()
+    }
+
+    fn git_directory(
+        &self,
+        directory: &super::WorkspaceDirectory,
+        reasons: &mut Vec<String>,
+    ) -> Result<(Checkout, Inventory)> {
+        if directory.status != DirectoryStatus::Ready || !directory.is_git {
+            return Err("This inherited directory has no recoverable Git checkout. Finish provisioning or initialize Git and commit its contents.".into());
+        }
+        let mount = directory
+            .path
+            .strip_prefix(&self.workspace.root)
+            .map_err(display)?
+            .to_path_buf();
+        validate_relative(&mount)?;
+        if mount.components().count() != 1 {
+            return Err(
+                "Checkout is outside its managed mount. Restore the recorded workspace layout."
+                    .into(),
+            );
+        }
+        let path = self.root.join(&mount);
+        let original = DiskId::directory(&path)?
+            .ok_or("Checkout is missing. Restore it before suspending.")?;
+        if path.canonicalize().map_err(display)? != path
+            || original.device != DiskId::read(self.root)?.device
+        {
+            return Err("Checkout is on another volume or reached through a link. Restore its same-volume managed path.".into());
+        }
+        let local = git::open(&path)?;
+        let inventory = Inventory::read(&path, self.budget, true)?;
+        let rift = crate::isolation::rift_marker_names(&path, &directory.source_path);
+        let git = git::checkout(&path, &directory.source_path, &local, reasons)?;
+        let (mut retained, _) = inventory.retained(&local, rift.then(|| Path::new(".rift")))?;
+        if git.private() {
+            retained.extend(inventory.private_metadata(rift)?);
+        }
+        let restore_bytes = inventory.restore_bytes(&local, git.private())?;
+        Ok((
+            Checkout {
+                mount,
+                original,
+                restore: None,
+                git,
+                retained,
+                restore_bytes,
+            },
+            inventory,
+        ))
+    }
+}
+
+impl Prepared {
+    pub(crate) fn space(&self) -> Space {
+        self.record.space
+    }
+
+    pub(crate) fn suspend(
+        self,
+        workspace: &Workspace,
+        boundary: &WorkspaceBoundary,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Workspace> {
+        let guard = boundary.validate().map_err(display)?;
+        let mut row = workspace.clone();
+        let record = self.record;
+        let area = record.area()?;
+        // The older manifest reader knows this state and lock. It can still
+        // load its siblings and refuses destructive operations on this row.
+        row.locked = true;
+        row.status = WorkspaceStatus::RecoveryBlocked;
+        row.suspension = Some(record.clone());
+        publish(&guard, &row)?;
+        let budget = budget(stop);
+        let result = record.apply_suspend(&guard, &self.inventories, &budget);
+        if let Err(error) = result {
+            return recover_failure(&guard, row, error);
+        }
+        set_phase(&mut row, Phase::Suspended);
+        if let Err(error) = publish(&guard, &row) {
+            set_phase(&mut row, Phase::Suspending);
+            return recover_failure(&guard, row, error);
+        }
+        let freed = record.cleanup_discard(&guard, &area, &budget)?;
+        if let Some(saved) = &mut row.suspension {
+            saved.space.freed_bytes = freed;
+        }
+        publish(&guard, &row)?;
+        Ok(row)
+    }
+}
+
+impl Suspension {
+    fn apply_suspend(
+        &self,
+        guard: &ValidatedBoundary,
+        inventories: &[Inventory],
+        budget: &Budget,
+    ) -> Result<()> {
+        let area = self.area()?;
+        guard.suspension_mkdir(&area).map_err(display)?;
+        for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
+            let original_path = guard.expected_root().join(&checkout.mount);
+            require_id(&original_path, checkout.original)?;
+            if &Inventory::read(&original_path, budget, true)? != observed {
+                return Err(format!(
+                    "{} changed during suspension. Wait for writers to finish and retry.",
+                    checkout.mount.display()
+                ));
+            }
+            checkout.git.protect(&self.transaction)?;
+            checkout
+                .git
+                .save_branches(&original_path, &self.transaction)?;
+            checkout.git.lock(&original_path, &self.lock_reason())?;
+            let discard = slot(&area, "discard", index);
+            guard
+                .suspension_move(&checkout.mount, &discard)
+                .map_err(display)?;
+            require_id(&guard.expected_root().join(&discard), checkout.original)?;
+            if &Inventory::read(&guard.expected_root().join(&discard), budget, true)? != observed {
+                return Err(format!(
+                    "{} changed while it was staged. Wait for writers to finish and retry.",
+                    checkout.mount.display()
+                ));
+            }
+            let saved = slot(&area, "saved", index);
+            guard.suspension_mkdir(&saved).map_err(display)?;
+            for retained in &checkout.retained {
+                let path = retained.path()?;
+                let destination = saved.join(&path);
+                guard.suspension_parents(&destination).map_err(display)?;
+                guard
+                    .suspension_move(&discard.join(path), &destination)
+                    .map_err(display)?;
+            }
+        }
+        for checkout in &self.checkouts {
+            checkout.git.verify_saved_tip()?;
+        }
+        Ok(())
+    }
+
+    fn cleanup_discard(
+        &self,
+        guard: &ValidatedBoundary,
+        area: &Path,
+        budget: &Budget,
+    ) -> Result<u64> {
+        let mut freed: u64 = 0;
+        for (index, checkout) in self.checkouts.iter().enumerate() {
+            let discard = slot(area, "discard", index);
+            let Some(id) = DiskId::directory(&guard.expected_root().join(&discard))? else {
+                continue;
+            };
+            if id != checkout.original {
+                return Err(format!("{} changed while removing staged files. Restore the staged directory before retrying.", discard.display()));
+            }
+            freed =
+                freed.saturating_add(guard.suspension_remove(&discard, budget).map_err(display)?);
+        }
+        Ok(freed)
+    }
+
+    fn rollback_suspend(&self, guard: &ValidatedBoundary, budget: &Budget) -> Result<()> {
+        let area = self.area()?;
+        for (index, checkout) in self.checkouts.iter().enumerate().rev() {
+            let discard = slot(&area, "discard", index);
+            let saved = slot(&area, "saved", index);
+            if let Some(id) = DiskId::directory(&guard.expected_root().join(&discard))? {
+                if id != checkout.original {
+                    return Err(
+                        "Staged checkout identity changed. Restore the staged directory.".into(),
+                    );
+                }
+                relocate_retained(guard, &checkout.retained, &saved, &discard)?;
+                guard
+                    .suspension_move(&discard, &checkout.mount)
+                    .map_err(display)?;
+            }
+            checkout.git.unlock(&self.lock_reason())?;
+            checkout.git.rollback_branches(&self.transaction)?;
+            checkout.git.unprotect(&self.transaction)?;
+        }
+        guard.suspension_remove(&area, budget).map_err(display)?;
+        Ok(())
+    }
+}
+
+pub(crate) fn resume(
+    workspace: &Workspace,
+    boundary: &WorkspaceBoundary,
+    stop: Arc<AtomicBool>,
+    #[cfg(test)] simulated_available: Option<u64>,
+) -> Result<Workspace> {
+    let guard = boundary.validate().map_err(display)?;
+    let budget = budget(stop);
+    let mut row = recover(&guard, workspace.clone(), &budget)?;
+    let Some(record) = row.suspension.clone() else {
+        return Ok(row);
+    };
+    record.check_resume(&guard)?;
+    let needed = record
+        .checkouts
+        .iter()
+        .map(|checkout| checkout.restore_bytes)
+        .fold(0, u64::saturating_add);
+    let available = guard.suspension_available().map_err(display)?;
+    #[cfg(test)]
+    let available = available.min(simulated_available.unwrap_or(u64::MAX));
+    require_space(available, needed)?;
+    set_phase(&mut row, Phase::Resuming);
+    publish(&guard, &row)?;
+    if let Err(error) = apply_resume(&guard, &mut row) {
+        return recover_failure(&guard, row, error);
+    }
+    set_phase(&mut row, Phase::Resumed);
+    publish(&guard, &row)?;
+    finish_resume(&guard, row, &budget)
+}
+
+impl Suspension {
+    fn check_resume(&self, guard: &ValidatedBoundary) -> Result<()> {
+        let mut blockers = Vec::new();
+        for checkout in &self.checkouts {
+            let path = guard.expected_root().join(&checkout.mount);
+            if exists(&path)? {
+                blockers.push(format!(
+                    "{} already exists. Move it out of the way.",
+                    path.display()
+                ));
+            }
+            if let Err(error) = checkout.git.check_resume(&path, &self.lock_reason()) {
+                blockers.push(format!("{}: {error}", checkout.mount.display()));
+            }
+        }
+        if blockers.is_empty() {
+            Ok(())
+        } else {
+            Err(blockers.join("\n"))
+        }
+    }
+
+    fn rollback_resume(
+        &self,
+        guard: &ValidatedBoundary,
+        row: &mut Workspace,
+        budget: &Budget,
+    ) -> Result<()> {
+        let area = self.area()?;
+        for (index, checkout) in self.checkouts.iter().enumerate().rev() {
+            let scratch = slot(&area, "restore", index);
+            let saved = slot(&area, "saved", index);
+            if checkout.restore.is_some()
+                && DiskId::directory(&guard.expected_root().join(&checkout.mount))?
+                    == checkout.restore
+            {
+                guard
+                    .suspension_move(&checkout.mount, &scratch)
+                    .map_err(display)?;
+            }
+            if let Some(id) = checkout.restore {
+                require_id(&guard.expected_root().join(&scratch), id)?;
+                relocate_retained(guard, &checkout.retained, &scratch, &saved)?;
+                row.suspension
+                    .as_mut()
+                    .expect("resume has a record")
+                    .checkouts[index]
+                    .restore = None;
+                publish(guard, row)?;
+            }
+            guard.suspension_remove(&scratch, budget).map_err(display)?;
+        }
+        Ok(())
+    }
+}
+
+fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace) -> Result<()> {
+    let record = row.suspension.clone().expect("resume has a record");
+    let area = record.area()?;
+    for (index, checkout) in record.checkouts.iter().enumerate() {
+        let scratch = slot(&area, "restore", index);
+        guard.suspension_mkdir(&scratch).map_err(display)?;
+        let scratch_path = guard.expected_root().join(&scratch);
+        checkout.git.prepare_restore(&scratch_path)?;
+        row.suspension
+            .as_mut()
+            .expect("resume has a record")
+            .checkouts[index]
+            .restore = Some(DiskId::read(&scratch_path)?);
+        publish(guard, row)?;
+        let saved = slot(&area, "saved", index);
+        relocate_retained(guard, &checkout.retained, &saved, &scratch)?;
+        checkout.git.recreate(&scratch_path)?;
+    }
+    record.check_resume(guard)?;
+    for (index, checkout) in record.checkouts.iter().enumerate() {
+        guard
+            .suspension_move(&slot(&area, "restore", index), &checkout.mount)
+            .map_err(display)?;
+    }
+    Ok(())
+}
+
+fn relocate_retained(
+    guard: &ValidatedBoundary,
+    retained: &[RelativePath],
+    from: &Path,
+    to: &Path,
+) -> Result<()> {
+    for entry in retained {
+        let path = entry.path()?;
+        let source = from.join(&path);
+        let destination = to.join(&path);
+        match (
+            exists(&guard.expected_root().join(&source))?,
+            exists(&guard.expected_root().join(&destination))?,
+        ) {
+            (true, false) => {
+                guard.suspension_parents(&destination).map_err(display)?;
+                guard
+                    .suspension_move(&source, &destination)
+                    .map_err(display)?;
+            }
+            (false, true) => {}
+            (true, true) => {
+                return Err(format!(
+                    "{} already exists. Move the conflicting path before retrying.",
+                    destination.display()
+                ))
+            }
+            (false, false) => {
+                return Err(format!(
+                    "Saved path {} is missing at both locations. Restore it before retrying.",
+                    entry.path()?.display()
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn recover_at_boot(
+    workspace: Workspace,
+    boundary: &WorkspaceBoundary,
+) -> Result<Workspace> {
+    let guard = boundary.validate().map_err(display)?;
+    recover(&guard, workspace, &budget(Arc::new(AtomicBool::new(false))))
+}
+
+fn recover(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget) -> Result<Workspace> {
+    let Some(record) = row.suspension.clone() else {
+        return Ok(row);
+    };
+    record.validate(&row)?;
+    match record.phase {
+        Phase::Suspending => {
+            record.rollback_suspend(guard, budget)?;
+            row = settled_ready(row);
+        }
+        Phase::Suspended => {
+            let removed = record.cleanup_discard(guard, &record.area()?, budget)?;
+            if removed == 0 {
+                return Ok(row);
+            }
+            row.suspension
+                .as_mut()
+                .expect("suspended")
+                .space
+                .freed_bytes = record.space.freed_bytes.saturating_add(removed);
+        }
+        Phase::Resuming => {
+            record.rollback_resume(guard, &mut row, budget)?;
+            set_phase(&mut row, Phase::Suspended);
+        }
+        Phase::Resumed => return finish_resume(guard, row, budget),
+    }
+    publish(guard, &row)?;
+    Ok(row)
+}
+
+fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> Result<Workspace> {
+    let record = row
+        .suspension
+        .as_ref()
+        .expect("resumed workspace has a record");
+    for checkout in &record.checkouts {
+        let expected = checkout
+            .restore
+            .ok_or("Resumed checkout identity is missing from the journal.")?;
+        require_id(&guard.expected_root().join(&checkout.mount), expected)?;
+        checkout.git.unlock(&record.lock_reason())?;
+        checkout.git.unprotect(&record.transaction)?;
+    }
+    guard
+        .suspension_remove(&record.area()?, budget)
+        .map_err(display)?;
+    let ready = settled_ready(row);
+    publish(guard, &ready)?;
+    Ok(ready)
+}
+
+fn recover_failure(guard: &ValidatedBoundary, row: Workspace, error: String) -> Result<Workspace> {
+    let budget = budget(Arc::new(AtomicBool::new(false)));
+    if let Err(recovery) = recover(guard, row, &budget) {
+        return Err(format!("{error}\nRecovery needs attention: {recovery}"));
+    }
+    Err(error)
+}
+
+fn settled_ready(mut row: Workspace) -> Workspace {
+    row.suspension = None;
+    row.status = WorkspaceStatus::Ready;
+    row.locked = false;
+    row
+}
+
+fn set_phase(row: &mut Workspace, phase: Phase) {
+    row.suspension
+        .as_mut()
+        .expect("suspension phase needs a record")
+        .phase = phase;
+}
+
+fn publish(guard: &ValidatedBoundary, row: &Workspace) -> Result<()> {
+    guard.suspension_current().map_err(display)?;
+    let bytes = serde_json::to_vec_pretty(row).map_err(display)?;
+    atomic_write(&guard.expected_root().join(MANIFEST_FILE), &bytes).map_err(display)?;
+    guard.suspension_sync().map_err(display)
+}
+
+fn slot(area: &Path, kind: &str, index: usize) -> PathBuf {
+    area.join(format!("{kind}-{index}"))
+}
+
+fn validate_relative(path: &Path) -> Result<()> {
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(
+            "Invalid path in suspension record. Restore the recorded workspace layout.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn exists(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(display(error)),
+    }
+}
+
+fn require_id(path: &Path, expected: DiskId) -> Result<()> {
+    if DiskId::directory(path)? == Some(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} no longer holds the recorded checkout. Restore it before retrying.",
+            path.display()
+        ))
+    }
+}
+
+fn require_space(available: u64, needed: u64) -> Result<()> {
+    const JOURNAL_RESERVE: u64 = 8 * 1024 * 1024;
+    let required = needed.saturating_add(JOURNAL_RESERVE);
+    if available < required {
+        return Err(format!("Not enough disk space to resume this workspace. Free at least {} more bytes and retry.", required - available));
+    }
+    Ok(())
+}
+
+fn budget(stop: Arc<AtomicBool>) -> Budget {
+    Budget::new(2_000_000, Duration::from_secs(120), stop)
+}
+
+fn display(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}

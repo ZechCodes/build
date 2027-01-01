@@ -452,6 +452,14 @@ pub enum BridgeAction {
     ReclaimWorkspace {
         workspace_id: String,
     },
+    /// Keep the workspace and recoverable Git state while freeing checkout space.
+    SuspendWorkspace {
+        workspace_id: String,
+    },
+    /// Restore a suspended workspace at the same paths.
+    ResumeWorkspace {
+        workspace_id: String,
+    },
     /// One more directory in one of this project's workspaces. Project only.
     AddWorkspaceDirectory {
         workspace_id: String,
@@ -741,6 +749,8 @@ impl BridgeAction {
             BridgeAction::AddEnvironmentSource { .. } => "add_environment_source",
             BridgeAction::RemoveEnvironmentSource { .. } => "remove_environment_source",
             BridgeAction::ReclaimWorkspace { .. } => "reclaim_workspace",
+            BridgeAction::SuspendWorkspace { .. } => "suspend_workspace",
+            BridgeAction::ResumeWorkspace { .. } => "resume_workspace",
             BridgeAction::AddWorkspaceDirectory { .. } => "add_workspace_directory",
             BridgeAction::RemoveWorkspaceDirectory { .. } => "remove_workspace_directory",
             // The task tracker's twelve, on both working surfaces.
@@ -840,6 +850,8 @@ impl BridgeAction {
             | BridgeAction::RemoveProjectSource { .. }
             | BridgeAction::AddEnvironmentSource { .. }
             | BridgeAction::RemoveEnvironmentSource { .. }
+            | BridgeAction::SuspendWorkspace { .. }
+            | BridgeAction::ResumeWorkspace { .. }
             | BridgeAction::ReclaimWorkspace { .. } => &[McpSurface::Project],
             // Managing another agent's session belongs to the coordinator.
             BridgeAction::CompactAgent { .. } | BridgeAction::SetAgentModel { .. } => {
@@ -2054,7 +2066,11 @@ impl DoneServer {
                 },
                 "required": ["workspace_id"]
             }
-        }), compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
+        }), workspace_suspension_tool("suspend_workspace",
+            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard a workspace."),
+            workspace_suspension_tool("resume_workspace",
+            "Restore a suspended workspace at its recorded paths, branches and commits. The same agents, conversations and queued notices are available after resume."),
+            compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
             "name": "post_thread_message",
             "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or chose to get its messages), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question, a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. The comment_task result says whether the user was notified and lists the agents notified. Do not post in your thread or message anyone it lists about the same comment, not even as Waiting: an ask on a task needs no thread message. A question the user asked in your thread is still answered there, and finished work still gets its one Complete or Blocked. {POST_ONLY} {PLAIN_UPDATE_OR_ASK} {ASK_STAYS_OPEN} {WAITING_AND_BLOCKED}"),
             "inputSchema": Self::project_message_input_schema()
@@ -2262,6 +2278,14 @@ impl DoneServer {
             ),
             "remove_environment_source" => match required_argument(params, "source_id") {
                 Ok(source_id) => acted(id, BridgeAction::RemoveEnvironmentSource { source_id }),
+                Err(message) => refused(id, message),
+            },
+            "suspend_workspace" => match required_argument(params, "workspace_id") {
+                Ok(workspace_id) => acted(id, BridgeAction::SuspendWorkspace { workspace_id }),
+                Err(message) => refused(id, message),
+            },
+            "resume_workspace" => match required_argument(params, "workspace_id") {
+                Ok(workspace_id) => acted(id, BridgeAction::ResumeWorkspace { workspace_id }),
                 Err(message) => refused(id, message),
             },
             "reclaim_workspace" => match required_argument(params, "workspace_id") {
@@ -6240,3 +6264,15 @@ mod tests {
 
 #[cfg(test)]
 mod task_list_tests;
+
+fn workspace_suspension_tool(name: &str, description: &str) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": { "workspace_id": { "type": "string", "description": "From list_workspaces in your project." } },
+            "required": ["workspace_id"]
+        }
+    })
+}

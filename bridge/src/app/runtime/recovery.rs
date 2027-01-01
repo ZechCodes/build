@@ -586,7 +586,8 @@ impl AppState {
             isolation,
             repo_location: self.recovery_repo_location(&record.project_path),
             project_owner: self.is_project_scratch(&record.project_path, &active.worktree.path),
-            checkout_away: self.workspaces.storage_away(&active.worktree.path),
+            checkout_away: self.workspaces.storage_away(&active.worktree.path)
+                || self.suspended_workspace_at(&active.worktree.path).is_some(),
         }
     }
 

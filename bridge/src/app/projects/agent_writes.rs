@@ -155,6 +155,17 @@ impl AppState {
         self.workspace_delete(&json!({ "workspace_id": workspace_id }), &by)
     }
 
+    pub(in crate::app) fn project_agent_suspension(
+        &mut self,
+        owner_id: &str,
+        workspace_id: &str,
+        action: crate::app::workspaces::suspension::Action,
+    ) -> Result<VerbReply, String> {
+        let workspace = self.project_agent_workspace(owner_id, workspace_id)?;
+        self.refuse_removing_the_agents_own_ground(owner_id, &workspace)?;
+        self.workspace_suspension(workspace_id, action)
+    }
+
     /// `reclaim_workspace` — remove one of this project's workspaces through
     /// `workspace.reclaim`, holds and all, with the reclaim logged on its
     /// tasks under the calling agent's name.

@@ -1193,6 +1193,16 @@ impl AppState {
             BridgeAction::DeleteWorkspace { workspace_id } => {
                 self.project_agent_delete_workspace(entity_id, agent_id, workspace_id)
             }
+            BridgeAction::SuspendWorkspace { workspace_id } => self.project_agent_suspension(
+                entity_id,
+                workspace_id,
+                crate::app::workspaces::suspension::Action::Suspend,
+            ),
+            BridgeAction::ResumeWorkspace { workspace_id } => self.project_agent_suspension(
+                entity_id,
+                workspace_id,
+                crate::app::workspaces::suspension::Action::Resume,
+            ),
             BridgeAction::ReclaimWorkspace { workspace_id } => {
                 self.project_agent_reclaim_workspace(entity_id, agent_id, workspace_id)
             }

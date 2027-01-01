@@ -34,6 +34,7 @@ fn request(store: &Store, repo: &Path) -> SnapshotRequest {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            suspension: None,
             directories: vec![WorkspaceDirectory {
                 id: "dir-1".into(),
                 source_id: "source-1".into(),
@@ -46,6 +47,7 @@ fn request(store: &Store, repo: &Path) -> SnapshotRequest {
                 status: DirectoryStatus::Ready,
                 effective_isolation: None,
                 finished_head: None,
+                added: None,
                 error: None,
             }],
         },

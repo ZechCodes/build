@@ -688,7 +688,14 @@ impl AppState {
     /// `path` is resolved through its links first, like the reserved root,
     /// including a folder the write would make.
     pub(in crate::app) fn refuse_writers_while_reserved(&self, path: &Path) -> Result<(), String> {
-        if self.reclaim_reserved_at(&crate::worktree::canonical_planned_path(path)) {
+        let path = crate::worktree::canonical_planned_path(path);
+        if self.suspended_workspace_at(&path).is_some() && !self.reclaim_reserved_at(&path) {
+            return Err(
+                "Workspace is suspended. Resume it before writing files or starting a terminal."
+                    .into(),
+            );
+        }
+        if self.reclaim_reserved_at(&path) {
             return Err(crate::reclaim::RESERVED.to_string());
         }
         Ok(())
@@ -696,7 +703,7 @@ impl AppState {
 
     /// Reserve a workspace that is still here. Callers have read its holds
     /// under the same guard.
-    fn reserve_workspace(&mut self, workspace_id: &str) -> ReclaimLease {
+    pub(super) fn reserve_workspace(&mut self, workspace_id: &str) -> ReclaimLease {
         let workspace = self
             .workspaces
             .get(workspace_id)
@@ -728,7 +735,7 @@ impl AppState {
         }
     }
 
-    fn release_reservation(&mut self, workspace_id: &str, lease: &ReclaimLease) {
+    pub(super) fn release_reservation(&mut self, workspace_id: &str, lease: &ReclaimLease) {
         if self.workspace_claims.release_reclaim(workspace_id, lease) {
             self.mark_observation_reservation_changed(workspace_id);
             self.publish_snapshot_projection();

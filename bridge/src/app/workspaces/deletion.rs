@@ -848,7 +848,10 @@ impl AppState {
 
     /// Stop agent and shell processes without changing their queued turns.
     /// The workspace deletion settles each owner's queue after its store delete.
-    fn retire_workspace_subtree_sessions(&mut self, root: &Path) -> Vec<crate::reaper::Retirement> {
+    pub(super) fn retire_workspace_subtree_sessions(
+        &mut self,
+        root: &Path,
+    ) -> Vec<crate::reaper::Retirement> {
         let mut roots: Vec<PathBuf> = self
             .session_registry
             .tab_keys()

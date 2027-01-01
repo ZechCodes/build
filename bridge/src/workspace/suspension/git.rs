@@ -45,6 +45,68 @@ pub(super) struct BranchSave {
     pub(super) branch: String,
     previous: Option<String>,
     tip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_anchor: Option<SourceRefAnchor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct SourceRefAnchor {
+    name: String,
+    target: String,
+}
+
+impl SourceRefAnchor {
+    fn for_previous_tip(repo: &Repository, branch: &str, previous: Oid) -> Result<Option<Self>> {
+        let branch_ref = format!("refs/heads/{branch}");
+        for reference in repo.references().map_err(display)? {
+            let reference = reference.map_err(display)?;
+            let (Some(name), Some(target)) = (reference.name(), reference.target()) else {
+                continue;
+            };
+            // A symbolic alias can lead back to the branch we're replacing.
+            if name == branch_ref || pins::owns_ref_name(name) {
+                continue;
+            }
+            let Ok(commit) = reference.peel_to_commit() else {
+                continue;
+            };
+            if commit.id() == previous
+                || repo
+                    .graph_descendant_of(commit.id(), previous)
+                    .unwrap_or(false)
+            {
+                return Ok(Some(Self {
+                    name: name.to_owned(),
+                    target: target.to_string(),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn lock<'repo>(
+        &self,
+        repo: &'repo Repository,
+        branch: &str,
+    ) -> Result<git2::Transaction<'repo>> {
+        let mut lock = repo.transaction().map_err(display)?;
+        lock.lock_ref(&self.name).map_err(display)?;
+        let expected = Oid::from_str(&self.target).map_err(display)?;
+        // Hold the independent ref through the guarded branch update. Checking
+        // only its resolved OID could accept a new symbolic alias of the branch.
+        if repo
+            .find_reference(&self.name)
+            .ok()
+            .and_then(|reference| reference.target())
+            != Some(expected)
+        {
+            return Err(format!(
+                "Source ref {} no longer protects the previous tip of {branch}. Retry suspension.",
+                self.name
+            ));
+        }
+        Ok(lock)
+    }
 }
 
 pub(super) fn open(path: &Path) -> Result<Repository> {
@@ -518,16 +580,20 @@ fn prepare_save(
     if previous == Some(head) {
         return Ok(None);
     }
-    if let Some(old) = previous {
-        if !local.graph_descendant_of(head, old).unwrap_or(false) {
-            return Err(format!("Source branch {branch} has diverged or moved. Reconcile it without discarding work, or rename the clone branch."));
-        }
-    }
+    let previous_anchor = match previous {
+        Some(old) if !local.graph_descendant_of(head, old).unwrap_or(false) => Some(
+            SourceRefAnchor::for_previous_tip(repo, branch, old)?.ok_or_else(|| format!(
+                "Source branch {branch} has diverged or moved and its tip is not covered by another source ref. Reconcile it without discarding work, or rename the clone branch."
+            ))?,
+        ),
+        _ => None,
+    };
     require_unoccupied(source, branch, None)?;
     Ok(Some(BranchSave {
         branch: branch.to_owned(),
         previous: previous.map(|oid| oid.to_string()),
         tip: head.to_string(),
+        previous_anchor,
     }))
 }
 
@@ -1002,6 +1068,11 @@ impl BranchSave {
             ));
         }
         require_unoccupied(source, branch, None)?;
+        let _anchor_lock = self
+            .previous_anchor
+            .as_ref()
+            .map(|anchor| anchor.lock(repo, branch))
+            .transpose()?;
         let message = format!("Build workspace suspension {transaction}");
         let args = [
             "update-ref",

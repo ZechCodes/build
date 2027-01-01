@@ -83,7 +83,7 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
         await captureLayout(page, `https-${name}-${width}-${theme}.png`);
       };
       await page.getByText(addresses[1].origin, { exact: true }).waitFor();
-      expect(await page.getByText(/HTTPS ends on the bridge/).count()).toBe(1);
+      expect(await page.getByText(/Build can’t check who else can read/).count()).toBe(2);
       await capture("picker");
       await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
       const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });

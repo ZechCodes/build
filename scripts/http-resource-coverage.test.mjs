@@ -667,7 +667,8 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
-  "core/directHttpsEditor.js": ["4cc3a92b", "5581d4ed", "9f6d7b3a", "693cea86", "13fdcd25", "3fce2bc3", "64c72036", "1391c775"],
+  // #967: Only the privacy message changed. Setup actions and payloads are unchanged.
+  "core/directHttpsEditor.js": ["17289619", "310210e2", "9e4f30fd", "e02a08c6", "6fc3538d", "52044954", "c1209127", "714169ff"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -714,7 +715,8 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["0b778425", "c7fcb12d", "411df110", "d8432cab", "49484381", "f07c680a", "8e96540a", "88bb8cb5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
-  "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
+  // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
+  "core/httpTransportControls.js": ["311b9390", "c185edff", "e841469e", "36439c03", "540b5b46", "4f590a95", "9921e136", "10c03317"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.

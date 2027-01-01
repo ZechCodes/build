@@ -348,6 +348,8 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     [current.operations, current.transport.operation_ids.filter((id) => !["tasks_dismiss_ask", "thread_dismiss_failed"].includes(id)), stalled],
     [current.operations, current.transport.operation_ids.filter((id) => id !== "thread_dismiss_failed"), predecessor],
     [current.operations, current.transport.operation_ids, filing],
+    [current.operations, current.transport.operation_ids.filter(id => id !== "workspace_set_auto_suspend"),
+      JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.91.json", import.meta.url)))],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],

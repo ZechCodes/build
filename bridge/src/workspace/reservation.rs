@@ -58,6 +58,7 @@ impl WorkspaceRegistry {
             locked: false,
             resumed_at_ms: None,
             auto_suspend_disabled: false,
+            last_automatic_suspension: None,
             suspension: None,
         })
     }

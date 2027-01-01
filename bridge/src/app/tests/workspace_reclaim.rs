@@ -306,7 +306,7 @@ fn locked_workspaces_are_listed_daily_in_their_own_group() {
         assert_eq!(notices.len(), (day + 1) as usize, "{notices:?}");
         let latest = notices.last().unwrap();
         let (open, held) = latest
-            .split_once("Locked by the user, so kept on purpose.")
+            .split_once("Locked by the user against removal.")
             .unwrap_or_else(|| panic!("no locked group in {latest}"));
         assert!(
             open.contains(&unlocked) && !open.contains(&locked),

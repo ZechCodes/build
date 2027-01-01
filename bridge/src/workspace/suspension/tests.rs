@@ -1763,49 +1763,46 @@ fn suspension_rebuilds_872_packed_tracking_refs_and_handles_a_changed_namespace(
 
 #[test]
 fn suspension_ignores_copied_transaction_refs_after_the_source_releases_them() {
-    let f = Fixture::new();
-    let (source, checkout) = private(&f);
-    let tip = {
-        let repo = git2::Repository::open(&source).unwrap();
-        let parent = repo.head().unwrap().peel_to_commit().unwrap();
-        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-        let tip = repo
-            .commit(
-                None,
-                &signature,
-                &signature,
-                "Another workspace's work",
-                &parent.tree().unwrap(),
-                &[&parent],
-            )
-            .unwrap();
-        let data = repo.odb().unwrap();
-        let data = data.read(tip).unwrap();
-        git2::Repository::open(&checkout)
-            .unwrap()
-            .odb()
-            .unwrap()
-            .write(git2::ObjectType::Commit, data.data())
-            .unwrap();
-        tip.to_string()
-    };
-    let transaction = uuid::Uuid::new_v4().to_string();
-    let foreign = format!("refs/build/suspension/{transaction}/{tip}");
-    // Rift copies the source's Git directory, including loose and packed refs.
-    git_in(&source, &["update-ref", &foreign, &tip]);
-    git_in(&checkout, &["update-ref", &foreign, &tip]);
-    git_in(&checkout, &["pack-refs", "--all"]);
-    git_in(&source, &["update-ref", "-d", &foreign]);
-    git_in(&source, &["gc", "--prune=now"]);
-    assert!(!has(&source, &tip));
-    let expected = rev(&checkout, "HEAD");
-    fs::write(checkout.join(".env"), "local secret").unwrap();
+    let first = Fixture::new();
+    let (source, first_checkout) = private(&first);
+    git_in(
+        &first_checkout,
+        &["commit", "--allow-empty", "-m", "Another workspace's work"],
+    );
+    let recovery_tip = rev(&first_checkout, "HEAD");
+    git_in(&first_checkout, &["reset", "--hard", "HEAD~1"]);
+    let suspended_first = try_suspend(&first).unwrap();
+    let transaction = &suspended_first.suspension.as_ref().unwrap().transaction;
+    let foreign = transaction_refs(&source, transaction).pop().unwrap();
 
-    let row = try_suspend(&f).unwrap();
-    let serialized = serde_json::to_string(row.suspension.as_ref().unwrap()).unwrap();
-    assert!(!serialized.contains(&tip));
-    back(&f, &row).unwrap();
-    assert_eq!(rev(&checkout, "HEAD"), expected);
+    let (second, checkout) = clone_during_suspension(&source);
+    // Fetch the source refs Rift would have copied with the Git directory.
+    git_in(
+        &checkout,
+        &[
+            "fetch",
+            source.to_str().unwrap(),
+            "+refs/build/suspension/*:refs/build/suspension/*",
+        ],
+    );
+    git_in(&checkout, &["pack-refs", "--all"]);
+    assert_eq!(rev(&checkout, &foreign), rev(&source, &foreign));
+    back(&first, &suspended_first).unwrap();
+    git_in(&source, &["gc", "--prune=now"]);
+    assert!(transaction_refs(&source, transaction).is_empty());
+    assert!(!has(&source, &recovery_tip));
+    assert!(has(&checkout, &recovery_tip));
+
+    let head = rev(&checkout, "HEAD");
+    fs::write(checkout.join(".env"), "local secret").unwrap();
+    let suspended_second = try_suspend(&second).unwrap();
+    assert!(
+        !serde_json::to_string(suspended_second.suspension.as_ref().unwrap())
+            .unwrap()
+            .contains(&recovery_tip)
+    );
+    back(&second, &suspended_second).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), head);
     assert_eq!(
         fs::read_to_string(checkout.join(".env")).unwrap(),
         "local secret"
@@ -1814,6 +1811,31 @@ fn suspension_ignores_copied_transaction_refs_after_the_source_releases_them() {
         .unwrap()
         .find_reference(&foreign)
         .is_err());
+}
+
+fn clone_during_suspension(source: &Path) -> (Fixture, PathBuf) {
+    let mut second = Fixture::new();
+    let directory = &mut second.row.directories[0];
+    let checkout = directory.path.clone();
+    git_in(
+        &directory.source_path,
+        &["worktree", "remove", "--force", checkout.to_str().unwrap()],
+    );
+    git_in(source, &["branch", "second", "main"]);
+    git_in(
+        source,
+        &[
+            "clone",
+            "--branch",
+            "second",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    directory.branch = Some("second".into());
+    directory.source_path = source.to_path_buf();
+    crate::workspace::persist_review_workspace(&second.row).unwrap();
+    (second, checkout)
 }
 
 #[test]

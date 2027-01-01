@@ -126,8 +126,13 @@ struct Quiet {
     record: LifecycleRecord,
     /// No digest has listed it since it went quiet.
     first: bool,
-    suspended: Option<crate::workspace::suspension::Space>,
+    suspended: Option<ReportedSuspension>,
     opted_out: bool,
+}
+
+struct ReportedSuspension {
+    space: crate::workspace::suspension::Space,
+    since_resumed: bool,
 }
 
 fn now_ms() -> i64 {

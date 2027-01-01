@@ -9,7 +9,9 @@
 //! each project was sent is kept in the store, so a restart never sends it
 //! twice.
 
-use super::{link_workspace_tasks, notice, subject_from_workspace, tasks_of, Quiet};
+use super::{
+    link_workspace_tasks, notice, subject_from_workspace, tasks_of, Quiet, ReportedSuspension,
+};
 use crate::agent_message::MessageKind;
 use crate::app::AppState;
 use crate::reclaim::{LifecycleRecord, ReclaimPolicy};
@@ -91,17 +93,12 @@ impl AppState {
             .measured_workspaces(None)
             .filter(|workspace| self.refuse_archived_project(&workspace.project_id).is_ok())
             .filter_map(|workspace| {
-                if let Some(suspension) = &workspace.suspension {
-                    let suspended_on = suspension.automatic_day.as_deref()?.parse::<Date>().ok()?;
-                    let last = self.idle_digest_sent.get(&workspace.project_id);
-                    return (suspension.wire_status() == "suspended"
-                        && suspended_on <= day
-                        && last.is_none_or(|sent| owed_after(sent, suspended_on)))
-                    .then_some((
-                        workspace,
-                        LifecycleRecord::default(),
-                        Some(suspension.space),
-                    ));
+                let last = self.idle_digest_sent.get(&workspace.project_id);
+                if let Some(reported) = automatic_report(workspace, day, last.map(String::as_str)) {
+                    return Some((workspace, LifecycleRecord::default(), Some(reported)));
+                }
+                if workspace.suspension.is_some() {
+                    return None;
                 }
                 let record = self
                     .workspace_lifecycle
@@ -264,6 +261,35 @@ impl AppState {
             }
         }
     }
+}
+
+fn automatic_report(
+    workspace: &crate::workspace::Workspace,
+    day: Date,
+    last: Option<&str>,
+) -> Option<ReportedSuspension> {
+    let (day_text, space, since_resumed) = match &workspace.suspension {
+        Some(suspension)
+            if suspension.wire_status() == "suspended" && suspension.automatic_day.is_some() =>
+        {
+            (
+                suspension.automatic_day.as_deref()?,
+                suspension.space,
+                false,
+            )
+        }
+        _ => {
+            let report = workspace.last_automatic_suspension.as_ref()?;
+            (report.day.as_str(), report.space, true)
+        }
+    };
+    let suspended_on = day_text.parse::<Date>().ok()?;
+    (suspended_on <= day && last.is_none_or(|sent| owed_after(sent, suspended_on))).then_some(
+        ReportedSuspension {
+            space,
+            since_resumed,
+        },
+    )
 }
 
 /// Whether a project whose digest last went out for `sent` is owed `day`'s.

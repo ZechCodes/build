@@ -148,6 +148,7 @@ impl AppState {
             fields.remove("suspension");
             fields.remove("auto_suspend_disabled");
             fields.remove("resumed_at_ms");
+            fields.remove("last_automatic_suspension");
             super::workspaces::apply_suspension_projection(workspace, &mut row);
             rows.insert(Entity::new("workspace", &workspace.id), row);
             for directory in &workspace.directories {

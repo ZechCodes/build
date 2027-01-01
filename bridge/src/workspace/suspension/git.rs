@@ -535,6 +535,9 @@ impl SourceRefs {
         let mut commits = std::collections::BTreeSet::new();
         for reference in repo.references().map_err(display)? {
             let reference = reference.map_err(display)?;
+            if pins::inherited(&reference) {
+                continue;
+            }
             objects.extend(reference.target());
             if let Ok(commit) = reference.peel_to_commit() {
                 commits.insert(commit.id());

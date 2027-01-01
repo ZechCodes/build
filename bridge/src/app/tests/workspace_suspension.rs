@@ -501,6 +501,17 @@ fn suspension_tools_return_space_and_list_the_project_agents_suspended_workspace
     let id = workspace(&mut app, &project, "project-tool");
     let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
     let (owner, agent) = super::project_agent::project_agent(&mut app, &project);
+    let opted_out = app
+        .on_agent_mcp_action(
+            &owner,
+            &agent,
+            BridgeAction::SetWorkspaceAutoSuspend {
+                workspace_id: id.clone(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(opted_out["auto_suspend"], false);
 
     let suspended = app
         .on_agent_mcp_action(
@@ -1232,7 +1243,14 @@ impl CommentResumeFixture {
             !self.workspace.directories[0].path.exists(),
             "the sender doesn't wait for resume"
         );
-        posted["result"]["comment_id"].as_str().unwrap().to_owned()
+        posted["result"]["task"]["timeline"]
+            .as_array()
+            .expect("task timeline")
+            .iter()
+            .find(|entry| entry["type"] == "comment" && entry["body"] == body)
+            .and_then(|entry| entry["id"].as_str())
+            .expect("stored comment id")
+            .to_owned()
     }
 
     fn deliver_resume(&mut self) {
@@ -1286,7 +1304,8 @@ fn suspension_held_task_comment_resumes_the_same_agent_and_delivers_once() {
 #[test]
 fn suspension_tracker_only_comment_waits_but_an_explicit_mention_resumes() {
     let mut f = CommentResumeFixture::new(false);
-    f.comment("This is a tracker-only notice.");
+    let literal = format!("Use the literal `@agent:{}` in this tracker note.", f.agent);
+    f.comment(&literal);
     assert!(f.app.take_comment_workspace_resumes().is_empty());
     assert!(f.app.take_pending_turns().is_empty());
     let body = format!("@agent:{} please check this.", f.agent);

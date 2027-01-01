@@ -5338,6 +5338,7 @@ mod tests {
                     "reclaim_workspace",
                     "suspend_workspace",
                     "resume_workspace",
+                    "set_workspace_auto_suspend",
                     "compact_agent",
                     "set_agent_model"
                 ][..],
@@ -6076,6 +6077,8 @@ mod tests {
             (server(), "resume_workspace"),
             (router(), "suspend_workspace"),
             (router(), "resume_workspace"),
+            (server(), "set_workspace_auto_suspend"),
+            (router(), "set_workspace_auto_suspend"),
             (router(), "list_workspace_agents"),
         ] {
             let refused = server.handle_message(&format!(

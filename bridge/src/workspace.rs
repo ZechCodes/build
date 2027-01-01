@@ -129,6 +129,9 @@ pub struct Workspace {
     /// A workspace-specific opt-out from the daily check.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) auto_suspend_disabled: bool,
+    /// An automatic suspension can be resumed before its daily report lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_automatic_suspension: Option<suspension::AutomaticReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) suspension: Option<Box<suspension::Suspension>>,
 }
@@ -413,7 +416,14 @@ impl WorkspaceRegistry {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
-        workspace.locked = locked;
+        if let Some(suspension) = workspace.suspension.as_mut() {
+            if suspension.wire_status() != "suspended" {
+                return Err(crate::reclaim::BUSY.into());
+            }
+            suspension.user_locked = locked;
+        } else {
+            workspace.locked = locked;
+        }
         if workspace.managed {
             persist(&workspace)?;
         } else {
@@ -781,6 +791,7 @@ impl WorkspaceRegistry {
             locked: false,
             resumed_at_ms: None,
             auto_suspend_disabled: false,
+            last_automatic_suspension: None,
             suspension: None,
         };
         Ok(workspace)
@@ -1191,6 +1202,7 @@ impl WorkspaceRegistry {
             locked: registry_root.join(".locks").join(&id).is_file(),
             resumed_at_ms: None,
             auto_suspend_disabled: false,
+            last_automatic_suspension: None,
             suspension: None,
         };
         if let Some(proof) = proof {

@@ -226,12 +226,7 @@ impl Pins<'_> {
     fn aggregate(&self, budget: Option<&Budget>, write: bool) -> Result<(Oid, Vec<&str>)> {
         use std::fmt::Write as _;
         let store = self.repo.odb().map_err(display)?;
-        let tree = if write {
-            store.write(ObjectType::Tree, b"")
-        } else {
-            Oid::hash_object(ObjectType::Tree, b"")
-        }
-        .map_err(display)?;
+        let tree = write_if_missing(&store, ObjectType::Tree, b"", write)?;
         let mut commit = format!("tree {tree}\n");
         let mut direct = Vec::new();
         for value in self.objects {
@@ -249,12 +244,7 @@ impl Pins<'_> {
         }
         commit.push_str("author Build <suspension@build.ing> 0 +0000\ncommitter Build <suspension@build.ing> 0 +0000\n\n");
         commit.push_str(&commit_message(self.transaction));
-        let oid = if write {
-            store.write(ObjectType::Commit, commit.as_bytes())
-        } else {
-            Oid::hash_object(ObjectType::Commit, commit.as_bytes())
-        }
-        .map_err(display)?;
+        let oid = write_if_missing(&store, ObjectType::Commit, commit.as_bytes(), write)?;
         Ok((oid, direct))
     }
 
@@ -359,4 +349,19 @@ impl Pins<'_> {
             Err(error) => Err(display(error)),
         }
     }
+}
+
+fn write_if_missing(
+    store: &git2::Odb<'_>,
+    kind: ObjectType,
+    bytes: &[u8],
+    write: bool,
+) -> Result<Oid> {
+    let oid = Oid::hash_object(kind, bytes).map_err(display)?;
+    // A resumed --local clone may share these loose objects. Writing them
+    // again refreshes their ctime in the staged clone, outside our inventory.
+    if write && !store.exists(oid) {
+        store.write(kind, bytes).map_err(display)?;
+    }
+    Ok(oid)
 }

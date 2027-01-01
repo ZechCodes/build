@@ -41,11 +41,17 @@ pub(super) fn digest_with_outcomes(
     let suspended: Vec<_> = workspaces
         .iter()
         .filter_map(|quiet| {
-            let space = quiet.suspended?;
+            let report = quiet.suspended.as_ref()?;
+            let space = report.space;
+            let resumed = if report.since_resumed {
+                " It has since resumed."
+            } else {
+                ""
+            };
             let bytes = crate::reclaim::human_bytes(space.freed_bytes);
             let qualifier = if space.upper_limit { "up to " } else { "" };
             Some(format!(
-                "- {} (workspace {}): {qualifier}{bytes} freed.",
+                "- {} (workspace {}): {qualifier}{bytes} freed.{resumed}",
                 quiet.subject.name, quiet.subject.workspace_id
             ))
         })
@@ -307,14 +313,14 @@ mod tests {
         };
         assert_eq!(
             quiet_workspaces(&[locked, finished, only_locked], &policy),
-            "3 workspaces have had no activity for 24 hours or more. This is Build's daily \
-             list of every quiet workspace, including ones it listed on earlier days. This \
-             message is from Build, not from the user.\n\n\
+            "3 workspaces have had no activity for 24 hours or more. This is Build's daily report. \
+             Each automatic suspension appears once. Other quiet workspaces can appear again \
+             on later days. This message is from Build, not from the user.\n\n\
              - alpha (ws-alpha): #1 Quiet work (Done). Branch task/1; 0 uncommitted files, 0 \
              unpushed commits, 2 behind. 1.5 MB on disk. Last activity 2025-09-20T04:00:00Z. \
              reclaimable: reclaim_workspace removes it.\n\n\
-             Locked by the user, so kept on purpose. Do not reclaim these or ask the user to \
-             unlock them; evaluate whether the user should be reminded about one:\n\
+             Locked by the user against removal. These workspaces can suspend while keeping \
+             their lock. Leave the lock in place:\n\
              - beta (ws-beta): no linked task. Branch none; 3 uncommitted files, 1 unpushed \
              commits, 0 behind. unmeasured on disk, 2.0 KB of build output dropped. Last \
              activity unknown. kept because the user locked it; also held: it has commits no \
@@ -326,7 +332,7 @@ mod tests {
              Otherwise handle or leave the workspace without posting to the user. If a \
              user decision is necessary, ask one question on the linked task if it is active. If it is \
              Done or Closed, file an active task for the decision. Leave the workspace alone while you wait.\n\n\
-             For each workspace that is not locked, decide: merge it (branch reviewed and \
+             For each listed workspace that is still active and unlocked, decide: merge it (branch reviewed and \
              green: merge to main, then reclaim_workspace), delete it (abandoned or \
              superseded: delete_workspace), or leave it. Never delete a workspace with \
              uncommitted or unpushed work without asking the user first."

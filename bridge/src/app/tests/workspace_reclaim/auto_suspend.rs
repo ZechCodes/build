@@ -166,3 +166,32 @@ fn workspace_reclaim_auto_suspension_rechecks_activity_after_claiming() {
     assert!(workspace_row(&state, &ws).suspension.is_none());
     assert_eq!(std::fs::read(file).unwrap(), b"new activity");
 }
+
+#[test]
+fn workspace_reclaim_preserves_the_auto_suspension_report_after_manual_resume() {
+    let (_tmp, state, project, ws, _task) = linked_workspace();
+    let blocker = block_project_agent(&state, &project);
+    let due = quiet_day() + 9 * HOUR_MS;
+    AppState::sweep_workspaces(&state, &automatic(), due);
+    assert!(workspace_row(&state, &ws).suspension.is_some());
+    let resumed = call(&state, "workspace.resume", json!({ "workspace_id": ws }));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    let row = workspace_row(&state, &ws);
+    let resumed_at = row.resumed_at_ms.expect("resume is recorded");
+    let manifest: crate::workspace::Workspace = serde_json::from_slice(
+        &std::fs::read(row.root.join(crate::workspace::MANIFEST_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest.resumed_at_ms, Some(resumed_at));
+    std::fs::remove_file(blocker).unwrap();
+
+    AppState::sweep_workspaces(&state, &automatic(), due + HOUR_MS);
+    assert!(workspace_row(&state, &ws).suspension.is_none());
+    let notices = project_agent_notices(&state, &project);
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0].contains("It has since resumed."),
+        "{}",
+        notices[0]
+    );
+}

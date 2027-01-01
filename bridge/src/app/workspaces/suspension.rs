@@ -38,6 +38,7 @@ struct Probe {
     prepared: Mutex<Option<ProbeResult>>,
 }
 
+#[derive(Clone)]
 pub(super) struct Automatic {
     pub(super) day: String,
     pub(super) now_ms: i64,
@@ -55,6 +56,7 @@ struct Change {
     claim: Arc<Claim>,
     prepared: Mutex<Option<Prepared>>,
     retirements: Vec<crate::reaper::Retirement>,
+    automatic: Option<Automatic>,
 }
 
 impl DeferredGitWork for Probe {
@@ -68,7 +70,7 @@ impl DeferredGitWork for Probe {
 
     fn run(&self, _: &Value) -> Result<Value, String> {
         let mut blockers = Vec::new();
-        let mut result = suspension::inspect(
+        let result = suspension::inspect(
             &self.claim.row,
             &self.claim.boundary,
             &self.shared,
@@ -84,19 +86,6 @@ impl DeferredGitWork for Probe {
             blockers.push(Blocker::workspace(
                 "Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts.",
             ));
-        }
-        if let (Some(automatic), Ok(prepared)) = (&self.automatic, &mut result) {
-            let budget = automatic.policy.budget(self.claim.stop.clone());
-            let fresh = automatic
-                .subject
-                .measure(automatic.now_ms, &automatic.policy, &budget);
-            if fresh.idle {
-                prepared.mark_automatic(automatic.day.clone());
-            } else {
-                blockers.push(Blocker::workspace(
-                    "The workspace is no longer quiet or its activity could not be verified.",
-                ));
-            }
         }
         *self.prepared.lock().unwrap() = Some(ProbeResult {
             prepared: result,
@@ -145,6 +134,7 @@ impl DeferredGitWork for Probe {
                 claim: self.claim.clone(),
                 prepared: Mutex::new(Some(prepared)),
                 retirements,
+                automatic: self.automatic.clone(),
             },
         )))
     }
@@ -238,11 +228,7 @@ impl DeferredGitWork for Change {
             return Err("A workspace process could not be stopped. Close it and try again.".into());
         }
         let row = match self.prepared.lock().unwrap().take() {
-            Some(prepared) => prepared.suspend(
-                &self.claim.row,
-                &self.claim.boundary,
-                self.claim.stop.clone(),
-            ),
+            Some(prepared) => self.suspend(prepared),
             None => suspension::resume(
                 &self.claim.row,
                 &self.claim.boundary,
@@ -269,6 +255,29 @@ impl DeferredGitWork for Change {
 
     fn wake_delivery_after_refusal(&self, _: &AppState) -> bool {
         true
+    }
+}
+
+impl Change {
+    fn suspend(&self, mut prepared: Prepared) -> Result<Workspace, String> {
+        if let Some(automatic) = &self.automatic {
+            let budget = automatic.policy.budget(self.claim.stop.clone());
+            let fresh = automatic
+                .subject
+                .measure(automatic.now_ms, &automatic.policy, &budget);
+            if !fresh.idle {
+                return Err(
+                    "The workspace is no longer quiet or its activity could not be verified."
+                        .into(),
+                );
+            }
+            prepared.mark_automatic(automatic.day.clone());
+        }
+        prepared.suspend(
+            &self.claim.row,
+            &self.claim.boundary,
+            self.claim.stop.clone(),
+        )
     }
 }
 
@@ -418,6 +427,7 @@ impl AppState {
                 claim,
                 prepared: Mutex::new(None),
                 retirements: Vec::new(),
+                automatic: None,
             },
         )))
     }
@@ -508,6 +518,23 @@ impl crate::app::transactions::AgentWrite<'_> {
                 .is_none_or(|run| run.worktree.path != turn.root)
         {
             return;
+        }
+        if let Some(check) = self
+            .with_store(|store| store.comment_resume_waiting(&turn.conversation_id, &turn.agent_id))
+        {
+            match check {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    self.record_agent_delivery_failure(
+                        turn,
+                        &format!(
+                            "Could not check the queued task comment before resuming. {error}"
+                        ),
+                    );
+                    return;
+                }
+            }
         }
         if let Err(error) = self.resume_workspace_for(&turn.owner) {
             let message = crate::api::v1::reviews::errors::decode(&error)

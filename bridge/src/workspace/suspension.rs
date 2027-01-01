@@ -34,6 +34,12 @@ pub(crate) struct Suspension {
     pub(crate) space: Space,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AutomaticReport {
+    pub(crate) day: String,
+    pub(crate) space: Space,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Phase {
@@ -925,7 +931,14 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         checkout.git.unprotect(&record.transaction)?;
     }
     record.remove_area(guard, budget)?;
+    let report = record.automatic_day.clone().map(|day| AutomaticReport {
+        day,
+        space: record.space,
+    });
     let mut ready = settled_ready(row);
+    if report.is_some() {
+        ready.last_automatic_suspension = report;
+    }
     ready.resumed_at_ms = i64::try_from(crate::agent::now_ms()).ok();
     publish(guard, &ready)?;
     Ok(ready)

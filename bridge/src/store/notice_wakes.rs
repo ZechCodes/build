@@ -133,6 +133,26 @@ pub(crate) struct WaitingNotice {
 }
 
 impl Store {
+    pub(crate) fn comment_resume_waiting(
+        &self,
+        conversation: &str,
+        agent: &str,
+    ) -> Result<bool, StoreError> {
+        self.with_read(|read| {
+            Ok(read.connection().query_row(
+                &format!(
+                    "SELECT EXISTS (
+                    SELECT 1 FROM notice_wakes JOIN thread_items ON {WAITING_MESSAGE}
+                    WHERE notice_wakes.conversation_id = ?1 AND notice_wakes.agent_id = ?2
+                        AND notice_wakes.resume_workspace = 1
+                )"
+                ),
+                params![conversation, agent],
+                |row| row.get(0),
+            )?)
+        })?
+    }
+
     /// The notices whose agents are still to be woken, oldest first in each
     /// conversation.
     ///

@@ -13,8 +13,8 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-// #929 adds the setup flag to this return statement. All 96 audited lookups retain their contexts.
-const baseCapabilitiesFingerprint = ["cb5ba86d", "b24a9735", "e71beab3", "fc3db75e", "fe911462", "49ead208", "fede8d05", "1b2e7ef5"].join("");
+// #949 adds the rename flag after projectWorkerSurfaces. Its method is mapped.
+const baseCapabilitiesFingerprint = ["dcd977e8", "ca7822e2", "c533bda0", "266ac977", "f7e028aa", "b21557dd", "791f0600", "e3c706aa"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -242,7 +242,7 @@ const metadataUses = {
     ["push.revokeKey",". has ( [\"push.revokeKey\"] ) } ,",baseCapabilitiesFingerprint],
     ["agents.createdBy",". has ( [\"agents.createdBy\"] ) , projectWorkers",baseCapabilitiesFingerprint],
     ["agents.projectWorkers",". has ( [\"agents.projectWorkers\"] ) , projectWorkerSurfaces",baseCapabilitiesFingerprint],
-    ["agents.projectWorkerSurfaces",". has ( [\"agents.projectWorkerSurfaces\"] ) } ,",baseCapabilitiesFingerprint],
+    ["agents.projectWorkerSurfaces",". has ( [\"agents.projectWorkerSurfaces\"] ) , rename",baseCapabilitiesFingerprint],
     ["project.update_source",". has ( [\"project.update_source\"] ) , syncBase",baseCapabilitiesFingerprint],
     ["sources.syncBase",". has ( [\"sources.syncBase\"] ) , syncBasePath",baseCapabilitiesFingerprint],
     ["sources.syncBasePath",". has ( [\"sources.syncBasePath\"] ) } ,",baseCapabilitiesFingerprint],
@@ -574,7 +574,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["22622a13", "7d3bdf40", "9537cb1b", "7d45a365", "601b6b55", "a311c160", "0ee88c41", "526808fa"],
+  "core/agentRail.js": ["37bfea07", "325cf23e", "d4304651", "1f65abc8", "0b8bf32a", "e4c950bc", "d0ca2c55", "60389cad"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -594,7 +594,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["3796bb46", "c7ed5083", "c36d27f8", "b4bef09f", "05991ad1", "8e0a43b3", "6c97f948", "ba82e0ce"],
+  "core/bridgeApi/v1/index.js": ["cec808e3", "9a1fa3ab", "46080c20", "c19764eb", "2af748a2", "baa096fb", "d1020f3b", "17992554"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -630,7 +630,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["f30d3809", "9743c97f", "1744eb77", "42440c09", "43ca7720", "8af55ccf", "6dfb18b9", "7bcc9976"],
+  "core/changeEvents.js": ["5a2ed771", "41465fa4", "0bcd955a", "2590efc3", "894415ab", "fe33325d", "304df278", "5a879696"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -706,8 +706,10 @@ const sourceFingerprintParts = {
   // #689: Earlier openings can omit the four live transcription methods.
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
+  // #949: Edit agent submits only agent.rename.
+  "core/editAgent.js": ["7f28a773", "86069b79", "a36efca3", "c57a1f68", "a7e70c5d", "9c616709", "eee7a5bb", "5519b24a"],
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
-  "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
+  "core/httpSession.js": ["6b543478", "c2829d43", "13f5e3ed", "f2d6b708", "dd081644", "a284f1e2", "cb9b436f", "d4915419"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
@@ -732,7 +734,7 @@ const sourceFingerprintParts = {
   // dispatchTaskAction and agent writes through verbCall.
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
-  "core/inboxRowActions.js": ["3b28a49c", "a8da623a", "7481153f", "da721dbc", "06013fa9", "ad951b09", "231d8ad8", "101b5dec"],
+  "core/inboxRowActions.js": ["8e58204e", "22ad25d0", "66f78068", "88d292ee", "47368585", "24688b42", "fef04501", "5a5f65e2"],
   "core/inboxSeen.js": ["efce0d4c", "1c99ac46", "4b81c265", "b7f8c61d", "88d28728", "21b450b3", "d22ecf60", "0e8a5456"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
   "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
@@ -926,14 +928,14 @@ const sourceFingerprintParts = {
   // #705: The voice preview shares the verdict formatter. The tasks.comment batch is unchanged.
   "core/taskReviewBatch.js": ["6c4ed11b", "1941c64f", "6cd8c0d7", "82dec2a0", "6a327f29", "6b3823b7", "bf96a3c0", "d8a406c0"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
-  "core/taskReviewChanges.js": ["6bdc6a1d", "33fcd461", "82d3da98", "287996d9", "1f340e62", "c1249206", "6aaa1e0d", "388d367b"],
+  "core/taskReviewChanges.js": ["d4d4418c", "52cea778", "bde6bb8f", "da351a1c", "17d32b6c", "0e464521", "ca527b34", "000bd0cc"],
   "core/taskReviewControls.js": ["c9609d6d", "752a0a47", "62b312b1", "7e5094a2", "ef4d139b", "026648d4", "bd80c2ea", "e40e267b"],
   "core/taskReviewDelivery.js": ["09ee9aff", "b389e1c5", "78bc1b0b", "44cda5ed", "e7157cc0", "1a76d810", "7213dbc7", "6cff05b2"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
-  "core/taskReviewFiles.js": ["87d28ba2", "f7ef6886", "cc70fc93", "2d3c4056", "435516f0", "dabe162e", "27a344f5", "17902466"],
+  "core/taskReviewFiles.js": ["7e22b818", "86455c0a", "5a68e81a", "690a08e0", "9b5cab4f", "9f57f792", "370e6003", "35f41d30"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
-  "core/taskReviewPage.js": ["5358e927", "babd0f0e", "03956e17", "e617c29f", "734fb9d4", "18109063", "c80ac422", "af3cbe38"],
+  "core/taskReviewPage.js": ["63276a55", "a57d155f", "9c0fce9d", "efe1ee25", "3066ae71", "16266fac", "1558a42b", "46022b6b"],
   // #1978: refusedByBridge moved to bridgeApi; RPC call sites are unchanged.
   "core/taskReviewSend.js": ["9258d021", "a893ef6c", "2f7ac287", "2126d81b", "cd53f31e", "50ab70e9", "d3551301", "52fa6b81"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
@@ -1268,8 +1270,10 @@ const dynamicSites = {
     "producer `settings.agent_modes.${family} is missing or malformed`"
   ],
   "core/agentRail.js": [
+    // #949: the editor receives the current call for agent.rename.
     // Secret draft dispatch expands only to secrets.create and secrets.revoke.
     ". currentCall ( ) ( ... args )",
+    ". currentCall ( ) ( method )",
     ". currentCall ( ) ( method )",
     ". currentCall ( ) ( method )",
     ". currentCall ( ) ( method )",
@@ -2152,6 +2156,20 @@ test("voice service discovery is an optional named POST with shared wire example
   assert.deepEqual(empty.value.result, voices.empty.result);
 });
 
+test("agent rename is an optional PUT with only the name in the body", async () => {
+  const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/http/${path}`, root), "utf8"));
+  const [manifest, openapi, optional] = await Promise.all([
+    read("resource-manifest.json"), read("openapi.json"), read("optional-operations.json"),
+  ]);
+  const path = "/v1/entities/{entity_id}/agents/{agent_id}/name";
+  const operation = manifest.operations.find(({ operationId }) => operationId === "agent_rename");
+  assert.equal(operation?.verb, "PUT");
+  assert.equal(operation.path, path);
+  assert.deepEqual(operation.pathParams, ["entity_id", "agent_id"]);
+  assert.ok(optional.legacy_client_optional.includes(operation.operationId));
+  assert.deepEqual(openapi.paths[path].put.requestBody.content["application/json"].example, { name: "Design review" });
+});
+
 test("single-alert snooze uses optional PUT and DELETE resources", async () => {
   const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/http/${path}`, root), "utf8"));
   const [manifest, openapi, optional] = await Promise.all([
@@ -2170,7 +2188,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /223 explicit resource routes; generated artifacts current/);
+  assert.match(output, /224 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2197,7 +2215,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 223);
+  assert.equal(manifest.operations.length, 224);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

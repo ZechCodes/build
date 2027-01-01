@@ -335,3 +335,78 @@ describe("levels", () => {
     await vi.waitFor(() => expect(sent("conversation.set_level")).toHaveLength(1), WAIT);
   });
 });
+
+describe("Edit agent from the Inbox", () => {
+  const hello = { ...GREETING, api_version: "3.92.0", capabilities: [...GREETING.capabilities, "agent.rename"] };
+  const input = () => document.querySelector("#edit-agent-name");
+  const save = (value) => {
+    const field = input();
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.form.requestSubmit();
+  };
+
+  it("renames a working agent on its own device without opening or moving the chat", async () => {
+    const agent = agentFact({ working: true, thread_id: "generation-1", inbox_pinned_at: at(-2 * HOUR) });
+    answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
+    await boot({ agent, hello });
+    expect(button(TASK_KEY, "rename")).toBeNull();
+    const group = groupOf(AGENT_KEY);
+    await choose(AGENT_KEY, "rename");
+    expect(input().value).toBe("Menu agent");
+    save("  Design   review ");
+    await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Design review"), WAIT);
+    expect(sent("agent.rename")).toEqual([{ entity_id: RUN, agent_id: AGENT, name: "Design review" }]);
+    expect(await cachedAgent()).toEqual({ ...agent, name: "Design review" });
+    expect(groupOf(AGENT_KEY)).toBe(group);
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+  });
+
+  it("saves once and leaves a newer roster push in place", async () => {
+    let resolveSave;
+    answers["agent.rename"] = () => new Promise((resolve) => { resolveSave = resolve; });
+    await boot({ hello });
+    await choose(AGENT_KEY, "rename");
+    save("My choice");
+    input().form.requestSubmit();
+    await vi.waitFor(() => expect(resolveSave).toBeTypeOf("function"), WAIT);
+    const latest = agentFact({ name: "Latest choice", unread_count: 4 });
+    await landAgent(latest);
+    resolveSave({ agent_id: AGENT, name: "My choice" });
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+    expect(sent("agent.rename")).toHaveLength(1);
+    expect(await cachedAgent()).toEqual(latest);
+  });
+
+  it("keeps a refused name beside the problem and permits clearing an ended agent", async () => {
+    answers["agent.rename"] = async ({ agent_id, name }) => {
+      if (name) throw new Error("Another agent already has this name.");
+      return { agent_id, name: null };
+    };
+    await boot({ agent: agentFact({ ordinal: 4, state: "ended", ended_at: at(-HOUR) }), hello });
+    await choose(AGENT_KEY, "rename");
+    save("Q");
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+    expect(sent("agent.rename")).toEqual([]);
+    save("  Same  name ");
+    await vi.waitFor(() => expect(input().form.textContent).toContain("Another agent already"), WAIT);
+    expect(input().value).toBe("  Same  name ");
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+    expect((await cachedAgent()).name).toBe("Menu agent");
+    save("   ");
+    await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Agent 4"), WAIT);
+    expect(sent("agent.rename").at(-1).name).toBe("");
+  });
+
+  it("hides Rename on legacy devices and refuses a held editor across downgrade", async () => {
+    await boot({ hello });
+    await choose(AGENT_KEY, "rename");
+    greeting = OLDER;
+    await modules.connection.greetLiveBridge(modules.contexts.contextFor(DEVICE));
+    await vi.waitFor(() => expect(button(AGENT_KEY, "rename")).toBeNull(), WAIT);
+    save("New name");
+    await vi.waitFor(() => expect(input().form.textContent).toContain("Update"), WAIT);
+    expect(sent("agent.rename")).toEqual([]);
+    input().form.querySelector('button[type="button"]').click();
+  });
+});

@@ -57,6 +57,7 @@
 pub mod alerts;
 pub mod board;
 pub mod changes;
+pub mod connections;
 pub mod device_metrics;
 pub mod environment;
 pub mod git;
@@ -68,7 +69,6 @@ pub mod project_library;
 pub mod push;
 pub mod reviews;
 pub mod rift_install;
-pub mod connections;
 pub mod secrets;
 pub mod sync;
 pub mod tasks;

@@ -11443,7 +11443,8 @@ explicit direct termination declaration on a current registration can create
 a Direct HTTPS option. Unknown termination still requires tunnel consent.
 
 The picker shows Add and Manage only when the device’s cached greeting
-advertises `connections.setup`. Reconnecting keeps the cached controls visible.
+reports API 3.90.0 or later and advertises `connections.setup`. Reconnecting
+keeps the cached controls visible.
 The bridge’s profile list identifies which saved addresses reserve each bind,
 including disabled addresses and overlapping wildcard binds. When editing
 an address, only its own reservation can be reused.

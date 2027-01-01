@@ -588,8 +588,10 @@ it("enables snapshot retirement only by the named capability", () => {
   expect(caps([]).snapshotRetired).toBe(false);
 });
 
-it("requires the named setup capability regardless of bridge version", () => {
-  const supports = (capabilities) => v1.capabilitiesOf({ api_version: "3.99.0", capabilities }).connections.setup;
+it("requires both API 3.90 or later and the named setup capability", () => {
+  const supports = (capabilities, api_version = "3.90.0") => v1.capabilitiesOf({ api_version, capabilities }).connections.setup;
+  expect(supports(["connections.setup"], "3.89.0")).toBe(false);
+  expect(supports(["connections.setup"], "3.99.0")).toBe(true);
   expect(supports(["connections.setup"])).toBe(true);
   expect(supports(["connections.list"])).toBe(false);
   expect(supports([])).toBe(false);

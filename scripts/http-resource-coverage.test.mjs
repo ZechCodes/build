@@ -593,7 +593,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["93c418fe", "09c6977e", "98fdeddc", "86368ce0", "853be431", "add7cc87", "98feceba", "e218a31c"],
+  "core/bridgeApi/v1/index.js": ["3796bb46", "c7ed5083", "c36d27f8", "b4bef09f", "05991ad1", "8e0a43b3", "6c97f948", "ba82e0ce"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -629,7 +629,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["5a9cc4bc", "b4a3ac13", "43e1c348", "65f9fb45", "69f1d170", "ed6813f2", "dd3ef95d", "97ef3a23"],
+  "core/changeEvents.js": ["f30d3809", "9743c97f", "1744eb77", "42440c09", "43ca7720", "8af55ccf", "6dfb18b9", "7bcc9976"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],

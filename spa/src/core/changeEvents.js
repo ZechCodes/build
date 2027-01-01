@@ -1370,7 +1370,10 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   // And whether task body writes compare their original hash (#347).
   void rememberTaskChecklistSupport(deviceId, state.adapter.capabilities, () => bridgeFor(deviceId)?.adapter === adapter);
   // And which of the device dashboard's reads it serves (#275).
-  void rememberDeviceMethodSupport(deviceId, greeting.capabilities);
+  // A pre-3.90 greeting cannot enable setup in the cached picker either.
+  const methods = Array.isArray(greeting.capabilities) ? greeting.capabilities : [];
+  void rememberDeviceMethodSupport(deviceId, methods.filter((method) =>
+    method !== "connections.setup" || adapter.capabilities.connections?.setup));
   onGreeting(greeting);
   armChangeEvents(greeting, deviceId);
   adoptGreetedSession(state, call, Boolean(beforeRefresh));

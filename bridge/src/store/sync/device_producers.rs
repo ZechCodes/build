@@ -200,7 +200,7 @@ fn agent_projections(
         "unread_count":unread,
         "unread_reason":reason,
     });
-    let mut conversation_row = agent.watched.then(|| {
+    let mut conversation_row = (agent.watched || agent.inbox_pinned_at.is_some()).then(|| {
         json!({
             "owner_id":owner,
             "agent_id":agent.id,
@@ -209,7 +209,7 @@ fn agent_projections(
             "project_id":project_id,
             "workspace_id":workspace_id,
             "title":agent.topic.or(agent.name),
-            "watched":true,
+            "watched":agent.watched,
             "level":level,
             "muted":attention.muted,
             "dismissed":attention.is_dismissed_for(&agent.id, agent.ordinal == 1, own as u64),
@@ -226,11 +226,14 @@ fn agent_projections(
             "resume_at":attention.resume_at,
         })
     });
-    if let Some(snooze) = &agent.snooze {
-        for row in [Some(&mut agent_row), conversation_row.as_mut()]
-            .into_iter()
-            .flatten()
-        {
+    for row in [Some(&mut agent_row), conversation_row.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(at) = &agent.inbox_pinned_at {
+            row["inbox_pinned_at"] = json!(at);
+        }
+        if let Some(snooze) = &agent.snooze {
             row["snooze"] = json!(snooze);
         }
     }

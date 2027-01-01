@@ -13,8 +13,8 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-// #929 adds the setup flag to this return statement. All 96 audited lookups retain their contexts.
-const baseCapabilitiesFingerprint = ["317f8a1f", "1025e7a2", "5991d46a", "e2af0cce", "24ba4ee2", "c95235e1", "94668a29", "c0610ab5"].join("");
+// #948 adds the Inbox pin flag. The previous capability lookups retain their contexts.
+const baseCapabilitiesFingerprint = ["74196253", "09d7da66", "5fdad98f", "7b14b66d", "0b67a07a", "a190b9ab", "d13e8c33", "2da9ef5b"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -233,6 +233,8 @@ const metadataUses = {
     ["conversations.settings",". has ( [\"conversations.settings\"] ) , reset",baseCapabilitiesFingerprint],
     ["conversation.reset",". has ( [\"conversation.reset\"] ) } ,",baseCapabilitiesFingerprint],
     ["github.repos",". has ( [\"github.repos\"] ) } ,",baseCapabilitiesFingerprint],
+    // #948: feature names gate the controls. Only the two set_inbox_pin methods are requests.
+    ["inbox.pin",". has ( [\"inbox.pin\"] ) && satisfies",baseCapabilitiesFingerprint],
     // #1622: the greeting advertises dates on existing agent and task reads.
     ["inbox.messageFacts",". has ( [\"inbox.messageFacts\"] ) } ,",baseCapabilitiesFingerprint],
     ["messages.context",". has ( [\"messages.context\"] ) } ,",baseCapabilitiesFingerprint],
@@ -292,6 +294,10 @@ const metadataUses = {
     // #410: a push the project pages listen to; it names no request.
     ["project.library_changed","] , [ [\"project.library_changed\"] , ( payload",["f2b25072", "14911fa5", "82e66dbe", "7969935d", "1d0adb3d", "5d8a9ccc", "1f8d73f3", "50bc8917"].join("")],
     ["tasks.waitingOn",". includes ( [\"tasks.waitingOn\"] ) ; void","78fb083ca669f15d9d499f30f3d7ff2ad5fcd03843154fcb252eaea0d6364cc1"],
+    ["inbox.pin","( method !== [\"inbox.pin\"] || adapter .","50fa0355a170b798759ea1baff48c9b483824d8825a6635be8e84c323ecd2ee1"],
+  ],
+  "core/inboxPin.js": [
+    ["inbox.pin","( deviceId , [\"inbox.pin\"] ) === true","88b18e93741dd17ed3998758e744210624cdfc53e58b802c205fa94d00302192"],
   ],
   "core/changesComments.js": [
     ["tr.dhl",". querySelectorAll ( [\"tr.dhl\"] ) . forEach","59b3ec16ee0eabb270d2385e808eadb445fc838f0d8ee244d927ace3e474619a"],
@@ -584,7 +590,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["22622a13", "7d3bdf40", "9537cb1b", "7d45a365", "601b6b55", "a311c160", "0ee88c41", "526808fa"],
+  "core/agentRail.js": ["781f577c", "d09b740b", "04fbff4e", "b137062c", "08b52826", "85b0743b", "c73e7de2", "23595aeb"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -604,7 +610,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["f32ed747", "5bd30de6", "94393ee4", "a667e02c", "0d69d1cd", "39cda7b8", "a9a8343e", "49b92ead"],
+  "core/bridgeApi/v1/index.js": ["ccf4dcff", "7f2a4976", "f05cdda5", "1e635066", "0d6e9104", "0f95633e", "f32ba868", "d2b5c4df"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -640,7 +646,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["d4d892fd", "fc8e3a38", "0faddaa7", "308c1087", "4399d633", "73b01a58", "e5507668", "ddb8f3f1"],
+  "core/changeEvents.js": ["d78ca33e", "3b7dda5c", "86b17429", "f39b0248", "b5ed7e56", "72dc7589", "764953bd", "1a260a1b"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -719,7 +725,7 @@ const sourceFingerprintParts = {
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
-  "core/httpSession.js": ["0b778425", "c7fcb12d", "411df110", "d8432cab", "49484381", "f07c680a", "8e96540a", "88bb8cb5"],
+  "core/httpSession.js": ["68fedfbc", "dba2cba3", "12fedbb2", "db1d7e42", "9a069da1", "1c21b79f", "5094a31a", "23f97721"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
@@ -748,10 +754,12 @@ const sourceFingerprintParts = {
   // dispatchTaskAction and agent writes through verbCall.
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
-  "core/inboxRowActions.js": ["3b28a49c", "a8da623a", "7481153f", "da721dbc", "06013fa9", "ad951b09", "231d8ad8", "101b5dec"],
+  // #948: the device-scoped pin setter calls conversation.set_inbox_pin or tasks.set_inbox_pin.
+  "core/inboxPin.js": ["68149406", "5e28eec2", "64914add", "722d656b", "8668e787", "fd76f620", "40363799", "fab9310f"],
+  "core/inboxRowActions.js": ["525bdcfa", "c4cdd36e", "2722ac7b", "d530baa9", "1673d174", "afa9ad7b", "0b650c0c", "f5fd60dc"],
   "core/inboxSeen.js": ["efce0d4c", "1c99ac46", "4b81c265", "b7f8c61d", "88d28728", "21b450b3", "d22ecf60", "0e8a5456"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
-  "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
+  "core/inboxTaskWatch.js": ["69faaeac", "8c84ee49", "851a986d", "9e8e82e6", "f32d8318", "41adf110", "04af8193", "677c1cb5"],
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.
   // #1051: cached environment identity and wizard entry points; existing RPC methods, producers and assignment edges are unchanged.
   // #1205: Keep focus on project controls when blocks move.
@@ -935,7 +943,7 @@ const sourceFingerprintParts = {
   // #344: tasks.snooze and tasks.unsnooze join the fenced writes; no dispatch changed.
   // #1892: Fence the optional task filing mutation with the existing task writes.
   // #425: tasks.set_level, alerts.answer and alerts.clear join the fenced writes; no dispatch changed.
-  "core/taskMutationFence.js": ["1042013e", "6a6c680e", "4ed50c39", "6df81fdc", "7f94134b", "ef6f5d58", "92448b50", "c0de8043"],
+  "core/taskMutationFence.js": ["faea7d32", "b6f378f2", "bb0e43f8", "f989e3b4", "ea982567", "1c88ad7b", "37bb7940", "23c1cc46"],
   "core/taskPaneSummaryReads.js": ["8aa98b84", "c148e585", "dda27dad", "326e2d74", "3f1b881a", "79e8ea96", "e3fd396d", "7a123af7"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   // #1949: Reviews go out as tasks.comment after a tasks.get read, or through the outbox; both are mapped.
@@ -2171,6 +2179,21 @@ test("voice service discovery is an optional named POST with shared wire example
   assert.deepEqual(empty.value.result, voices.empty.result);
 });
 
+test("Inbox pins are optional PUTs on the matching agent or task", async () => {
+  const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/http/${path}`, root), "utf8"));
+  const [manifest, optional] = await Promise.all([read("resource-manifest.json"), read("optional-operations.json")]);
+  for (const [kind, path, key] of [
+    ["conversation", "/v1/entities/{entity_id}/conversation-inbox-pin", "entity_id"],
+    ["tasks", "/v1/tasks/{task_id}/inbox-pin", "task_id"],
+  ]) {
+    const op = manifest.operations.find(operation => operation.method === `${kind}.set_inbox_pin`);
+    assert.equal(op?.verb, "PUT");
+    assert.equal(op.path, path);
+    assert.deepEqual(op.pathParams, [key]);
+    assert.ok(optional.legacy_client_optional.includes(op.operationId));
+  }
+});
+
 test("single-alert snooze uses optional PUT and DELETE resources", async () => {
   const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/http/${path}`, root), "utf8"));
   const [manifest, openapi, optional] = await Promise.all([
@@ -2189,7 +2212,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /225 explicit resource routes; generated artifacts current/);
+  assert.match(output, /227 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2216,7 +2239,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 225);
+  assert.equal(manifest.operations.length, 227);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

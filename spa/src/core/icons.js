@@ -66,6 +66,8 @@ export { default as ICON_SQUARE_SLASH } from "lucide-static/icons/square-slash.s
 export { default as ICON_PLUS } from "lucide-static/icons/plus.svg?raw";
 export { default as ICON_TRIANGLE_ALERT } from "lucide-static/icons/triangle-alert.svg?raw";
 export { default as ICON_CLOCK } from "lucide-static/icons/clock.svg?raw";
+// An angled tack marks a conversation. The upright pin docks a panel.
+export { default as ICON_INBOX_PIN } from "../assets/inbox-pin.svg?raw";
 export { default as ICON_PIN } from "lucide-static/icons/pin.svg?raw";
 export { default as ICON_CHEVRON_DOWN } from "lucide-static/icons/chevron-down.svg?raw";
 export { default as ICON_SETTINGS } from "lucide-static/icons/settings.svg?raw";

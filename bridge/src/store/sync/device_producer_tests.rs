@@ -1797,3 +1797,56 @@ fn device_334_rollback_old_writer_invalidates_completed_pin_and_pool_coverage() 
         expected
     );
 }
+
+#[tokio::test]
+async fn inbox_pins_publish_muted_rows_and_tombstones_to_both_clients() {
+    use super::{Scope, Sequence, Stream};
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::new(directory.path()).unwrap();
+    let mut run = run_record("muted-pins");
+    run.agents[0].watched = false;
+    store.save_run(&run).unwrap();
+    let mut task = store
+        .create_tracker_task(
+            Task::drafted("/device-producers", "muted", Actor::User, AT),
+            &[],
+        )
+        .unwrap();
+    let scope = Scope::new(Stream::device(), json!({"kind":"device"}));
+    let head = || Sequence::new(journal_head(&store)).unwrap();
+    let mut after = head();
+    let mut first = store.read_pool().acquire_sync().await;
+    let mut second = store.read_pool().acquire_sync().await;
+    for pinned in [true, false] {
+        run.agents[0].inbox_pinned_at = pinned.then(|| AT.to_owned());
+        store.save_run(&run).unwrap();
+        task = store
+            .save_task_inbox_pin(task, pinned)
+            .unwrap()
+            .current
+            .task;
+        let until = head();
+        for client in [&mut first, &mut second] {
+            client
+                .read(|tx| {
+                    let events = tx.sync_events(&scope, after, until, 10).unwrap();
+                    assert_eq!(events.len(), 3);
+                    for kind in ["agent", "inbox_conversation", "inbox_task"] {
+                        let event = events.iter().find(|e| e.entity.kind == kind).unwrap();
+                        let record = tx.sync_device_record(kind, &event.entity.key).unwrap();
+                        assert_eq!(record["member"], pinned || kind == "agent");
+                        if pinned {
+                            assert!(record["row"]["inbox_pinned_at"].is_string());
+                            assert_eq!(record["row"]["watched"], false);
+                        } else {
+                            assert!(record["row"].get("inbox_pinned_at").is_none());
+                        }
+                    }
+                })
+                .unwrap();
+        }
+        after = until;
+    }
+}

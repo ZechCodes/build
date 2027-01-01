@@ -11,6 +11,7 @@ import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 // cache and core/inboxView.js paints these beside the workspace rows.
 
 import { isPassedUpOn, keepsAlerts } from "./alertStore.js";
+import { shownInboxPinAt } from "./inboxPinState.js";
 import { isMuted } from "./attentionLevel.js";
 import { TRACKER_TASK, byAnchor, entryKeyOf, entryRoute, taskRowName } from "./inbox.js";
 import { isFinished } from "./trackerAgentTasks.js";
@@ -109,6 +110,8 @@ function lastCommentMs(task, detail) {
   return Math.max(listed, cached);
 }
 
+const inboxPinAt = (project, task) => shownInboxPinAt({ deviceId: project.deviceId, taskId: task.id }, task);
+
 function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent, columns) {
   const working = taskAgentIsRunning(task, runningAgentIds, projectAgentId);
   const group = taskIsHeld(task) ? taskActivityGroup(task, working) : "backlog";
@@ -139,6 +142,7 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     level: task.level,
     passedUp: isPassedUpOn(project.deviceId, "task", task.id),
     snooze: task.snooze,
+    inbox_pinned_at: inboxPinAt(project, task),
     pullRequest: isPullRequestTask(task),
     reviewSummary: summaryFor(task, reviewFacts),
     reviewSupport,
@@ -168,11 +172,11 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
 const SOURCE_DEFAULTS = { tasks: [], columns: null, details: new Map(), askedOnly: false, runningAgentIds: new Set(),
   projectAgentId: null, unreadOf: taskUnreadCount, reviewSupport: {}, reviewFacts: new Map() };
 
-/** A task is a row at Messages or Alerts, while it is snoozed, or
+/** A task is a row at Messages or Alerts, while it is pinned or snoozed, or
  *  while it has an alert that agents passed up to the user (#579). A record
  *  that says neither a level nor a watch is nobody's. */
 const isListed = (project, task) => !isMuted({ level: task.level, watched: task.watched === true }) || snoozeActive(task)
-  || isPassedUpOn(project.deviceId, "task", task.id);
+  || inboxPinAt(project, task) || isPassedUpOn(project.deviceId, "task", task.id);
 
 function entriesFromSource(source, includeFinished) {
   const { project, tasks, columns, details, askedOnly, runningAgentIds, projectAgentId, workspaces,

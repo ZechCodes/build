@@ -864,9 +864,9 @@ mod tests {
                 "read whether the task it returns is blocked. If it is, stop",
                 "If it is not, that work finished meanwhile: check with `get_task` how it ended, move your task back to In progress, and continue.",
                 "Blocked on the user's decision: ask on your task with `comment_task` and an ask alert",
-                "Blocked on something only your coordinator can fix",
+                "Blocked on something only your Project Builder can fix",
                 "say on your task with `comment_task` what is wrong",
-                "If you are the project's coordinator and cannot fix it yourself, ask the user on the task instead",
+                "If you are the Project Builder and cannot fix it yourself, ask the user on the task instead",
             ] {
                 assert!(text.contains(step), "{name} lacks {step:?}: {template}");
             }

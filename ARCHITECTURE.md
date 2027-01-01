@@ -6558,9 +6558,9 @@ captures its task trackers except the author in the comment transaction.
 `tracker_comment_audiences` distinguishes an empty audience from an old
 comment with no record. The additive migration leaves historical and
 rollback-era comments alone. Reading can add a later agent once. Leaving
-the task or changing a name does not rewrite the snapshot. An unnamed
-coordinator uses the project's bot name at posting or, for a late reader,
-at first read. Device comment replies include the audience. Agent write
+the task or changing a name does not rewrite the snapshot. An unnamed Project
+Builder uses its default name at posting or, for a late reader, at first read.
+Device comment replies include the audience. Agent write
 replies and replays omit it.
 
 The bridge counts the first successful handoff of the whole body. The MCP

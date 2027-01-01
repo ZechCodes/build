@@ -119,7 +119,7 @@ describe("the workspace settings sheet", () => {
     }] });
     await vi.waitFor(() => expect($("[data-workspace-suspension]")?.textContent).toBe("Resume"));
     expect($("#wsdelete").disabled).toBe(true);
-    expect($("[data-suspension-controls]").textContent).toContain("18.0 MB freed · 2.0 MB kept");
+    expect($("[data-suspension-controls]").textContent).toContain("up to 18.0 MB freed · 2.0 MB kept");
     $("[data-workspace-suspension]").click();
     await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("workspace.resume", { workspace_id: "ws-1" }));
     expect(confirmAction).not.toHaveBeenCalled();

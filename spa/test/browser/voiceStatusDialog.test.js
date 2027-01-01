@@ -96,6 +96,9 @@ it("lists every task on Ask, keeps the buttons in reach, and changes exactly tho
     expect(await dialog.innerText()).not.toContain("Left alone");
     for (const [width, height] of [[1280, 800], [768, 900], [320, 568]]) {
       await page.setViewportSize({ width, height });
+      // The long preview fills its 80dvh cap. Chromium can still use the
+      // previous viewport's height when setViewportSize resolves.
+      await expect.poll(async () => (await boxOf(dialog)).height).toBeCloseTo(height * 0.8, 1);
       for (const theme of ["dark", "light"]) {
         await page.evaluate((name) => window.__layoutModules.theme.applyTheme(name), theme);
         await list.evaluate((node) => { node.scrollTop = 0; });

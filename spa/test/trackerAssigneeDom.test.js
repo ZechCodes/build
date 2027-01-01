@@ -40,8 +40,17 @@ const options = () => assigneeOptions(workspaceAgents(feed, PROJECT_KEY));
 
 let call, handle;
 
+const change = (select, value) => {
+  select.value = value;
+  select.dispatchEvent(new Event("change"));
+};
+const assignee = () => document.querySelector("[data-assignee-select]");
+const placement = () => document.querySelector("[data-assignee-workspace]");
 const choose = async (id) => {
-  const select = document.querySelector("[data-assignee-select]");
+  if (id.startsWith("new_")) {
+    change(assignee(), [...assignee().options].find(one => one.label === "New agent…").value);
+  }
+  const select = id.startsWith("new_") ? placement() : assignee();
   select.value = id;
   select.dispatchEvent(new Event("change"));
   await flush();
@@ -87,12 +96,57 @@ describe("the picker", () => {
     return handle;
   };
 
-  it("offers all five kinds, grouped by workspace", () => {
-    open();
-    expect([...document.querySelectorAll("[data-assignee-select] option")].map((one) => one.value)).toEqual([
-      "none", "user", "project_agent", "agent:agent-1", "new_agent:ws-1", "new_workspace",
+  it("offers one New agent near the top in system menus and skips empty headings", () => {
+    open({ options: assigneeOptions([...workspaceAgents(feed, PROJECT_KEY), { workspaceId: "empty", name: "Alpha", agents: [] }]) });
+    expect([...assignee().options].map(one => one.label)).toEqual([
+      "Unassigned", "New agent…", "You", "Project agent", "wire-facade · Agent 1",
     ]);
-    expect(document.querySelector("optgroup").getAttribute("label")).toBe("wire-facade");
+    expect([...assignee().querySelectorAll("optgroup")].map(group => group.label)).toEqual(["wire-facade"]);
+    expect(placement()).toBeNull();
+    change(assignee(), assignee().options[1].value);
+    expect(placement().labels[0].textContent).toBe("Workspace");
+    expect(placement().value).toBe("new_agent:empty");
+    expect([...placement().options].map(one => one.label)).toEqual(["Alpha", "New workspace…", "wire-facade"]);
+    expect(placement().querySelector("hr")).toBeNull();
+    change(assignee(), "user");
+    expect(placement()).toBeNull();
+  });
+
+  it("defaults straight to New workspace when no placement is available", () => {
+    open({ options: assigneeOptions([]) });
+    change(assignee(), assignee().options[1].value);
+    expect([...placement().options].map(one => one.label)).toEqual(["New workspace…"]);
+    expect(document.querySelector("#task-assign-isolation")).not.toBeNull();
+  });
+
+  it.each(["new_workspace", "new_agent:ws-1", "new_project_agent"])("restores the saved placement %s", current => {
+    open({ current, options: assigneeOptions([{ kind: "project", agents: [], assignProjectAgent: true }, ...workspaceAgents(feed, PROJECT_KEY)]) });
+    expect(assignee().selectedOptions[0].label).toBe("New agent…");
+    expect(placement().value).toBe(current);
+    expect(document.querySelector(".agent-choice")).not.toBeNull();
+  });
+
+  it("defaults to the project, keeps the model and separates names between workspace and worker", async () => {
+    open({ options: assigneeOptions([{ kind: "project", agents: [], assignProjectAgent: true }, ...workspaceAgents(feed, PROJECT_KEY)]) });
+    change(assignee(), assignee().options[1].value);
+    expect(placement().value).toBe("new_project_agent");
+    expect(placement().options[0].label).toBe("Project (no workspace)");
+    expect(placement().querySelectorAll("hr")).toHaveLength(1);
+    expect(document.querySelector(".task-assignee-hint").textContent).toContain("shared checkout");
+    const worker = document.querySelector("#task-assign-worker");
+    worker.value = "Ada";
+    worker.dispatchEvent(new Event("input"));
+    press("[data-agent-choice-toggle]");
+    change(document.querySelector("#task-assign-choice-model"), "opus");
+    change(placement(), "new_workspace");
+    expect(document.querySelector("#task-assign-workspace").value).toBe("");
+    expect(document.querySelector("#task-assign-worker")).toBeNull();
+    change(placement(), "new_agent:ws-1");
+    expect(document.querySelector(".task-assignee-hint").textContent).toContain("this workspace");
+    expect(document.querySelector("#task-assign-isolation")).toBeNull();
+    press("[data-assign-go]");
+    await flush();
+    expect(call.mock.calls[0][1].assignee).toMatchObject({ kind: "new_agent", workspace_id: "ws-1", model: "opus" });
   });
 
   // The reader should not discover afterwards that choosing a name cut a
@@ -572,7 +626,7 @@ describe("the one kind that makes you wait", () => {
     await choose("new_workspace");
     press("[data-assign-go]");
     await flush();
-    expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
+    expect(placement().value).toBe("new_workspace");
     expect(document.querySelector("[data-assign-go]").disabled).toBe(false);
     expect(pressText()).toBe("Assign and start");
   });

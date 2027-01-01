@@ -532,19 +532,21 @@ test("renewal token rotation closes the socket and marks handed-off effects unce
   void result.catch(() => {});
   const closed = once(ctx.socket, "close");
   await ctx.beginRenewal();
+  assert.deepEqual(ctx.delivery, []);
+  await ctx.finishRenewal();
   expectRenewalClose(ctx, "terminal_credentials_rotated");
   await assert.rejects(result, { code: "terminal_credentials_rotated", uncertain: true });
   assert.equal((await closed)[0], 1006);
-  await ctx.finishRenewal();
 });
 
 test("renewal refuses terminal open while the rotated credential awaits PATCH", { timeout: 5000 }, async (t) => {
   const ctx = await renewableConnection(t, rotatedBearer);
   await ctx.beginRenewal();
-  expectRenewalClose(ctx, "terminal_credentials_rotated");
+  assert.deepEqual(ctx.delivery, []);
   await assert.rejects(openTerminal(ctx), { code: "terminal_busy" });
   assert.equal(ctx.remote.requests.filter(({ url }) => url === ticket.path).length, 1);
   await ctx.finishRenewal();
+  expectRenewalClose(ctx, "terminal_credentials_rotated");
   const next = await openTerminal(ctx);
   assert.notEqual(next.terminal, ctx.terminal);
   assert.equal(ctx.remote.requests.at(-1).headers.authorization, "Bearer " + rotatedBearer);

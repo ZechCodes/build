@@ -183,7 +183,10 @@ fn parse_clock(cpuinfo: &str) -> Option<ClockSpeed> {
     let fields = || cpuinfo.lines().filter_map(|line| line.split_once(':'));
     // A guest's advertised MHz can be the nominal or virtual timer rate.
     if fields().any(|(name, value)| {
-        name.trim() == "flags" && value.split_ascii_whitespace().any(|flag| flag == "hypervisor")
+        name.trim() == "flags"
+            && value
+                .split_ascii_whitespace()
+                .any(|flag| flag == "hypervisor")
     }) {
         return None;
     }

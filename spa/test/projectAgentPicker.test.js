@@ -159,7 +159,7 @@ it("names and selects the harness immediately in New project, resetting the mode
   const onChange = vi.fn();
   mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "codex", model: "sol", effort: "high" }, projectOnly: true, onChange });
   trigger().click();
-  expect(labels(harnesses())).toEqual(["Claude Code", "Codex"]);
+  expect(labels(harnesses())).toEqual(["Claude Code", "Codex TUI"]);
   expect(harnesses()[1].getAttribute("aria-pressed")).toBe("true");
   expect(models()[1].getAttribute("aria-pressed")).toBe("true");
   harnesses()[0].click();

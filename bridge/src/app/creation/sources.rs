@@ -453,9 +453,9 @@ fn exclude_new_source_owners(
     let app = state.lock().unwrap();
     if let Some(claims) = evidence["source_owner"]
         .as_str()
-        .and_then(|o| app.creation_source_claims.get(o))
+        .and_then(|o| app.project_creation_claims.get(o))
     {
-        for claim in claims {
+        for claim in &claims.sources {
             claim.hold_writing();
         }
     }
@@ -498,7 +498,7 @@ impl AppState {
         let Some(owner) = evidence["source_owner"].as_str() else {
             return Ok(());
         };
-        if self.creation_source_claims.contains_key(owner) {
+        if self.project_creation_claims.contains_key(owner) {
             return Ok(());
         }
         let paths = evidence["source_plan"]
@@ -509,15 +509,21 @@ impl AppState {
             .filter_map(|e| e["source"]["path"].as_str().map(PathBuf::from))
             .collect::<Vec<_>>();
         let claims = self.source_directory_claims.reserve_destinations(&paths)?;
-        self.creation_source_claims.insert(owner.into(), claims);
+        self.project_creation_claims.insert(
+            owner.into(),
+            ProjectClaims {
+                sources: claims,
+                initial_agent: None,
+            },
+        );
         Ok(())
     }
     pub(in crate::app) fn publish_creation_sources(&self, evidence: &Value) {
         if let Some(claims) = evidence["source_owner"]
             .as_str()
-            .and_then(|o| self.creation_source_claims.get(o))
+            .and_then(|o| self.project_creation_claims.get(o))
         {
-            for claim in claims {
+            for claim in &claims.sources {
                 claim.mark_prepared();
             }
         }

@@ -81,7 +81,7 @@ MEDIA_TYPES = (
     ("brand-mark.svg", "image/svg+xml"),
     ("favicon.svg", "image/svg+xml"),
     ("favicon.png", "image/png"),
-    ("assets/build-anywhere.png", "image/png"),
+    ("assets/your-agents.png", "image/png"),
     ("content.json", "application/json"),
     ("fonts/inter-400-latin.woff2", "font/woff2"),
 )
@@ -360,7 +360,7 @@ def test_the_app_image_ships_the_generated_page_and_assets():
 def test_deploy_smoke_checks_the_homepage_and_critical_assets():
     workflow = CI_WORKFLOW_PATH.read_text()
     for expected in (
-        "Build — Build software from anywhere",
+        "Build — Your agents. Your machines. Your life.",
         "for stem in day day-phone",
         "for ext in mp4 webp",
         "/landing/generated/_astro/",

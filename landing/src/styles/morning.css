@@ -80,7 +80,7 @@
 }
 
 /* The pin is entirely native scrolling. No wheel/touch handlers or scroll snap. */
-[data-motion] { height: 1410svh; }
+[data-motion] { height: 1560svh; }
 [data-motion] .stage {
   position: sticky;
   top: 0;
@@ -127,8 +127,8 @@
 [data-motion] .intro {
   position: absolute;
   top: 48%;
-  left: var(--edge);
-  width: 43%;
+  left: min(var(--edge), 9vw);
+  width: 41%;
   translate: 0 -50%;
   z-index: 1;
 }
@@ -171,7 +171,7 @@
   --rim: clamp(6px, 1.15vw, 18px);
 }
 [data-motion] .task-face {
-  font-size: min(3.15vw, 5svh);
+  font-size: min(2.92vw, 4.8svh);
   padding: .48em .7em;
   border-radius: 6px;
   gap: .68em;
@@ -190,10 +190,10 @@
 [data-motion] .overview::before { inset: 0; opacity: var(--heading); background: linear-gradient(#fff 0%, #f5faffec 14%, transparent 35%); }
 [data-motion] .overview > :is(h2,p), [data-motion] .tasks .steps { opacity: var(--heading); }
 [data-motion] .overview > :is(h2,p), [data-motion] .tasks { width: min(87vw, 118svh, 1600px); }
-[data-motion] .overview h2 { font-size: min(3.4vw, 5svh); }
-[data-motion] .overview p { font-size: min(1.32vw, 1.94svh); margin-top: 1svh; max-width: none; padding-right: min(32vw, 310px); color: #13252b; }
+[data-motion] .overview h2 { font-size: min(3.4vw, 4.8svh); }
+[data-motion] .overview p { font-size: clamp(14px, 1.32vw, 1.94svh); margin-top: 1svh; max-width: none; padding-right: min(30vw, 260px); color: #13252b; }
 [data-motion] .tasks { position: relative; max-width: none; margin: 4svh 0 0; }
-[data-motion] .tasks .steps { position: absolute; bottom: 100%; right: 0; margin-bottom: 5svh; }
+[data-motion] .tasks .steps { position: absolute; bottom: 100%; right: 0; margin-bottom: 4svh; }
 [data-motion] .steps label:not(:has(:checked)) { background: #fff; }
 [data-motion] .tasks .screens { position: relative; }
 [data-motion] .tasks .screens::before { content: ""; }
@@ -210,7 +210,7 @@
   [data-motion] .glass { width: min(83vw, 41svh); }
   .morning-control { top: 2.5svh; left: auto; right: 6vw; }
   [data-motion] .assignments li { width: 84vw; }
-  [data-motion] .task-face { font-size: min(4.54vw, 3.6svh); padding: .9em .7em; gap: .6em; }
+  [data-motion] .task-face { font-size: min(4.06vw, 3.48svh); padding: .9em .7em; gap: .6em; }
   [data-motion] .task-face b { font-size: .72em; }
   [data-motion] .overview > :is(h2,p) { width: 88vw; padding-right: 0; }
   [data-motion] .overview h2 { font-size: min(8vw, 4svh); }
@@ -241,12 +241,12 @@
   width: 100%;
   background: white url("/landing/generated/app/project.webp") top / 100% auto no-repeat;
 }
-.outgoing { top: 5.5cqw; height: 23cqw; background-position-y: -35.5cqw; }
-.reply { top: 32cqw; height: 46cqw; background-position-y: -62cqw; }
+.outgoing { top: 10.25cqw; height: 23cqw; background-position-y: -40.25cqw; }
+.reply { top: 36cqw; height: 46cqw; background-position-y: -66cqw; }
 .stream {
   position: absolute;
-  inset: 8cqw 0 auto;
-  height: 9cqw;
+  inset: 7.8cqw 0 auto;
+  height: 9.1cqw;
   background: white;
   font-size: 3.59cqw;
   line-height: 5.4cqw;
@@ -281,18 +281,19 @@
 }
 /* Reveal the real rows in order, with the rest of the list pushed down.
    Each layer samples the same already-loaded dashboard as the picture. */
-/* Focus both desktop frames on the same Tasks pane (x449, y0).
+/* Focus the desktop dashboard on the same Tasks pane (x449, y0).
    Enlarge still opens the full 1290 × 780 app. The moving rows share
    the crop so their original capture coordinates remain valid. */
 @media (min-width: 761px) {
   .tasks .capture { position: relative; aspect-ratio: 841 / 538; }
-  .tasks .capture picture, .tasks .task-list {
+  .tasks .dashboard picture, .tasks .task-list {
     position: absolute;
     inset: 0 0 auto auto;
     width: calc(100% * 1290 / 841);
     aspect-ratio: 1290 / 780;
   }
 }
+.feedback { position: relative; align-content: center; }
 .dashboard { position: relative; container-type: inline-size; }
 .task-list, .task-list div { position: absolute; inset: 0; }
 .task-list {

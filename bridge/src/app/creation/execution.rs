@@ -367,6 +367,7 @@ pub(super) fn project_step(
         .to_owned();
     let result = {
         let mut app = LoggedAppLock::lock(state, "project.creation.publish");
+        app.hold_creation_agent(record);
         app.publish_creation_sources(&evidence);
         app.validate_creation_additions(
             &environment_id,
@@ -890,7 +891,7 @@ pub(super) fn workspace_params(record: &MutationRecord) -> Option<&Value> {
         project_params(record).get("workspace")
     }
 }
-fn project_agent_params(record: &MutationRecord) -> Option<&Value> {
+pub(super) fn project_agent_params(record: &MutationRecord) -> Option<&Value> {
     project_params(record).get("project_agent")
 }
 fn after_project(record: &MutationRecord) -> Option<&'static str> {

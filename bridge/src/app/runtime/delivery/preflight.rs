@@ -801,13 +801,15 @@ pub(in crate::app) fn deliver(
         {
             return Ok(delivered);
         }
-        if !reports_turn_boundaries {
-            state
-                .tabs()
-                .working_turns()
-                .delivered_to_terminal(&key, &instance.id);
-        }
-        record_delivered_turn_activity(&mut app, turn, maintenance, reports_turn_boundaries, &now);
+        record_delivered_turn_activity(
+            state,
+            &mut app,
+            turn,
+            instance,
+            maintenance,
+            reports_turn_boundaries,
+            &now,
+        );
     } else if crate::router::is_router_agent(agent_id) {
         assert_agent(agent_id);
         app.session_registry.mark_router_delivered_if_current(
@@ -849,14 +851,22 @@ fn submit_legacy_input(
     }
 }
 
-/// Update the clock under the same grant that checked for a concurrent completion.
+/// Update turn activity under the same grant that checked for a concurrent completion.
 fn record_delivered_turn_activity(
+    state: &AppMutex,
     app: &mut AgentWrite<'_>,
     turn: &PendingAgentTurn,
+    instance: &SessionInstance,
     maintenance: bool,
     reports_turn_boundaries: bool,
     now: &str,
 ) {
+    if !reports_turn_boundaries {
+        state
+            .tabs()
+            .working_turns()
+            .delivered_to_terminal(&turn.tab_key(), &instance.id);
+    }
     let PendingAgentTurn {
         owner, agent_id, ..
     } = turn;

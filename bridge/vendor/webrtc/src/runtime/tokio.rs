@@ -188,6 +188,10 @@ impl Runtime for TokioRuntime {
         host: &'a str,
     ) -> Pin<Box<dyn Future<Output = io::Result<Vec<SocketAddr>>> + Send + 'a>> {
         Box::pin(async move {
+            #[cfg(test)]
+            if host == "pending.invalid:3478" {
+                return futures::future::pending().await;
+            }
             ::tokio::net::lookup_host(host)
                 .await
                 .map(|iter| iter.collect())

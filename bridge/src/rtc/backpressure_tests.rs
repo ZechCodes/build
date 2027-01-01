@@ -155,3 +155,54 @@ async fn channel_close_releases_an_intake_parked_behind_sql_backlog() {
         Err(crate::carrier::CarrierError::UnknownSession(_))
     ));
 }
+
+#[tokio::test]
+async fn turn_renewal_fences_queued_output_and_terminal_input_before_close() {
+    let key = crate::transport::generate_session_key();
+    let transport = crate::transport::generate_transport_keypair();
+    let (handler, _) = crate::carrier::testing::reporting_handler();
+    let mut peer = super::superseded_tests::webrtc_peer("app");
+    peer.intake = FrameIntake::new(handler, transport.clone());
+    let peer = Arc::new(peer);
+    let peers = SessionPeers::with_factory(recording::RecordingPeerFactory::new());
+    let sender = SessionSender::detached("app");
+    let target = uuid::Uuid::new_v4();
+    sender.opening().bind_rtc_session(Some(target)).unwrap();
+    peers.peers.lock().unwrap().insert(
+        "app".into(),
+        (
+            sender.opening(),
+            peer.clone(),
+            peers.authority.holding_peer(),
+        ),
+    );
+    let _busy = peer.negotiation.lock().await;
+    let channels = ["app", "term"].map(|label| {
+        let ride =
+            DataChannelCarrier::ride(TestChannel::new(), peer.intake.clone(), "app".into(), label);
+        peer.signaling
+            .diagnostic_channel(peer.intake.clone(), ride.handle.clone());
+        // Queue the acceptance before either writer is first polled.
+        peer.intake
+            .open(
+                label,
+                &session_init(label, &transport.public_key_b64, &key),
+                &ride.handle,
+            )
+            .unwrap();
+        ride
+    });
+    peers.close_matching(|opening| opening.rtc_session() == Some(target));
+    let input = client_request(&key, "term", "data", json!({"id":1,"method":"tasks.list"}));
+    let rejected = peer
+        .intake
+        .accept(input, &channels[1].handle)
+        .await
+        .is_err();
+    tokio::task::yield_now().await;
+    assert_eq!(channels.each_ref().map(|c| c.send.handed()), [0, 0]);
+    assert!(rejected);
+    assert!(channels
+        .iter()
+        .all(|c| c.writer.is_finished() && c.reader.is_finished()));
+}

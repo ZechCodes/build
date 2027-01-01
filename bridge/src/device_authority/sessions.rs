@@ -93,6 +93,8 @@ mod tests {
             (503, r#"{"active":false}"#, false, false),
             (401, r#"{"active":false}"#, false, false),
             (200, r#"{"active":"false"}"#, false, false),
+            (200, "[false]", false, false),
+            (200, r#"{"active":true,"active":false}"#, false, false),
             (200, r#"{"active":true}"#, false, false),
             (200, r#"{"active":false}"#, false, true),
         ] {

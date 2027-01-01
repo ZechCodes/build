@@ -22,6 +22,9 @@ struct Side {
 
 impl Side {
     async fn open(config: RTCConfiguration) -> Self {
+        Self::open_at(config, "127.0.0.1:0").await
+    }
+    async fn open_at(config: RTCConfiguration, addr: &str) -> Self {
         let mut settings = SettingEngine::default();
         settings.set_turn_renewal(true);
         settings.set_relay_acceptance_min_wait(Some(Duration::ZERO));
@@ -30,7 +33,7 @@ impl Side {
             .with_configuration(config)
             .with_setting_engine(settings)
             .with_handler(Arc::new(Candidates(tx)))
-            .with_udp_addrs(vec!["127.0.0.1:0"])
+            .with_udp_addrs(vec![addr.to_owned()])
             .build()
             .await
             .unwrap();
@@ -168,6 +171,7 @@ fn exercise_switches(
                 a.peer.set_remote_description(answer).await.unwrap();
                 // Both drivers have rebound, but neither has the other's new address.
                 // Only the detached selected sockets can carry these messages.
+                let old_port = a.previous_port;
                 let from_a = a.gathered(kind).await;
                 let from_b = b.gathered(kind).await;
                 if restart {
@@ -192,6 +196,11 @@ fn exercise_switches(
                 b.download(&a, 2 * round).await;
                 a.send(&b, "on new path").await;
                 b.send(&a, "on new path reply").await;
+                if restart && kind == RTCIceCandidateType::Host {
+                    // A delayed DTLS datagram to the old candidate must still
+                    // have a listener after the new path carries both ways.
+                    assert!(std::net::UdpSocket::bind(("127.0.0.1", old_port)).is_err());
+                }
                 eprintln!("generation {round} carried in both directions");
             })
             .await
@@ -221,4 +230,105 @@ fn turn_renewal_accepts_an_explicitly_empty_server_list() {
     peer.set_configuration(RTCConfigurationBuilder::new().build())
         .unwrap();
     assert!(peer.get_configuration().ice_servers().is_empty());
+}
+
+#[test]
+fn turn_renewal_debug_hides_all_server_material() {
+    let server = RTCIceServer {
+        urls: vec!["turn:private.example:3478".into()],
+        username: "private-id".into(),
+        credential: "private-value".into(),
+    };
+    assert!(!format!("{server:?}").contains("private"));
+}
+
+#[test]
+fn turn_renewal_survives_overlapping_checks() {
+    during_restart(false, false);
+}
+
+#[test]
+fn turn_renewal_survives_failed_rebind() {
+    during_restart(true, false);
+}
+
+#[cfg(feature = "runtime-tokio")]
+#[test]
+fn turn_renewal_serves_the_old_path_during_dns() {
+    during_restart(false, true);
+}
+
+fn during_restart(fixed: bool, slow_dns: bool) {
+    let rt = default_runtime().unwrap();
+    rt.block_on(Box::pin(async {
+        timeout(&*rt, Duration::from_secs(4), async {
+            let direct = RTCConfigurationBuilder::new().build();
+            let addr = if fixed {
+                std::net::UdpSocket::bind("127.0.0.1:0")
+                    .unwrap()
+                    .local_addr()
+                    .unwrap()
+                    .to_string()
+            } else {
+                "127.0.0.1:0".into()
+            };
+            let mut a = Side::open_at(direct.clone(), &addr).await;
+            let mut b = Side::open(direct).await;
+            for round in 0..=if fixed || slow_dns { 1 } else { 2 } {
+                if round == 1 && slow_dns {
+                    a.peer
+                        .set_configuration(
+                            RTCConfigurationBuilder::new()
+                                .with_ice_servers(vec![RTCIceServer {
+                                    urls: vec!["stun:pending.invalid:3478".into()],
+                                    ..Default::default()
+                                }])
+                                .build(),
+                        )
+                        .await
+                        .unwrap();
+                }
+                let offer = a
+                    .peer
+                    .create_offer(Some(RTCOfferOptions {
+                        ice_restart: round != 0,
+                    }))
+                    .await
+                    .unwrap();
+                a.peer.set_local_description(offer.clone()).await.unwrap();
+                b.peer.set_remote_description(offer).await.unwrap();
+                let answer = b.peer.create_answer(None).await.unwrap();
+                b.peer.set_local_description(answer.clone()).await.unwrap();
+                a.peer.set_remote_description(answer).await.unwrap();
+                if round == 0 {
+                    b.peer
+                        .add_ice_candidate(a.gathered(RTCIceCandidateType::Host).await)
+                        .await
+                        .unwrap();
+                    a.peer
+                        .add_ice_candidate(b.gathered(RTCIceCandidateType::Host).await)
+                        .await
+                        .unwrap();
+                    for side in [&a, &b] {
+                        assert!(matches!(
+                            side.app.poll().await,
+                            Some(DataChannelEvent::OnOpen)
+                        ));
+                    }
+                } else {
+                    b.gathered(RTCIceCandidateType::Host).await;
+                    if !fixed && !slow_dns {
+                        a.gathered(RTCIceCandidateType::Host).await;
+                    }
+                    rt.sleep(Duration::from_millis(40)).await;
+                    a.send(&b, "old socket").await;
+                    b.send(&a, "reply").await;
+                }
+            }
+            a.peer.close().await.unwrap();
+            b.peer.close().await.unwrap();
+        })
+        .await
+        .expect("the old path must keep carrying both directions");
+    }));
 }

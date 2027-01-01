@@ -3387,6 +3387,13 @@ mod ice_diagnostic_tests {
         );
     }
 
+    #[test]
+    fn turn_renewal_diagnostics_omit_url_material() {
+        let server = offered_server(&json!({"urls":["turn:private.example:3478?token=secret"]}));
+        let line = configured_servers(1, &[server]);
+        assert!(!line.contains("private") && !line.contains("secret"));
+    }
+
     /// The setup line names what the agent was built with, after policy, and
     /// says whether each server can authenticate an allocation — without ever
     /// printing the credential.
@@ -3536,6 +3543,16 @@ mod ice_diagnostic_tests {
 
     /// Only the gatherers' warnings and errors reach stderr: the rest of what
     /// webrtc logs is not this line's business.
+    #[test]
+    fn turn_renewal_records_channel_queue_failures_in_the_soak() {
+        assert!(GathererLog.enabled(
+            &log::Metadata::builder()
+                .target("rtc_channel_queue")
+                .level(log::Level::Error)
+                .build()
+        ));
+    }
+
     #[test]
     fn only_gatherer_warnings_are_forwarded() {
         let at = |target: &str, level| {

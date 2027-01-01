@@ -365,3 +365,40 @@ async fn one_refusal_closes_matching_live_and_pending_peers_without_the_relay() 
         Err(RtcError::Ended(_))
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn turn_renewal_refusal_during_construction_fences_only_that_sign_in() {
+    let target = uuid::Uuid::new_v4();
+    let check = Arc::new(Decide {
+        target,
+        asked: Semaphore::new(0),
+        deny: Semaphore::new(0),
+    });
+    let factory = RecordingPeerFactory::new();
+    let peers = living_by(&DeviceAuthority::checking(check.clone()), factory.clone());
+    let signed = |name, id| {
+        let sender = SessionSender::detached(name);
+        sender.opening().bind_rtc_session(Some(id)).unwrap();
+        sender
+    };
+    let a = signed("live", target);
+    let b = signed("building", target);
+    let other = signed("other", uuid::Uuid::new_v4());
+    for sender in [&a, &other] {
+        offer(&peers, sender, "v=0".into()).await.unwrap().unwrap();
+    }
+    check.asked.acquire().await.unwrap().forget();
+    let live = factory.peer_of("live").unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    factory.on_open(move || {
+        check.deny.add_permits(1);
+        runtime.block_on(live.closed());
+    });
+    let result = offer(&peers, &b, "v=0".into()).await.unwrap();
+    unauthorized(result);
+    assert!(factory.peer_of("building").unwrap().is_closed());
+    assert!(!a.opening().is_open());
+    assert!(other.opening().is_open());
+    assert_eq!(peers.count(), 1);
+    offer(&peers, &other, "v=1".into()).await.unwrap().unwrap();
+}

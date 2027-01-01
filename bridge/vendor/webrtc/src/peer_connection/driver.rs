@@ -3051,6 +3051,89 @@ mod tests {
         }
 
         #[test]
+        fn turn_renewal_final_close_deallocates() {
+            let runtime = default_runtime().unwrap();
+            runtime.block_on(Box::pin(async move {
+                let server = Server::bind();
+                let (mut driver, _) = allocated_driver(&server).await;
+                driver
+                    .handle_driver_event(PeerConnectionDriverEvent::Close)
+                    .await;
+                let sent = server.received();
+                assert_eq!(sent.len(), 1);
+                assert!(is(
+                    &sent[0],
+                    rtc::stun::message::METHOD_REFRESH,
+                    CLASS_REQUEST
+                ));
+                let mut lifetime = Lifetime::default();
+                lifetime.get_from(&sent[0]).unwrap();
+                assert!(lifetime.0.is_zero());
+            }));
+        }
+
+        #[test]
+        fn turn_renewal_stopped_driver_releases_reader() {
+            let runtime = default_runtime().unwrap();
+            runtime.block_on(Box::pin(async move {
+                let server = Server::bind();
+                let (driver, _) = allocated_driver(&server).await;
+                let (tx, rx) = channel(1);
+                driver
+                    .inner
+                    .data_channel_events_tx
+                    .lock()
+                    .await
+                    .insert(1, tx);
+                driver.signal_stopped();
+                assert!(rx.is_closed());
+            }));
+        }
+
+        #[test]
+        fn turn_renewal_expired_handoff_rejects_write() {
+            let runtime = default_runtime().unwrap();
+            runtime.block_on(Box::pin(async move {
+                let server = Server::bind();
+                let (mut driver, _) = allocated_driver(&server).await;
+                let path = TransportContext {
+                    local_addr: RELAY,
+                    peer_addr: PEER,
+                    ..Default::default()
+                };
+                driver.handoff = driver
+                    .turn_relayer
+                    .retire(&driver.udp_sockets, Some((path, Instant::now())));
+                let packet = TaggedBytesMut {
+                    now: Instant::now(),
+                    transport: path,
+                    message: BytesMut::from(&[23, 0][..]),
+                };
+                assert!(driver.handle_write(packet).await.is_err());
+            }));
+        }
+
+        #[test]
+        fn turn_renewal_no_path_rejects_unroutable_data() {
+            use rtc::peer_connection::configuration::{
+                RTCOfferOptions, setting_engine::SettingEngine,
+            };
+            let mut settings = SettingEngine::default();
+            settings.set_turn_renewal(true);
+            let mut peer = RTCPeerConnectionBuilder::new()
+                .with_setting_engine(settings)
+                .build()
+                .unwrap();
+            let id = peer.create_data_channel("app", None).unwrap().id();
+            peer.create_offer(Some(RTCOfferOptions { ice_restart: true }))
+                .unwrap();
+            assert!(
+                peer.handle_write(RTCMessage::DataChannelMessage(id, Default::default()))
+                    .is_err()
+            );
+        }
+
+        #[test]
         fn turn_renewal_rejects_late_native_candidate_events_after_a_restart() {
             use rtc::peer_connection::configuration::{
                 RTCOfferOptions, setting_engine::SettingEngine,

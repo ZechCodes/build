@@ -185,6 +185,7 @@ async fn an_icon_written_over_https_is_read_and_retired_over_webrtc() {
     assert_eq!(uploaded["ok"], true, "{uploaded}");
     let icon = &uploaded["result"]["icon"];
     assert!(icon.get("png_base64").is_none());
+    let held = HeldApp::hold(&state);
     let listed = entries
         .rtc
         .answer(&entries.intake, "icon.list", json!({}))
@@ -200,6 +201,7 @@ async fn an_icon_written_over_https_is_read_and_retired_over_webrtc() {
         .as_str()
         .unwrap()
         .starts_with("iVBORw0KGgo"));
+    drop(held);
     let cleared = entries
         .rtc
         .answer(

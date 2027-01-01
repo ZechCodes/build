@@ -858,7 +858,7 @@ const sourceFingerprintParts = {
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
   // #462: thread.user_messages takes a SQL read credit.
-  "core/sqlReadCredits.js": ["b84a3bfc", "9b657f47", "e93e214b", "e18d99e3", "23adf4c3", "61e80a02", "c75d4a89", "34994e8f"],
+  "core/sqlReadCredits.js": ["da1b0e0a", "97802be3", "bff3bfa9", "dc609a18", "d4aa1e57", "0546a73a", "55f97466", "40c63e01"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
   "core/syncDiagnostics.js": ["e584a4dd", "07479040", "d22c553a", "8f223b00", "e7661c3b", "13ab4bd8", "954b7da2", "29fd6e81"],
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],

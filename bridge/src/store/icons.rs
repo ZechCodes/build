@@ -1,6 +1,6 @@
 //! One row per explicit choice. Empty agent_id addresses the project itself.
 //! A replacement swaps the bytes and the public revision in one transaction.
-use super::{Store, StoreError};
+use super::{ReadTransaction, Store, StoreError};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -15,24 +15,22 @@ pub(crate) struct IconDescriptor {
     pub emoji: Option<String>,
 }
 
-impl Store {
+impl ReadTransaction<'_> {
     pub(crate) fn icon_descriptors(&self) -> Result<Vec<IconDescriptor>, StoreError> {
-        self.with_read(|read| {
-            let mut query = read.connection().prepare_cached(
-                "SELECT project_id, NULLIF(agent_id,''), kind, revision, emoji
+        let mut query = self.connection().prepare_cached(
+            "SELECT project_id, NULLIF(agent_id,''), kind, revision, emoji
                  FROM identity_icons ORDER BY project_id, agent_id",
-            )?;
-            let rows = query.query_map([], |row| {
-                Ok(IconDescriptor {
-                    project_id: row.get(0)?,
-                    agent_id: row.get(1)?,
-                    kind: row.get(2)?,
-                    revision: row.get(3)?,
-                    emoji: row.get(4)?,
-                })
-            })?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })?
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok(IconDescriptor {
+                project_id: row.get(0)?,
+                agent_id: row.get(1)?,
+                kind: row.get(2)?,
+                revision: row.get(3)?,
+                emoji: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub(crate) fn icon_bytes(
@@ -41,19 +39,19 @@ impl Store {
         agent_id: Option<&str>,
         revision: &str,
     ) -> Result<Option<Vec<u8>>, StoreError> {
-        self.with_read(|read| {
-            Ok(read
-                .connection()
-                .query_row(
-                    "SELECT png FROM identity_icons
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT png FROM identity_icons
                  WHERE project_id=?1 AND agent_id=?2 AND revision=?3 AND kind='image'",
-                    params![project_id, agent_id.unwrap_or_default(), revision],
-                    |row| row.get(0),
-                )
-                .optional()?)
-        })?
+                params![project_id, agent_id.unwrap_or_default(), revision],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
+}
 
+impl Store {
     pub(crate) fn save_icon(
         &self,
         icon: &IconDescriptor,

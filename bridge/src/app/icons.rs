@@ -2,7 +2,7 @@
 //! project record is written, so activity cannot advance on an icon edit.
 use super::AppState;
 use crate::api::ApiError;
-use crate::store::{IconDescriptor, Store, StoreError};
+use crate::store::{IconDescriptor, ReadTransaction, Store, StoreError};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
@@ -16,11 +16,9 @@ impl AppState {
     }
 
     pub(crate) fn icon_list(&self) -> Result<Value, ApiError> {
-        let icons = self
-            .icon_store()?
-            .icon_descriptors()
-            .map_err(storage_error)?;
-        Ok(json!({ "icons": icons }))
+        self.icon_store()?
+            .read_task_projection(|read| Ok(list(read)))
+            .map_err(ApiError::classify)?
     }
 
     pub(crate) fn icon_read(
@@ -29,13 +27,9 @@ impl AppState {
         agent_id: Option<&str>,
         revision: &str,
     ) -> Result<Value, ApiError> {
-        validate_owner_ids(project_id, agent_id)?;
-        let bytes = self
-            .icon_store()?
-            .icon_bytes(project_id, agent_id, revision)
-            .map_err(storage_error)?
-            .ok_or_else(|| ApiError::not_found("Icon image is no longer available"))?;
-        Ok(json!({ "png_base64": STANDARD.encode(bytes) }))
+        self.icon_store()?
+            .read_task_projection(|read| Ok(image_at(read, project_id, agent_id, revision)))
+            .map_err(ApiError::classify)?
     }
 
     pub(crate) fn icon_set(
@@ -68,6 +62,27 @@ impl AppState {
             .map_err(storage_error)?;
         Ok(json!({ "icon": (kind != "default").then_some(icon) }))
     }
+}
+
+/// The shared SQL lane calls these after typed wire normalization. It can
+/// serve a cache miss even when a mutation has reserved the app.
+pub(super) fn list(read: &ReadTransaction<'_>) -> Result<Value, ApiError> {
+    let icons = read.icon_descriptors().map_err(storage_error)?;
+    Ok(json!({ "icons": icons }))
+}
+
+pub(super) fn image_at(
+    read: &ReadTransaction<'_>,
+    project_id: &str,
+    agent_id: Option<&str>,
+    revision: &str,
+) -> Result<Value, ApiError> {
+    validate_owner_ids(project_id, agent_id)?;
+    let bytes = read
+        .icon_bytes(project_id, agent_id, revision)
+        .map_err(storage_error)?
+        .ok_or_else(|| ApiError::not_found("Icon image is no longer available"))?;
+    Ok(json!({ "png_base64": STANDARD.encode(bytes) }))
 }
 
 fn validate_owner_ids(project_id: &str, agent_id: Option<&str>) -> Result<(), ApiError> {

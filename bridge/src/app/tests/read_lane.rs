@@ -164,3 +164,53 @@ async fn a_project_deletion_leaves_these_reads_as_they_were() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_icon_written_over_https_is_read_and_retired_over_webrtc() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, app, project_id) = super::tracker::tracked(root.path());
+    let state = app.shared();
+    let mut entries = Entries::open(&state).await;
+    let png = crate::api::v1::testing::fixture("icon.read")["result"]["png_base64"].clone();
+    let uploaded = entries
+        .http
+        .answer(
+            "icon.set",
+            json!({
+                "project_id":project_id, "kind":"image", "png_base64":png
+            }),
+            PROMPT,
+        )
+        .await;
+    assert_eq!(uploaded["ok"], true, "{uploaded}");
+    let icon = &uploaded["result"]["icon"];
+    assert!(icon.get("png_base64").is_none());
+    let listed = entries
+        .rtc
+        .answer(&entries.intake, "icon.list", json!({}))
+        .await;
+    assert_eq!(listed["result"]["icons"], json!([icon]));
+    let params = json!({"project_id":project_id, "revision":icon["revision"]});
+    let image = entries
+        .rtc
+        .answer(&entries.intake, "icon.read", params.clone())
+        .await;
+    assert_eq!(image["ok"], true, "{image}");
+    assert!(image["result"]["png_base64"]
+        .as_str()
+        .unwrap()
+        .starts_with("iVBORw0KGgo"));
+    let cleared = entries
+        .rtc
+        .answer(
+            &entries.intake,
+            "icon.set",
+            json!({
+                "project_id":project_id, "kind":"default"
+            }),
+        )
+        .await;
+    assert_eq!(cleared["result"], json!({"icon": null}));
+    let stale = entries.http.answer("icon.read", params, PROMPT).await;
+    assert_eq!(stale["error_code"], "not_found", "{stale}");
+}

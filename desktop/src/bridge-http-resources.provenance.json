@@ -1,12 +1,12 @@
 {
-  "sourceTask": 895,
-  "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+  "sourceTask": 948,
+  "sourceCommit": "75a677d184b0d799aa9be26d9b03ee9f75ae9627",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17",
+  "sha256": "1495b7af08f98ba2e895e8bf1e97c4f5053a2c85e4464058b48e0aa153fe1432",
   "predecessor": {
-    "sourceTask": 748,
-    "sourceCommit": "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
-    "sha256": "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436"
+    "sourceTask": 895,
+    "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+    "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17"
   },
-  "scope": "#895 adds optional owner-authorized Direct HTTPS setup."
+  "scope": "#948 adds optional Inbox pin writes for agents and tasks."
 }

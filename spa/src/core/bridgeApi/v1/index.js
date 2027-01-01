@@ -294,7 +294,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     compaction: { harnessThresholds: names.has("compaction.harnessThresholds"), harnessDefault: names.has("compaction.harnessDefault") },
     conversations: { settings: names.has("conversations.settings"), reset: names.has("conversation.reset") },
     github: { repos: names.has("github.repos") },
-    inbox: { messageFacts: names.has("inbox.messageFacts") },
+    inbox: { pin: names.has("inbox.pin") && satisfies(version, ">=3.91.0 <4.0.0"), messageFacts: names.has("inbox.messageFacts") },
     messages: { context: names.has("messages.context") },
     threads: {
       postOperations: names.has("threads.postOperations"),

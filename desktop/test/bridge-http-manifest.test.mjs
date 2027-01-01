@@ -12,6 +12,7 @@ import {
 } from "../src/bridge-http-contract.mjs";
 import { networkOptions } from "../src/bridge-http-network.mjs";
 
+const pinOperations = ["conversation_set_inbox_pin", "tasks_set_inbox_pin"];
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 // Since 3.61.0: metric history, project activity and disk use.
@@ -33,7 +34,7 @@ const liveOperations = ["transcription_live_append", "transcription_live_cancel"
 const alertSnoozeOperations = ["alerts_snooze", "alerts_unsnooze"];
 const voiceServicesOperation = "voice_services_list";
 const expectedHash =
-  "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17";
+  "1495b7af08f98ba2e895e8bf1e97c4f5053a2c85e4464058b48e0aa153fe1432";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -49,20 +50,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 748,
-    sourceCommit: "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
-    sha256: "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436",
+    sourceTask: 895,
+    sourceCommit: "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
+    sha256: "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17",
   });
-  assert.equal(provenance.sourceTask, 895);
-  assert.equal(provenance.sourceCommit, "bdbb14c8c2731e729317a8551388df3e6f3cd39b");
+  assert.equal(provenance.sourceTask, 948);
+  assert.equal(provenance.sourceCommit, "75a677d184b0d799aa9be26d9b03ee9f75ae9627");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 223 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 225 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 223);
+  assert.equal(m.operations.length, 225);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -117,7 +118,7 @@ test("all 223 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalOperations = ["connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+  const optionalOperations = [...pinOperations, "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
     "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations, ...alertSnoozeOperations, voiceServicesOperation];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
@@ -146,7 +147,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 51);
+  assert.equal(accepted.length, 53);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -175,10 +176,13 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 223);
+  assert.equal(current.transport.operation_ids.length, 225);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const beforeSetup = current.transport.operation_ids.filter(id => id !== "connections_setup");
+  const beforePins = current.transport.operation_ids.filter(id => !pinOperations.includes(id));
+  assert.equal(beforePins.length, 223);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforePins }));
+  const beforeSetup = beforePins.filter(id => id !== "connections_setup");
   assert.equal(beforeSetup.length, 222);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforeSetup }));
   const withoutAlertSnooze = beforeSetup.filter((id) => !alertSnoozeOperations.includes(id));

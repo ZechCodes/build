@@ -140,7 +140,7 @@ describe("adapter selection", () => {
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: true, reset: false },
       github: { repos: false },
-      inbox: { messageFacts: false },
+      inbox: { messageFacts: false, pin: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },
       branches: { finishDelete: false },
@@ -595,4 +595,11 @@ it("requires both API 3.90 or later and the named setup capability", () => {
   expect(supports(["connections.setup"])).toBe(true);
   expect(supports(["connections.list"])).toBe(false);
   expect(supports([])).toBe(false);
+});
+
+it("requires both 3.91 and inbox.pin", () => {
+  const pins = (api_version, capabilities) => v1.capabilitiesOf({ api_version, capabilities }).inbox.pin;
+  expect(pins("3.90.0", ["inbox.pin"])).toBe(false);
+  expect(pins("3.91.0", [])).toBe(false);
+  expect(pins("3.91.0", ["inbox.pin"])).toBe(true);
 });

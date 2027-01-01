@@ -81,6 +81,46 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     );
 }
 
+#[test]
+fn suspension_skips_queued_size_walks_during_transitions_and_while_suspended() {
+    use super::workspace_reclaim::{call, lifecycle, linked_workspace, now_ms};
+    use crate::app::workspaces::suspension::Action;
+
+    let (_tmp, state, _project, id, _task) = linked_workspace();
+    let request = json!({ "workspace_ids": [id] });
+    let params = json!({ "workspace_id": id });
+
+    // Queue before the suspension is admitted, while the full tree still exists.
+    let asked = call(&state, "workspace.measure_sizes", request.clone());
+    assert_eq!(asked["result"]["queued"], json!([id]), "{asked}");
+    let hold = state
+        .lock()
+        .unwrap()
+        .workspace_suspension(&id, Action::Suspend)
+        .unwrap();
+    assert!(AppState::measure_next_workspace_size(&state, now_ms()));
+    assert!(lifecycle(&state, &id)["size_measured_at_ms"].is_null());
+    drop(hold);
+    state
+        .lock()
+        .unwrap()
+        .release_workspace_reservation_for_test(&id);
+
+    let asked = call(&state, "workspace.measure_sizes", request.clone());
+    assert_eq!(asked["result"]["queued"], json!([id]), "{asked}");
+    let suspended = call(&state, "workspace.suspend", params.clone());
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert!(AppState::measure_next_workspace_size(&state, now_ms()));
+    assert!(lifecycle(&state, &id)["size_measured_at_ms"].is_null());
+
+    let resumed = call(&state, "workspace.resume", params);
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    let asked = call(&state, "workspace.measure_sizes", request);
+    assert_eq!(asked["result"]["queued"], json!([id]), "{asked}");
+    assert!(AppState::measure_next_workspace_size(&state, now_ms()));
+    assert!(lifecycle(&state, &id)["size_measured_at_ms"].is_number());
+}
+
 fn seed_workspace_summary(app: &mut AppState, id: &str, repositories: &[PathBuf]) -> Value {
     use crate::app::board::cache::DiffCacheEntry;
 

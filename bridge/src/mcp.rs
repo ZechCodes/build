@@ -1199,7 +1199,7 @@ impl DoneServer {
             }),
         ];
         tools.extend(self.workspace_tools(creation));
-        tools.extend(Self::task_tools());
+        tools.extend(self.task_tools(creation));
         Value::Array(tools)
     }
 
@@ -1263,14 +1263,9 @@ impl DoneServer {
         })
     }
 
-    /// The registry as a tool schema reads it: every harness this bridge can
-    /// run, named by its wire id, with its label and whether it is installed
-    /// here in the one line an agent sees beside the value.
-    ///
-    /// Built here rather than written down, so a harness added to the registry
-    /// shows up in the schema without anybody remembering to copy it across.
+    /// The harnesses a new agent can use, with their installation status.
     fn harness_enum(&self, creation: CreationHarnesses) -> Value {
-        let catalogs = crate::models::provider_catalogs();
+        let catalogs = crate::models::creation_catalogs_from(crate::harness::installed::readings());
         let mut ids = catalogs
             .iter()
             .map(|catalog| catalog.id.wire_id())
@@ -1396,7 +1391,7 @@ impl DoneServer {
     /// the session, so there is nothing to pass and no other project reachable.
     /// None takes an author either — the bridge knows who is calling, so a
     /// comment is signed by whoever wrote it and an event by whoever caused it.
-    fn task_tools() -> Vec<Value> {
+    fn task_tools(&self, creation: CreationHarnesses) -> Vec<Value> {
         let task_id = json!({
             "type": "string",
             "description": "From list_tasks, or the task you were handed."
@@ -1535,7 +1530,7 @@ impl DoneServer {
                                 "name": { "type": "string", "description": "With kind=new_workspace, the WORKSPACE name. The task's title when omitted." },
                                 "agent_name": { "type": "string", "minLength": 1, "description": "Required with kind=new_workspace, new_agent or new_project_agent. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\"." },
                                 "isolation": { "type": "string", "enum": ["worktree", "rift"], "description": "With kind=new_workspace. Omit for the project's own setting." },
-                                "harness": { "type": "string", "description": "What a new agent runs on. Omit for the user's default." },
+                                "harness": self.harness_enum(creation),
                                 "model": { "type": "string" },
                                 "effort": { "type": "string" }
                             },
@@ -1910,7 +1905,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "list_harnesses",
-                "description": "Every harness this device can run an agent on, with its models, its reasoning efforts, which of them are installed here, and what the user has chosen for each kind of task. Read it when the user names a model — the ids are here — or when you want to know what you are choosing between. Prefer passing `task` and `scope` to a create tool over picking a model yourself: those are the user's own choices.",
+                "description": "Every harness offered for new agents on this device, with its models, its reasoning efforts, which of them are installed here, and what the user has chosen for each kind of task. Read it when the user names a model — the ids are here — or when you want to know what you are choosing between. Prefer passing `task` and `scope` to a create tool over picking a model yourself: those are the user's own choices.",
                 "inputSchema": { "type": "object", "properties": {} }
             }),
             json!({
@@ -2087,7 +2082,7 @@ impl DoneServer {
             "description": SET_TOPIC_DESCRIPTION,
             "inputSchema": Self::set_topic_input_schema()
         }), compaction::compact_self_tool()]);
-        tools.extend(Self::task_tools());
+        tools.extend(self.task_tools(creation));
         Value::Array(tools)
     }
 

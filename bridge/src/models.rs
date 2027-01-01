@@ -75,6 +75,23 @@ impl AgentProvider {
             .find(|provider| provider.wire_id() == id)
     }
 
+    /// A saved preference names a family for new agents. Existing agents
+    /// retain their exact provider and all native device gates still apply.
+    pub(crate) fn for_new_agent(self) -> Self {
+        match self {
+            Self::Claude => Self::ClaudeAdk,
+            Self::Codex => Self::CodexAppServer,
+            Self::Pi => Self::PiRpc,
+            native => native,
+        }
+    }
+
+    /// A cached MCP tool schema can outlive the daemon that supplied it.
+    /// Unknown names go through the usual request validation.
+    pub(crate) fn creation_id(name: &str) -> &str {
+        Self::from_wire(name.trim()).map_or(name, |provider| provider.for_new_agent().wire_id())
+    }
+
     /// What a human sees this provider called.
     pub fn label(self) -> &'static str {
         harness_for(self).label()
@@ -112,7 +129,7 @@ pub fn codex_mode_of_harness(harness: AgentProvider) -> &'static str {
 pub(crate) fn legacy_agent_modes_are_tui(harness: AgentProvider) -> (bool, bool) {
     (
         harness == AgentProvider::Claude,
-        harness != AgentProvider::CodexAppServer,
+        harness == AgentProvider::Codex,
     )
 }
 
@@ -197,6 +214,16 @@ pub struct ProviderCatalog {
     pub installed: bool,
 }
 
+/// Only the native static carriers belong in agent creation tools.
+/// Dynamic harnesses retain their separate device gates.
+pub(crate) fn creation_catalogs_from(
+    readings: &std::sync::Arc<crate::harness::installed::Readings>,
+) -> Vec<ProviderCatalog> {
+    let mut catalogs = provider_catalogs_from(readings);
+    catalogs.retain(|catalog| catalog.id.for_new_agent() == catalog.id);
+    catalogs
+}
+
 /// Every provider's catalog, for the picker that has to show them all.
 pub fn provider_catalogs() -> Vec<ProviderCatalog> {
     provider_catalogs_from(crate::harness::installed::readings())
@@ -264,6 +291,13 @@ pub struct ModelChoice {
 }
 
 impl ModelChoice {
+    pub(crate) fn for_new_agent(self) -> Self {
+        Self {
+            provider: self.provider.for_new_agent(),
+            ..self
+        }
+    }
+
     /// Validate a selection: efforts come from the fixed set; model ids must be
     /// shell-sane (defense in depth) and, when the model is in the catalog and
     /// declares no effort support, an effort is rejected rather than passed to
@@ -440,6 +474,15 @@ pub struct RoleModel {
 pub struct RoleModels(pub Vec<RoleModel>);
 
 impl RoleModels {
+    /// The creation catalog is a projection. Keep the original rows in settings.
+    pub(crate) fn for_new_agents(&self) -> Self {
+        let mut roles = self.clone();
+        for entry in &mut roles.0 {
+            entry.provider = entry.provider.map(AgentProvider::for_new_agent);
+        }
+        roles
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

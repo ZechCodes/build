@@ -52,7 +52,10 @@ impl AgentChoiceArgs<'_> {
     fn params(&self) -> Value {
         let mut params = json!({});
         for (key, value) in [
-            ("provider", self.harness),
+            (
+                "provider",
+                self.harness.map(crate::models::AgentProvider::creation_id),
+            ),
             ("model", self.model),
             ("effort", self.effort),
             ("role", self.role),
@@ -290,7 +293,7 @@ impl AppState {
             match self.workspace_conversation_owner(&workspace) {
                 Some(owner) => self.mint_model_choice(&owner),
                 None => Ok(ModelChoice {
-                    provider: self.default_harness,
+                    provider: self.default_harness.for_new_agent(),
                     ..ModelChoice::default()
                 }),
             }

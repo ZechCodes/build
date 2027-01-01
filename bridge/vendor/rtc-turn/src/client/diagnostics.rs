@@ -705,6 +705,39 @@ mod local_mock_tests {
             assert!(client.relay(relay).is_err());
         }
 
+        #[test]
+        fn empty_nonce_does_not_overwrite_the_live_nonce() {
+            let (mut client, _) = client();
+            client.refresh_allocations().unwrap();
+            let request = next_request(&mut client);
+            challenge(&mut client, &request, "");
+            assert!(client.poll_write().is_none());
+            client.refresh_allocations().unwrap();
+            let next = next_request(&mut client);
+            assert_eq!(
+                request.get(ATTR_NONCE).unwrap(),
+                next.get(ATTR_NONCE).unwrap()
+            );
+        }
+
+        #[test]
+        fn initial_permission_still_reports_the_callers_id() {
+            let (mut client, relay) = client();
+            let peer = SocketAddr::from(([192, 0, 2, 1], 50001));
+            let id = client
+                .relay(relay)
+                .unwrap()
+                .create_permission(peer)
+                .unwrap()
+                .unwrap();
+            let request = next_request(&mut client);
+            challenge(&mut client, &request, "replacement");
+            assert!(
+                matches!(client.poll_event(), Some(Event::CreatePermissionError(tid, _)) if tid == id)
+            );
+            assert!(client.poll_write().is_none());
+        }
+
         fn permitted(client: &mut Client, relay: SocketAddr) -> SocketAddr {
             let peer = SocketAddr::from(([192, 0, 2, 1], 50001));
             client

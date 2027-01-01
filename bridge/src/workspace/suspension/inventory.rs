@@ -25,6 +25,8 @@ impl Inventory {
         let mut entries = BTreeMap::new();
         let mut pending = vec![PathBuf::new()];
         let device = fs::metadata(root).map_err(display)?.dev();
+        #[cfg(target_os = "linux")]
+        let mount = mount_id(root);
         while let Some(relative) = pending.pop() {
             let directory = root.join(&relative);
             if directory.canonicalize().map_err(display)? != directory {
@@ -32,6 +34,15 @@ impl Inventory {
                     "{} was replaced by a link. Restore its original path before retrying.",
                     directory.display()
                 ));
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(expected) = mount {
+                if mount_id(&directory) != Some(expected) {
+                    return Err(format!(
+                        "{} crosses a mount boundary. Unmount it before suspending.",
+                        directory.display()
+                    ));
+                }
             }
             for child in fs::read_dir(&directory).map_err(display)? {
                 budget.spend().map_err(|_| {
@@ -210,6 +221,19 @@ fn check_entry(path: &Path, metadata: &fs::Metadata, device: u64, checkout: bool
         return Err(format!("{} belongs to a nested repository. Move the repository out of the checkout or remove it safely.", path.display()));
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn mount_id(path: &Path) -> Option<u64> {
+    use rustix::fs::{statx, AtFlags, StatxFlags, CWD};
+    let stat = statx(
+        CWD,
+        path,
+        AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT,
+        StatxFlags::MNT_ID,
+    )
+    .ok()?;
+    (stat.stx_mask & StatxFlags::MNT_ID.bits() != 0).then_some(stat.stx_mnt_id)
 }
 
 fn nested_git(path: &Path, metadata: &fs::Metadata) -> bool {

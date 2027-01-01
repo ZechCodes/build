@@ -280,7 +280,8 @@ fn private_saves(
     blockers: &mut Vec<String>,
 ) -> Result<Vec<BranchSave>> {
     let mut saves = Vec::new();
-    let roots = reachable_tips(source_repo)?;
+    let roots = SourceRefs::read(source_repo)?;
+    let current_ref = format!("refs/heads/{branch}");
     for reference in local.references().map_err(display)? {
         let reference = reference.map_err(display)?;
         let Some(name) = reference.name() else {
@@ -292,10 +293,10 @@ fn private_saves(
         let Some(oid) = reference.target() else {
             continue;
         };
-        if name == "refs/stash" || name == format!("refs/heads/{branch}") {
+        if name == "refs/stash" || name == current_ref {
             continue;
         }
-        if source_covers(source_repo, &roots, &reference, oid)? {
+        if roots.covers(source_repo, &reference, oid)? {
             continue;
         }
         let Some(other) = name.strip_prefix("refs/heads/") else {
@@ -332,47 +333,47 @@ fn object_tips(repo: &Repository) -> Result<Vec<String>> {
     Ok(objects)
 }
 
-fn reachable_tips(repo: &Repository) -> Result<Vec<Oid>> {
-    let mut tips = Vec::new();
-    for reference in repo.references().map_err(display)? {
-        if let Ok(commit) = reference.map_err(display)?.peel_to_commit() {
-            tips.push(commit.id());
-        }
-    }
-    tips.sort_unstable();
-    tips.dedup();
-    Ok(tips)
+struct SourceRefs {
+    objects: std::collections::HashSet<Oid>,
+    commits: std::collections::BTreeSet<Oid>,
 }
 
-fn source_covers(
-    source: &Repository,
-    roots: &[Oid],
-    reference: &git2::Reference<'_>,
-    oid: Oid,
-) -> Result<bool> {
-    if source
-        .references()
-        .map_err(display)?
-        .any(|item| item.is_ok_and(|other| other.target() == Some(oid)))
-    {
-        return Ok(true);
-    }
-    let Ok(commit) = reference.peel_to_commit() else {
-        return Ok(false);
-    };
-    if source.find_commit(commit.id()).is_err() {
-        return Ok(false);
-    }
-    for root in roots {
-        if *root == commit.id()
-            || source
-                .graph_descendant_of(*root, commit.id())
-                .map_err(display)?
-        {
-            return Ok(reference.target() == Some(commit.id()));
+impl SourceRefs {
+    fn read(repo: &Repository) -> Result<Self> {
+        let mut objects = std::collections::HashSet::new();
+        let mut commits = std::collections::BTreeSet::new();
+        for reference in repo.references().map_err(display)? {
+            let reference = reference.map_err(display)?;
+            objects.extend(reference.target());
+            if let Ok(commit) = reference.peel_to_commit() {
+                commits.insert(commit.id());
+            }
         }
+        Ok(Self { objects, commits })
     }
-    Ok(false)
+
+    fn covers(
+        &self,
+        source: &Repository,
+        reference: &git2::Reference<'_>,
+        oid: Oid,
+    ) -> Result<bool> {
+        if self.objects.contains(&oid) {
+            return Ok(true);
+        }
+        let Ok(commit) = reference.peel_to_commit() else {
+            return Ok(false);
+        };
+        if oid != commit.id() || source.find_commit(oid).is_err() {
+            return Ok(false);
+        }
+        for root in &self.commits {
+            if *root == oid || source.graph_descendant_of(*root, oid).map_err(display)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 fn record_save(
@@ -812,6 +813,10 @@ fn command_os(dir: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
         OsStr::new("core.hooksPath=/dev/null"),
         OsStr::new("-c"),
         OsStr::new("maintenance.auto=false"),
+        OsStr::new("-c"),
+        OsStr::new("protocol.allow=never"),
+        OsStr::new("-c"),
+        OsStr::new("protocol.file.allow=always"),
     ];
     safe.extend_from_slice(args);
     let output = run_git_with_deadline(dir, &safe).map_err(display)?;

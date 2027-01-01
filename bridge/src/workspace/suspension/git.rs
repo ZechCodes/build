@@ -476,7 +476,12 @@ impl Checkout {
         }
     }
 
-    pub(super) fn save_branches(&self, local: &Path, transaction: &str, budget: &crate::reclaim::Budget) -> Result<()> {
+    pub(super) fn save_branches(
+        &self,
+        local: &Path,
+        transaction: &str,
+        budget: &crate::reclaim::Budget,
+    ) -> Result<()> {
         let repo = self.source_repo()?;
         for save in &self.saves {
             budget.check().map_err(|_| "Saving source branches exceeded its time budget. Retry with fewer unsaved branches.")?;
@@ -485,13 +490,19 @@ impl Checkout {
         Ok(())
     }
 
-    pub(super) fn rollback_branches(&self, transaction: &str, budget: &crate::reclaim::Budget) -> Result<()> {
+    pub(super) fn rollback_branches(
+        &self,
+        transaction: &str,
+        budget: &crate::reclaim::Budget,
+    ) -> Result<()> {
         if self.saves.is_empty() {
             return Ok(());
         }
         let repo = self.source_repo()?;
         for save in self.saves.iter().rev() {
-            budget.check().map_err(|_| "Rolling back source branch saves exceeded its time budget. Retry recovery.")?;
+            budget.check().map_err(|_| {
+                "Rolling back source branch saves exceeded its time budget. Retry recovery."
+            })?;
             save.rollback(&repo, &self.source, transaction)?;
         }
         Ok(())

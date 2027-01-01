@@ -659,7 +659,9 @@ fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace, budget: &Budget)
     let record = row.suspension.clone().expect("resume has a record");
     let area = record.check_area(guard)?;
     for (index, checkout) in record.checkouts.iter().enumerate() {
-        budget.check().map_err(|_| "Restoring checkouts exceeded its time budget. Retry resume.")?;
+        budget
+            .check()
+            .map_err(|_| "Restoring checkouts exceeded its time budget. Retry resume.")?;
         let scratch = slot(&area, "restore", index);
         guard.suspension_mkdir(&scratch).map_err(display)?;
         let scratch_path = guard.expected_root().join(&scratch);
@@ -674,7 +676,9 @@ fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace, budget: &Budget)
         relocate_retained(guard, &checkout.retained, &saved, &scratch)?;
         checkout.git.recreate(&scratch_path)?;
     }
-    budget.check().map_err(|_| "Restoring checkouts exceeded its time budget. Retry resume.")?;
+    budget
+        .check()
+        .map_err(|_| "Restoring checkouts exceeded its time budget. Retry resume.")?;
     record.check_resume(guard)?;
     for (index, checkout) in record.checkouts.iter().enumerate() {
         guard
@@ -767,7 +771,9 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         .as_ref()
         .expect("resumed workspace has a record");
     for checkout in &record.checkouts {
-        budget.check().map_err(|_| "Restored checkouts still need finalization. Retry resume.")?;
+        budget
+            .check()
+            .map_err(|_| "Restored checkouts still need finalization. Retry resume.")?;
         let expected = checkout
             .restore
             .ok_or("Resumed checkout identity is missing from the journal.")?;

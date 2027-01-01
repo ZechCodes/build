@@ -47,7 +47,7 @@ index 97c914e63..79afb5779 100644
      /// The STUN or TURN URL used to gather this candidate.
      ///
 diff --git a/rtc/src/peer_connection/handler/ice.rs b/rtc/src/peer_connection/handler/ice.rs
-index 490313e31..9760fef38 100644
+index 490313e31..2bb4f25a6 100644
 --- a/rtc/src/peer_connection/handler/ice.rs
 +++ b/rtc/src/peer_connection/handler/ice.rs
 @@ -80,6 +80,11 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
@@ -88,6 +88,34 @@ index 490313e31..9760fef38 100644
              debug!("Bypass ice write {:?}", msg.transport.peer_addr);
  
              // Track packets/bytes sent on the selected candidate pair. Look the
+@@ -139,6 +148,10 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
+             }
+ 
+             self.ctx.write_outs.push_back(msg);
++        } else if ice.generation != 0 {
++            return Err(Error::Other(
++                "ICE replacement path expired during write".into(),
++            ));
+         } else {
+             trace!(
+                 "drop message from {:?} to {:?} before ICE connection is connected",
+diff --git a/rtc/src/peer_connection/handler/mod.rs b/rtc/src/peer_connection/handler/mod.rs
+index 72661c325..b0c665c59 100644
+--- a/rtc/src/peer_connection/handler/mod.rs
++++ b/rtc/src/peer_connection/handler/mod.rs
+@@ -267,6 +267,12 @@ where
+     }
+ 
+     fn handle_write(&mut self, msg: RTCMessage) -> Result<(), Self::Error> {
++        // Once the retained tuple expires there is no path to accept new
++        // application writes. Surface this before the async pipeline takes them.
++        let ice = self.ice_transport();
++        if ice.generation != 0 && ice.selected_path().is_none() && ice.handoff().is_none() {
++            return Err(Error::Other("ICE replacement has no nominated path".into()));
++        }
+         let rtc_message_internal = match msg {
+             RTCMessage::DataChannelMessage(data_channel_id, data_channel_message) => {
+                 RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {
 diff --git a/rtc/src/peer_connection/internal.rs b/rtc/src/peer_connection/internal.rs
 index 37dcaff45..fe1455726 100644
 --- a/rtc/src/peer_connection/internal.rs
@@ -158,7 +186,7 @@ index 5ea684452..0086f9156 100644
      pub fn local_ice_candidates(&self) -> &[ice::candidate::Candidate] {
          self.ice_transport().agent.get_local_candidates()
 diff --git a/rtc/src/peer_connection/transport/ice/mod.rs b/rtc/src/peer_connection/transport/ice/mod.rs
-index 5a9c29e07..e802d6b47 100644
+index 5a9c29e07..e9f0be8ed 100644
 --- a/rtc/src/peer_connection/transport/ice/mod.rs
 +++ b/rtc/src/peer_connection/transport/ice/mod.rs
 @@ -7,8 +7,10 @@ use crate::peer_connection::transport::ice::state::RTCIceTransportState;
@@ -181,7 +209,7 @@ index 5a9c29e07..e802d6b47 100644
  
      pub(crate) ice_gathering_state: RTCIceGatheringState,
      pub(crate) ice_connection_state: RTCIceConnectionState,
-@@ -152,8 +156,38 @@ impl RTCIceTransport {
+@@ -152,8 +156,41 @@ impl RTCIceTransport {
          ufrag: String,
          pwd: String,
          keep_local_candidates: bool,
@@ -193,6 +221,9 @@ index 5a9c29e07..e802d6b47 100644
 +        let previous = if renew && self.agent.state() == ice::state::ConnectionState::Connected {
 +            self.selected_path()
 +                .map(|path| (path, Instant::now() + Duration::from_secs(15)))
++        } else if renew {
++            // Another restart before nomination keeps the same deadline.
++            self.handoff()
 +        } else {
 +            None
 +        };
@@ -221,3 +252,31 @@ index 5a9c29e07..e802d6b47 100644
      }
  
      pub(crate) fn start(
+diff --git a/rtc/src/peer_connection/transport/ice/server.rs b/rtc/src/peer_connection/transport/ice/server.rs
+index d49339e24..5366f602a 100644
+--- a/rtc/src/peer_connection/transport/ice/server.rs
++++ b/rtc/src/peer_connection/transport/ice/server.rs
+@@ -10,7 +10,7 @@ use shared::error::{Error, Result};
+ /// * [W3C]
+ ///
+ /// [W3C]: https://w3c.github.io/webrtc-pc/#dom-rtciceserver
+-#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize, Hash)]
++#[derive(Default, Clone, PartialEq, Serialize, Deserialize, Hash)]
+ pub struct RTCIceServer {
+     /// The URLs representing the STUN or TURN servers.
+     pub urls: Vec<String>,
+@@ -20,6 +20,14 @@ pub struct RTCIceServer {
+     pub credential: String,
+ }
+ 
++impl std::fmt::Debug for RTCIceServer {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("RTCIceServer")
++            .field("url_count", &self.urls.len())
++            .finish_non_exhaustive()
++    }
++}
++
+ impl RTCIceServer {
+     pub(crate) fn parse_url(&self, url_str: &str) -> Result<ice::url::Url> {
+         ice::url::Url::parse_url(url_str)

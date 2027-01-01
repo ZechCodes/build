@@ -63,7 +63,7 @@ pub(crate) struct IceHandoff {
 impl IceHandoff {
     pub(crate) async fn send(&mut self, msg: TaggedBytesMut) -> Result<usize> {
         if !self.accepts(&msg) {
-            return Ok(0);
+            return Err(Error::Other("ICE handoff expired or mismatched".into()));
         }
         if let Some((server, client)) = &mut self.allocation {
             client
@@ -343,13 +343,13 @@ impl RTCTurnRelayer {
 
             if let Err(err) = managed.client.refresh_allocations() {
                 warn!(
-                    "TURN credential rotation: refresh failed for {} via {}: {}",
-                    managed.local_addr, managed.url, err
+                    "TURN credential rotation: refresh failed for {}: {}",
+                    managed.local_addr, err
                 );
             } else {
                 debug!(
-                    "TURN credentials rotated for {} via {}, allocation kept",
-                    managed.local_addr, managed.url
+                    "TURN credentials rotated for {}, allocation kept",
+                    managed.local_addr
                 );
             }
         }
@@ -389,12 +389,12 @@ impl RTCTurnRelayer {
                 }
 
                 if url.is_secure() {
-                    warn!("Skipping unsupported secure TURN url {}", url);
+                    warn!("Skipping unsupported secure TURN server");
                     continue;
                 }
 
                 if url.proto.to_string() != "udp" {
-                    warn!("Skipping unsupported non-UDP TURN url {}", url);
+                    warn!("Skipping unsupported non-UDP TURN server");
                     continue;
                 }
 
@@ -402,10 +402,7 @@ impl RTCTurnRelayer {
                 let resolved_addrs = match runtime.resolve_host(&turn_server_addr).await {
                     Ok(addrs) => addrs,
                     Err(err) => {
-                        error!(
-                            "Failed to resolve TURN server {}: {}",
-                            turn_server_addr, err
-                        );
+                        error!("Failed to resolve TURN server: {}", err.kind());
                         continue;
                     }
                 };

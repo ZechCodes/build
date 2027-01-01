@@ -40,11 +40,14 @@ rebinds the sockets and gathers using the replacement credentials. Native
 callbacks carry the generation or the original username fragment so late
 candidates cannot enter a later gather. An empty server list clears TURN.
 
-While new checks run, only the previous selected path may carry the existing
-DTLS stream. It has a 15-second deadline and ends on selection or another
-restart. The driver attempts a zero-lifetime Refresh for retired allocations.
-A release can fail, so provider expiration and explicit revocation still
-matter. Legacy peers keep their existing gathering policy.
+The previous selected UDP socket can carry the existing DTLS stream for
+up to 15 seconds while the replacement gathers and checks. DNS runs
+alongside packet I/O. A failed bind leaves that socket in service. Repeated
+checks never extend the deadline. Nomination moves writes immediately and
+the driver keeps reading delayed packets on the old tuple until its deadline.
+Without a usable path the caller gets a write error. Final close and retirement
+attempt a zero-lifetime Refresh. A release can fail, so expiration and
+explicit revocation still matter. Legacy peers keep their gathering policy.
 
 The two `*-turn-renewal.patch` files apply last, one per crate. The local
 `turn_renewal` tests cover nomination, authenticated Allocate, retirement,

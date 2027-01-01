@@ -163,6 +163,9 @@ impl RTCIceTransport {
         let previous = if renew && self.agent.state() == ice::state::ConnectionState::Connected {
             self.selected_path()
                 .map(|path| (path, Instant::now() + Duration::from_secs(15)))
+        } else if renew {
+            // Another restart before nomination keeps the same deadline.
+            self.handoff()
         } else {
             None
         };

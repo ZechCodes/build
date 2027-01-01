@@ -928,7 +928,7 @@ where
             // Mark closing and wake any sender parked in send back-pressure, so a blocking
             // send() cannot hang waiting for a drain that will never come — the driver no
             // longer drains outstanding_bytes. Idempotent when close()/Drop already set it.
-            driver.signal_stopped();
+            driver.signal_stopped().await;
         };
 
         let driver_handle = if dedicated_reactor {
@@ -1231,6 +1231,9 @@ where
         let (evt_tx, evt_rx) = channel(DATA_CHANNEL_EVENT_CHANNEL_CAPACITY);
         {
             let mut data_channels = self.inner.data_channel_events_tx.lock().await;
+            if self.inner.closing.load(Ordering::Acquire) {
+                return Err(Error::ErrDataChannelClosed);
+            }
             data_channels.insert(channel_id, evt_tx);
         }
 

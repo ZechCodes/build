@@ -148,6 +148,10 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
             }
 
             self.ctx.write_outs.push_back(msg);
+        } else if ice.generation != 0 {
+            return Err(Error::Other(
+                "ICE replacement path expired during write".into(),
+            ));
         } else {
             trace!(
                 "drop message from {:?} to {:?} before ICE connection is connected",

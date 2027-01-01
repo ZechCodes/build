@@ -153,6 +153,7 @@ async fn channel_close_releases_an_intake_parked_behind_sql_backlog() {
             intake: intake.clone(),
             carrier: carrier.clone(),
         }),
+        carrier.clone(),
         "blocked".into(),
         "app",
         Arc::new(ChannelSend::default()),

@@ -75,9 +75,10 @@ impl Page {
         let (carrier, outbound) = CarrierHandle::open_clear_channel();
         let riding = RidingChannel {
             intake: self.intake.clone(),
-            carrier,
+            carrier: carrier.clone(),
         };
         Riding {
+            carrier,
             reader: ClearChannel::new(riding, self.peer.clone(), role),
             outbound,
             text: ChannelText::of(true),
@@ -94,6 +95,7 @@ impl Page {
 }
 
 struct Riding {
+    carrier: CarrierHandle,
     reader: ClearChannel,
     outbound: mpsc::UnboundedReceiver<OutboundEnvelope>,
     text: ChannelText,
@@ -149,9 +151,11 @@ async fn a_client_that_never_answers_the_challenge_loses_the_channel() {
     let channel = TestChannel::new();
     channel.report(DataChannelEvent::OnOpen);
     let started = tokio::time::Instant::now();
+    let riding = page.ride(ChannelRole::App);
     pump_channel_events(
         channel.clone(),
-        Box::new(page.ride(ChannelRole::App).reader),
+        Box::new(riding.reader),
+        riding.carrier,
         APP.into(),
         "app",
         Arc::default(),

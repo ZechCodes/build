@@ -483,6 +483,11 @@ fn suspension_tools_return_space_and_list_the_project_agents_suspended_workspace
     assert!(suspended["before_bytes"].as_u64().unwrap() > 0);
     assert!(suspended["freed_bytes"].as_u64().unwrap() > 0);
     assert!(suspended["retained_bytes"].is_number());
+    assert!(suspended["upper_limit"].is_boolean());
+    assert_eq!(
+        suspended["before_bytes"].as_u64().unwrap(),
+        suspended["freed_bytes"].as_u64().unwrap() + suspended["retained_bytes"].as_u64().unwrap(),
+    );
     assert!(!checkout.exists());
     let list = app
         .on_agent_mcp_action(&owner, &agent, BridgeAction::ListWorkspaces)

@@ -8,7 +8,7 @@ pub(crate) use git::branch_protected;
 
 use self::inventory::Inventory;
 use super::{atomic_write, DirectoryStatus, Workspace, WorkspaceStatus, MANIFEST_FILE};
-use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
+use crate::reclaim::containment::{DiskSpace, ValidatedBoundary, WorkspaceBoundary};
 use crate::reclaim::Budget;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -44,6 +44,20 @@ pub(crate) struct Space {
     pub(crate) before_bytes: u64,
     pub(crate) retained_bytes: u64,
     pub(crate) freed_bytes: u64,
+    #[serde(default = "legacy_space_upper_limit")]
+    pub(crate) upper_limit: bool,
+}
+
+fn legacy_space_upper_limit() -> bool {
+    true
+}
+
+impl Space {
+    fn account_removed(&mut self, removed: DiskSpace) {
+        self.freed_bytes = self.freed_bytes.saturating_add(removed.bytes);
+        self.before_bytes = self.retained_bytes.saturating_add(self.freed_bytes);
+        self.upper_limit |= removed.upper_limit;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,9 +274,6 @@ pub(crate) fn inspect(
 ) -> Result<Prepared> {
     let guard = boundary.validate().map_err(display)?;
     let budget = Budget::new(2_000_000, Duration::from_secs(120), stop);
-    let before_bytes = guard
-        .size_on_disk(&budget)
-        .map_err(|_| "Workspace size could not be measured. Restore storage access and retry.")?;
     let mut probe = Probe {
         workspace,
         root: guard.expected_root(),
@@ -276,22 +287,7 @@ pub(crate) fn inspect(
         .iter()
         .filter_map(|directory| probe.directory(directory))
         .unzip();
-    let retained_bytes = before_bytes.saturating_sub(
-        checkouts
-            .iter()
-            .zip(&inventories)
-            .map(|(checkout, inventory)| {
-                inventory
-                    .allocated()
-                    .saturating_sub(inventory.bytes_for(&checkout.retained))
-            })
-            .fold(0, u64::saturating_add),
-    );
-    let space = Space {
-        before_bytes,
-        retained_bytes,
-        freed_bytes: 0,
-    };
+    let space = measure_space(&guard, &budget, &checkouts)?;
     Ok(Prepared {
         record: Suspension {
             transaction: uuid::Uuid::new_v4().to_string(),
@@ -301,6 +297,33 @@ pub(crate) fn inspect(
             space,
         },
         inventories,
+    })
+}
+
+fn measure_space(
+    guard: &ValidatedBoundary,
+    budget: &Budget,
+    checkouts: &[Checkout],
+) -> Result<Space> {
+    let mut retained = BTreeSet::new();
+    for checkout in checkouts {
+        for path in &checkout.retained {
+            retained.insert(checkout.mount.join(path.path()?));
+        }
+    }
+    let [kept, discarded] = guard
+        .split_disk_space(budget, |path| {
+            checkouts
+                .iter()
+                .any(|checkout| path.starts_with(&checkout.mount))
+                && !path.ancestors().any(|ancestor| retained.contains(ancestor))
+        })
+        .map_err(|_| "Workspace size could not be measured. Restore storage access and retry.")?;
+    Ok(Space {
+        before_bytes: kept.bytes.saturating_add(discarded.bytes),
+        retained_bytes: kept.bytes,
+        freed_bytes: 0,
+        upper_limit: kept.upper_limit || discarded.upper_limit,
     })
 }
 
@@ -427,7 +450,9 @@ impl Probe<'_> {
 
 impl Prepared {
     pub(crate) fn space(&self) -> Space {
-        self.record.space
+        let mut space = self.record.space;
+        space.freed_bytes = space.before_bytes.saturating_sub(space.retained_bytes);
+        space
     }
 
     pub(crate) fn suspend(
@@ -538,9 +563,9 @@ impl Suspension {
         Ok(())
     }
 
-    fn cleanup_discard(&self, guard: &ValidatedBoundary, budget: &Budget) -> Result<u64> {
+    fn cleanup_discard(&self, guard: &ValidatedBoundary, budget: &Budget) -> Result<DiskSpace> {
         let area = self.check_area(guard)?;
-        let mut freed: u64 = 0;
+        let mut freed = DiskSpace::default();
         for (index, checkout) in self.checkouts.iter().enumerate() {
             let discard = slot(&area, "discard", index);
             let Some(id) = DiskId::directory(&guard.expected_root().join(&discard))? else {
@@ -549,7 +574,7 @@ impl Suspension {
             if !id.matches_journal(checkout.original) {
                 return Err(format!("{} changed while removing staged files. Restore the staged directory before retrying.", discard.display()));
             }
-            freed = freed.saturating_add(
+            freed.add(
                 guard
                     .suspension_remove_pinned(&discard, budget, id.device, id.inode)
                     .map_err(display)?,
@@ -776,14 +801,14 @@ fn recover(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget) -> Re
         }
         Phase::Suspended => {
             let removed = record.cleanup_discard(guard, budget)?;
-            if removed == 0 {
+            if removed.bytes == 0 {
                 return Ok(row);
             }
             row.suspension
                 .as_mut()
                 .expect("suspended")
                 .space
-                .freed_bytes = record.space.freed_bytes.saturating_add(removed);
+                .account_removed(removed);
         }
         Phase::Resuming => {
             record.rollback_resume(guard, &mut row, budget)?;
@@ -804,7 +829,7 @@ fn finish_suspend(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget
         .expect("suspended workspace has a record");
     match record.cleanup_discard(guard, budget) {
         Ok(freed) => {
-            record.space.freed_bytes = freed;
+            record.space.account_removed(freed);
             if let Err(error) = publish(guard, &row) {
                 eprintln!(
                     "{}: suspension space accounting could not be published: {error}",

@@ -196,6 +196,8 @@ pub struct WorkspaceSuspensionSize {
     pub before_bytes: u64,
     pub freed_bytes: u64,
     pub retained_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_limit: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -205,6 +207,8 @@ pub struct WorkspaceSuspensionResult {
     pub before_bytes: u64,
     pub retained_bytes: u64,
     pub freed_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_limit: Option<bool>,
 }
 
 /// The user's removal guard. Agents have no corresponding MCP action.

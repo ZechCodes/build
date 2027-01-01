@@ -62,24 +62,31 @@ fn pins_keep_their_time_through_retries_and_restart_without_advancing_activity()
         json!({"project_id": project, "summary": true}),
     );
     assert_eq!(pin_time(&page["tasks"][0]), second);
+    unpin_and_repin(&mut state, &owner, &agent, &id, before_task, second);
+}
+
+fn unpin_and_repin(
+    state: &mut AppState,
+    owner: &str,
+    agent: &str,
+    id: &str,
+    before_task: Value,
+    last_pin: OffsetDateTime,
+) {
+    let agent_params = |pinned| json!({"entity_id": owner, "agent_id": agent, "pinned": pinned});
+    let task_params = |pinned| json!({"task_id": id, "pinned": pinned});
     assert_eq!(
-        ok(
-            &mut state,
-            "conversation.set_inbox_pin",
-            agent_params(false)
-        ),
+        ok(state, "conversation.set_inbox_pin", agent_params(false)),
         json!({"agent_id": agent})
     );
-    ok(&mut state, "tasks.set_inbox_pin", task_params(false));
-    assert_eq!(get_task(&mut state), before_task);
-    assert!(listed(&mut state, &owner, &agent)
-        .get("inbox_pinned_at")
-        .is_none());
+    ok(state, "tasks.set_inbox_pin", task_params(false));
+    assert_eq!(ok(state, "tasks.get", json!({"task_id": id})), before_task);
+    assert!(listed(state, owner, agent).get("inbox_pinned_at").is_none());
     assert!(state.watched_task_rows().is_empty());
-    let repinned = ok(&mut state, "conversation.set_inbox_pin", agent_params(true));
-    assert!(pin_time(&repinned) > second);
-    let repinned = ok(&mut state, "tasks.set_inbox_pin", task_params(true));
-    assert!(pin_time(&repinned["task"]) > second);
+    let repinned = ok(state, "conversation.set_inbox_pin", agent_params(true));
+    assert!(pin_time(&repinned) > last_pin);
+    let repinned = ok(state, "tasks.set_inbox_pin", task_params(true));
+    assert!(pin_time(&repinned["task"]) > last_pin);
 }
 
 #[test]

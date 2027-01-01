@@ -118,8 +118,24 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
   }, 30000);
 }
 
+async function checkPickerSelection(page) {
+  for (const column of ["provider", "model"]) {
+    const selected = page.locator(`[data-agent-picker-${column}][aria-pressed="true"]`);
+    const style = await selected.evaluate(button => {
+      const { boxShadow, backgroundColor, fontWeight } = getComputedStyle(button);
+      return { boxShadow, backgroundColor, fontWeight };
+    });
+    expect.soft(style.boxShadow, column).toBe("none");
+    expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(style.fontWeight).toBe("600");
+  }
+  expect(await page.locator(".project-agent-picker button:focus-visible").evaluate(button =>
+    parseFloat(getComputedStyle(button).outlineWidth))).toBeGreaterThan(0);
+}
+
 async function checkLongList(page, trigger) {
-  await trigger.click();
+  await trigger.press("Enter");
+  await checkPickerSelection(page);
   const models = page.locator("[data-agent-picker-model]");
   const provider = page.locator("[data-agent-picker-provider]").first();
   const effort = page.locator(".project-agent-picker-effort");

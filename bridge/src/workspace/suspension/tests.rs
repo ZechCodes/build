@@ -1902,10 +1902,16 @@ fn suspension_completed_space_flag_depends_only_on_removed_entries() {
     measurement.completed();
     assert_eq!(measurement.before_bytes, measurement.retained_bytes);
     assert!(!measurement.upper_limit);
-    measurement.account_removed(DiskSpace { bytes: 16_384, upper_limit: false });
+    measurement.account_removed(DiskSpace {
+        bytes: 16_384,
+        upper_limit: false,
+    });
     assert_eq!(measurement.freed_bytes, 16_384);
     assert!(!measurement.upper_limit);
-    measurement.account_removed(DiskSpace { bytes: 4096, upper_limit: true });
+    measurement.account_removed(DiskSpace {
+        bytes: 4096,
+        upper_limit: true,
+    });
     assert_eq!(measurement.freed_bytes, 20_480);
     assert!(measurement.upper_limit);
 }

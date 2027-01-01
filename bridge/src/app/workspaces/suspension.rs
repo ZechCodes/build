@@ -169,7 +169,9 @@ impl Probe {
                     "There is new activity in the workspace conversation.",
                 ));
             }
-            if app.reclaim_policy_now() != automatic.live_policy {
+            if app.reclaim_policy_now() != automatic.live_policy
+                || self.claim.row.auto_suspend_disabled
+            {
                 blockers.push(Blocker::workspace(
                     "The quiet-workspace settings changed during inspection.",
                 ));
@@ -306,6 +308,28 @@ fn deferred(invalidates: bool, call: impl DeferredGitWork + 'static) -> Deferred
 }
 
 impl AppState {
+    pub(crate) fn workspace_set_auto_suspend(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Value, String> {
+        self.mark_device_lifecycle_dirty()?;
+        let row = self
+            .workspaces
+            .get(id)
+            .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
+        self.refuse_archived_project(&row.project_id)
+            .map_err(|error| {
+                crate::api::v1::reviews::errors::encode(error.code(), error.message(), Value::Null)
+            })?;
+        if self.workspace_metadata_busy(id) {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        let row = self.workspaces.set_auto_suspend(id, enabled)?;
+        self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
+        Ok(super::workspace_json(&row))
+    }
+
     pub(crate) fn workspace_suspension(
         &mut self,
         id: &str,
@@ -470,8 +494,33 @@ fn paths_overlap(left: &Path, right: &Path) -> bool {
 }
 
 impl crate::app::transactions::AgentWrite<'_> {
-    /// Only explicit posts and assignment delivery call this. Notice
-    /// publication still records its wake in the existing durable thread.
+    pub(in crate::app) fn resume_workspace_for_comment(
+        &mut self,
+        turn: &crate::app::PendingAgentTurn,
+    ) {
+        if self
+            .resolve_conversation_address(&turn.owner, Some(&turn.agent_id))
+            .ok()
+            .is_none_or(|address| address.conversation_id != turn.conversation_id)
+            || self
+                .runs
+                .get(&turn.owner)
+                .is_none_or(|run| run.worktree.path != turn.root)
+        {
+            return;
+        }
+        if let Err(error) = self.resume_workspace_for(&turn.owner) {
+            let message = crate::api::v1::reviews::errors::decode(&error)
+                .map_or(error, |error| error.message().to_owned());
+            self.record_agent_delivery_failure(
+                turn,
+                &format!("Could not resume the workspace for the task comment. {message}"),
+            );
+        }
+    }
+
+    /// Direct posts, assignment delivery and addressed task comments share
+    /// one restore path. Passive task notices do not request a restore.
     pub(in crate::app) fn resume_workspace_for(&mut self, owner: &str) -> Result<(), String> {
         let Some(run) = self.runs.get(owner) else {
             return Ok(());

@@ -32,6 +32,8 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+#[cfg(test)]
+pub(in crate::app) use reclaim::before_auto_suspend_inspection;
 pub(crate) mod suspension;
 pub(crate) use branch_delete::checkouts::held_elsewhere as suspension_branch_hold;
 mod removal_aliases;
@@ -1558,10 +1560,13 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
 }
 
 pub(in crate::app) fn apply_suspension_projection(workspace: &Workspace, row: &mut Value) {
+    if workspace.managed {
+        row["auto_suspend"] = json!(!workspace.auto_suspend_disabled);
+    }
     if let Some(suspension) = &workspace.suspension {
         row["status"] = json!(suspension.wire_status());
         row["suspension_size"] = json!(suspension.space);
-        row["locked"] = json!(suspension.user_locked);
+        row["locked"] = json!(workspace.user_locked());
     }
 }
 

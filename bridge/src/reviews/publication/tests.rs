@@ -246,6 +246,7 @@ fn workspace(binding: &ReviewBranchBinding) -> Workspace {
         waiting_for_name: false,
         locked: false,
         resumed_at_ms: None,
+        auto_suspend_disabled: false,
         suspension: None,
     }
 }

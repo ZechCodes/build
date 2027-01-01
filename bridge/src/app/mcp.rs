@@ -1185,6 +1185,10 @@ impl AppState {
                 workspace_id,
                 crate::app::workspaces::suspension::Action::Suspend,
             ),
+            BridgeAction::SetWorkspaceAutoSuspend {
+                workspace_id,
+                enabled,
+            } => self.project_agent_set_auto_suspend(entity_id, workspace_id, *enabled),
             BridgeAction::ResumeWorkspace { workspace_id } => self.project_agent_suspension(
                 entity_id,
                 workspace_id,

@@ -31,6 +31,8 @@
 //! ends before trash is emptied off the mutex.
 
 mod automatic;
+#[cfg(test)]
+pub(in crate::app) use automatic::before_auto_suspend_inspection;
 mod capture;
 mod digest;
 mod explicit;
@@ -125,6 +127,7 @@ struct Quiet {
     /// No digest has listed it since it went quiet.
     first: bool,
     suspended: Option<crate::workspace::suspension::Space>,
+    opted_out: bool,
 }
 
 fn now_ms() -> i64 {

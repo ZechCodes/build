@@ -25,7 +25,7 @@ impl AppState {
             let candidates: Vec<_> = owed
                 .into_iter()
                 .flat_map(|(_, workspaces)| workspaces)
-                .filter(|item| item.suspended.is_none())
+                .filter(|item| item.suspended.is_none() && !item.opted_out)
                 .map(|item| item.subject.workspace_id)
                 .collect();
             (day.to_string(), candidates, app.reclaim_policy_now())
@@ -58,6 +58,7 @@ impl AppState {
                 return Ok(());
             };
             if row.suspension.is_some()
+                || row.auto_suspend_disabled
                 || app.reclaim_stop.load(std::sync::atomic::Ordering::Relaxed)
                 || app.reclaim_policy_now() != *live_policy
                 || app
@@ -87,6 +88,10 @@ impl AppState {
                 .into_parts();
             app.claim_deferred(work.expect("suspend requires an inspection"), None)
         };
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_INSPECT.with(std::cell::RefCell::take) {
+            hook();
+        }
         loop {
             let done = job.run();
             let mut app = Self::lock_prune(state, "workspace.auto_suspend.settle", id);
@@ -119,4 +124,16 @@ fn explain(error: String) -> String {
         })
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+#[cfg(test)]
+type BeforeInspect = Box<dyn FnOnce()>;
+#[cfg(test)]
+thread_local! {
+    static BEFORE_INSPECT: std::cell::RefCell<Option<BeforeInspect>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(in crate::app) fn before_auto_suspend_inspection(hook: impl FnOnce() + 'static) {
+    BEFORE_INSPECT.with_borrow_mut(|slot| assert!(slot.replace(Box::new(hook)).is_none()));
 }

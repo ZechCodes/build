@@ -57,7 +57,7 @@ pub(super) fn mentioned(task: &Task, timeline: &[TimelineEntry]) -> BTreeSet<Str
 /// Explicit `@agent:<id>` references in task prose name agents even when
 /// they never acted on that task. Agent ids contain letters, digits, `-` and
 /// `_`; stopping there also excludes sentence punctuation from the id.
-fn collect_written_agent_ids(text: &str, ids: &mut BTreeSet<String>) {
+pub(super) fn collect_written_agent_ids(text: &str, ids: &mut BTreeSet<String>) {
     for part in text.split("@agent:").skip(1) {
         let id: String = part
             .chars()

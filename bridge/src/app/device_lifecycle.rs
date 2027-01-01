@@ -146,6 +146,8 @@ impl AppState {
             // The private restore journal names every branch, so it can outgrow a sync row, and
             // one row that is refused stops the whole registry from syncing.
             fields.remove("suspension");
+            fields.remove("auto_suspend_disabled");
+            fields.remove("resumed_at_ms");
             super::workspaces::apply_suspension_projection(workspace, &mut row);
             rows.insert(Entity::new("workspace", &workspace.id), row);
             for directory in &workspace.directories {
@@ -162,7 +164,7 @@ impl AppState {
             }
         }
         let badge = json!({"projects":projects.len(),"workspaces":self.workspaces.iter().len(),
-            "locked_workspaces":self.workspaces.iter().filter(|workspace|workspace.locked).count()});
+            "locked_workspaces":self.workspaces.iter().filter(|workspace|workspace.user_locked()).count()});
         rows.insert(Entity::new("badge", "device"), badge);
         Ok((rows, projects))
     }

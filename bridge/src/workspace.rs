@@ -126,11 +126,20 @@ pub struct Workspace {
     /// Restoring a checkout starts a new quiet period, even without a new turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resumed_at_ms: Option<i64>,
+    /// A workspace-specific opt-out from the daily check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) auto_suspend_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) suspension: Option<Box<suspension::Suspension>>,
 }
 
 impl Workspace {
+    pub(crate) fn user_locked(&self) -> bool {
+        self.suspension
+            .as_ref()
+            .map_or(self.locked, |record| record.user_locked)
+    }
+
     pub(crate) fn remember_creation_name(&mut self, requested: &str) {
         let unnamed = requested.trim().is_empty();
         self.waiting_for_name = unnamed && !self.created_by_agent;
@@ -418,6 +427,31 @@ impl WorkspaceRegistry {
                 fs::remove_file(path).map_err(|error| error.to_string())?;
             }
         }
+        self.install_workspace(workspace.clone());
+        Ok(workspace)
+    }
+
+    pub(crate) fn set_auto_suspend(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Workspace, String> {
+        let mut workspace = self
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
+        if !workspace.managed {
+            return Err("Automatic suspension settings belong to managed workspaces.".into());
+        }
+        if workspace
+            .suspension
+            .as_ref()
+            .is_some_and(|record| record.wire_status() != "suspended")
+        {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        workspace.auto_suspend_disabled = !enabled;
+        persist(&workspace)?;
         self.install_workspace(workspace.clone());
         Ok(workspace)
     }
@@ -746,6 +780,7 @@ impl WorkspaceRegistry {
             waiting_for_name: false,
             locked: false,
             resumed_at_ms: None,
+            auto_suspend_disabled: false,
             suspension: None,
         };
         Ok(workspace)
@@ -1155,6 +1190,7 @@ impl WorkspaceRegistry {
             waiting_for_name: false,
             locked: registry_root.join(".locks").join(&id).is_file(),
             resumed_at_ms: None,
+            auto_suspend_disabled: false,
             suspension: None,
         };
         if let Some(proof) = proof {

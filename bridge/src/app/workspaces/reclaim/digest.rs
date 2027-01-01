@@ -146,6 +146,7 @@ impl AppState {
                     first: !record.listed_since_quiet(),
                     record,
                     suspended,
+                    opted_out: workspace.auto_suspend_disabled,
                 });
         }
         quiet

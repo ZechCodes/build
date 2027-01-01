@@ -89,6 +89,7 @@ fn request(home: &Path, source: &Path) -> OpenReviewRequest {
         waiting_for_name: false,
         locked: false,
         resumed_at_ms: None,
+        auto_suspend_disabled: false,
         suspension: None,
         directories: vec![WorkspaceDirectory {
             id: "directory-1".into(),

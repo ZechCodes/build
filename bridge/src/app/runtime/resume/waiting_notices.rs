@@ -19,6 +19,7 @@ pub(super) struct LostWake {
     maintenance: bool,
     /// One of them is what the agent stopped to wait for.
     at_once: bool,
+    resume_workspace: bool,
 }
 
 pub(super) type LostWakes = BTreeMap<String, LostWake>;
@@ -39,9 +40,19 @@ pub(super) fn missing_checkouts(state: &AppMutex) -> HashSet<String> {
             .collect();
         owners
             .into_iter()
-            .map(|owner| {
+            .filter_map(|owner| {
                 let checkout = app.stored_checkout(&owner);
-                (owner, checkout)
+                if checkout
+                    .as_ref()
+                    .is_some_and(|path| app.suspended_workspace_at(path).is_some())
+                    || app
+                        .runs
+                        .get(&owner)
+                        .is_some_and(|run| app.suspended_workspace_at(&run.worktree.path).is_some())
+                {
+                    return None;
+                }
+                Some((owner, checkout))
             })
             .collect()
     };
@@ -65,9 +76,11 @@ pub(super) fn lost_notice_wakes(store: &Store) -> LostWakes {
         let lost = wakes.entry(notice.wake.agent_id).or_insert(LostWake {
             maintenance: true,
             at_once: false,
+            resume_workspace: false,
         });
         lost.maintenance &= is_stall_maintenance_message(&notice.message);
         lost.at_once |= notice.wake.at_once;
+        lost.resume_workspace |= notice.wake.resume_workspace;
     }
     wakes
 }
@@ -118,7 +131,9 @@ impl AppState {
         } else {
             "task_notice"
         };
-        if lost.at_once {
+        if lost.resume_workspace {
+            self.enqueue_comment_notice(addressed, lost.at_once);
+        } else if lost.at_once {
             self.enqueue_awaited_notice(addressed, phase, None);
         } else {
             self.enqueue_build_notice(addressed, phase, None);

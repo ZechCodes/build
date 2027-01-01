@@ -60,6 +60,7 @@ pub(super) struct NoticeWords {
     line: String,
     recordings: Vec<MessageAttachment>,
     quoted: Option<(String, std::ops::Range<usize>)>,
+    resume_workspace: bool,
 }
 
 #[cfg(test)]
@@ -232,6 +233,22 @@ impl AppState {
             holder: holder.as_deref(),
             addressee: addressee.as_ref(),
         };
+        let mut mentions = std::collections::BTreeSet::new();
+        if let Some(comment) = comment {
+            super::identities::collect_written_agent_ids(&comment.body, &mut mentions);
+            let project = self
+                .project_by_key(&write.task.project_path)
+                .map(|project| &project.id);
+            for id in &mentions {
+                if write.actor.agent_id() != Some(id)
+                    && !readers.told.contains(id)
+                    && project
+                        .is_some_and(|project| self.agent_of_this_project(project, id).is_ok())
+                {
+                    readers.told.push(id.clone());
+                }
+            }
+        }
         let audience = self.comment_audience(write, &notice, &readers);
         let recipients = readers
             .told
@@ -258,17 +275,21 @@ impl AppState {
                     Vec::new()
                 };
                 NoticeRecipient {
-                    told_as: if readers.owner.as_ref() == Some(&agent_id) {
+                    told_as: if mentions.contains(&agent_id) {
+                        ToldAs::Mention
+                    } else if readers.owner.as_ref() == Some(&agent_id) {
                         ToldAs::Owner
                     } else {
                         ToldAs::Tracker
                     },
-                    agent_id,
                     words: NoticeWords {
+                        resume_workspace: comment.is_some()
+                            && (addressing.is_for(&agent_id) || mentions.contains(&agent_id)),
                         line,
                         recordings,
                         quoted,
                     },
+                    agent_id,
                 }
             })
             .collect();
@@ -409,22 +430,37 @@ impl AgentWrite<'_> {
             line,
             recordings,
             quoted,
+            resume_workspace,
         }: NoticeWords,
     ) -> Result<(), String> {
-        self.write_build_notice(entity_id, agent_id, ("task_notice", None), |thread, now| {
-            #[cfg(test)]
-            probe_tracker_notice_save(agent_id);
-            thread.post_user_from_build(line, now);
-            if let Some((id, bytes)) = quoted {
-                thread.quoted_comment(&envelope.task_id, &id, bytes);
-            }
-            thread.wear_attachments(recordings);
-            // Both: the envelope says WHICH task, the notice says what
-            // happened to it, and one line that links the right thing needs
-            // the two together.
-            thread.wear_task(envelope);
-            thread.wear_task_notice(notice);
-        })
+        let addressed = self.store_build_notice(
+            entity_id,
+            agent_id,
+            |agent| NoticeWake {
+                resume_workspace,
+                ..NoticeWake::settled(agent)
+            },
+            |thread, now| {
+                #[cfg(test)]
+                probe_tracker_notice_save(agent_id);
+                thread.post_user_from_build(line, now);
+                if let Some((id, bytes)) = quoted {
+                    thread.quoted_comment(&envelope.task_id, &id, bytes);
+                }
+                thread.wear_attachments(recordings);
+                // Both: the envelope says WHICH task, the notice says what
+                // happened to it, and one line that links the right thing needs
+                // the two together.
+                thread.wear_task(envelope);
+                thread.wear_task_notice(notice);
+            },
+        )?;
+        if resume_workspace {
+            self.enqueue_comment_notice(addressed, false);
+        } else {
+            self.enqueue_build_notice(addressed, "task_notice", None);
+        }
+        Ok(())
     }
 
     pub(in crate::app) fn write_build_notice(
@@ -458,7 +494,7 @@ impl AgentWrite<'_> {
         &mut self,
         entity_id: &str,
         agent_id: &str,
-        wake: fn(&str) -> NoticeWake,
+        wake: impl FnOnce(&str) -> NoticeWake,
         write: impl FnOnce(&mut crate::thread::Thread, &str),
     ) -> Result<AddressedAgent, String> {
         self.refuse_run_recovery(entity_id)?;
@@ -511,7 +547,27 @@ impl AppState {
         kind: Option<crate::agent_message::MessageKind>,
     ) {
         self.delivery_queue
-            .enqueue_after_settle_window(build_notice_turn(addressed, phase, kind));
+            .enqueue_after_settle_window(build_notice_turn(&addressed, phase, kind));
+    }
+
+    /// The notice is durable. A separate request runs the explicit resume
+    /// path after this frame returns, even if the wake itself coalesces.
+    pub(in crate::app) fn enqueue_comment_notice(
+        &mut self,
+        addressed: AddressedAgent,
+        at_once: bool,
+    ) {
+        let turn = build_notice_turn(&addressed, "task_notice", None);
+        if self.suspended_workspace_at(&turn.root).is_some()
+            || self.workspace_claims.suspension_contains(&turn.root)
+        {
+            self.delivery_queue.queue_comment_resume(turn);
+        }
+        if at_once {
+            self.enqueue_awaited_notice(addressed, "task_notice", None);
+        } else {
+            self.enqueue_build_notice(addressed, "task_notice", None);
+        }
     }
 
     pub(in crate::app) fn enqueue_awaited_notice(
@@ -521,12 +577,12 @@ impl AppState {
         kind: Option<crate::agent_message::MessageKind>,
     ) {
         self.delivery_queue
-            .enqueue_with_what_waits(build_notice_turn(addressed, phase, kind));
+            .enqueue_with_what_waits(build_notice_turn(&addressed, phase, kind));
     }
 }
 
 fn build_notice_turn(
-    addressed: AddressedAgent,
+    addressed: &AddressedAgent,
     phase: &'static str,
     kind: Option<crate::agent_message::MessageKind>,
 ) -> PendingAgentTurn {
@@ -538,11 +594,11 @@ fn build_notice_turn(
     };
     PendingAgentTurn {
         operation_id: None,
-        root: addressed.root,
-        owner: addressed.entity_id,
-        agent_id: addressed.agent_id,
-        conversation_id: addressed.conversation_id,
-        model_choice: addressed.model_choice,
+        root: addressed.root.clone(),
+        owner: addressed.entity_id.clone(),
+        agent_id: addressed.agent_id.clone(),
+        conversation_id: addressed.conversation_id.clone(),
+        model_choice: addressed.model_choice.clone(),
         choice_revision: addressed.choice_revision,
         interrupt: false,
         say: Some(say),

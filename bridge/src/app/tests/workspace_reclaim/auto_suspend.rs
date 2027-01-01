@@ -12,7 +12,7 @@ fn workspace_row(state: &Arc<AppMutex>, id: &str) -> crate::workspace::Workspace
 }
 
 #[test]
-fn auto_suspension_keeps_the_user_lock_and_reports_the_space_once() {
+fn workspace_reclaim_auto_suspension_keeps_the_user_lock_and_reports_the_space_once() {
     let (_tmp, state, project, ws, _linked_open_task) = linked_workspace();
     let locked = call(
         &state,
@@ -31,6 +31,20 @@ fn auto_suspension_keeps_the_user_lock_and_reports_the_space_once() {
         .as_ref()
         .expect("a quiet workspace was suspended");
     assert!(record.user_locked);
+    {
+        let app = state.lock().unwrap();
+        app.reconcile_device_lifecycle().unwrap();
+        let store = app.store.as_ref().unwrap();
+        let synced = crate::app::tests::workspace_suspension::synced_workspace(store, &ws);
+        assert_eq!(synced["status"], "suspended");
+        assert_eq!(synced["locked"], true);
+        assert_eq!(
+            synced["suspension_size"]["freed_bytes"],
+            record.space.freed_bytes
+        );
+        assert!(synced.get("suspension").is_none());
+    }
+
     let notices = project_agent_notices(&state, &project);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].contains("quiet"), "{}", notices[0]);
@@ -46,7 +60,7 @@ fn auto_suspension_keeps_the_user_lock_and_reports_the_space_once() {
 }
 
 #[test]
-fn auto_suspension_reports_dirty_git_without_holding_back_another_workspace() {
+fn workspace_reclaim_auto_suspension_reports_dirty_git_without_holding_back_another_workspace() {
     let (_tmp, state, project, dirty, _task) = linked_workspace();
     let checkout = workspace_row(&state, &dirty).directories[0].path.clone();
     let tracked = std::process::Command::new("git")
@@ -83,7 +97,7 @@ fn auto_suspension_reports_dirty_git_without_holding_back_another_workspace() {
 }
 
 #[test]
-fn auto_suspension_report_survives_restart_after_suspend_and_before_delivery() {
+fn workspace_reclaim_auto_suspension_report_survives_restart_after_suspend_and_before_delivery() {
     let (tmp, state, project, ws, _task) = linked_workspace();
     let blocker = block_project_agent(&state, &project);
     let due = quiet_day() + 9 * HOUR_MS;
@@ -109,10 +123,11 @@ fn auto_suspension_report_survives_restart_after_suspend_and_before_delivery() {
 }
 
 #[test]
-fn auto_suspension_opt_out_is_reported_and_survives_manual_suspend_and_resume() {
+fn workspace_reclaim_auto_suspension_opt_out_is_reported_and_survives_manual_suspend_and_resume() {
     let (_tmp, state, project, ws, _task) = linked_workspace();
     let setting = call(
-        &state, "workspace.set_auto_suspend",
+        &state,
+        "workspace.set_auto_suspend",
         json!({ "workspace_id": ws, "enabled": false }),
     );
     assert_eq!(setting["result"]["auto_suspend"], false, "{setting}");
@@ -129,4 +144,25 @@ fn auto_suspension_opt_out_is_reported_and_survives_manual_suspend_and_resume() 
         let workspace = call(&state, "workspace.get", json!({ "workspace_id": ws }));
         assert_eq!(workspace["result"]["auto_suspend"], false, "{workspace}");
     }
+}
+
+#[test]
+fn workspace_reclaim_auto_suspension_rechecks_activity_after_claiming() {
+    let (_tmp, state, _project, ws, _task) = linked_workspace();
+    let due = quiet_day() + 9 * HOUR_MS;
+    let root = workspace_row(&state, &ws).root;
+    let file = root.join("local-activity");
+    let edited = file.clone();
+    crate::app::workspaces::before_auto_suspend_inspection(move || {
+        std::fs::write(&edited, b"new activity").unwrap();
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(due as u64);
+        std::fs::File::open(edited)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(at))
+            .unwrap();
+    });
+
+    AppState::sweep_workspaces(&state, &automatic(), due);
+    assert!(workspace_row(&state, &ws).suspension.is_none());
+    assert_eq!(std::fs::read(file).unwrap(), b"new activity");
 }

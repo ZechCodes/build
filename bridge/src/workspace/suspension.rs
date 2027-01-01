@@ -522,7 +522,11 @@ impl Prepared {
         if let Err(error) = result {
             return recover_failure(&guard, row, error);
         }
-        row.suspension.as_mut().expect("staged suspension").space.completed();
+        row.suspension
+            .as_mut()
+            .expect("staged suspension")
+            .space
+            .completed();
         set_phase(&mut row, Phase::Suspended);
         // A sync error can arrive after rename published this commit. In
         // that case the next opener reads the actual phase and settles it.

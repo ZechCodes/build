@@ -87,7 +87,9 @@ fn lines(workspaces: &[&Quiet], failures: &HashMap<String, String>) -> String {
         .iter()
         .map(|quiet| {
             let line = quiet_workspace_line(&quiet.subject, &quiet.record);
-            if let Some(reason) = failures.get(&quiet.subject.workspace_id) {
+            if quiet.opted_out {
+                format!("{line} This workspace opted out of automatic suspension.")
+            } else if let Some(reason) = failures.get(&quiet.subject.workspace_id) {
                 format!("{line} Build couldn't suspend automatically: {reason}")
             } else {
                 line
@@ -244,6 +246,7 @@ mod tests {
             record,
             first: true,
             suspended: None,
+            opted_out: false,
         }
     }
 

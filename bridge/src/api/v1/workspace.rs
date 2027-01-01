@@ -129,6 +129,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             WorkspaceRow
         ),
         v1_method!(
+            "workspace.set_auto_suspend",
+            workspace_set_auto_suspend,
+            WorkspaceSetAutoSuspendParams,
+            WorkspaceRow
+        ),
+        v1_method!(
             "workspace.delete",
             workspace_delete,
             WorkspaceIdParams,
@@ -216,6 +222,12 @@ pub struct WorkspaceSuspensionResult {
 pub struct WorkspaceSetLockedParams {
     pub workspace_id: String,
     pub locked: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSetAutoSuspendParams {
+    pub workspace_id: String,
+    pub enabled: bool,
 }
 
 /// The workspaces whose size on disk the Workspaces tab wants (3.4.0, #273):
@@ -371,6 +383,8 @@ pub struct WorkspaceRow {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspension_size: Option<WorkspaceSuspensionSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_suspend: Option<bool>,
     /// Whether an agent created this workspace. Older peers omit the field.
     #[serde(default)]
     pub created_by_agent: bool,
@@ -735,6 +749,13 @@ fn workspace_set_locked(
     params: WorkspaceSetLockedParams,
 ) -> Result<Answer<WorkspaceRow>, ApiError> {
     answer(app.workspace_set_locked(&params.wire())).map_err(refine)
+}
+
+fn workspace_set_auto_suspend(
+    app: &mut AppState,
+    params: WorkspaceSetAutoSuspendParams,
+) -> Result<Answer<WorkspaceRow>, ApiError> {
+    answer(app.workspace_set_auto_suspend(&params.workspace_id, params.enabled)).map_err(refine)
 }
 
 /// The removal runs off the app mutex: the verb returns its work and answers

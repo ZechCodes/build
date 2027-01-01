@@ -112,6 +112,66 @@ fn workspace_list_poll_refreshes_a_settled_summary() {
 }
 
 #[test]
+fn a_workspace_summary_that_settled_after_its_tick_is_due_on_the_next_tick() {
+    use crate::app::board::cache::{DiffCacheEntry, DiffCacheKey, WORKSPACE_SUMMARY_TTL};
+    use crate::app::runtime::deferred::ClaimedJobs;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let (id, repositories) = app
+        .workspace_summary_memberships()
+        .into_iter()
+        .find(|(id, _)| id == "sibling")
+        .expect("the fixture adopts the sibling workspace");
+    let previous = app
+        .workspace_summary_of(&id, &repositories)
+        .unwrap()
+        .1
+        .clone();
+    let before_claim = Instant::now();
+    let claim = app.claim_diff_refresh_for_test(DiffCacheKey::WorkspaceSummary(
+        id.clone(),
+        repositories.clone(),
+    ));
+    let tick = Instant::now();
+    let settled_at = tick + Duration::from_secs(1);
+    let _ = app.board.diff_mut().publish_refresh(
+        claim,
+        Some(DiffCacheEntry::WorkspaceSummary {
+            workspace_id: id.clone(),
+            repositories: repositories.clone(),
+            summary: previous,
+        }),
+        settled_at,
+    );
+    let summary_time = |app: &AppState| app.workspace_summary_of(&id, &repositories).unwrap().0;
+    assert_eq!(summary_time(&app), settled_at);
+
+    let mut jobs = ClaimedJobs::default();
+    let next_tick = tick + WORKSPACE_SUMMARY_TTL;
+    app.queue_workspace_summaries(
+        true,
+        &mut jobs,
+        before_claim + WORKSPACE_SUMMARY_TTL - Duration::from_millis(1),
+    );
+    jobs.dispatch();
+    assert_eq!(
+        summary_time(&app),
+        settled_at,
+        "the claim is still fresh before the next tick"
+    );
+
+    let mut jobs = ClaimedJobs::default();
+    app.queue_workspace_summaries(true, &mut jobs, next_tick);
+    jobs.dispatch();
+    assert_ne!(
+        summary_time(&app),
+        settled_at,
+        "the summary must refresh on the next tick"
+    );
+}
+
+#[test]
 fn a_project_can_hold_only_one_device_scan_slot() {
     let mut slots = super::BoardGitSlots::default();
     let stalled = slots.for_project("one".into());

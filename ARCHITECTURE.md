@@ -1745,7 +1745,8 @@ Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
 Settled external scans and workspace summaries refresh periodically while a
 live board subscription or a recent board or workspace snapshot read asks for
-them. The ten-second external scan interval starts when a scan is claimed.
+them. The ten-second interval for each scan or summary starts when its refresh
+is claimed.
 Periodic external scans and summaries share two workers, with at most one per
 project. Initial fills and explicit checkout or Git refreshes can run without
 board demand. Finish, reclaim and deletion still measure their own Git evidence.

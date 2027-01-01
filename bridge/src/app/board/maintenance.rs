@@ -126,7 +126,7 @@ impl AppState {
         }
         let watching_board = self.changes.has_board_demand();
         self.queue_checkout_scans(watching_board, jobs);
-        self.queue_workspace_summaries(watching_board, jobs);
+        self.queue_workspace_summaries(watching_board, jobs, Instant::now());
         self.reconcile_crossed_dismissal_lines();
     }
 
@@ -225,17 +225,30 @@ impl AppState {
         }
     }
 
-    fn queue_workspace_summaries(&mut self, watching_board: bool, jobs: &mut ClaimedJobs) {
+    fn queue_workspace_summaries(
+        &mut self,
+        watching_board: bool,
+        jobs: &mut ClaimedJobs,
+        now: Instant,
+    ) {
         let memberships = self.workspace_summary_memberships();
         self.sync_workspace_summaries(&memberships);
         for (id, repositories) in memberships {
             let computed = self
                 .workspace_summary_of(&id, &repositories)
                 .map(|(at, _)| at);
+            // Measure from the claim so a summary that settles after one
+            // maintenance tick is still due at the next.
             let due = computed.is_none()
                 || (watching_board
-                    && computed
-                        .is_some_and(|at| self.diff_cache_is_stale(at, WORKSPACE_SUMMARY_TTL)));
+                    && self
+                        .board
+                        .diff()
+                        .workspace_summary_started_at(&id)
+                        .or(computed)
+                        .is_some_and(|at| {
+                            self.diff_cache_is_stale_at(at, WORKSPACE_SUMMARY_TTL, now)
+                        }));
             if due {
                 let refresh = self.workspace_summary_refresh(&id, repositories);
                 self.queue_diff_refresh(refresh, computed, jobs);

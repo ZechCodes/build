@@ -76,8 +76,8 @@ async function checkLayout(page, width) {
   assert.deepEqual(await page.locator(".frames img").boundingBox(), frame, "poster fills the frame");
   assert.deepEqual(await page.locator(".frames video").boundingBox(), frame, "film fills the same frame");
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
-  for (const pane of ["dashboard", "feedback", "editor", "terminal", "review", "commented", "merged"]) {
-    const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
+  for (const pane of ["dashboard", "feedback", "why", "editor", "terminal", "review", "commented", "merged"]) {
+    const src = await page.locator(`.stage .${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
   }
   for (const capture of await page.locator(".capture:visible").all()) {
@@ -194,11 +194,11 @@ async function checkJourney(page, width) {
   const height = viewport(width).height;
   for (const [at, name] of [
     [0, "dashboard"], [.64, "feedback"], [2.3, "alerts"], [3.15, "selected"], [3.54, "answered"],
-    [3.94, "resumed"], [5.9, "voice"], [7.1, "editor"], [8.1, "terminal"], [8.66, "devices"],
+    [3.94, "resumed"], [5.9, "voice"], [7.1, "editor"], [8.1, "terminal"], [8.66, "why"],
     [10.9, "review"], [11.5, "commented"], [12.3, "merged"], [3.15, "selected"],
   ]) {
     await visit(page, at);
-    const link = page.locator(".capture." + name);
+    const link = page.locator(".stage .capture." + name);
     assert.ok(await link.isVisible(), name);
     const box = await link.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
@@ -209,7 +209,7 @@ async function checkJourney(page, width) {
       assert.ok(heading.y + heading.height <= controls.y, "task controls clear the heading");
     }
     if (name === "dashboard" && width === 1440) {
-      const bounds = await page.locator(".dashboard img").boundingBox();
+      const bounds = await page.locator(".stage .dashboard img").boundingBox();
       // Keep 12px task titles legible and retain all four working rows.
       const scale = bounds.width / 1290;
       assert.ok(12 * scale >= 15, "readable task titles on desktop");

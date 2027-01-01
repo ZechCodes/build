@@ -82,7 +82,7 @@
   color: var(--ink);
 }
 [data-motion] .trail-intro :is(small,h2), [data-motion] .decision .choice,
-[data-motion] .work-intro, [data-motion] .pair {
+[data-motion] .work-intro {
   position: absolute;
   left: var(--edge);
   width: 39vw;
@@ -163,10 +163,8 @@
 [data-motion] .conversation .aside { position: relative; margin: 0 auto; border-radius: 14px; background: #ffffffde; box-shadow: 0 0 0 7px #ffffffde; max-width: 85%; font-size: min(1.7svh, 17px); }
 
 /* The console rises out of the editor. Only its output is masked. */
-[data-motion] .work-intro { left: min(var(--edge), 7vw); top: 12svh; width: 29vw; }
+[data-motion] .work-intro { left: min(var(--edge), 7vw); top: 26svh; width: 29vw; }
 [data-motion] .work-intro h2 { font-size: min(4.45vw, 7.2svh); }
-[data-motion] .pair { left: min(var(--edge), 7vw); top: 54svh; width: min(27vw, 37svh); }
-[data-motion] .pair p { font-size: min(1.35vw, 1.95svh); margin-top: 2svh; }
 [data-motion] .workspace {
   position: absolute;
   width: min(56vw, 102svh);
@@ -174,7 +172,7 @@
   top: 49%;
   translate: 0 -50%;
 }
-[data-motion] .workspace:not([data-manual]) .screens { clip-path: inset(-12% -10% calc(-1 * var(--rim) - 6px)); }
+[data-motion] .workspace:not([data-manual]):not(:has([value="why"]:checked)) .screens { clip-path: inset(-12% -10% calc(-1 * var(--rim) - 6px)); }
 [data-motion] .workspace:not([data-manual]) .terminal {
   position: relative;
   background: white url("/landing/generated/app/editor.webp") center / cover;
@@ -279,8 +277,6 @@
   [data-motion] .workspace:not([data-manual]) .terminal { background-image: url("/landing/generated/app/editor-phone.webp"); }
   [data-motion] .workspace:not([data-manual]) .terminal picture { clip-path: inset(52.46% 0 0); }
   [data-motion] .workspace:not([data-manual]) .terminal::after { clip-path: inset(var(--printed) 0 12.37%); }
-  [data-motion] .pair { width: min(82vw, 46svh); left: 50%; translate: -50% 0; top: 37svh; }
-  [data-motion] .pair p { font-size: min(4.2vw, 2.1svh); background: #ffffffe8; padding: 1em; border-radius: 14px; }
   [data-motion] .changes { width: min(88vw, 39.5svh); }
   [data-motion] .changes:not([data-manual]) .review::after { clip-path: inset(var(--diff) 5.9% 17.8%); }
   [data-motion] .changes:not([data-manual]) .commented picture { clip-path: inset(0 0 calc(29.03% * (1 - var(--comment))) 0); }
@@ -307,4 +303,28 @@
 }
 @media (max-width: 760px) {
   [data-motion] .workspace { transform-origin: center bottom; }
+}
+
+/* Keep the controls and scroll position steady when a shorter chat
+   replaces a full screen. Fit the rim to the visible capture. */
+[data-motion] .workspace:has([value="why"]:checked) .screens::before {
+  aspect-ratio: 660 / 400;
+  margin: auto;
+}
+@media (max-width: 760px) {
+  [data-motion] .tasks:has([value="feedback"]:checked) .screens::before,
+  [data-motion] .workspace:has([value="why"]:checked) .screens::before {
+    aspect-ratio: 390 / 502;
+    margin-block: auto;
+  }
+  [data-motion] .workspace:has([value="why"]:checked) .screens {
+    width: min(88vw, 43svh);
+    left: 50%;
+    translate: -50% 0;
+    height: calc(min(88vw, 30svh) * 2.2);
+    grid-template-rows: 100%;
+  }
+  [data-motion] .workspace:has([value="why"]:checked) .capture:not(.why) {
+    position: absolute;
+  }
 }

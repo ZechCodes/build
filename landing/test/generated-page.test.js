@@ -75,7 +75,7 @@ it("shows shipped features and identifies the experimental voice agent", () => {
 });
 
 it("follows the offline map from an assignment through the phone reply and merge", () => {
-  for (const scene of ["feedback", "selected", "answered", "resumed", "commented", "merged"]) {
+  for (const scene of ["feedback", "why", "selected", "answered", "resumed", "commented", "merged"]) {
     assert.ok(html.includes(`/${scene}.webp`), scene);
   }
   for (const group of ["tasks", "answer", "workspace", "changes"]) {
@@ -174,4 +174,15 @@ it("follows Trailhead through six chapters and separates alpha, experiments and 
   assert.ok(html.includes('href="#privacy-summary"'));
   assert.match(html, /Project Builder/);
   assert.match(html, /local transcription/i);
+});
+
+it("shows the working machine and both remote views, with explicit rollout stages", () => {
+  const machines = html.match(/<section[^>]*aria-labelledby="terms"[^>]*>(.*?)<\/section>/s)[1];
+  for (const pane of ["devices", "dashboard", "resumed", "review"]) {
+    assert.ok(machines.includes(`/${pane}.webp`), pane);
+  }
+  assert.ok(html.includes("#209</span> Test downloads in airplane mode"));
+  const roadmap = html.match(/<section[^>]*aria-labelledby="future"[^>]*>(.*?)<\/section>/s)[1];
+  assert.equal(roadmap.match(/<ul>/g).length, 3);
+  for (const status of ["Available now", "Experimental", "Planned"]) assert.ok(roadmap.includes(status));
 });

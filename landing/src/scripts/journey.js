@@ -45,8 +45,7 @@ export function journey(scene, signal, jump) {
   const stops = [
     [find(".answer"), 1.2, 2.78, 2.32],
     [find(".voice"), 3.5, 4.76, 6.05],
-    [find(".workspace"), 5.45, 6.8, 7.15],
-    [find(".devices"), 7, 7.35, 8.66],
+    [find(".workspace"), 5.45, 7.35, 7.15],
     [find(".changes"), 8.22, 10.97, 10.9],
   ];
   const manual = new Set();
@@ -151,17 +150,15 @@ export function journey(scene, signal, jump) {
 
   function work(p) {
     const enter = ease(p, 4.8, 5.43);
-    const pair = ease(p, 6.75, 7.08);
+    const question = ease(p, 6.63, 6.92);
     const out = ease(p, 7.34, 8.04);
     paint(bench, `translateX(${-out * 100}%)`, ease(p, 5.05, 5.41));
-    const consoleZoom = ease(p, 5.7, 5.99) * (1 - pair);
+    const consoleZoom = ease(p, 5.7, 5.99) * (1 - question);
     if (phone) paint(find(".work-intro"), `translateY(${-110 * consoleZoom}%)`, 1 - consoleZoom);
     else find(".work-intro").removeAttribute("style");
-    paint(find(".workspace"), `translateY(${(1 - enter) * 65 - (phone ? 59 : 0) * pair}%)
-      scale(${.7 + enter * .3 + magnification * consoleZoom - (phone ? .42 : 0) * pair})`, phone ? 1 - pair : 1);
-    find(".pair").style.pointerEvents = pair > .5 ? "" : "none";
-    paint(find(".pair"), `translateY(${(1 - pair) * 48}%)`, pair);
-    select(".workspace", p < 5.83 ? 0 : 1);
+    paint(find(".workspace"), `translateY(${(1 - enter) * 65}%)
+      scale(${.7 + enter * .3 + magnification * consoleZoom})`);
+    select(".workspace", p < 5.83 ? 0 : p < 6.88 ? 1 : 2);
     const terminal = find(".terminal");
     const up = ease(p, 5.83, 6.01);
     styled.add(terminal);

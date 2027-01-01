@@ -171,7 +171,7 @@
   --rim: clamp(6px, 1.15vw, 18px);
 }
 [data-motion] .task-face {
-  font-size: min(3.15vw, 5svh);
+  font-size: min(2.92vw, 4.8svh);
   padding: .48em .7em;
   border-radius: 6px;
   gap: .68em;
@@ -210,7 +210,7 @@
   [data-motion] .glass { width: min(83vw, 41svh); }
   .morning-control { top: 2.5svh; left: auto; right: 6vw; }
   [data-motion] .assignments li { width: 84vw; }
-  [data-motion] .task-face { font-size: min(4.54vw, 3.6svh); padding: .9em .7em; gap: .6em; }
+  [data-motion] .task-face { font-size: min(4.06vw, 3.48svh); padding: .9em .7em; gap: .6em; }
   [data-motion] .task-face b { font-size: .72em; }
   [data-motion] .overview > :is(h2,p) { width: 88vw; padding-right: 0; }
   [data-motion] .overview h2 { font-size: min(8vw, 4svh); }
@@ -293,7 +293,7 @@
     aspect-ratio: 1290 / 780;
   }
 }
-.feedback { position: relative; align-content: center; align-self: stretch; }
+.feedback { position: relative; align-content: center; }
 .dashboard { position: relative; container-type: inline-size; }
 .task-list, .task-list div { position: absolute; inset: 0; }
 .task-list {

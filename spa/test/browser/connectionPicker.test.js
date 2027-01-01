@@ -131,12 +131,15 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
         ...Array.from(row.querySelectorAll(".connection-option-detail > span"), (span) => span.textContent),
       ]));
       expect(cards).toEqual([
-        ["Automatic", "Tries available connections without creating a tunnel. Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through it."],
+        ["Automatic", "Tries Direct HTTPS first, then an existing Build tunnel, then WebRTC. Never creates a tunnel. Cloudflare can read or change traffic sent through the tunnel."],
         ["Build WebRTC", "End-to-end encrypted", "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic."],
         ["Tailscale", origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
         ["Direct HTTPS", office.origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
         ["Build HTTPS tunnel", hosted.transport.origin, "Not end-to-end encrypted", tunnel],
       ]);
+      const toggle = list.getByRole("switch", { name: "Only use end-to-end encrypted connections", exact: true });
+      expect(await toggle.innerText()).toContain("For now, only WebRTC qualifies. This excludes Direct HTTPS (including Tailscale) and tunnels.");
+      expect(await toggle.getAttribute("aria-describedby")).toContain("connection-encryption-note");
       await list.scrollIntoViewIfNeeded();
       await expectNoSidewaysScroll(page);
       await captureLayout(page, `tailscale-picker-${width}-${theme}.png`);
@@ -391,7 +394,7 @@ it("reserves a tunnel only after confirmation and keeps Automatic selected", asy
     const setup = picker(page).getByRole("button", { name: "Set up Build HTTPS tunnel" });
     await setup.click();
     const dialog = page.getByRole("dialog", { name: "Set up Build HTTPS tunnel?" });
-    expect(await dialog.innerText()).toContain("Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through it.");
+    expect(await dialog.innerText()).toContain("Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through the tunnel.");
     expect(await dialog.innerText()).not.toContain("WebRTC may be disabled");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });

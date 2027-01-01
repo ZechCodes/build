@@ -2680,7 +2680,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
     return { renew, patch };
   }
 
-  function serveHttpStream() {
+  function serveHttpStream({ greetingMs = 0 } = {}) {
     const issuer = "https://127.0.0.1:9443";
     const origin = "https://127.0.0.1:8443";
     const identity = { origin, deviceId: "dev-a", endpointEpoch: "endpoint", familyId: "family" };
@@ -2744,6 +2744,10 @@ describe("explicit HTTP selection with independent relay presence", () => {
         } });
         return new Response(stream, { headers: { "content-type": "text/event-stream" } });
       }
+      if (path === "/v1/session-greetings" && greetingMs) {
+        expect(headers.Authorization).toBe("Bearer fixture-bearer");
+        await new Promise(resolve => setTimeout(resolve, greetingMs));
+      }
       const result = path === "/v1/session-greetings" ? greeting
         : path === "/v1/board" ? { items: [{ id: "dev-a-row", title }] } : {};
       return json({ ok: true, result, bridge_epoch: "epoch" });
@@ -2770,6 +2774,29 @@ describe("explicit HTTP selection with independent relay presence", () => {
   };
 
   afterEach(() => vi.restoreAllMocks());
+
+  it("prefers an authenticated tunnel ready at 800 ms over WebRTC ready at 370 ms", async () => {
+    const id = "dev-a";
+    const fixture = serveHttpStream({ greetingMs: 800 });
+    const tunnel = { key: "tunnel", kind: "http", source: "hosted", wssOnly: true };
+    const rtc = { kind: "webrtc", key: "webrtc" };
+    slowMs.set(id, 270);
+    http.resolved.set(id, automaticPlan([tunnel], rtc, rtc));
+    const pending = connectDevice(id);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(fixture.openings).toHaveLength(1);
+    expect(wire.openSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(271);
+    const fallback = lastSession(id);
+    expect(fallback.call.mock.calls.some(([method]) => method === "session.hello")).toBe(true);
+    expect(contextFor(id)?.session).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(429);
+    expect(contextFor(id)?.session).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).session.transportSource).toBe("hosted");
+    expect(fallback.closed).toBe(true);
+    expect(fixture.streams[0].signal.aborted).toBe(false);
+  });
 
   it.each(["refused", "stalled", "lost"])("keeps WebRTC when Automatic HTTPS is %s on a known device", async (failure) => {
     const id = "dev-a";

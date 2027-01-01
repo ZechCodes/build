@@ -199,7 +199,7 @@ describe("registered HTTPS addresses", () => {
     const record = listing([home, unknown], { transport: { ...hostedRoute, rtc_allowed: true } });
     const auto = connectionOptions(record, manual, true, automatic).selection;
     expect(auto).toMatchObject({ kind: "http", origin: home.origin });
-    expect(auto.automaticRoutes.map((route) => route.source ?? route.kind).sort()).toEqual(["direct", "hosted", "webrtc"]);
+    expect(auto.automaticRoutes.map((route) => route.source ?? route.kind)).toEqual(["direct", "hosted", "webrtc"]);
     expect(model([home, office]).selection.automaticRoutes.map((route) => route.origin)).toEqual([home.origin, office.origin, hosted]);
     expect(model([unknown]).selection.source).toBe("hosted");
     expect(model([home], { id: "webrtc" }).selection.kind).toBe("blocked");
@@ -272,13 +272,13 @@ describe("registered HTTPS addresses", () => {
 it("allows Automatic to fall back to WebRTC after hosted readiness without moving a tunnel pin", () => {
   const record = device({ ...hostedRoute, build_webrtc: true });
   const model = connectionOptions(record, null, true, automatic);
-  expect(model.selection.kind).toBe("webrtc");
+  expect(model.selection.automaticRoutes.map(route => route.source ?? route.kind)).toEqual(["hosted", "webrtc"]);
   expect(rowFor(model, "webrtc").state).toBe("ready");
   const pin = choiceForOption(rowFor(model, "hosted"));
   expect(selectDeviceTransport(record, null, true, pin)).toMatchObject({ kind: "http", origin: hosted });
 });
 
-it("keeps a WebRTC pin on denial or downgrade and never promotes an independent offer to HTTPS", () => {
+it("keeps a WebRTC pin on denial or downgrade while Automatic prefers an existing tunnel", () => {
   const pin = { id: "webrtc" };
   for (const transport of [hostedRoute, { ...hostedRoute, rtc_allowed: true, build_webrtc: false },
     { ...hostedRoute, build_webrtc: "true" }]) {
@@ -288,7 +288,7 @@ it("keeps a WebRTC pin on denial or downgrade and never promotes an independent 
   }
   const current = device({ ...hostedRoute, build_webrtc: true });
   expect(connectionOptions(current, null, true)).toMatchObject({
-    selectedId: "automatic", selection: { kind: "webrtc" },
+    selectedId: "automatic", selection: { source: "hosted" },
   });
 });
 

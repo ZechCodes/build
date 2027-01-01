@@ -333,7 +333,8 @@ it("preserves the live WebRTC dial when Automatic gains its first Direct address
   App.devices = [{ ...paired, http_endpoints: [direct] }];
   const selection = deviceTransportFor(id);
   expect(selection.automaticKey ?? selection.key).toBe(rtc.automaticKey ?? rtc.key);
-  expect(selection.automaticRoutes.map(route => route.kind)).toEqual(["webrtc", "http"]);
+  expect(selection.kind).toBe("webrtc");
+  expect(selection.automaticRoutes.map(route => route.kind)).toEqual(["http", "webrtc"]);
   App.devices[0].transport = { ...paired.transport, rtc_allowed: false };
   expect(deviceTransportFor(id).source).toBe("direct");
 });
@@ -355,7 +356,7 @@ it("distinguishes a WebRTC pin from Automatic after the first Direct address win
   expect(deviceTransportFor(id).key).not.toBe(winner.automaticKey);
 });
 
-it("keeps a successful Automatic hint in this pairing only, without overriding pins", async () => {
+it("keeps the live WebRTC winner but restores Direct first on the next dial without overriding pins", async () => {
   const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
   const named = {
     ...personal, pairing_generation: "a".repeat(64), http_endpoints: [
@@ -371,11 +372,11 @@ it("keeps a successful Automatic hint in this pairing only, without overriding p
   expect(deviceTransportFor(id)).toMatchObject({ key: "webrtc", automaticKey: initial.automaticKey });
   await rememberAutomaticRoute(id, rtc);
   await reload();
-  expect(deviceTransportFor(id).key).toBe("webrtc");
+  expect(deviceTransportFor(id).source).toBe("direct");
   await selectConnectionOption(id, offer("direct-" + named.http_endpoints[0].option_id));
   expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
   await selectConnectionOption(id, { id: "automatic" });
-  expect(deviceTransportFor(id).key).toBe("webrtc");
+  expect(deviceTransportFor(id).source).toBe("direct");
   App.devices = [{ ...named, pairing_generation: "b".repeat(64) }];
   expect(deviceTransportFor(id).source).toBe("direct");
   App.devices = [named];
@@ -540,4 +541,25 @@ it("keeps the restricted dial key separate when another tab switches off, a tunn
   expect(active.source).toBe("hosted");
   await switchInOtherTab(true);
   expect(deviceTransportFor(id).automaticKey).not.toBe(active.automaticKey);
+});
+
+it.each([undefined, "a".repeat(64)])("preserves live WebRTC but starts the next dial with a new tunnel (generation %s)", async (generation) => {
+  const { rememberAutomaticRoute, chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const paired = { ...personal, pairing_generation: generation };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const live = deviceTransportFor(id);
+  await rememberAutomaticRoute(id, live);
+  App.devices = [{ ...paired, transport: { ...hosted.transport, build_webrtc: true } }];
+  const plan = deviceTransportFor(id);
+  expect(plan).toMatchObject({ kind: "webrtc", automaticKey: live.automaticKey });
+  expect(plan.automaticRoutes.map(route => route.key)).toEqual([expect.any(String), "webrtc"]);
+  expect(plan.automaticRoutes[0].source).toBe("hosted");
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes[1]);
+  expect(deviceTransportFor(id).kind).toBe("webrtc");
+  expect(deviceTransportFor(id).automaticRoutes[0].source).toBe("hosted");
+  await reload();
+  expect(deviceTransportFor(id).source).toBe("hosted");
+  await selectConnectionOption(id, offer("webrtc"));
+  expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
 });

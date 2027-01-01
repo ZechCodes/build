@@ -502,7 +502,7 @@ impl IsolationBackend for RiftBackend {
     }
 
     fn publish(&self, project: &Path, path: &Path, branch: &str) -> Result<(), WorktreeError> {
-        fetch_branch(project, path, branch)
+        fetch_branch(project, path, branch, &[])
     }
 
     fn sync_base(
@@ -511,7 +511,21 @@ impl IsolationBackend for RiftBackend {
         path: &Path,
         base_branch: &str,
     ) -> Result<(), WorktreeError> {
-        fetch_branch(path, project, base_branch)
+        // Discovery can sync every checkout in turn. Keep each local fetch's
+        // pack work on one thread and leave automatic maintenance to other Git use.
+        fetch_branch(
+            path,
+            project,
+            base_branch,
+            &[
+                OsStr::new("-c"),
+                OsStr::new("pack.threads=1"),
+                OsStr::new("-c"),
+                OsStr::new("maintenance.auto=false"),
+                OsStr::new("-c"),
+                OsStr::new("gc.auto=0"),
+            ],
+        )
     }
 
     fn remove(&self, project: &Path, path: &Path) -> Result<(), WorktreeError> {
@@ -614,17 +628,23 @@ fn rift_failure(args: &[&OsStr], output: &Output) -> WorktreeError {
     WorktreeError::Command(format!("rift {args:?}: {detail}"))
 }
 
-fn fetch_branch(into: &Path, source: &Path, branch: &str) -> Result<(), WorktreeError> {
+fn fetch_branch(
+    into: &Path,
+    source: &Path,
+    branch: &str,
+    git_options: &[&OsStr],
+) -> Result<(), WorktreeError> {
     let branch_ref = local_branch_ref(branch);
     let refspec = format!("+{branch_ref}:{branch_ref}");
-    let args = [
+    let mut args = git_options.to_vec();
+    args.extend([
         OsStr::new("fetch"),
         OsStr::new("--no-tags"),
         OsStr::new("--quiet"),
         OsStr::new("--"),
         source.as_os_str(),
         OsStr::new(&refspec),
-    ];
+    ]);
     let output = run_git_with_deadline(into, &args)?;
     if !output.status.success() {
         return Err(git_failure(&args, &output).into());

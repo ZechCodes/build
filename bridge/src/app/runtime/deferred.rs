@@ -866,9 +866,19 @@ pub(in crate::app) struct ClaimedJobs(Vec<Box<dyn FnOnce() + Send>>);
 
 impl ClaimedJobs {
     pub(in crate::app) fn push<J: OffLockJob>(&mut self, app: &mut AppState, job: J) {
+        self.push_with_limits(app, job, Vec::new());
+    }
+
+    pub(in crate::app) fn push_with_limits<J: OffLockJob>(
+        &mut self,
+        app: &mut AppState,
+        job: J,
+        limits: Vec<Arc<tokio::sync::Semaphore>>,
+    ) {
         let state = app.self_handle.as_ref().and_then(std::sync::Weak::upgrade);
         if let (Some(state), Ok(runtime)) = (state, tokio::runtime::Handle::try_current()) {
-            self.0.push(Box::new(move || spawn_on(runtime, state, job)));
+            self.0
+                .push(Box::new(move || spawn_on(runtime, state, job, limits)));
         } else {
             app.decide_without_a_runtime(job);
         }
@@ -892,21 +902,40 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(state: Arc<AppMutex>, job: J
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return Err(job);
     };
-    spawn_on(runtime, state, job);
+    spawn_on(runtime, state, job, Vec::new());
     Ok(())
 }
 
-fn spawn_on<J: OffLockJob>(runtime: tokio::runtime::Handle, state: Arc<AppMutex>, mut job: J) {
+fn spawn_on<J: OffLockJob>(
+    runtime: tokio::runtime::Handle,
+    state: Arc<AppMutex>,
+    mut job: J,
+    limits: Vec<Arc<tokio::sync::Semaphore>>,
+) {
     #[cfg(test)]
     job.observe_dispatch();
     #[cfg(test)]
     crate::app::snapshot_projection::work_counts::install::charge("dispatch");
     runtime.spawn(async move {
+        // Wait before occupying a blocking worker. The permit covers the Git
+        // work even if this async task is cancelled while the worker finishes.
+        let mut permits = Vec::with_capacity(limits.len());
+        for limit in limits {
+            permits.push(
+                limit
+                    .acquire_owned()
+                    .await
+                    .expect("worker limit stays open"),
+            );
+        }
         let kind = job.kind();
         let claim = job.claim();
         let worker_state = Arc::clone(&state);
-        let decided =
-            tokio::task::spawn_blocking(move || job.decide_on_worker(&worker_state)).await;
+        let decided = tokio::task::spawn_blocking(move || {
+            let _permits = permits;
+            job.decide_on_worker(&worker_state)
+        })
+        .await;
         off_the_workers(move || settle_job::<J>(&state, kind, claim, decided)).await;
     });
 }

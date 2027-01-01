@@ -7,6 +7,7 @@ mod streams;
 
 pub(in crate::app) struct SnapshotService {
     view: ReadViewSlot,
+    changes: std::sync::Arc<crate::changes::ChangeBus>,
     inventory: std::sync::Arc<crate::harness::inventory::Inventory>,
     readings: std::sync::Arc<crate::harness::installed::Readings>,
     updates: Option<std::sync::Arc<crate::update::UpdateService>>,
@@ -18,6 +19,7 @@ impl SnapshotService {
     pub fn new(app: &super::super::AppState) -> Self {
         Self {
             view: app.read_view.clone(),
+            changes: app.changes(),
             inventory: std::sync::Arc::clone(app.harness_inventory()),
             readings: std::sync::Arc::clone(&app.cli_readings),
             updates: app.update_service(),
@@ -65,6 +67,9 @@ impl SnapshotService {
             ));
         }
         let (method, owner) = read_key(method, &params)?;
+        if matches!(method, "board.list" | "workspace.list" | "workspace.get") {
+            self.changes.note_board_read();
+        }
         let mut answer = if method == "workspace.list" && params["project_id"].as_str() == Some("")
         {
             json!({"workspaces": []})

@@ -12,10 +12,41 @@ use crate::run::RunState;
 use crate::worktree::Worktree;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
+use tokio::sync::Semaphore;
 
 pub(in crate::app) struct BoardRefresh(Vec<(String, Worktree)>);
 pub(in crate::app) struct BoardChanges(Vec<(String, Worktree, Checkout)>);
+
+/// Workspace summaries and the external scan can touch the same checkout.
+/// Take the project slot before the device slot so a stalled project can
+/// occupy only one device slot.
+pub(in crate::app) struct BoardGitSlots {
+    device: Arc<Semaphore>,
+    projects: HashMap<String, Weak<Semaphore>>,
+}
+
+impl Default for BoardGitSlots {
+    fn default() -> Self {
+        Self {
+            device: Arc::new(Semaphore::new(super::BOARD_GIT_WORKERS)),
+            projects: HashMap::new(),
+        }
+    }
+}
+
+impl BoardGitSlots {
+    fn for_project(&mut self, project: String) -> Vec<Arc<Semaphore>> {
+        let slot = self.projects.entry(project).or_default();
+        let project = slot.upgrade().unwrap_or_else(|| {
+            let project = Arc::new(Semaphore::new(1));
+            *slot = Arc::downgrade(&project);
+            project
+        });
+        vec![project, Arc::clone(&self.device)]
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Checkout {
@@ -72,6 +103,9 @@ impl AppState {
         jobs: &mut ClaimedJobs,
     ) {
         self.note_agent_checkouts();
+        self.board_git_slots
+            .projects
+            .retain(|_, slot| slot.strong_count() > 0);
         let ownership = self.capture_snapshot_ownership();
         let mut vanished = Vec::new();
         for (id, tree, checkout) in changes.0 {
@@ -90,8 +124,9 @@ impl AppState {
         if let Some(sweep) = self.claim_vanished_runs(vanished) {
             jobs.push(self, sweep);
         }
-        self.queue_workspace_summaries(jobs);
-        self.queue_checkout_scans(jobs);
+        let watching_board = self.changes.has_board_demand();
+        self.queue_checkout_scans(watching_board, jobs);
+        self.queue_workspace_summaries(watching_board, jobs, Instant::now());
         self.reconcile_crossed_dismissal_lines();
     }
 
@@ -174,26 +209,54 @@ impl AppState {
         computed: Option<Instant>,
         jobs: &mut ClaimedJobs,
     ) {
+        let project = match &refresh {
+            DiffCacheRefresh::ExternalScan { project_id, .. } => Some(project_id.clone()),
+            DiffCacheRefresh::WorkspaceSummary { workspace_id, .. } => self
+                .workspaces
+                .get(workspace_id)
+                .map(|workspace| workspace.project_id.clone()),
+            DiffCacheRefresh::RunStat { .. } => None,
+        };
         if let Some(job) = self.claim_diff_refresh(refresh, Reuse::replacing(computed)) {
-            jobs.push(self, job);
+            let limits = project
+                .map(|project| self.board_git_slots.for_project(project))
+                .unwrap_or_default();
+            jobs.push_with_limits(self, job, limits);
         }
     }
 
-    fn queue_workspace_summaries(&mut self, jobs: &mut ClaimedJobs) {
+    fn queue_workspace_summaries(
+        &mut self,
+        watching_board: bool,
+        jobs: &mut ClaimedJobs,
+        now: Instant,
+    ) {
         let memberships = self.workspace_summary_memberships();
         self.sync_workspace_summaries(&memberships);
         for (id, repositories) in memberships {
             let computed = self
                 .workspace_summary_of(&id, &repositories)
                 .map(|(at, _)| at);
-            if computed.is_none_or(|at| self.diff_cache_is_stale(at, WORKSPACE_SUMMARY_TTL)) {
+            // Measure from the claim so a summary that settles after one
+            // maintenance tick is still due at the next.
+            let due = computed.is_none()
+                || (watching_board
+                    && self
+                        .board
+                        .diff()
+                        .workspace_summary_started_at(&id)
+                        .or(computed)
+                        .is_some_and(|at| {
+                            self.diff_cache_is_stale_at(at, WORKSPACE_SUMMARY_TTL, now)
+                        }));
+            if due {
                 let refresh = self.workspace_summary_refresh(&id, repositories);
                 self.queue_diff_refresh(refresh, computed, jobs);
             }
         }
     }
 
-    fn queue_checkout_scans(&mut self, jobs: &mut ClaimedJobs) {
+    fn queue_checkout_scans(&mut self, watching_board: bool, jobs: &mut ClaimedJobs) {
         let projects = self
             .projects
             .iter()
@@ -202,8 +265,17 @@ impl AppState {
             .collect::<Vec<_>>();
         let mut keys = Vec::new();
         for id in projects {
-            let computed = self.board.diff().external_scan(&id).settled_at;
-            if computed.is_none_or(|at| self.diff_cache_is_stale(at, EXTERNAL_SCAN_INTERVAL)) {
+            let scan = self.board.diff().external_scan(&id);
+            let computed = scan.settled_at;
+            // Measure the recurring interval from admission. Measuring from
+            // settlement can skip the next ten-second maintenance tick.
+            let due = computed.is_none()
+                || (watching_board
+                    && scan
+                        .started_at
+                        .or(computed)
+                        .is_some_and(|at| self.diff_cache_is_stale(at, EXTERNAL_SCAN_INTERVAL)));
+            if due {
                 if let Some(refresh) = self.external_scan_refresh(&id) {
                     self.queue_diff_refresh(refresh, computed, jobs);
                 }

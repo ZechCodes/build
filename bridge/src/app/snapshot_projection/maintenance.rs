@@ -453,6 +453,8 @@ mod tests {
         );
         app.initialize_snapshot_projection();
         app.force_stale_diff_caches = true;
+        // A scan dispatches only while a client is reading the board.
+        app.changes.note_board_read();
         let state = Arc::new(AppMutex::new(app));
         state.lock().unwrap().self_handle = Some(Arc::downgrade(&state));
 

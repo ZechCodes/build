@@ -1,7 +1,7 @@
 //! The counts the board's refreshes ask for, served from [`CheckoutCounts`]
 //! while they stand.
 use super::basis::project_base;
-use super::{CheckoutCounts, Reuse};
+use super::{CheckoutCounts, CountDemand, Reuse};
 use crate::app::board::cache::run_diffstat;
 use crate::gitgui::WorkSummary;
 use crate::isolation::WorktreeError;
@@ -35,16 +35,17 @@ impl Answers {
         root: &Path,
         base: &str,
         project_base: Option<git2::Oid>,
+        demand: CountDemand,
         count: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
         match &self.0 {
-            Some((counts, reuse)) => counts.answer(root, base, project_base, *reuse, count),
+            Some((counts, reuse)) => counts.answer(root, base, project_base, *reuse, demand, count),
             None => count(),
         }
     }
 
     pub(in crate::app) fn run_stat(&self, worktree: &Path, base: &str) -> Value {
-        self.answer(worktree, base, None, || {
+        self.answer(worktree, base, None, CountDemand::Run, || {
             let stat = run_diffstat(worktree, base);
             // Without its uncommitted half it is shown, but not kept.
             if stat["uncommitted"].is_null() {
@@ -62,7 +63,9 @@ impl Answers {
     ) -> Result<WorkSummary, String> {
         // No base: a work summary is measured from what has been pushed.
         crate::gitgui::aggregate_work_summary_with(repositories, |path| {
-            self.answer(path, "", None, || crate::gitgui::work_summary(path))
+            self.answer(path, "", None, CountDemand::Board, || {
+                crate::gitgui::work_summary(path)
+            })
         })
     }
 
@@ -75,7 +78,7 @@ impl Answers {
         let project_base = project_base(worktrees.repo_path(), base);
         worktrees.discover_with(base, excluded, |path, describe| {
             let (mut checkout, described): Described =
-                self.answer(path, base, project_base, || {
+                self.answer(path, base, project_base, CountDemand::Board, || {
                     describe().map(|checkout| (checkout, Instant::now()))
                 })?;
             checkout.head_age_seconds += described.elapsed().as_secs();

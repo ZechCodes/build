@@ -110,6 +110,9 @@ pub const MAX_BATCH_MS: u64 = 600_000;
 /// entity: the board's own row, carrying [`ChangeBus::board_revision`].
 pub const BOARD_ITEM_ID: &str = "board";
 
+/// Keep periodic observation available after a board or workspace snapshot read.
+const BOARD_READ_GRACE: Duration = Duration::from_secs(30);
+
 /// The event type a subscription's frames carry.
 pub const CHANGES_EVENT: &str = "changes";
 
@@ -1784,6 +1787,7 @@ pub struct ChangeBus {
     /// Monotonic, bumped by every [`ChangeBus::note_board`]: a client holding
     /// the same revision skips `board.list`.
     board_revision: AtomicU64,
+    last_board_read: Mutex<Option<Instant>>,
     /// Worktrees whose watcher could not start; a subscription covering one
     /// answers `watch: "polled"`.
     polled: Mutex<BTreeSet<String>>,
@@ -1834,6 +1838,7 @@ impl ChangeBus {
             wake: tokio::sync::Notify::new(),
             window,
             board_revision: AtomicU64::new(0),
+            last_board_read: Mutex::default(),
             polled: Mutex::new(BTreeSet::new()),
             board_entities,
             facts,
@@ -1889,6 +1894,24 @@ impl ChangeBus {
     /// The board's current revision — what a board item reports.
     pub fn board_revision(&self) -> u64 {
         self.board_revision.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn note_board_read(&self) {
+        *self.last_board_read.lock().unwrap() = Some(Instant::now());
+    }
+
+    pub(crate) fn has_board_demand(&self) -> bool {
+        let polled = self
+            .last_board_read
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < BOARD_READ_GRACE);
+        polled
+            || self.subscriptions.lock().unwrap().iter().any(|sub| {
+                sub.spec.mode != Mode::Off
+                    && sub.session.events_are_live()
+                    && sub.wants(BOARD_ITEM_ID, Kind::State)
+            })
     }
 
     // -------------------------------------------------------- the verbs ---

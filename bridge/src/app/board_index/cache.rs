@@ -45,6 +45,7 @@ pub(in crate::app) struct ExternalScanCache {
 struct ProjectCache {
     external_scan: Option<ExternalScanCache>,
     external_scan_failed_at: Option<Instant>,
+    external_scan_started_at: Option<Instant>,
 }
 
 pub(in crate::app) struct CachedValue<'a> {
@@ -55,6 +56,7 @@ pub(in crate::app) struct CachedValue<'a> {
 pub(in crate::app) struct ExternalScanRead<'a> {
     pub worktrees: &'a [ExternalWorktree],
     pub settled_at: Option<Instant>,
+    pub started_at: Option<Instant>,
     pub has_readable_scan: bool,
 }
 
@@ -240,6 +242,7 @@ pub(in crate::app) struct DiffCache {
     run_files_changed_at: HashMap<String, String>,
     project_cache: HashMap<String, ProjectCache>,
     workspace_summary_membership: HashMap<String, Vec<std::path::PathBuf>>,
+    workspace_summary_started_at: HashMap<String, Instant>,
     workspace_summary_cache: HashMap<String, (Instant, Vec<std::path::PathBuf>, Value)>,
     workspace_summary_revisions: imbl::OrdMap<String, u64>,
     workspace_summary_sequence: u64,
@@ -304,6 +307,13 @@ impl DiffCache {
             })
     }
 
+    pub(in crate::app) fn workspace_summary_started_at(
+        &self,
+        workspace_id: &str,
+    ) -> Option<Instant> {
+        self.workspace_summary_started_at.get(workspace_id).copied()
+    }
+
     /// Accepted publications keep this persistent root. A later publication
     /// can find changed summaries without reading the values or walking the
     /// unchanged workspace rows. Refreshing an equal value preserves its stamp.
@@ -316,6 +326,11 @@ impl DiffCache {
         memberships: &[(String, Vec<std::path::PathBuf>)],
     ) {
         let current = memberships.iter().cloned().collect::<HashMap<_, _>>();
+        self.workspace_summary_started_at.retain(|workspace_id, _| {
+            current.get(workspace_id).is_some_and(|repositories| {
+                self.workspace_summary_membership.get(workspace_id) == Some(repositories)
+            })
+        });
         let revisions = &mut self.workspace_summary_revisions;
         self.workspace_summary_cache
             .retain(|workspace_id, (_, repositories, _)| {
@@ -350,6 +365,7 @@ impl DiffCache {
             .unwrap_or_default();
         ExternalScanRead {
             worktrees,
+            started_at: project.and_then(|cache| cache.external_scan_started_at),
             has_readable_scan: project
                 .and_then(|cache| cache.external_scan.as_ref())
                 .is_some(),
@@ -373,9 +389,24 @@ impl DiffCache {
     }
 
     pub(in crate::app) fn claim_refresh(&mut self, key: DiffCacheKey) -> Option<RefreshClaim> {
-        self.diff_refreshes_in_flight
-            .insert(key.clone())
-            .then_some(RefreshClaim { key })
+        if !self.diff_refreshes_in_flight.insert(key.clone()) {
+            return None;
+        }
+        match &key {
+            DiffCacheKey::ExternalScan(project) => {
+                if let Some(cache) = self.project_cache.get_mut(project) {
+                    cache.external_scan_started_at = Some(Instant::now());
+                }
+            }
+            DiffCacheKey::WorkspaceSummary(workspace_id, repositories)
+                if self.workspace_summary_membership.get(workspace_id) == Some(repositories) =>
+            {
+                self.workspace_summary_started_at
+                    .insert(workspace_id.clone(), Instant::now());
+            }
+            _ => {}
+        }
+        Some(RefreshClaim { key })
     }
 
     pub(in crate::app) fn supersede(&mut self, key: &DiffCacheKey) {

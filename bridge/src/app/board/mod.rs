@@ -12,4 +12,6 @@ pub(in crate::app) use refresh_install_timing::{
 };
 mod summary_apply_timing;
 pub(in crate::app) mod views;
-pub(in crate::app) use maintenance::{BoardChanges, BoardRefresh};
+pub(in crate::app) use maintenance::{BoardChanges, BoardGitSlots, BoardRefresh};
+
+pub(in crate::app) const BOARD_GIT_WORKERS: usize = 2;

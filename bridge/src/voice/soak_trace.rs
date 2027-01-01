@@ -21,7 +21,9 @@ impl Trace {
 
     pub(crate) fn verify(&self, expected: u64) {
         let counts = ACTIVE.lock().unwrap().take().unwrap();
-        eprintln!("voice final {counts:?} expected={expected}");
+        let failures = crate::rtc::QUEUE_FAILURES.load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("voice final {counts:?} expected={expected} queue_failures={failures}");
+        assert_eq!(failures, 0, "a data channel event did not reach its reader");
         assert_eq!(
             [counts.received, counts.checked, counts.written],
             [expected; 3]
@@ -58,14 +60,24 @@ pub(crate) fn received(frame: &str) {
     }
 }
 
-pub(super) fn checked(start: u64, dropped: Option<&str>) {
+pub(super) fn checked(start: u64, dropped: Option<&str>, timing: Option<(i64, i64)>) {
     if let Some(c) = ACTIVE.lock().unwrap().as_mut() {
         count("uplink", &mut c.checked, start);
-        if let Some(reason) = dropped {
-            eprintln!(
-                "voice dropped block={} reason={reason}",
-                start / BLOCK_SAMPLES as u64
-            );
+        let block = start / BLOCK_SAMPLES as u64;
+        if dropped.is_some()
+            || block.is_multiple_of(1500)
+            || timing.is_some_and(|(age, _)| age >= 200)
+        {
+            let state = if dropped.is_some() {
+                "dropped"
+            } else {
+                "timing"
+            };
+            let (age, limit) = timing.unwrap_or((-1, -1));
+            crate::logline::say(format_args!(
+                "voice {state} block={block} reason={} age_ms={age} threshold_ms={limit}",
+                dropped.unwrap_or("accepted")
+            ));
         }
     }
 }

@@ -210,7 +210,10 @@ response and fails if the peer requests a second login. Each block embeds its
 absolute ordinal in the first four bytes. Check generated and completed writes
 in the browser metrics against decrypted frames, uplink checks, provider writes
 and provider reads in the test log. A late or rate-limited block reports its
-ordinal and reason and still fails the strict provider check.
+ordinal, reason, measured age and cutoff and still fails the strict provider
+check. Compare its UTC timestamp against the TURN permission, binding and
+allocation refresh replies. Every failed channel event enqueue logs a counter
+and channel ID. The expected final count is zero.
 
 Set `TURN_SOAK_SECONDS=20` for a startup check only, or
 `TURN_SOAK_FAST=1 TURN_SOAK_SECONDS=35` for a forced restart every eight

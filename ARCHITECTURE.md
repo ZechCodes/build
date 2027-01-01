@@ -107,7 +107,10 @@ result and rechecks authority in a second transaction. Each successful
 renewable mint carries `turn_ttl_s: 600` and the account's usage tag goes to
 the provider. Missing tags, tracking failures and temporary provider failures
 return STUN, a checked session ID and a `retry` notice without a TURN lifetime.
-Unconfigured TURN also returns STUN. Sign-in loss is an authorization error.
+Unconfigured TURN also returns STUN. A 401 or 403 from this negotiated
+endpoint marks a sign-in refusal with `X-Build-RTC-Access: refused`. The
+app retries unmarked and redirected errors within the current login's
+lifetime. The bridge independently checks sign-in even with an older issuer.
 
 For each configured TURN mint, `turn_logins.py` commits a reservation under
 the account and pairing locks, releases the locks for the provider call,

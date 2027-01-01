@@ -183,6 +183,9 @@ impl Uplink {
         super::soak_trace::checked(
             start,
             (!passes).then_some(if in_time { "rate" } else { "late" }),
+            self.timed
+                .as_ref()
+                .and_then(|t| t.clock.timing(arrival.at?, arrival.now_ms)),
         );
         let (Some(timed), Some(at)) = (&mut self.timed, arrival.at) else {
             return Ok(Taken {

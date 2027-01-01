@@ -12,7 +12,7 @@ Assume a relay that can misroute or replay envelopes, a readable HTTPS edge, sta
 | 4 | Settings and secrets | Edit from a new phone with the same fresh issuer and client proofs. Test concurrent and replayed edits, last-route confirmation, CLI recovery and refusal of arbitrary paths and binds. Inspect owner permissions, safe replacement, vault isolation, key loss and crashes. Check fixture markers in broker, issuer, cache, IPC, logs, diagnostics, arguments, environment, dumps and backups. Allow only intended in-memory copies and issuer-minted Build credentials. No private keys or shared mint secrets leave their owner. |
 | 5 | Direct HTTPS renewal | Test DNS, IPv4 and IPv6 handshakes with a controlled clock. Reject incorrect SAN type, wrong key, expired or future validity, incomplete chain, wrong usage and unsafe permissions. Simulate partial renewal, atomic replacement, missed watch, expiry offline, registration conflict, lost acknowledgement and crash mid-swap. Verify the renewed leaf without restart, old grant refusal on rotation, no unregistered listener and unaffected siblings. |
 | 6 | Endpoint isolation | Run home, public, personal tunnel and hosted endpoints together. Reject cross-use of Host, origin, pairing, epoch, grant family, bearer, discovery challenge, ticket and assignment. Test exact CORS/CSP, document limits, no redirects or issuer cookies, network permission, native IPC, single-use WSS and active stream revocation. Test DNS and IP with trusted and untrusted chains on each browser and desktop. Distinguish observable CSP blocks from TLS and reachability failures. |
-| 7 | Consent and cache | Adding Direct HTTPS discloses its reader once. On a new phone, Automatic connects to that sole route. Exercise Direct → personal WebRTC → Build WebRTC in order. On failure, quota refusal, wake, terminal and file access, Automatic uses only current eligible routes. It never creates or wakes tunnels. Under #968 only ready Build tunnels qualify and only with the encryption switch off. Require an explicit pick for other tunnels and renewed consent on pinned trust changes. Pinned choices never switch. Check offline paint, account change, re-pair, sign-out, stale pushes and no replay of input or uncertain writes. |
+| 7 | Consent and cache | Adding Direct HTTPS discloses its reader once. On a new phone, Automatic connects to that sole route. Exercise Direct HTTPS → existing Build tunnel → WebRTC in order. When personal WebRTC ships, test it ahead of Build WebRTC. On failure, quota refusal, wake, terminal and file access, Automatic uses only current eligible routes. It never creates or wakes tunnels. Under #968 only ready Build tunnels qualify and only with the encryption switch off. Require an explicit pick for other tunnels and renewed consent on pinned trust changes. Pinned choices never switch. Check offline paint, account change, re-pair, sign-out, stale pushes and no replay of input or uncertain writes. |
 | 8 | TURN accounting | Observation leaves eligibility and TTL unchanged. Use a fake provider and authorized dev key to verify opaque tags, GraphQL egress, refresh, username revocation and cutoff lag. Simulate sampled, stale and duplicate reports, concurrent mints, UTC rollover, legacy calls and aggregate stop. Check warning, reset time, STUN-only recovery and zero paid calls for bridge-only users. |
 | 9 | Tunnel lifecycle | Race the last slot with pending, grandfathered, deleting and unrelated inventory. Simulate 30 days with an active connector but no client. Require seven days of notice. Test Keep, renewal, missing reports, concurrent opens and restart during release. On DNS failure retain the tunnel. Confirm DNS absence before deletion and provider absence before freeing capacity. Verify a dormant reservation survives sweeps without live DNS. Concurrent authorized wakes restore the same name once with new provider identity, secret, epoch and grants. Reject discovery wakes, stale deletes, old credentials, new owners and over-capacity restores. Re-run the [hosted checklist](<Account Types and Hosted Tunnels Security Checklist.md>). |
 | 10 | Compatibility and admission | Test old and new bridge, SPA, desktop, issuer and relay in both rollout directions. Ship the picker with existing APIs and Direct HTTPS without sealed discovery. Verify strict fixtures, no probes, no backfill allocations, no legacy bypass or tunnel switch on rollback. Deny uninvited entry until the alpha is stable. In the last stage allow only active bridge-only access without invites. Deny paid endpoints and revoked or disabled users. Repeat with the switch off. |
@@ -90,32 +90,43 @@ a production rollout, change a grant or authorize provisioning.
 | 10 | Explicit pins | Tests retain pins on retirement or reassignment, require confirmation on trust changes and select restricted Automatic directly from a pin. The existing disclosure revision and migration stay intact. |
 | 10 | Disclosure and access | The Automatic card and setup dialog say Cloudflare can read or change tunnel traffic. Keyboard and touch exercise the switch. The picker tests check light and dark at 390 and 1280 px, including card labels and overflow. The waiting screen explains the restriction beside an online device and links to the picker. |
 
-**App eligibility and saved choice score — 100/100** for the ten dev
-checks above at `74ec1be32`. This score excludes the pending route order,
-the bridge owner mark, live infrastructure and production notice. Recheck
-the race when the order is chosen. The evidence on #968 includes the list of Vitest files,
-the rollback script and screenshots. Run `bash verify-rollback.sh` at the
-repository root. With Node 22.23.4 on Linux x86_64 the previous readers
-rejected all four cases. The new reader selected WebRTC when permitted
-and stopped otherwise. This checks the stored choice against the real
-readers and does not exercise a deployed downgrade.
+**Automatic app score — 100/100** for the ten dev checks above at
+`4e42ba92c`. The bridge owner mark, live infrastructure and production
+notice remain open. The evidence on #968 includes the list of Vitest
+files, the rollback script and screenshots.
 
+* `automaticRoutes.test.js` verifies that history can reorder only Direct
+  addresses. WebRTC starts 100 ms after a pending tunnel, waits at most
+  until 1,500 ms from tunnel launch and can proceed immediately on ordinary
+  tunnel failure. Cancellation retires both attempts. The isolated HTTP
+  fixture in `connectionOffline.test.js` uses simulated time and credentials
+  with real app code for grant renewal, stream setup and greeting. An 800 ms
+  tunnel beat WebRTC ready at 370 ms. A speculative wake leaves WebRTC
+  alone. Withdrawing the tunnel preserves a live WebRTC fallback and closes
+  a live tunnel even when it inherited an earlier WebRTC dial key.
+* The deadline is a fallback value. The earlier Quick Tunnel experiment
+  measured a first GET. [Quick Tunnels do not support server-sent events](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/#limitations),
+  which the authenticated session needs before its greeting. Measure cold
+  and repeat authenticated openings including slow runs on a disposable
+  named tunnel when one is available.
+* `bash verify-rollback.sh` at the repository root used Node 22.23.4 on
+  Linux x86_64. The previous readers rejected all four cases. The new
+  reader selected WebRTC when permitted and stopped otherwise. This checks
+  the stored choice and does not exercise a deployed downgrade.
 * On Linux with Chromium 159, `../scripts/heavy-build.sh --short-test`
-  in `spa/` passed 257 tests in the selection, recovery, picker and
-  Direct editor files at `ece10a36f`. Both waiting-screen widths exposed
-  a stale instruction to wait for an already-online device. The updated
-  test loads a saved restriction on a paired account at startup. All 88
-  tests in the five startup, layout and WebRTC recovery files passed on
-  Linux after that change at `74ec1be32`.
+  in `spa/` passed all 273 tests in automaticRoutes, connectionChoices,
+  connectionOffline, deviceTransportSelection, httpConnections and the
+  connectionPicker and gateSignOutLayout browser files. A separate run of voiceAgentAudio
+  passed all 15 tests after a Chromium audio cleanup timeout in an
+  earlier Mac run at `d7d7b7d17`.
 * The Mac mini ran `TZ=UTC npx vitest run $(cat final-list.txt)` from
-  `spa/` against `74ec1be32`. All 3,011 tests in 157 files passed,
-  covering connection paths, settings, boot, sessions, recovery, terminal,
-  voice and browser layouts. This was a targeted run of the affected areas.
-* In `spa/`, `npm run build` on the Mac mini and `npm run lint` on Linux
-  exited 0 at `74ec1be32`. The build reported chunk size and dynamic
-  import warnings. `node --test scripts/http-resource-coverage.test.mjs`
-  passed all 30 checks. `semgrep --config auto --error` found no issues
-  across the 16 changed code and test files.
+  `spa/`. All 3,022 tests in 157 files passed, covering connection paths,
+  settings, boot, sessions, recovery, terminal, voice and browser layouts.
+* In `spa/`, `npm run build` passed on the Mac mini with chunk size and
+  dynamic import warnings. `npm run lint` passed on Linux. At the repository root,
+  `node --test scripts/http-resource-coverage.test.mjs` passed all 30 checks.
+  `semgrep --config auto --error` found no issues in 18 changed source and
+  test files.
 
 **Open before production.** Existing users may have received a grant without
 setup. Earlier setup promised a separate choice, and a promotion notice was
@@ -123,7 +134,7 @@ never permission to route traffic. Decide how to notify those users before
 Automatic first dials a tunnel. A losing attempt can also disclose traffic.
 Enforce any required notice in `automaticEligible` before racing.
 
-**Bridge follow-up after #956.** Direct termination alone cannot serve as the
+**Bridge follow-up #974 after #956.** Direct termination alone cannot serve as the
 new mark. Current edits can set it without an explicit owner decision. Bind the
 owner's mark to the registered address, configured certificate source and
 public key. Keep it through renewal at the same address and source with an

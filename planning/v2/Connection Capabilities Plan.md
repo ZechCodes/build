@@ -6,7 +6,7 @@ Give each device one picker. The bridge offers routes, the account grants access
 
 ## Connection decisions
 
-1. **Automatic.** Include ready Direct HTTPS, WebRTC and existing Build tunnels. The optional encrypted-only switch filters routes before dialing (#968).
+1. **Automatic.** Try Direct HTTPS, then an existing ready Build tunnel, then WebRTC. History can reorder Direct addresses only. The optional encrypted-only switch filters routes before dialing (#968).
 2. **Build TURN.** The Invite preview allowance is **10 GB of TURN egress per account per UTC month** across all devices. Observe and compare with Cloudflare before enforcement.
 3. **Build tunnels.** The Invite preview allowance is **3 hosted tunnels per account**. Keep existing assignments. The proposed idle release policy follows. After 30 days without a client and a week's notice, release the provider tunnel, reserve the hostname and recreate on demand.
 

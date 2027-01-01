@@ -601,3 +601,26 @@ def test_signed_fixture_has_expected_proof_fields():
             assert payload == example[phase + "proof_claims"]
         for field_name in ("challenge_id", "nonce", "generation"):
             assert example["proof_claims"][field_name] == example["challenge_response"]["body"][field_name]
+
+
+@pytest.mark.asyncio
+async def test_hosted_assignment_loss_preserves_named_direct_listener(db, assignments):
+    from buildapp import test_bridge_http_options as named
+    from buildapp.device_transport import http_endpoints
+
+    _, device, key, origin, hosted_grant = await setup_hosted_endpoint(db, assignments)
+    option = str(uuid4())
+    await named.register(db, device, key, option, named.HOME, "home", termination="direct")
+    pending = await named.challenge_for(db, device, option, named.HOME, "home")
+    direct_grant = await named.finish(db, device, key, pending, option, "home")
+    assert (await introspect(db, device, key, hosted_grant))["active"]
+    legacy = await auth._endpoint(db, device.id)
+    rows = await http_endpoints(db, device, legacy)
+    assert [(row["termination"], row["assignment_revision"]) for row in rows] == [
+        ("hosted", GENERATION), ("direct", None),
+    ]
+    assignments.row.generation += 1
+    await auth.withdraw_hosted_registration(db, device.id, origin, GENERATION, utc_now())
+    assert (await introspect(db, device, key, hosted_grant)) == {"active": False}
+    assert await named.active(db, device, key, direct_grant, option)
+    assert (await named.renew(db, device, direct_grant))["origin"] == named.HOME

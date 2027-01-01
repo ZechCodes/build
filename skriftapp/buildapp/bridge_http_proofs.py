@@ -14,7 +14,7 @@ from litestar.exceptions import NotAuthorizedException
 TYPES = {
     purpose: f"build-http-{purpose}+jwt"
     for purpose in (
-        "registration", "registration-challenge", "discovery", "introspection",
+        "registration", "option-registration", "registration-challenge", "discovery", "introspection",
         "hosted-tunnel-challenge", "hosted-tunnel-claim",
         "webhook-device",
         "webhook-socket",
@@ -74,6 +74,7 @@ def _canonical_host(host):
 def audience(issuer, purpose, device_id=""):
     paths = {
         "registration": f"/api/devices/{device_id}/http-endpoint",
+        "option-registration": f"/api/devices/{device_id}/http-endpoint",
         "registration-challenge": f"/api/devices/{device_id}/http-endpoint/challenge",
         "discovery": "/api/bridge-discovery/complete",
         "introspection": "/api/bridge-http/introspect",
@@ -96,6 +97,22 @@ def proof_device_id(proof):
         return UUID(payload["iss"])
     except (ValueError, TypeError, KeyError, jwt.PyJWTError, RecursionError):
         raise NotAuthorizedException("Invalid device proof") from None
+
+
+def verify_registration(proof, device, issuer, now):
+    # Old workers must reject a named registration even during a rolling
+    # upgrade, when a different worker may have issued the challenge.
+    try:
+        if not isinstance(proof, str) or len(proof) > 16000:
+            raise NotAuthorizedException("Invalid device proof")
+        option = jwt.get_unverified_header(proof).get("typ") == TYPES["option-registration"]
+    except (jwt.PyJWTError, RecursionError, TypeError, AttributeError):
+        raise NotAuthorizedException("Invalid device proof") from None
+    purpose = "option-registration" if option else "registration"
+    claims = verify(proof, device, purpose, issuer, now)
+    if option != ("option_id" in claims):
+        raise NotAuthorizedException("Invalid device proof")
+    return claims
 
 
 def verify(proof, device, purpose, issuer, now):

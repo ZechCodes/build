@@ -35,11 +35,7 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     let repositories = vec![checkout.clone()];
     let cached_summary = seed_workspace_summary(&mut app, &id, &repositories);
     let suspended = app.handle(req("workspace.suspend", params.clone()));
-    assert_eq!(suspended["ok"], true, "{suspended}");
-    let result = &suspended["result"];
-    assert!(result["before_bytes"].as_u64().unwrap() >= 8192, "{result}");
-    assert!(result["freed_bytes"].as_u64().unwrap() >= 8192, "{result}");
-    assert!(result["retained_bytes"].as_u64().unwrap() > 0, "{result}");
+    assert_suspension_space(&suspended);
     assert!(!checkout.exists());
     assert!(ws.root.is_dir());
     assert!(!app
@@ -67,6 +63,22 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
 
     let resumed = app.handle(req("workspace.resume", params.clone()));
     assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_restored_checkout(&app, checkout, &branch, &head);
+    assert_eq!(
+        app.handle(req("workspace.ensure_conversation", params))["result"]["run_id"],
+        owner["result"]["run_id"]
+    );
+}
+
+fn assert_suspension_space(suspended: &Value) {
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    let result = &suspended["result"];
+    assert!(result["before_bytes"].as_u64().unwrap() >= 8192, "{result}");
+    assert!(result["freed_bytes"].as_u64().unwrap() >= 8192, "{result}");
+    assert!(result["retained_bytes"].as_u64().unwrap() > 0, "{result}");
+}
+
+fn assert_restored_checkout(app: &AppState, checkout: &Path, branch: &str, head: &str) {
     assert!(app.worktree_roots().values().any(|root| root == checkout));
     assert_eq!(git_answer(checkout, &["branch", "--show-current"]), branch);
     assert_eq!(git_answer(checkout, &["rev-parse", "HEAD"]), head);
@@ -75,10 +87,6 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
         b"fixture setting"
     );
     assert!(!checkout.join("node_modules").exists());
-    assert_eq!(
-        app.handle(req("workspace.ensure_conversation", params))["result"]["run_id"],
-        owner["result"]["run_id"]
-    );
 }
 
 #[test]
@@ -371,31 +379,7 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
             "workspace.suspend",
             json!({ "workspace_id": id, "preview": preview }),
         ));
-        assert_eq!(refused["ok"], false, "{refused}");
-        let blockers = refused["details"]["blockers"].as_array().unwrap();
-        for (directory, reason) in [
-            (dirty, "There are staged changes."),
-            (dirty, "There are unstaged changes."),
-            (dirty, "Git operation is in progress."),
-            (detached, "HEAD is detached"),
-            (detached, "belongs to a nested repository."),
-            (unborn, "HEAD is unborn"),
-        ] {
-            assert!(
-                blockers
-                    .iter()
-                    .any(|entry| entry["directory"] == directory.name
-                        && entry["reason"].as_str().unwrap().contains(reason)),
-                "{} missing {reason} in {refused}",
-                directory.name,
-            );
-        }
-        assert!(
-            blockers
-                .iter()
-                .all(|entry| entry["directory"] != clean.name),
-            "{refused}"
-        );
+        assert_source_blockers(&refused, clean, dirty, detached, unborn);
     }
     assert_eq!(std::fs::read(&manifest).unwrap(), before);
     assert_eq!(entries_at_root(), before_entries);
@@ -426,6 +410,40 @@ fn suspension_reports_blockers_across_sources_without_changing_the_workspace() {
         "refs/heads/unborn-fixture"
     );
     assert_eq!(std::fs::read(&unborn_file).unwrap(), unborn_contents);
+}
+
+fn assert_source_blockers(
+    refused: &Value,
+    clean: &crate::workspace::WorkspaceDirectory,
+    dirty: &crate::workspace::WorkspaceDirectory,
+    detached: &crate::workspace::WorkspaceDirectory,
+    unborn: &crate::workspace::WorkspaceDirectory,
+) {
+    assert_eq!(refused["ok"], false, "{refused}");
+    let blockers = refused["details"]["blockers"].as_array().unwrap();
+    for (directory, reason) in [
+        (dirty, "There are staged changes."),
+        (dirty, "There are unstaged changes."),
+        (dirty, "Git operation is in progress."),
+        (detached, "HEAD is detached"),
+        (detached, "belongs to a nested repository."),
+        (unborn, "HEAD is unborn"),
+    ] {
+        assert!(
+            blockers
+                .iter()
+                .any(|entry| entry["directory"] == directory.name
+                    && entry["reason"].as_str().unwrap().contains(reason)),
+            "{} missing {reason} in {refused}",
+            directory.name,
+        );
+    }
+    assert!(
+        blockers
+            .iter()
+            .all(|entry| entry["directory"] != clean.name),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -526,24 +544,7 @@ fn suspension_holds_notice_until_direct_post_resumes_the_same_agent_after_restar
     assert_eq!(posted["ok"], true, "{posted}");
     assert!(ws.directories[0].path.is_dir());
 
-    let mut delivery = app.take_pending_turns();
-    let (turn, marker) = delivery.next_turn().expect("admitted direct delivery");
-    assert_eq!(turn.owner, owner);
-    assert_eq!(turn.agent_id, agent);
-    assert_eq!(turn.conversation_id, conversation);
-    assert_eq!(turn.root, root);
-    assert!(
-        turn.said().cold.contains("Queued suspension notice"),
-        "{:?}",
-        turn.said().cold
-    );
-    assert!(
-        turn.said().cold.contains("Resume for this instruction"),
-        "{:?}",
-        turn.said().cold
-    );
-    marker.settle(&mut app);
-    assert!(delivery.next_turn().is_none());
+    assert_resumed_delivery(&mut app, owner, &agent, &conversation, &root);
     let replay = app.handle(req("thread.post", direct));
     assert_eq!(
         replay["result"]["posted_sequence"],
@@ -560,6 +561,33 @@ fn suspension_holds_notice_until_direct_post_resumes_the_same_agent_after_restar
             1
         );
     }
+}
+
+fn assert_resumed_delivery(
+    app: &mut AppState,
+    owner: &str,
+    agent: &str,
+    conversation: &str,
+    root: &Path,
+) {
+    let mut delivery = app.take_pending_turns();
+    let (turn, marker) = delivery.next_turn().expect("admitted direct delivery");
+    assert_eq!(turn.owner, owner);
+    assert_eq!(turn.agent_id, agent);
+    assert_eq!(turn.conversation_id, conversation);
+    assert_eq!(turn.root, root);
+    assert!(
+        turn.said().cold.contains("Queued suspension notice"),
+        "{:?}",
+        turn.said().cold
+    );
+    assert!(
+        turn.said().cold.contains("Resume for this instruction"),
+        "{:?}",
+        turn.said().cold
+    );
+    marker.settle(app);
+    assert!(delivery.next_turn().is_none());
 }
 
 #[test]

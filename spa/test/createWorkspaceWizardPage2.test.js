@@ -274,3 +274,20 @@ it('opens the most recent environment once, selects a new draft and adds a proje
  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
  expect(mocks.submit.mock.calls[0][0]).toMatchObject({target:{kind:'new-environment',sources:[{name:'new'}]},addedSources:[{name:'extra'}]});
 });
+
+it('does not send hidden extra sources after switching to an older bridge', async()=>{
+ const current=twoDevices();
+ current.features.d1.projectOnly=true;
+ current.features.d2.addedSources=false;
+ current.environments=[{id:'a',name:'A',deviceId:'d1'},{id:'b',name:'B',deviceId:'d2'}];
+ mocks.read.mockResolvedValue(current);
+ await open({projectOnly:true});
+ const choose=(selector,value)=>{const field=query(selector);field.value=value;field.dispatchEvent(new Event('change'));};
+ choose('[data-project-add]','remote');
+ input('[data-folder-value]','https://example.org/extra.git');
+ choose('#create-project-environment','d2/b');
+ expect(query('[data-folder-value]')).toBeNull();
+ click('[data-create-go]');
+ await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+ expect(mocks.submit.mock.calls[0][0].addedSources).toEqual([]);
+});

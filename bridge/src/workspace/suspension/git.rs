@@ -841,15 +841,16 @@ impl Checkout {
         let path = guard.expected_root().join(mount);
         let checkout = self.staged_repo(&path)?;
         let git_dir = mount.join(".git");
-        // FETCH_HEAD records the old fetch, including tips that were never
-        // pinned. Leave the local recovery pointer ORIG_HEAD intact.
-        let fetch_head = git_dir.join("FETCH_HEAD");
-        if fs::symlink_metadata(guard.expected_root().join(&fetch_head))
-            .is_ok_and(|info| info.is_file())
-        {
-            guard
-                .suspension_remove(&fetch_head, budget)
-                .map_err(display)?;
+        // The workspace is still locked. An interrupted fetch or an earlier
+        // finalization can leave a packed-refs lock behind, so discard it
+        // before updating refs. FETCH_HEAD only describes the old fetch.
+        for transient in ["packed-refs.lock", "FETCH_HEAD"] {
+            let entry = git_dir.join(transient);
+            if fs::symlink_metadata(guard.expected_root().join(&entry))
+                .is_ok_and(|info| info.is_file())
+            {
+                guard.suspension_remove(&entry, budget).map_err(display)?;
+            }
         }
         // refs/remotes itself can be a user ref. Leave that ref and its log
         // alone if it occupies the name normally used for the cache.

@@ -663,7 +663,7 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
-  "core/directHttpsEditor.js": ["6c736352", "9ee4471b", "50b69132", "523a35b3", "b03e2e3b", "ed3c1e2b", "82f5678f", "e5434cfc"],
+  "core/directHttpsEditor.js": ["7e96ddd4", "c942d904", "12259276", "5ac4724b", "0b12a18b", "9c0e00c1", "f973abcc", "47b71208"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -710,7 +710,7 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
-  "core/httpTransportControls.js": ["3be8bc0b", "3a7fec63", "a69bf421", "18931197", "c57b38e0", "86db6068", "02cd0bbb", "338e4722"],
+  "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -1366,7 +1366,7 @@ const dynamicSites = {
     "call ( payload )",
     'dialog . call ( { action : "list" } )',
     "view . call ( payload )",
-    'view . call ( { action : "test" , ... request } )'
+    "view . call ( testRequest )"
   ],
   "core/fileUploadRpc.js": [
     "callRpc ( method )"

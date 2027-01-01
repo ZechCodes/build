@@ -36,7 +36,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name":"read_review",
-            "description":"Read a directory from a saved review snapshot. commits lists the revision’s commits with a bounded cursor; commit reads a first-parent diff; since compares an earlier revision’s head. changes returns committed changed files and optional patch; tree lists the entire saved Git tree, including unchanged files; blob reads one file at the saved head. Use the IDs from get_review, not a live repository path. Non-Git directories are labelled live in get_review.",
+            "description":"Read a directory from a saved review snapshot. For PRs, the latest snapshot shows committed Git work through the last publish. Uncommitted changes are outside the snapshot. `commits` lists the revision’s commits with a bounded cursor. `commit` reads a first-parent diff. `since` compares with an earlier revision. `changes` returns committed changed files and an optional patch. `tree` lists the entire saved Git tree, including unchanged files. `blob` reads one file at the saved head. Use the IDs from `get_review`. Non-Git directories are labelled live in `get_review`.",
             "inputSchema":{
                 "type":"object",
                 "properties":{

@@ -233,8 +233,8 @@ fn the_project_agents_prompt_names_its_base_and_forbids_changing_it() {
     for rule in [
         format!("You stand in the project's base, {}:", repo.display()),
         "Read anything in it".to_string(),
-        "Never change it: do not edit, check out, build or commit there".to_string(),
-        "Every change goes through a workspace: `create_workspace` and an agent on it.".to_string(),
+        "Do not edit, switch branches, build, or commit in the original sources.".to_string(),
+        "Use a new workspace for work that changes files and needs its own branch.".to_string(),
     ] {
         assert!(said.contains(&rule), "{rule:?} missing from {said}");
     }
@@ -708,8 +708,8 @@ fn an_idle_project_agent_hears_its_prompt_on_a_native_post_after_a_restart() {
     );
     for rule in [
         format!("You stand in the project's base, {}:", repo.display()),
-        "Never change it: do not edit, check out, build or commit there".to_string(),
-        "Every change goes through a workspace".to_string(),
+        "Do not edit, switch branches, build, or commit in the original sources.".to_string(),
+        "Don't create a workspace just to review.".to_string(),
     ] {
         assert!(cold.contains(&rule), "{rule:?} missing from {cold}");
     }
@@ -1440,8 +1440,10 @@ fn conversation_reset_project_agent_starts_with_fresh_standing_instructions() {
         )),
         "{cold}"
     );
-    assert!(
-        cold.contains("Every change goes through a workspace"),
+    assert_eq!(
+        cold.matches("Don't create a workspace just to review.")
+            .count(),
+        1,
         "{cold}"
     );
     assert!(!cold.contains("private words to erase"), "{cold}");

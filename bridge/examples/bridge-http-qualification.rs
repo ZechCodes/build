@@ -104,6 +104,8 @@ async fn run(path: &Path) -> Result<(), String> {
         execution,
     };
     let direct = Direct {
+        named: false,
+        direct_termination: false,
         id: uuid::Uuid::new_v4().to_string(),
         enabled: true,
         settings,

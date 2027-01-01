@@ -105,6 +105,7 @@ export { SPA_API_RANGE };
 /** What no adapter claims: every capability off. What a surface reads before
  *  a greeting, and about a bridge nobody here speaks to. */
 const NO_CAPABILITIES = Object.freeze({
+  connections: Object.freeze({ setup: false }),
   writes: Object.freeze({ epoch: false, ackConfirmMethods: Object.freeze([]) }),
   changes: Object.freeze({ subscriptions: false, filesHints: false, kinds: Object.freeze([]), projectSources: false }),
   git: Object.freeze({ projectSources: false }),
@@ -1369,7 +1370,10 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   // And whether task body writes compare their original hash (#347).
   void rememberTaskChecklistSupport(deviceId, state.adapter.capabilities, () => bridgeFor(deviceId)?.adapter === adapter);
   // And which of the device dashboard's reads it serves (#275).
-  void rememberDeviceMethodSupport(deviceId, greeting.capabilities);
+  // A pre-3.90 greeting cannot enable setup in the cached picker either.
+  const methods = Array.isArray(greeting.capabilities) ? greeting.capabilities : [];
+  void rememberDeviceMethodSupport(deviceId, methods.filter((method) =>
+    method !== "connections.setup" || adapter.capabilities.connections?.setup));
   onGreeting(greeting);
   armChangeEvents(greeting, deviceId);
   adoptGreetedSession(state, call, Boolean(beforeRefresh));

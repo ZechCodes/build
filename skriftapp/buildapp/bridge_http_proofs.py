@@ -16,6 +16,7 @@ TYPES = {
     for purpose in (
         "registration", "option-registration", "registration-challenge", "discovery", "introspection",
         "hosted-tunnel-challenge", "hosted-tunnel-claim",
+        "connection-setup",
         "webhook-device",
         "webhook-socket",
     )
@@ -80,6 +81,7 @@ def audience(issuer, purpose, device_id=""):
         "introspection": "/api/bridge-http/introspect",
         "hosted-tunnel-challenge": f"/api/devices/{device_id}/hosted-tunnel/challenge",
         "hosted-tunnel-claim": f"/api/devices/{device_id}/hosted-tunnel",
+        "connection-setup": f"/api/devices/{device_id}/connection-setup/consume",
         "webhook-device": f"/api/devices/{device_id}/webhooks",
         "webhook-socket": f"/api/devices/{device_id}/webhook-socket",
     }

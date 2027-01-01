@@ -73,7 +73,7 @@ pub(super) fn validate_at(
     })
 }
 
-fn server_name(origin: &str) -> Result<ServerName<'static>, String> {
+pub(in crate::http) fn server_name(origin: &str) -> Result<ServerName<'static>, String> {
     let invalid_origin = "invalid HTTPS origin for HTTP TLS";
     let origin = CanonicalOrigin::parse(origin).map_err(|_| invalid_origin)?;
     let url = reqwest::Url::parse(origin.as_str()).map_err(|_| invalid_origin)?;
@@ -85,7 +85,7 @@ fn server_name(origin: &str) -> Result<ServerName<'static>, String> {
     ServerName::try_from(host.to_owned()).map_err(|_| invalid_origin.into())
 }
 
-fn load_roots(ca_path: Option<&Path>) -> Result<RootCertStore, String> {
+pub(in crate::http) fn load_roots(ca_path: Option<&Path>) -> Result<RootCertStore, String> {
     let mut roots = RootCertStore::empty();
     // Native stores can contain entries unusable by rustls. Trust comes only
     // from the entries it could import and any explicitly configured CA PEM.

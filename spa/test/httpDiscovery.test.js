@@ -98,3 +98,35 @@ describe("account-bound Add by URL", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 });
+
+describe("option-bound discovery", () => {
+  const saved = { deviceId: "device", origin, optionId: "home", endpointEpoch: "epoch", pairingGeneration: "pair" };
+  const binding = { option_id: "home", endpoint_epoch: "epoch", pairing_generation: "pair" };
+  const challenge = { ...pending, device_id: "device", ...binding };
+  it("binds the challenge before probing the selected origin", async () => {
+    for (const change of [{ option_id: "other" }, { endpoint_epoch: "old" }, { pairing_generation: "old" }]) {
+      const request = vi.fn().mockResolvedValue(json({ ...challenge, ...change }));
+      await expect(create(request).beginSaved(saved)).rejects.toThrow();
+      expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({ origin, ...binding });
+      expect(request).toHaveBeenCalledOnce();
+    }
+  });
+  it("refuses a minted or renewed family on a different option", async () => {
+    for (const change of [{ option_id: "other" }, { option_id: "home", endpoint_epoch: "old" }]) {
+      const request = vi.fn().mockResolvedValueOnce(json({ proof: "proof" }))
+        .mockResolvedValueOnce(json({ ...mint, ...change })).mockResolvedValueOnce(json({ ...mint, ...change }));
+      const discovery = create(request);
+      await expect(discovery.finishSaved(challenge, saved)).rejects.toThrow();
+      await expect(discovery.resume({ ...saved, familyId: "family" })).rejects.toThrow();
+    }
+  });
+});
+
+it("renews named grants on the original option", async () => {
+  const request = vi.fn().mockResolvedValueOnce(json({ ...mint, option_id: "home" }));
+  const grant = await create(request).resume({
+    deviceId: "device", origin, familyId: "family", endpointEpoch: "epoch", optionId: "home",
+  });
+  expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({ option_id: "home", family_id: "family", endpoint_epoch: "epoch" });
+  grant.close();
+});

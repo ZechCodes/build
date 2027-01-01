@@ -29,5 +29,5 @@ export function troubleMarkHtml(troubles) {
     .filter(({ count }) => count > 0)
     .map(({ trouble, count }) => `${count} ${trouble}`);
   if (!counts.length) return "";
-  return `<span class="thread-activity-trouble" data-kinds="${counts.length}"><span aria-hidden="true">!</span>${counts.join(", ")}</span>`;
+  return `<span class="thread-activity-trouble"><span aria-hidden="true">!</span>${counts.join(", ")}</span>`;
 }

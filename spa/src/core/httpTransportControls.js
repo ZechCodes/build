@@ -2,7 +2,10 @@ import {
   cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
 import { chooseDeviceTransport, connectDevice } from "../connection.js";
-import { onDevicesChanged, readPresence } from "../devices.js";
+import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
+import { mountDirectHttpsEditor } from "./directHttpsEditor.js";
+import { deviceFor, onDevicesChanged, readPresence } from "../devices.js";
+import { App } from "../appState.js";
 import { contextFor, onDeviceStateChanged } from "./deviceContexts.js";
 import { refreshAccountUsage } from "./accountUsage.js";
 import { mountConnectionAllowances } from "./connectionAllowances.js";
@@ -15,7 +18,7 @@ import "../styles/connectionOptions.css";
 
 const automatic = Object.freeze({
   id: "automatic", label: "Automatic", state: "ready",
-  reader: "Uses WebRTC when available. Your app and device can read your work. Choose an HTTPS tunnel to use one.",
+  reader: "Tries the last working Direct HTTPS or WebRTC connection first. Only your app and device can read your work. Choose a tunnel to use one.",
 });
 
 const connectionProblems = new Map([
@@ -43,6 +46,7 @@ const terminalHints = new Map([
 ]);
 
 const pickerHtml = `<h3>Connection options</h3>
+  <div class="connection-actions direct-controls" hidden></div>
   <div class="connection-recovery" data-connection-recovery hidden>
     <div role="status">
       <p class="connection-recovery-title" data-recovery-title></p>
@@ -68,20 +72,31 @@ const pickerHtml = `<h3>Connection options</h3>
   <p class="connection-terminal-note" role="status" data-tunnel-status hidden></p>`;
 
 function optionDetailHtml(option) {
-  return `${option.origin ? `<span class="connection-option-address">${esc(option.origin)}</span>` : ""}
-    <span>${esc(option.reader)}</span>
+  return `${option.origin ? `<span class="connection-option-address" id="connection-origin-${esc(option.id)}">${esc(option.origin)}</span>` : ""}
+    ${option.source === "direct" ? "" : `<span>${esc(option.reader)}</span>`}
     ${option.reason ? `<span class="connection-option-reason">${esc(option.reason)}</span>` : ""}`;
 }
 
-function optionHtml(option, { selected, review, working }) {
+function addressLabel(option) {
+  return option.optionId && option.origin ? " connection-origin-" + esc(option.id) : "";
+}
+
+function directGroup(option, firstDirect) {
+  if (!firstDirect) return "";
+  return `<li class="connection-option-detail" data-patch-key="direct-reader" id="direct-reader">
+    <strong>Direct HTTPS</strong><span>${esc(option.reader)}</span>
+  </li>`;
+}
+
+function optionHtml(option, { selected, review, working, firstDirect }) {
   const id = esc(option.id);
   const unavailable = option.state !== "ready";
   const state = unavailable ? "Unavailable" : review || (selected ? "Selected" : "");
-  return `<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
+  return `${directGroup(option, firstDirect)}<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
     <button class="connection-option" type="button" data-connection-pick="${id}"
       aria-disabled="${working || unavailable || (selected && !review)}"
-      aria-current="${selected}" aria-labelledby="connection-label-${id}"
-      aria-describedby="connection-detail-${id} connection-state-${id}">
+      aria-current="${selected}" aria-labelledby="connection-label-${id}${addressLabel(option)}"
+      aria-describedby="connection-detail-${id} connection-state-${id}${option.source === "direct" ? " direct-reader" : ""}">
       <span class="connection-option-head">
         <span class="connection-option-label" id="connection-label-${id}">${esc(option.label)}</span>
         <span class="connection-option-state" id="connection-state-${id}" ${state ? "" : "hidden"}>${esc(state)}</span>
@@ -180,6 +195,16 @@ export function mountHttpTransportControls(host, deviceId) {
   let message = "";
   let review = null;
 
+  const editor = mountDirectHttpsEditor(host.querySelector(".direct-controls"), deviceId, {
+    scope: () => {
+      const current = deviceFor(deviceId);
+      if (!current?.pairing_generation || current.approved === false || !deviceMethodSupport(deviceId, "connections.setup")) return null;
+      return JSON.stringify([App.accountEpoch, current.pairing_generation, current.transport_public_key_b64]);
+    },
+    activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
+    setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
+    refresh: () => readPresence().catch(() => {}),
+  });
   const paintRecovery = (context) => {
     const problem = recoveryFor(model, context);
     recovery.hidden = !problem;
@@ -200,8 +225,11 @@ export function mountHttpTransportControls(host, deviceId) {
   const paint = () => {
     if (!active) return;
     model = connectionOptionsFor(deviceId);
+    editor.paint();
     const context = contextFor(deviceId);
+    const firstDirect = model.options.find((option) => option.source === "direct");
     paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
+      firstDirect: option === firstDirect,
       selected: model.selectedId === option.id && (!model.needsConsent || option.origin === model.selectedOption?.origin),
       review: model.selectedId === option.id && model.needsConsent && option.state === "ready" ? "Review needed" : "",
       working: action?.name === option.id,
@@ -255,7 +283,8 @@ export function mountHttpTransportControls(host, deviceId) {
     const id = button.dataset.connectionPick;
     const option = id === automatic.id ? automatic : model.options.find((row) => row.id === id);
     if (!option) return;
-    return option.kind === "http" ? confirmOption(option, button) : choose(option);
+    const changed = model.needsConsent && model.selectedId === option.id;
+    return option.kind === "http" && (option.source !== "direct" || changed) ? confirmOption(option, button) : choose(option);
   };
   reviewButton.onclick = () => {
     if (!model.needsConsent || review) return;
@@ -279,11 +308,16 @@ export function mountHttpTransportControls(host, deviceId) {
     });
   };
 
-  const stops = [onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint)];
+  const stops = [
+    onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint),
+    onDeviceMethodSupportChanged((id) => { if (id === deviceId) editor.paint(); }),
+  ];
+  void readDeviceMethodSupport(deviceId);
   void restoreHttpConnections().then(paint).catch(() => {});
   paint();
   const allowances = mountConnectionAllowances(host, deviceId);
-  stops.push(allowances.dispose, watchPicker(host, () => {
+  stops.push(editor.dispose, allowances.dispose, watchPicker(host, () => {
+    editor.close();
     review?.abort();
     allowances.close();
   }));

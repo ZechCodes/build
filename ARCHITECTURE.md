@@ -95,9 +95,19 @@ old and new values and actor. Usage never gates a connection.
 After the usual RTC eligibility check, `turn_tags.py` gets or creates a
 random 128-bit tag per channel and account. Only the issuer database links
 it to a user. Cloudflare gets the opaque tag as `customIdentifier`. If the
-mapping fails, the issuer sends the original TTL-only request. If a tagged
-mint fails, it retries once without the tag. Credentials still last 86,400
-seconds. The original STUN-only and 502 paths remain.
+mapping fails on a legacy request, the issuer sends the original TTL-only
+request. If a legacy tagged mint fails, it retries once without the tag.
+Those logins last 86,400 seconds.
+
+A bridge supporting #897 adds `turn_renewal: true` to the encrypted
+`session_accept`. The app can opt in with `turn_renewal=1` and a device ID.
+The issuer binds an opaque `rtc_session_id` to the account, pairing epoch and
+sign-in in the transaction that reserves the tagged login. It records the
+result and rechecks authority in a second transaction. Each successful
+renewable mint carries `turn_ttl_s: 600` and the account's usage tag goes to
+the provider. Missing tags, tracking failures and temporary provider failures
+return STUN, a checked session ID and a `retry` notice without a TURN lifetime.
+Unconfigured TURN also returns STUN. Sign-in loss is an authorization error.
 
 For each configured TURN mint, `turn_logins.py` commits a reservation under
 the account and pairing locks, releases the locks for the provider call,
@@ -1892,12 +1902,18 @@ runtime that starts them.
   on it (#1929). The api's exact refusal, a 401 whose detail is
   `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
   read by both test suites), ends every peer at once: the device was revoked, or
-  its account disabled or removed. Every other failure, another 401 included,
-  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
-  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
-  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
-  is final, whoever closes it: an offer still waiting on it is refused too, and
-  never rebuilds the connection.
+  its account disabled or removed. Legacy peers still end after one hour
+  (`LONGEST_UNCONFIRMED`) without an accepted beat. A peer with a sign-in
+  handle survives issuer silence, even past that hour.
+- **Sign-in authority** (#897). The first sealed `rtc.offer` pins the opaque
+  handle or the legacy choice for this opening. The bridge independently
+  signs a POST to `/api/rtc/session` at registration and every 30 seconds
+  after each response. This check continues with the app asleep or the relay
+  gone. A complete 200 response with `active: false` invalidates matching
+  openings, including pending answers, and closes their peers and voice.
+  An outage can leave a removed device or signed-out client using an existing
+  direct connection until the issuer answers. The next explicit refusal ends
+  access. TURN renewal separately needs a successful mint.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
@@ -2854,7 +2870,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.89.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
   and optional `processor_series` to `device.metrics_history` (#2190).
   The operation list is unchanged.
@@ -8424,7 +8441,23 @@ alert. For hands-on work, the agent also assigns the task or
 the relevant sub-task to the user. A thread message reported as Waiting links
 to the task that carries the ask.
 
-The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
+The coordinator, project workers, and coding agents share
+`bridge/templates/notes/agent_placement.md`. A cold workspace delivery also
+carries it. Use a new workspace for
+work that changes files and needs its own branch. Use an agent in the existing
+workspace to help with its work. Default to a project agent for work that
+changes no files. Choose a project worker for edits only when the work calls
+for changes in the shared sources.
+
+Don't create a workspace just to review. Tell a project agent assigned to
+review to leave the shared sources unchanged and use `get_review` and
+`read_review`. For PRs, the latest snapshot shows committed Git work through
+the last publish. Uncommitted changes are outside the snapshot. Use the
+existing workspace if the reviewer needs to build or run its code or inspect
+newer or uncommitted changes. The guidance is carried in prompts and tool
+descriptions.
+
+The same task-tools note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
 `comment_task`, `assign_task`, `track_task` and `open_review` descriptions say
 where a task goes (#1217): one direct ask from the user is one top-level task,
 work serving it is a sub-task, non-essential work is `later`, and a step
@@ -8454,8 +8487,9 @@ record, so the pin keeps its purpose and refusals. The same owner answers
 once the folder is back. Only `project.delete` retires the pin. The coordinator is on the `Project` surface with the
 `project_agent` prompt; a worker is on the `Coding` surface with the
 `project_worker` prompt (`bridge/templates/project_worker.md`): it starts in
-the project's folder, may write every source, and is refused a start while
-that folder is missing. The daemon authorizes every call by the persisted
+the project's folder and is refused a start while that folder is missing.
+Workers can write to the original sources. The coordinator keeps them
+read-only. The daemon authorizes every call by the persisted
 purpose (`AppState::agent_mcp_surface`). A worker's launch also declares the
 coding surface to its MCP server in `BRIDGE_MCP_SURFACE` (codex through its
 server `env` and `enabled_tools`), which `McpSurface::launched` only ever
@@ -11429,17 +11463,54 @@ Terminal ownership for HTTPS devices is negotiated separately below.
 list and Add by URL settings into the Connection picker. Actions, files,
 terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-still supplies the WebRTC decision and the one registered HTTPS endpoint.
+still supplies the WebRTC decision and the legacy personal or hosted endpoint.
+The device listing also includes per-address HTTPS registrations. Only an
+explicit direct termination declaration on a current registration can create
+a Direct HTTPS option. Unknown termination still requires tunnel consent.
+
+The picker shows Add and Manage only when the device’s cached greeting
+reports API 3.90.0 or later and advertises `connections.setup`. Reconnecting
+keeps the cached controls visible.
+The bridge’s profile list identifies which saved addresses reserve each bind,
+including disabled addresses and overlapping wildcard binds. When editing
+an address, only its own reservation can be reused.
+
+**Device → Connection → Add Direct HTTPS** asks the paired bridge for
+its certificate and listener profiles. The app tests a canonical origin and
+a selected profile before submitting an edit against the listed revision.
+Each request uses a fresh, sealed owner authorization. Profile IDs stay in
+the open dialog, and the app never asks for a file path. A failed network
+probe after local verification leaves an explicit **Save anyway** choice,
+since a public address may be unreachable from its own network. A different
+certificate on the same live bind produces `in_use` instead. The owner must
+switch to another connection and disable that address before testing it.
+Manage uses the same flow to edit or re-enable a route. Disable and remove
+ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try Build WebRTC when allowed. Every current HTTPS address requires a choice because no current registration attests where HTTPS ends. If WebRTC is disabled, explain why and offer the picker even on first launch. |
+| Automatic | Try only registrations marked Direct and policy-allowed WebRTC. If neither is available, offer the picker. Tunnels, added URLs and unknown termination always require a choice. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
-| Upgrade with a working HTTPS selection | Import the route from this client's previous cached listing and URL setting. Keep using the same route and request review of the disclosure. The promotion notice is independent of this choice. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available address never moves Automatic onto HTTPS. |
+| Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
+| First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
+| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto a tunnel. |
+
+Automatic remembers the last successful eligible option for each account, device
+and pairing generation. Otherwise the first Direct address goes first. After
+100 ms, start WebRTC if available, then stagger remaining Direct addresses by
+100 ms. Advance immediately after failure. Each attempt owns provisional
+resources until a supported, authenticated `session.hello` wins. Cancel the
+other dials before adoption. An origin excluded by the current document policy
+is skipped without navigation. Run the controlled first and repeat timing
+fixture from `spa` with `BUILD_ROUTE_TIMINGS=1 ../scripts/heavy-build.sh --short-test test/connectionOffline.test.js`.
 
 `connectionChoices.js` saves a local choice under the authenticated account,
-device, fingerprint and pinned transport key. An empty choice record also
+device, pairing generation, fingerprint and pinned transport key. Recreating
+a pairing changes its generation even when both keys and IDs match.
+For named addresses the browser and desktop bind discovery to the option,
+origin, pairing generation and endpoint epoch. A new epoch retires an old
+grant without changing the choice for the same address and reader.
+An empty choice record also
 marks migration complete. The listing carries policy and device information
 in one cache commit. Choices supply no authority. The existing verified
 discovery and grant renewal paths still check access on use. A switched

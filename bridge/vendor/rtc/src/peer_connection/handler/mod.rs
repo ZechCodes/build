@@ -267,6 +267,8 @@ where
     }
 
     fn handle_write(&mut self, msg: RTCMessage) -> Result<(), Self::Error> {
+        // An established data channel can enqueue while ICE has no path.
+        // SCTP retains unacknowledged bytes and retransmits after nomination.
         let rtc_message_internal = match msg {
             RTCMessage::DataChannelMessage(data_channel_id, data_channel_message) => {
                 RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {

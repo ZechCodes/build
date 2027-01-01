@@ -259,6 +259,17 @@ describe("a hidden tab", () => {
 });
 
 describe("the greeting", () => {
+  it("removes setup from cached methods on a return to API 3.89", async () => {
+    const support = await import("../src/core/deviceMethodSupport.js");
+    const remember = vi.spyOn(support, "rememberDeviceMethodSupport");
+    const capabilities = ["device.metrics", "connections.setup"];
+    const greet = (api_version) => greetBridge(async () => ({ api_version, capabilities }), { deviceId: "dev-a" });
+    await greet("3.90.0");
+    expect(remember).toHaveBeenLastCalledWith("dev-a", capabilities);
+    await greet("3.89.0");
+    expect(remember).toHaveBeenLastCalledWith("dev-a", ["device.metrics"]);
+  });
+
   it("arms event mode when the bridge answers the flag", async () => {
     const call = vi.fn(async () => ({ api_version: "3.24.0", push_events: true, events: ["changes"] }));
     await greetBridge(call, { deviceId: "dev-a" });

@@ -121,6 +121,7 @@ async fn every_target_binding_and_unknown_scope_is_rejected() {
         ("device_id", "device-b"),
         ("origin", "https://evil.example"),
         ("endpoint_epoch", "epoch-old"),
+        ("option_id", "other-listener"),
         ("scope", "admin"),
     ] {
         let server = MockServer::start().await;

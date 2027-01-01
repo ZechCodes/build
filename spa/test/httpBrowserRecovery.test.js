@@ -61,3 +61,32 @@ it.each([[401, "sign_in"], [503, "network"]])("keeps saved settings when hosted 
   await expect(openSavedBrowserGrant(args)).rejects.toMatchObject({ code });
   expect(network.mock.calls.every(([url]) => url.startsWith(issuer + "/"))).toBe(true);
 });
+
+it("skips Automatic origins outside the document policy without requesting a reload", async () => {
+  const allow = document.createElement("meta");
+  allow.name = "build-bridge-http-origins";
+  allow.content = "[]";
+  document.head.append(allow);
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  try {
+    await expect(openSavedBrowserGrant({ ...args, signal: new AbortController().signal })).rejects.toMatchObject({ code: "network" });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    allow.remove();
+  }
+});
+
+it("aborts the losing discovery request immediately", async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers();
+  vi.stubGlobal("fetch", (_url, { signal }) => {
+    started.resolve(signal);
+    return new Promise(() => {});
+  });
+  const attempt = openSavedBrowserGrant({ ...args, signal: controller.signal });
+  const signal = await started.promise;
+  controller.abort();
+  expect(signal.aborted).toBe(true);
+  await expect(attempt).rejects.toBeTruthy();
+});

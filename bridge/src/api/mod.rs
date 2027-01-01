@@ -128,7 +128,8 @@ use std::collections::BTreeSet;
 /// 3.87.0 adds opt-in detailed project roster activity (#2131).
 /// 3.88.0 lets Voice know which calls wait for an approval, `voice.approvals.v1` (#2129).
 /// 3.89.0 adds optional processor temperature and clock readings and history (#2190).
-pub const API_VERSION: &str = "3.89.0";
+/// 3.90.0 adds sealed, owner-authorized Direct HTTPS setup.
+pub const API_VERSION: &str = "3.90.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.

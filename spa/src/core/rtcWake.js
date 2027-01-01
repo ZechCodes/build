@@ -20,10 +20,10 @@ function quiet(context) {
 
 // No device adoption, subscriptions, cache writes or mutation replay during
 // this hello. Only the winner publishes its answer through greetLiveBridge.
-async function checkCandidate(session, link) {
-  await session.peer(link.app);
+export async function checkCandidate(session, link) {
+  if (link) await session.peer(link.app);
   const greeting = await requestSessionHello(session.call, true);
-  if (!greeting || selectAdapter(greeting).unsupported) throw new Error("Incompatible wake candidate");
+  if (!greeting || selectAdapter(greeting).unsupported) throw new Error("Incompatible connection candidate");
   createBridgeEpoch().acceptGreeting(greeting);
   return greeting;
 }

@@ -5,7 +5,7 @@ const RENEWAL_BUDGET_MS = 8000;
 const END_TIMEOUT_MS = 2000;
 const RETRIED = new Set(["unauthorized", "network_error"]);
 const SAME_SIGN_IN = [
-  "account_id", "device_id", "origin", "endpoint_epoch", "family_id", "issuer", "scope",
+  "account_id", "device_id", "origin", "option_id", "endpoint_epoch", "family_id", "issuer", "scope",
 ];
 
 const credentialsPath = (mint) => `/api/devices/${segment(mint.device_id)}/http-credentials`;
@@ -21,6 +21,7 @@ export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, h
       credentialsPath(mint),
       {
         family_id: mint.family_id,
+        ...(mint.option_id && { option_id: mint.option_id }),
         endpoint_epoch: mint.endpoint_epoch,
         ...(previousToken && { previous_token: previousToken }),
       },

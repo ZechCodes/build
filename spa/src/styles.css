@@ -2307,16 +2307,20 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .thread-activity-group-head > .thread-activity-preview { flex-basis:0; }
 .thread-activity-group-head time { flex:none; margin-inline-start:auto; }
 /* What went wrong inside the group, beside its count. On a narrow line the
-   preview goes, whole, and then the date, so the count is never cut. Two kinds
-   of trouble need the room sooner. */
+   preview goes, whole, and then the date, so the count is never cut. */
 .thread-activity-group-head { container-type:inline-size; }
 .thread-activity-trouble { flex:none; color:var(--red); font-weight:600; white-space:nowrap; }
 .thread-activity-trouble > [aria-hidden] { margin-inline-end:4px; }
 @container (max-width: 420px) {
   .thread-activity-trouble + .thread-activity-preview { display:none; }
-}
-@container (max-width: 330px) {
-  .thread-activity-trouble[data-kinds="2"] ~ time { display:none; }
+  /* Give the date only the space left after the toggle and count. The empty
+     first item holds one line, so a date too wide (e.g. with a year) wraps
+     whole onto a clipped second line. */
+  .thread-activity-trouble ~ time {
+    flex:1 1 0; min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end;
+    white-space:nowrap; block-size:1lh; overflow:clip; align-self:center;
+  }
+  .thread-activity-trouble ~ time::before { content:""; block-size:1lh; }
 }
 @container (max-width: 280px) {
   .thread-activity-trouble ~ time { display:none; }

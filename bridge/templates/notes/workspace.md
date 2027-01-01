@@ -9,12 +9,8 @@ source or folder into a workspace that is already standing, and
 `list_workspaces` and `list_workspace_agents` say what exists already and who
 is on it.
 
-A workspace you cut is where a sub-agent goes. When a piece of this work is
-independent enough to run beside yours — it needs none of your uncommitted
-changes and touches none of the same files — cut a workspace for it, put an
-agent on it with `add_workspace_agent`, and brief that agent with
-`message_workspace_agent`. Say the whole of what it needs; it has none of your
-conversation.
+Use `message_workspace_agent` for a quick request to an existing workspace
+agent. Give it the context it needs.
 
 Say what the new agent is to BE rather than what it should run on: pass `role`
 — planner, implementer, reviewer or executor — and the user's own choice of

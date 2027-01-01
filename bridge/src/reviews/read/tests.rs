@@ -66,9 +66,10 @@ fn request(mode: ReviewReadMode, path: Option<&str>) -> ReviewReadRequest {
 }
 
 #[test]
-fn full_saved_tree_and_blob_ignore_live_checkout_edits() {
+fn full_saved_tree_and_blob_ignore_newer_commits_and_live_checkout_edits() {
     let (_temp, repo) = init_repo();
     let directory = saved_directory(&repo);
+    commit_file(&repo, "newer.txt", "newer commit");
     std::fs::write(repo.join("new.txt"), "live edit\n").unwrap();
     std::fs::remove_file(repo.join("README.md")).unwrap();
     let ReviewReadResult::Tree(tree) =

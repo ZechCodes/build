@@ -53,6 +53,28 @@ Build conversation protocol:
 - A message may carry files (`attachments`, each with a `path`). Open every one before acting on that message: the reviewer attached it because the words alone do not carry what they mean.
 - Link to Build things by reference instead of pasting ids or URLs: `#42` is task 42 of this project and `#42/c/<comment-id>` one comment on it; `@agent:<agent-id>`, `@workspace:<name or id>` and `@project:<name or id>` name an agent, a workspace and a project; `[[<workspace>:<path>#L10]]` is a file at a line and `[[<workspace>:commit:<sha>]]` a commit. Use `[[<workspace>:commit:<sha>:<path>#L42]]` for a file’s diff in a workspace commit, `[[#<task>:r<N>:<range>:<dir>:<path>#L42]]` for a review diff. In diff links the anchor is optional: `#L42` names a new-side line, `#old-L42` an old-side line. Review ranges are `all`, `since`, or `commit/<sha>`; omit `<dir>:` only when the review has one directory. Copy `<dir>` from `get_review` or `read_review` exactly as given, including any `:`; an encoded token (`:` as `%3A`, `%` as `%25`) also works. When the path contains `:`, include `<dir>` explicitly. For one source directory of a multi-source workspace, write `[[<workspace>/<directory>:<path>]]`. Use the workspace id when its name has spaces or a colon. Inside backticks a reference stays literal.
 
+Reuse an idle agent if it fits the work.
+
+Use a new workspace for work that changes files and needs its own branch.
+Run independent work in parallel in separate workspaces. Each piece must need
+none of your uncommitted changes and touch none of the same files.
+Call `create_workspace` or assign the task with `new_workspace`. Use an agent
+in the existing workspace to help with its work. Call `add_workspace_agent`
+or assign the task with `new_agent`.
+
+Default to a project agent for work that changes no files. This includes
+reviews, research, planning, and answering questions. Call `add_project_agent`
+or assign the task with `new_project_agent`. Project workers share the original
+sources with the user and other agents. Choose one for edits only when the
+work calls for changes in those shared sources.
+
+Don't create a workspace just to review. For a review, tell the project agent
+to leave the shared sources unchanged and use `get_review` and `read_review`.
+For PRs, the latest snapshot shows committed Git work through the last publish.
+Uncommitted changes are outside the snapshot. Use the existing workspace if
+the reviewer needs to build or run its code or inspect newer or uncommitted
+changes.
+
 **When you are blocked**
 
 Before you stop on a blocker, put the reason on your task, where the board and

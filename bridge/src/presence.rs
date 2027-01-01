@@ -478,11 +478,11 @@ async fn says_no_authority(response: reqwest::Response) -> bool {
 }
 
 /// A reply's body, if it is a `Reply` within [`LONGEST_REPLY`].
-async fn short_reply<Reply: serde::de::DeserializeOwned>(
+pub(crate) async fn short_reply<Reply: serde::de::DeserializeOwned>(
     mut response: reqwest::Response,
 ) -> Option<Reply> {
     let mut body = Vec::new();
-    while let Ok(Some(chunk)) = response.chunk().await {
+    while let Some(chunk) = response.chunk().await.ok()? {
         if body.len().saturating_add(chunk.len()) > LONGEST_REPLY {
             return None;
         }

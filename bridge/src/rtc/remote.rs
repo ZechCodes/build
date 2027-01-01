@@ -199,7 +199,7 @@ impl State {
         self.checks.reason().unwrap_or_else(|| self.counts.reason())
     }
 
-    fn sweep_ufrag(&self, candidate: &RTCIceCandidateInit) -> Option<String> {
+    fn candidate_ufrag(&self, candidate: &RTCIceCandidateInit) -> Option<String> {
         let index = usize::from(candidate.sdp_mline_index.unwrap_or(0));
         let ufrag = self.credentials.as_ref()?.get(index)?.ufrag.as_ref()?;
         if candidate
@@ -224,7 +224,7 @@ impl State {
         let Some(port) = sweep_port(candidate) else {
             return;
         };
-        let Some(ufrag) = self.sweep_ufrag(candidate) else {
+        let Some(ufrag) = self.candidate_ufrag(candidate) else {
             return;
         };
         if self.sweep_ports.contains_key(&port) || self.sweep_ports.len() >= MAX_DISCOVERIES {
@@ -240,7 +240,7 @@ impl State {
         let Some(port) = sweep_port(candidate) else {
             return;
         };
-        let Some(ufrag) = self.sweep_ufrag(candidate) else {
+        let Some(ufrag) = self.candidate_ufrag(candidate) else {
             return;
         };
         if self.sweep_ports.get(&port) == Some(&ufrag) {
@@ -482,7 +482,11 @@ impl RemoteCandidates {
         if state.closed {
             return Ok(());
         }
-        if !state.seen.insert(candidate.candidate.clone()) {
+        // Check both encodings before deduplicating. A delayed candidate
+        // cannot reserve the same endpoint for the current generation.
+        if state.candidate_ufrag(&candidate).is_none()
+            || !state.seen.insert(candidate.candidate.clone())
+        {
             return Ok(());
         }
         let kind = candidate_kind(&candidate.candidate);
@@ -792,7 +796,7 @@ mod tests {
     fn candidate(address: &str, kind: &str) -> RTCIceCandidateInit {
         serde_json::from_value(json!({
             "candidate": format!("candidate:1 1 udp 2130706431 {address} 48861 typ {kind}"),
-            "sdpMid": "0", "sdpMLineIndex": 0, "usernameFragment": "generation"
+            "sdpMid": "0", "sdpMLineIndex": 0, "usernameFragment": "first"
         }))
         .unwrap()
     }
@@ -821,6 +825,33 @@ mod tests {
         for _ in 0..20 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn turn_renewal_discards_stale_trickle_before_discovery_and_deduplication() {
+        let (remote, resolver, target, _) = fixture(Err("unused".into()));
+        remote.begin(&offer("first", "first-password")).await;
+        remote.begin(&offer("second", "next-password")).await;
+        let stale = candidate("203.0.113.1", "relay");
+        remote.add(target.clone(), stale.clone()).await.unwrap();
+        let mut conflicting = stale.clone();
+        conflicting.username_fragment = Some("second".into());
+        conflicting.candidate.push_str(" ufrag first");
+        remote.add(target.clone(), conflicting).await.unwrap();
+        let stale_mdns = candidate("73af967b-f3ee-4e8d-b0bd-213da4ec5901.local", "host");
+        remote.add(target.clone(), stale_mdns).await.unwrap();
+        settled().await;
+        assert!(target.0.lock().unwrap().is_empty());
+        assert_eq!(calls(&resolver), 0);
+
+        // Unchanged candidate text is still valid if it belongs to this round.
+        let mut fresh = stale;
+        fresh.username_fragment = Some("second".into());
+        remote.add(target.clone(), fresh).await.unwrap();
+        let mut untagged = candidate("192.168.68.30", "host");
+        untagged.username_fragment = None;
+        remote.add(target.clone(), untagged).await.unwrap();
+        assert_eq!(target.0.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -885,10 +916,9 @@ mod tests {
             events.lock().unwrap().last().unwrap()["event"],
             "generation"
         );
-        remote
-            .add(target, candidate("192.0.2.3", "host"))
-            .await
-            .unwrap();
+        let mut next = candidate("192.0.2.3", "host");
+        next.username_fragment = Some("second".into());
+        remote.add(target, next).await.unwrap();
         let empty = rtc::peer_connection::RTCPeerConnectionBuilder::new()
             .build()
             .unwrap()
@@ -1316,13 +1346,9 @@ mod tests {
         resolver.ready.add_permits(1);
         settled().await;
         assert!(target.0.lock().unwrap().is_empty());
-        remote
-            .add(
-                target.clone(),
-                candidate("73af967b-f3ee-4e8d-b0bd-213da4ec5901.local", "host"),
-            )
-            .await
-            .unwrap();
+        let mut next = candidate("73af967b-f3ee-4e8d-b0bd-213da4ec5901.local", "host");
+        next.username_fragment = Some("second".into());
+        remote.add(target.clone(), next).await.unwrap();
         remote.close().await;
         resolver.ready.add_permits(1);
         settled().await;

@@ -276,3 +276,119 @@ it("refuses Keep after reassignment at the same address or a switch to Automatic
   await expect(keepConnection(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
   expect(read().selectedId).toBe("automatic");
 });
+
+it("returns to Automatic once when the issuer first reports a pairing generation", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  await reload();
+  expect(read().selectedId).toBe("personal");
+  App.devices = [{ ...personal, pairing_generation: "a".repeat(64) }];
+  expect(read().selectedId).toBe("automatic");
+  await selectConnectionOption(id, offer("personal"));
+  await reload();
+  expect(read().selectedId).toBe("personal");
+});
+
+it("retires choices and rendered picks when the same device and keys are paired again", async () => {
+  App.devices = [{ ...personal, pairing_generation: "a".repeat(64) }];
+  await restoreHttpConnections();
+  const previous = offer("personal");
+  await selectConnectionOption(id, previous);
+  App.devices = [{ ...personal, pairing_generation: "b".repeat(64) }];
+  await reload();
+  expect(read().selectedId).toBe("automatic");
+  await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
+});
+
+it("keeps a successful Automatic hint in this pairing only, without overriding pins", async () => {
+  const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const named = {
+    ...personal, pairing_generation: "a".repeat(64), http_endpoints: [
+      { option_id: crypto.randomUUID(), origin: "https://home.example", termination: "direct", endpoint_epoch: "first", enabled: true },
+    ],
+  };
+  App.devices = [named];
+  await restoreHttpConnections();
+  const initial = deviceTransportFor(id);
+  expect(initial.source).toBe("direct");
+  const rtc = initial.automaticRoutes[1];
+  chooseAutomaticRoute(id, initial, rtc);
+  expect(deviceTransportFor(id)).toMatchObject({ key: "webrtc", automaticKey: initial.automaticKey });
+  await rememberAutomaticRoute(id, rtc);
+  await reload();
+  expect(deviceTransportFor(id).key).toBe("webrtc");
+  await selectConnectionOption(id, offer("direct-" + named.http_endpoints[0].option_id));
+  expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
+  await selectConnectionOption(id, { id: "automatic" });
+  expect(deviceTransportFor(id).key).toBe("webrtc");
+  App.devices = [{ ...named, pairing_generation: "b".repeat(64) }];
+  expect(deviceTransportFor(id).source).toBe("direct");
+  App.devices = [named];
+  signIn();
+  await reload();
+  expect(deviceTransportFor(id).source).toBe("direct");
+});
+
+it("keeps a winning Direct path through sibling renewal and discards an ineligible last winner", async () => {
+  const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const home = {
+    option_id: crypto.randomUUID(), origin: "https://home.example", termination: "direct", endpoint_epoch: "first", enabled: true,
+  };
+  const office = { ...home, origin: "https://office.example", option_id: crypto.randomUUID() };
+  const listing = (one, two) => [{ ...personal, pairing_generation: "a".repeat(64), http_endpoints: [one, two] }];
+  App.devices = listing(home, office);
+  await restoreHttpConnections();
+  const initial = deviceTransportFor(id);
+  const second = initial.automaticRoutes.find((route) => route.origin === office.origin);
+  chooseAutomaticRoute(id, initial, second);
+  await rememberAutomaticRoute(id, second);
+  App.devices = listing({ ...home, endpoint_epoch: "next" }, office);
+  expect(deviceTransportFor(id)).toMatchObject({ automaticKey: initial.automaticKey, origin: office.origin });
+  await reload();
+  expect(deviceTransportFor(id).origin).toBe(office.origin);
+  App.devices = listing(home, { ...office, termination: "unknown" });
+  expect(deviceTransportFor(id).origin).toBe(home.origin);
+  expect(() => chooseAutomaticRoute(id, initial, second)).toThrow();
+});
+
+it("shows why IPv6 literals cannot open in Chromium, while native desktop can reach the same address", async () => {
+  const optionId = "d4ef42f0-c841-4986-9a25-c1cc6dab35e7";
+  const row = { origin: "https://[2001:db8::1]", option_id: optionId, endpoint_epoch: "epoch", termination: "direct", enabled: true };
+  App.devices = [{ ...hosted, http_endpoints: [row], pairing_generation: "a".repeat(64) }];
+  vi.stubGlobal("navigator", { userAgent: "Chromium/124" });
+  await restoreHttpConnections();
+  const key = "direct-" + optionId;
+  expect(offer(key)).toMatchObject({ state: "disabled", reason: expect.stringMatching(/domain.*IPv6/) });
+  window.buildBridgeHttp = {};
+  try { expect(offer(key).state).toBe("ready"); }
+  finally { delete window.buildBridgeHttp; }
+});
+
+it("holds one selected Direct address in the native client, across table order and reload", async () => {
+  const optionId = "d4ef42f0-c841-4986-9a25-c1cc6dab35e7";
+  const sibling = "c52e1119-d11f-4779-8f27-28b71badf8fd";
+  const row = { origin, option_id: optionId, endpoint_epoch: "epoch", termination: "direct", enabled: true };
+  const other = { ...row, option_id: sibling, origin: "https://public.example" };
+  const pairingGeneration = "a".repeat(64);
+  const project = (http_endpoints) => {
+    App.devices = [{ ...device, transport: { source: "webrtc", rtc_allowed: true }, http_endpoints, pairing_generation: pairingGeneration }];
+  };
+  project([other, row]);
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("direct-" + optionId));
+  project([row, other]);
+  await reload();
+  const selected = deviceTransportFor(id);
+  expect(selected).toMatchObject({ origin, source: "direct", optionId, endpointEpoch: "epoch" });
+  const close = vi.fn();
+  const discoverSaved = vi.fn(async () => ({ ok: true, value: {
+    deviceId: id, origin, fingerprint: "pin", endpointEpoch: "epoch", handle: "handle", optionId: sibling, familyId: "family",
+  } }));
+  window.buildBridgeHttp = { discoverSaved, close };
+  try {
+    await expect(httpEndpointFor(id, () => true)).rejects.toMatchObject({ code: "wrong_bridge" });
+    expect(discoverSaved).toHaveBeenCalledWith(origin, { deviceId: id, fingerprint: "pin", optionId, endpointEpoch: "epoch", pairingGeneration });
+    expect(close).toHaveBeenCalledWith("handle");
+  } finally { delete window.buildBridgeHttp; }
+});

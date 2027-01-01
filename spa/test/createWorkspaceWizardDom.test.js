@@ -471,7 +471,7 @@ it('resets the project agent to the chosen device and submits only its override'
     settings:{project_agent:{provider,model}},
     catalog:{default_provider:provider,providers:[{id:provider,installed:true,models:[{id:model,label},{id:'other',label:'Other'}]}]},
   });
-  const agentOptions={d1:options('codex','astra','Astra'),d2:options('claude_adk','sonnet','Sonnet')};
+  const agentOptions={d1:options('codex_app_server','astra','Astra'),d2:options('claude_adk','sonnet','Sonnet')};
   mocks.read.mockResolvedValue({...current,features:{d1:features,d2:features},agentOptions});
   await open({projectOnly:true});
   const select=key=>{const menu=dialog().querySelector('#create-project-environment');menu.value=key;menu.dispatchEvent(new Event('change'));};

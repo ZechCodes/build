@@ -1,12 +1,8 @@
 // Settings → Browser agent defaults: one model and reasoning effort per
 // harness, and which harness a new task or agent starts on.
 //
-// The catalog is the creation device's (models.list), and the panel offers what
-// every create surface offers: the two agents a person can create, never the
-// carrier question behind either family — that one is the machine's, and is
-// asked on its own page. Saved on every change: a preference with a Save button
-// is one people forget to press.
-
+// Use the same choices as the creation forms. Save on every change.
+//
 import { ICON_AGENT } from "./icons.js";
 import { esc } from "./text.js";
 import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
@@ -57,9 +53,9 @@ export function harnessDefaultsPanelHtml({
  *  silently dropped. */
 function harnessRowHtml(provider, preference, prefix) {
   const models = provider.models || [];
-  const supported = effortSupported(models, preference.model, provider);
+  const supported = !provider.unavailableReason && effortSupported(models, preference.model, provider);
   const id = `${prefix}model-${provider.id}`;
-  const attributes = `data-harness-model="${esc(provider.id)}"`;
+  const attributes = `data-harness-model="${esc(provider.id)}"${provider.unavailableReason ? " disabled" : ""}`;
   const model = provider.dynamic
     ? dynamicModelPickerHtml(provider, preference.model, { id, label: `${provider.label} model`, selectAttributes: attributes })
     : `<select id="${esc(id)}" ${attributes}>${modelOptionsHtml(models, preference.model, provider)}</select>${modelNoteHtml(provider)}`;

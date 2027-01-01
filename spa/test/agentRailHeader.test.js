@@ -26,6 +26,7 @@ describe("agent conversation headers", () => {
       expect(host.querySelector(".rail-harness-icon")).not.toBeNull();
       // Watch lives in the ⋮ menu now (#203), not on the head.
       expect(host.querySelector(".rail-watch")).toBeNull();
+      expect(host.querySelector(".rail-tui")).toBeNull();
       expect(host.querySelector(".pinbtn")).not.toBeNull();
       expect(host.querySelector(".agent-model-badge")).toBeNull();
       expect(host.textContent).not.toContain(agent.label);
@@ -53,7 +54,7 @@ describe("the head a conversation is given", () => {
     const head = paint({ removable: true });
     const order = [...head.querySelectorAll(".rail-tui, .rail-remove, .rail-watch, .pinbtn")]
       .map((control) => control.className.split(" ").find((name) => /^(rail-tui|rail-remove|rail-watch|pinbtn)$/.test(name)));
-    expect(order).toEqual(["rail-tui", "rail-remove", "pinbtn"]);
+    expect(order).toEqual(["rail-remove", "pinbtn"]);
   });
 
   it("names the project in the bar and the scope under the topic, each a link to its page", () => {

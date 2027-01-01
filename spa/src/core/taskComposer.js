@@ -521,8 +521,8 @@ export function openTaskComposer(host, {
     say("");
     paintPress();
     const sent = attachments?.attachments() || [];
-    const assignee = draftAssignee(options, state.draft, state.catalog);
     try {
+      const assignee = draftAssignee(options, state.draft, state.catalog);
       const { answer, secretWrite } = await sendFiling(assignee, sent);
       if (state.closed) return;
       if (!secretWrite) await draftRecord.write(emptyFilingDraft());

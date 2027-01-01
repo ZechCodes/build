@@ -44,7 +44,7 @@ describe("a message's head", () => {
     expect(mine.querySelector(".chat-avatar.is-user[aria-hidden=true] svg.lucide-user")).not.toBeNull();
     expect(mine.querySelector("time[data-chat-clock]").dateTime).toBe(at(0));
     // Told nothing else, the agent goes by what its harness is called.
-    expect(theirs.querySelector(".chat-author").textContent).toBe("Claude Code TUI");
+    expect(theirs.querySelector(".chat-author").textContent).toBe("Claude Code");
     expect(theirs.querySelector(".chat-avatar").textContent).toBe("C");
     expect(theirs.querySelector("time[data-chat-clock]").textContent).toBe("8m");
   });

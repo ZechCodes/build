@@ -285,8 +285,8 @@ describe("conversation thread rendering", () => {
       ],
     }, { initialMessage: "Do the task" });
     expect(document.querySelector(".thread-message-head")).toBeNull();
-    expect(document.querySelector(".thread-items").textContent).toContain("Codex TUI session ended");
-    expect(document.querySelector(".thread-items").textContent).toContain("Codex TUI reported done");
+    expect(document.querySelector(".thread-items").textContent).toContain("Codex session ended");
+    expect(document.querySelector(".thread-items").textContent).toContain("Codex reported done");
   });
 
   it("calls either claude carrier Claude Code, never the word the wire uses", () => {

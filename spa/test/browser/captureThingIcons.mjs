@@ -9,7 +9,6 @@ const directory = process.env.CAPTURE_DIR || "/tmp/thing-icons-evidence";
 await mkdir(directory, { recursive: true });
 
 const MODULES = {
-  agentModes: "src/core/agentModes.js",
   roles: "src/core/agentRolesPanel.js",
   fallback: "src/core/defaultHarness.js",
   projectAgent: "src/core/projectAgentSetting.js",
@@ -30,8 +29,8 @@ const VIEWPORTS = [["desktop", { width: 1280, height: 800 }], ["phone", { width:
 
 /** Runs in the page. */
 async function drawSurfaces() {
-  const { agentModes, roles, fallback, projectAgent, defaults, lifecycle, isolation, watching, console: strip, search, inbox, review, activity, shade } = window.__layoutModules;
-  const headings = [agentModes.agentModesPanelHtml(), roles.agentRolesPanelHtml(), fallback.defaultHarnessPanelHtml(),
+  const { roles, fallback, projectAgent, defaults, lifecycle, isolation, watching, console: strip, search, inbox, review, activity, shade } = window.__layoutModules;
+  const headings = [roles.agentRolesPanelHtml(), fallback.defaultHarnessPanelHtml(),
     projectAgent.projectAgentPanelHtml(), defaults.harnessDefaultsPanelHtml(), lifecycle.workspaceLifecyclePanelHtml(),
     isolation.isolationPanelHtml(), watching.watchSettingPanelHtml()]
     .map((html) => new DOMParser().parseFromString(html, "text/html").querySelector("h3").outerHTML).join("");

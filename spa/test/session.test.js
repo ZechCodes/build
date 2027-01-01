@@ -127,6 +127,16 @@ async function carrying(overrides = {}) {
 // ---- minting -----------------------------------------------------------------
 
 describe("openSession", () => {
+  it("carries sealed renewal support through the session and refuses a downgrade on reattachment", async () => {
+    const rendezvous = fakeRendezvous();
+    rendezvous.mint.mockResolvedValueOnce({ sessionId: "session", sessionKeyB64: "key", turnRenewal: true });
+    const { session } = await opened({ rendezvous });
+    expect(session.turnRenewal).toBe(true);
+    await expect(session.reattachSignaling()).rejects.toThrow(/renewal/);
+    expect(rendezvous.wires).toHaveLength(1);
+    session.close();
+  });
+
   it("uses the newest whole or partial peer frame as wake evidence", async () => {
     const { session, peer } = await carrying();
     peer.frames.at = Date.now();
@@ -321,6 +331,16 @@ describe("a session that is being upgraded", () => {
     expect(signaling().sent).toHaveLength(0);
     answer(peer, { tasks: [] });
     await expect(reply).resolves.toEqual({ tasks: [] });
+  });
+
+  it("lets the pause policy distinguish a provisional greeting from a user call", async () => {
+    const { session, peer } = await carrying({ isPaused: method => method !== "session.hello" });
+    const result = session.call("session.hello").catch(error => error);
+    await tick();
+    expect(peer.sent).toHaveLength(1);
+    answer(peer, { api_version: "3.24.0" });
+    await expect(result).resolves.toMatchObject({ api_version: "3.24.0" });
+    await expect(session.call("board.list")).rejects.toThrow(/offline/);
   });
 
   it("signals even while the app is paused — the pause holds user actions, not the upgrade", async () => {

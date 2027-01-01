@@ -169,7 +169,7 @@ export async function openRtcTerminalLink({
     }), (owned) => owned.close());
     const link = await owner.wait(openPeerLinkImpl({
       signal: session.rawCall, onPush: session.onPush, binding: session.peerBinding,
-      confirmCarried: () => session.confirmCarried(), fetchIceServers, clientId,
+      confirmCarried: () => session.confirmCarried(), fetchIceServers: (abort) => fetchIceServers(session.turnRenewal, abort), clientId,
       RTCPeerConnectionImpl, openTimeoutMs, diagnosticId: `${deviceId}:${session.sessionId}:terminal`,
       ...createSignaling(owner, session, initialLease),
     }), (owned) => owned.close());

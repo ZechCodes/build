@@ -35,6 +35,8 @@ mod reply_head_start_tests;
 #[cfg(test)]
 mod result_budget_tests;
 #[cfg(test)]
+pub(crate) mod soak_trace;
+#[cfg(test)]
 mod stalled_replies;
 #[cfg(test)]
 mod stalls;
@@ -788,6 +790,8 @@ impl Flow {
         if taken.passes {
             peer.check()?;
             input.send_audio(pcm).await?;
+            #[cfg(test)]
+            soak_trace::written(start);
             self.controls.input_sent();
         }
         self.release_calls(peer, provider).await

@@ -420,7 +420,7 @@ fn method_name(method: Method) -> &'static str {
 // Decode each XOR-PEER-ADDRESS independently using the original transaction ID.
 // This is observation only: protocol state and permission refresh batching are unchanged.
 fn request_peers(msg: &Message, transaction: &TransactionType) -> Vec<Option<SocketAddr>> {
-    if let TransactionType::CreatePermissionRequest(_, _) = transaction {
+    if let TransactionType::CreatePermissionRequest(..) = transaction {
         let mut peers = Vec::new();
         for attr in &msg.attributes.0 {
             if attr.typ != stun::attributes::ATTR_XOR_PEER_ADDRESS {
@@ -441,7 +441,7 @@ fn request_peers(msg: &Message, transaction: &TransactionType) -> Vec<Option<Soc
         }
     }
     vec![match transaction {
-        TransactionType::CreatePermissionRequest(_, peer) => *peer,
+        TransactionType::CreatePermissionRequest(_, peer, _) => *peer,
         TransactionType::ChannelBindRequest(_, peer) => Some(*peer),
         _ => None,
     }]
@@ -500,7 +500,9 @@ fn reason(code: u16) -> &'static str {
 #[cfg(test)]
 mod local_mock_tests {
     use super::*;
-    use crate::client::{Client, ClientConfig, Event, relay::RelayState};
+    use crate::client::{
+        Client, ClientConfig, Event, relay::RelayState, transaction::NonceAttempt,
+    };
     use sansio::Protocol;
     use shared::TransportProtocol;
     use std::sync::{Mutex, Once};
@@ -604,6 +606,220 @@ mod local_mock_tests {
             }
         }
     }
+    mod stale_nonce {
+        use super::*;
+        use crate::proto::{channum::ChannelNumber, lifetime::Lifetime};
+        use stun::error_code::CODE_STALE_NONCE;
+
+        fn challenge(client: &mut Client, request: &Message, nonce: &str) {
+            let mut response = Message::new();
+            response
+                .build(&[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(request.typ.method, CLASS_ERROR_RESPONSE)),
+                    Box::new(ErrorCodeAttribute {
+                        code: CODE_STALE_NONCE,
+                        reason: vec![],
+                    }),
+                    Box::new(Nonce::new(ATTR_NONCE, nonce.into())),
+                ])
+                .unwrap();
+            client.handle_stun_message(&response.raw).unwrap();
+        }
+
+        fn retry(client: &mut Client, request: &Message) -> Message {
+            challenge(client, request, "replacement");
+            let mut retry = next_request(client);
+            assert_eq!(retry.typ, request.typ);
+            assert_ne!(retry.transaction_id, request.transaction_id);
+            assert_eq!(
+                Nonce::get_from_as(&retry, ATTR_NONCE).unwrap().text,
+                "replacement"
+            );
+            MessageIntegrity::new_short_term_integrity("mock-password-private".into())
+                .check(&mut retry)
+                .unwrap();
+            retry
+        }
+
+        fn confirm_refresh(client: &mut Client, retry: Message, seconds: u64) {
+            assert_eq!(retry.typ.method, METHOD_REFRESH);
+            let mut lifetime = Lifetime::default();
+            lifetime.get_from(&retry).unwrap();
+            assert_eq!(lifetime.0, Duration::from_secs(seconds));
+            let mut response = Message::new();
+            response
+                .build(&[
+                    Box::new(retry.transaction_id),
+                    Box::new(MessageType::new(METHOD_REFRESH, CLASS_SUCCESS_RESPONSE)),
+                    Box::new(lifetime),
+                ])
+                .unwrap();
+            client.handle_stun_message(&response.raw).unwrap();
+            assert_eq!(client.tr_map.size(), 0);
+        }
+
+        #[test]
+        fn allocation_timer_retries_before_expiry() {
+            let (mut client, relay) = client();
+            let now = Instant::now() + Duration::from_secs(301);
+            client.handle_timeout(now).unwrap();
+            let request = next_request(&mut client);
+            let retried = retry(&mut client, &request);
+            confirm_refresh(&mut client, retried, 600);
+            assert!(client.relay(relay).is_ok());
+            client
+                .handle_timeout(now + Duration::from_secs(300))
+                .unwrap();
+            let next = next_request(&mut client);
+            assert_eq!(
+                Nonce::get_from_as(&next, ATTR_NONCE).unwrap().text,
+                "replacement"
+            );
+            assert_ne!(next.transaction_id, request.transaction_id);
+        }
+
+        #[test]
+        fn only_one_retry_per_refresh() {
+            let (mut client, _) = client();
+            client.refresh_allocations().unwrap();
+            let request = next_request(&mut client);
+            let retried = retry(&mut client, &request);
+            challenge(&mut client, &retried, "another");
+            assert!(client.poll_write().is_none());
+            assert_eq!(client.tr_map.size(), 0);
+            client.refresh_allocations().unwrap();
+            let next = next_request(&mut client);
+            assert_eq!(
+                Nonce::get_from_as(&next, ATTR_NONCE).unwrap().text,
+                "another"
+            );
+            retry(&mut client, &next);
+        }
+
+        #[test]
+        fn close_retries_with_zero_lifetime() {
+            let (mut client, relay) = client();
+            client.relay(relay).unwrap().close().unwrap();
+            let request = next_request(&mut client);
+            let retried = retry(&mut client, &request);
+            confirm_refresh(&mut client, retried, 0);
+            assert!(client.relay(relay).is_err());
+        }
+
+        #[test]
+        fn empty_nonce_does_not_overwrite_the_live_nonce() {
+            let (mut client, _) = client();
+            client.refresh_allocations().unwrap();
+            let request = next_request(&mut client);
+            challenge(&mut client, &request, "");
+            assert!(client.poll_write().is_none());
+            client.refresh_allocations().unwrap();
+            let next = next_request(&mut client);
+            assert_eq!(
+                request.get(ATTR_NONCE).unwrap(),
+                next.get(ATTR_NONCE).unwrap()
+            );
+        }
+
+        #[test]
+        fn initial_permission_still_reports_the_callers_id() {
+            let (mut client, relay) = client();
+            let peer = SocketAddr::from(([192, 0, 2, 1], 50001));
+            let id = client
+                .relay(relay)
+                .unwrap()
+                .create_permission(peer)
+                .unwrap()
+                .unwrap();
+            let request = next_request(&mut client);
+            challenge(&mut client, &request, "replacement");
+            assert!(
+                matches!(client.poll_event(), Some(Event::CreatePermissionError(tid, _)) if tid == id)
+            );
+            assert!(client.poll_write().is_none());
+        }
+
+        fn permitted(client: &mut Client, relay: SocketAddr) -> SocketAddr {
+            let peer = SocketAddr::from(([192, 0, 2, 1], 50001));
+            client
+                .relay(relay)
+                .unwrap()
+                .create_permission(peer)
+                .unwrap();
+            let request = next_request(client);
+            respond(client, request, false);
+            assert!(matches!(
+                client.poll_event(),
+                Some(Event::CreatePermissionResponse(..))
+            ));
+            peer
+        }
+
+        #[test]
+        fn permission_refresh_retries_before_next_timer() {
+            let (mut client, relay) = client();
+            let peer = permitted(&mut client, relay);
+            client
+                .handle_timeout(Instant::now() + Duration::from_secs(121))
+                .unwrap();
+            let request = next_request(&mut client);
+            assert_eq!(request.typ.method, METHOD_CREATE_PERMISSION);
+            let retried = retry(&mut client, &request);
+            assert_eq!(
+                request_peers(
+                    &retried,
+                    &TransactionType::CreatePermissionRequest(relay, None, NonceAttempt::First)
+                ),
+                vec![Some(peer)]
+            );
+            challenge(&mut client, &retried, "another");
+            assert!(client.poll_write().is_none());
+            assert!(client.poll_event().is_none());
+            client
+                .relay(relay)
+                .unwrap()
+                .send_to(b"still live", peer)
+                .unwrap();
+        }
+
+        #[test]
+        fn binding_refresh_preserves_inbound_channel() {
+            let (mut client, relay) = client();
+            let peer = permitted(&mut client, relay);
+            client
+                .relay(relay)
+                .unwrap()
+                .send_to(b"first", peer)
+                .unwrap();
+            let bind = next_request(&mut client);
+            respond(&mut client, bind, false);
+            client.poll_write().unwrap(); // Initial Send indication.
+            let binding = client.binding_mgr.get_by_addr(&peer).unwrap();
+            binding.set_refreshed_at(Instant::now() - Duration::from_secs(301));
+            let number = binding.number;
+            client.relay(relay).unwrap().send_to(b"data", peer).unwrap();
+            let request = next_request(&mut client);
+            let data = client.poll_write().unwrap();
+            assert_eq!(request.typ.method, METHOD_CHANNEL_BIND);
+            challenge(&mut client, &request, "replacement");
+            client.handle_channel_data(&data.message).unwrap();
+            client.relay(relay).unwrap().send_to(b"next", peer).unwrap();
+            let retried = next_request(&mut client);
+            let mut channel = ChannelNumber::default();
+            channel.get_from(&retried).unwrap();
+            assert_eq!(channel.0, number);
+            assert_eq!(
+                Nonce::get_from_as(&retried, ATTR_NONCE).unwrap().text,
+                "replacement"
+            );
+            client.poll_write().unwrap(); // Send indication while the retry is pending.
+            respond(&mut client, retried, false);
+            assert!(client.poll_write().is_none());
+            client.handle_channel_data(&data.message).unwrap();
+        }
+    }
+
     #[test]
     fn diagnostics_eleventh_refused_bind_uses_indications_across_ice_ticks() {
         let (mut client, relay) = client();
@@ -806,7 +1022,7 @@ mod local_mock_tests {
         let diag = client.diagnostics.as_mut().unwrap();
         diag.request(
             &request,
-            &TransactionType::CreatePermissionRequest(relay, None),
+            &TransactionType::CreatePermissionRequest(relay, None, NonceAttempt::First),
         );
         let mut error = Message::new();
         error
@@ -826,7 +1042,7 @@ mod local_mock_tests {
         request.transaction_id = TransactionId::new();
         diag.request(
             &request,
-            &TransactionType::CreatePermissionRequest(relay, None),
+            &TransactionType::CreatePermissionRequest(relay, None, NonceAttempt::First),
         );
         diag.timeout(request.transaction_id);
         let logs = logs();

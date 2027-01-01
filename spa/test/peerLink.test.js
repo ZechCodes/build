@@ -2450,6 +2450,24 @@ describe("native attempt callback fencing", () => {
     expect(stood.signalled.find(([method]) => method === "rtc.ice")[1]).toMatchObject({ peer_token: clearToken(2), negotiation: 2 });
   });
 
+  it("binds outgoing candidates to this ICE generation even if a browser omits its username fragment", async () => {
+    const grant = { iceServers: SERVERS, rtc_session_id: "90d92920-f3e1-491e-8703-585c49729d6d" };
+    const stood = await clearStand({ servers: grant, offerSdp: () => clearSdp("AB") + "a=ice-ufrag:mine\r\n",
+      respond: async () => ({ sdp: clearSdp("CD") + "a=ice-ufrag:theirs\r\n" }),
+    });
+    await nativeReady(stood);
+    const link = await stood.link;
+    onTestFinished(() => link.close());
+    const local = { candidate: "candidate:1 typ host" };
+    stood.peer().gather({ ...local, toJSON: () => local });
+    await vi.waitFor(() => expect(stood.signalled.find(([method]) => method === "rtc.ice")?.[1].candidate)
+      .toEqual({ ...local, usernameFragment: "mine" }));
+    for (const usernameFragment of ["stale", "theirs"]) {
+      stood.candidateSinks[0]({ type: "rtc.ice", candidate: { ...local, usernameFragment } });
+    }
+    expect(stood.peer().remoteCandidates).toEqual([{ ...local, usernameFragment: "theirs" }]);
+  });
+
   it("handles a raw close replayed before role binder initialization", async () => {
     class ClosingPeer extends FakePeerConnection {
       async createOffer() { return { type: "offer", sdp: clearSdp("AB") }; }
@@ -2675,5 +2693,385 @@ describe("the voice channel", () => {
     await resolved.app.send({ still: "carried" });
     expect(peer.channels.get("app").sent).toHaveLength(1);
     resolved.close();
+  });
+});
+
+describe("renewable TURN logins", () => {
+  const sessionId = "6f6eeabb-4037-442c-8289-17e0f8224959";
+  const grant = (generation) => ({
+    rtc_session_id: sessionId,
+    turn_ttl_s: 600,
+    iceServers: [{ urls: ["turn:relay.example"], username: `login-${generation}`, credential: "private-password" }],
+  });
+  const relay = (id) => asReport(pairEntries(id, { localType: "relay", remoteType: "host", nominated: true }));
+  const direct = () => asReport(pairEntries("direct", { localType: "host", remoteType: "host", nominated: true }));
+  const renewable = async (overrides = {}) => {
+    let generation = 0;
+    const fetchIceServers = vi.fn(async () => grant(++generation));
+    const onFailed = vi.fn();
+    const onConnected = vi.fn();
+    const confirmCarried = vi.fn(async () => true);
+    const link = await landed({
+      report: async () => relay("initial"), path: "turn", fetchIceServers, onFailed, onConnected, confirmCarried, ...overrides,
+    });
+    link.peer.getStats = async () => relay(`round-${link.peer.remoteDescriptions.length}`);
+    return { ...link, fetchIceServers, onFailed, onConnected, confirmCarried };
+  };
+  beforeEach(() => {
+    clearConnectionDiagnosticHistory();
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("rotates both peers' credentials for an hour on the same app, terminal and voice channels", async () => {
+    const { peer, resolved, signalled, onFailed, onConnected, confirmCarried } = await renewable();
+    const initial = [resolved.app, resolved.term, resolved.voiceChannel()];
+    initial[2].open();
+    // createSessionVoice retires the stream at the first recovery signal.
+    const recover = vi.fn();
+    resolved.recovery.subscribe(recover);
+    const restored = vi.fn();
+    resolved.onRestored(restored);
+    for (let i = 1; i <= 9; i += 1) {
+      expect(offers(signalled)).toBe(i);
+      expect(peer.config.iceServers).toEqual(grant(i).iceServers);
+      const [, params] = signalled.filter(([method]) => method === "rtc.offer").at(-1);
+      expect(params).toMatchObject({ rtc_session_id: sessionId, ice_servers: grant(i).iceServers });
+      if (i > 1) expect(params.sdp).toContain("restart");
+      await resolved.app.send({ payload: "chat" });
+      await resolved.term.send({ payload: "terminal" });
+      resolved.voiceChannel().send("audio");
+      await vi.advanceTimersByTimeAsync(419999);
+      expect(offers(signalled)).toBe(i);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(onFailed).toHaveBeenCalledTimes(9);
+    expect(onConnected).toHaveBeenCalledTimes(9);
+    expect(confirmCarried).toHaveBeenCalledTimes(9);
+    expect(recover).not.toHaveBeenCalled();
+    expect(initial[2].readyState).toBe("open");
+    expect(restored).not.toHaveBeenCalled();
+    expect(FakePeerConnection.instances).toEqual([peer]);
+    expect([resolved.app, resolved.term, resolved.voiceChannel()]).toEqual(initial);
+    expect(peer.closed).toBe(false);
+    expect(JSON.stringify(connectionDiagnosticHistory())).not.toMatch(/6f6eeabb|login-|private-password/);
+    resolved.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([0, 1])("spreads renewal around minute seven (jitter %s)", async (random) => {
+    Math.random.mockReturnValue(random);
+    const { resolved, fetchIceServers } = await renewable();
+    await vi.advanceTimersByTimeAsync(390000 + random * 60000 - 1);
+    expect(fetchIceServers).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchIceServers).toHaveBeenCalledTimes(2);
+    resolved.close();
+  });
+
+  it("does no proactive mint or restart for a legacy pair", async () => {
+    const { resolved, signalled, fetchIceServers } = await landedOnRelay({ alsoDirect: null, servers: grant(1).iceServers });
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(fetchIceServers).toHaveBeenCalledOnce();
+    expect(offers(signalled)).toBe(1);
+    resolved.close();
+  });
+
+  it("requires a new dial to bind a sign-in after an issuer upgrade", async () => {
+    const { peer, fetchIceServers, signalled } = await landedOnRelay({ alsoDirect: null, servers: grant(1).iceServers });
+    fetchIceServers.mockResolvedValueOnce(grant(2));
+    peer.fail();
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(offers(signalled)).toBe(1);
+    expect(peer.closed).toBe(true);
+  });
+
+  it.each([
+    ["no expiry", { ...grant(1), turn_ttl_s: undefined }],
+    ["no session", { ...grant(1), rtc_session_id: undefined }],
+    ["legacy expiry", { ...grant(1), turn_ttl_s: 86400 }],
+    ["no relay", { ...grant(1), iceServers: SERVERS }],
+  ])("rejects a malformed negotiated TURN login (%s) before signaling", async (_, servers) => {
+    const { link, signalled } = stand({ servers });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signalled).toHaveLength(0);
+    await expect(link).rejects.toThrow(/Invalid renewable TURN login/);
+  });
+
+  it.each(["direct", "unknown"])("never acts on stale TURN evidence when the selected path is %s", async (path) => {
+    const { peer, resolved, fetchIceServers, onFailed } = await renewable();
+    peer.getStats = async () => path === "direct" ? direct() : null;
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(fetchIceServers).toHaveBeenCalledOnce();
+    expect(onFailed).not.toHaveBeenCalled();
+    expect(peer.closed).toBe(false);
+    if (path === "direct") expect(resolved.transportPath()).toBe("direct");
+    resolved.close();
+  });
+
+  it.each(["transport", "nominations"])("does not renew on ambiguous stale %s evidence", async (kind) => {
+    const { peer, resolved, fetchIceServers } = await renewable();
+    peer.getStats = async () => asReport([
+      ...relay("old").values(),
+      ...(kind === "transport" ? [{ id: "transport", type: "transport", selectedCandidatePairId: "missing" }] : direct().values()),
+    ]);
+    await vi.advanceTimersByTimeAsync(700000);
+    expect(fetchIceServers).toHaveBeenCalledOnce();
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it("does not let an automatic direct-pair attempt extend a login without a fresh nomination", async () => {
+    const { peer, resolved, fetchIceServers } = await renewable();
+    peer.getStats = async () => asReport([
+      ...relay("old").values(), ...pairEntries("candidate", { localType: "host", remoteType: "host" }),
+    ]);
+    await vi.advanceTimersByTimeAsync(36000);
+    expect(fetchIceServers).toHaveBeenCalledTimes(2);
+    expect(peer.closed).toBe(false);
+    fetchIceServers.mockRejectedValue({ status: 503 });
+    await vi.advanceTimersByTimeAsync(564000);
+    expect(peer.closed).toBe(true);
+    resolved.close();
+  });
+
+  it("still renews after the native selection switches from direct to TURN", async () => {
+    const { peer, resolved, fetchIceServers } = await renewable();
+    peer.getStats = async () => direct();
+    await vi.advanceTimersByTimeAsync(430000);
+    expect(fetchIceServers).toHaveBeenCalledOnce();
+    peer.getStats = async () => relay(`round-${peer.remoteDescriptions.length}`);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetchIceServers).toHaveBeenCalledTimes(2);
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it("retires an expired login only when the browser actually selects TURN", async () => {
+    const { peer, fetchIceServers } = await renewable();
+    peer.getStats = async () => direct();
+    await vi.advanceTimersByTimeAsync(850000);
+    expect(peer.closed).toBe(false);
+    peer.getStats = async () => relay("old");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetchIceServers).toHaveBeenCalledOnce();
+    expect(peer.closed).toBe(true);
+  });
+
+  it("leaves a path that became direct during the mint untouched and releases signaling", async () => {
+    const { peer, signalled, resolved, fetchIceServers, onConnected } = await renewable();
+    fetchIceServers.mockImplementationOnce(async () => { peer.getStats = async () => direct(); return grant(2); });
+    await vi.advanceTimersByTimeAsync(800000);
+    expect(offers(signalled)).toBe(1);
+    expect(peer.config.iceServers).toEqual(grant(1).iceServers);
+    expect(onConnected).toHaveBeenCalledOnce();
+    expect(peer.closed).toBe(false);
+    expect(resolved.transportPath()).toBe("direct");
+    resolved.close();
+  });
+
+  it.each([401, 403])("keeps the peer and retries on a proxy %i", async (status) => {
+    const { peer, resolved, fetchIceServers } = await renewable();
+    fetchIceServers.mockRejectedValueOnce({ status });
+    await vi.advanceTimersByTimeAsync(480000);
+    expect(peer.closed).toBe(false);
+    expect(fetchIceServers).toHaveBeenCalledTimes(3);
+    resolved.close();
+  });
+
+  it.each([
+    ["sign-out", () => Promise.reject({ status: 401, rtcAccessRefused: true })],
+    ["membership revoked", () => Promise.reject({ status: 403, rtcAccessRefused: true })],
+    ["new sign-in", async () => ({ ...grant(2), rtc_session_id: "72e4716e-fc26-4356-aa2d-7342c843f21e" })],
+    ["TURN withheld", async () => ({ iceServers: SERVERS, rtc_session_id: sessionId })],
+  ])("ends the relayed peer promptly when access ends (%s)", async (_, refusal) => {
+    const { peer, resolved, fetchIceServers, signalled } = await renewable();
+    const closed = vi.fn();
+    resolved.app.onClose(closed);
+    fetchIceServers.mockImplementationOnce(refusal);
+    await vi.advanceTimersByTimeAsync(420001);
+    expect(offers(signalled)).toBe(1);
+    expect(peer.closed).toBe(true);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["grace", "warning", "incomplete"])("keeps renewing advisory grants (%s)", async (decision) => {
+    const { peer, resolved, fetchIceServers, signalled } = await renewable();
+    fetchIceServers.mockResolvedValueOnce({ ...grant(2), turn_notice: { decision, pause_at: "2030-01-01T00:00:00+00:00" } });
+    await vi.advanceTimersByTimeAsync(840001);
+    expect(offers(signalled)).toBe(3);
+    expect(JSON.stringify(signalled)).not.toContain("turn_notice");
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it.each(["limit", "global", "stopped", "unavailable", "rate"])("keeps a route that went direct during a quota refusal (%s)", async (decision) => {
+    const { peer, resolved, fetchIceServers, signalled } = await renewable();
+    fetchIceServers.mockImplementationOnce(async () => {
+      peer.getStats = async () => direct();
+      return { iceServers: SERVERS, rtc_session_id: sessionId, turn_notice: { decision, reset_at: null, retry_at: null } };
+    });
+    await vi.advanceTimersByTimeAsync(1200000);
+    expect(offers(signalled)).toBe(1);
+    expect(fetchIceServers).toHaveBeenCalledTimes(2);
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it("keeps TURN until the issuer retry time and never forwards its notice to the bridge", async () => {
+    const { resolved, peer, signalled, fetchIceServers } = await renewable();
+    fetchIceServers.mockImplementationOnce(async () => ({
+      iceServers: SERVERS, rtc_session_id: sessionId,
+      turn_notice: { decision: "retry", retry_at: new Date(Date.now() + 30000).toISOString(), reset_at: null },
+    }));
+    await vi.advanceTimersByTimeAsync(449999);
+    expect(fetchIceServers).toHaveBeenCalledTimes(2);
+    expect(offers(signalled)).toBe(1);
+    expect(peer.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(offers(signalled)).toBe(2);
+    expect(peer.config.iceServers).toEqual(grant(2).iceServers);
+    expect(JSON.stringify(signalled)).not.toContain("turn_notice");
+    resolved.close();
+  });
+
+  it("opens directly on a STUN-only retry response without a recurring mint", async () => {
+    const { peer, resolved, signalled, fetchIceServers } = await landed({
+      report: async () => direct(), path: "direct",
+      servers: { iceServers: SERVERS, rtc_session_id: sessionId,
+        turn_notice: { decision: "retry", retry_at: new Date(Date.now() + 30000).toISOString(), reset_at: null } },
+    });
+    await vi.advanceTimersByTimeAsync(3600000);
+    expect(fetchIceServers).toHaveBeenCalledOnce();
+    expect(signalled[0][1]).toMatchObject({ ice_servers: SERVERS, rtc_session_id: sessionId });
+    expect(JSON.stringify(signalled)).not.toContain("turn_notice");
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it("retries a transient outage while the existing login is valid", async () => {
+    const { peer, resolved, fetchIceServers, onConnected } = await renewable();
+    fetchIceServers.mockRejectedValueOnce({ status: 502 });
+    await vi.advanceTimersByTimeAsync(420001);
+    expect(peer.closed).toBe(false);
+    expect(onConnected).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetchIceServers).toHaveBeenCalledTimes(3);
+    expect(peer.config.iceServers).toEqual(grant(2).iceServers);
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it.each(["issuer", "relay", "issuer rollback"])("never extends the old login during %s outage", async (outage) => {
+    const { peer, signalled, fetchIceServers, onFailed } = await renewable();
+    if (outage === "issuer") fetchIceServers.mockRejectedValue({ status: 503 });
+    if (outage === "relay") onFailed.mockRejectedValue(new Error("offline"));
+    if (outage === "issuer rollback") fetchIceServers.mockResolvedValue(grant(2).iceServers);
+    await vi.advanceTimersByTimeAsync(599999);
+    expect(peer.closed).toBe(false);
+    expect(offers(signalled)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(peer.closed).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps a direct route when the issuer times out after the path has changed", async () => {
+    const { peer, resolved, fetchIceServers } = await renewable();
+    fetchIceServers.mockImplementationOnce(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(420000);
+    peer.getStats = async () => direct();
+    await vi.advanceTimersByTimeAsync(4000000);
+    expect(fetchIceServers).toHaveBeenCalledTimes(2);
+    expect(peer.closed).toBe(false);
+    expect(resolved.transportPath()).toBe("direct");
+    resolved.close();
+  });
+
+  it("rechecks a delayed timer on wake without opening a second negotiation", async () => {
+    const target = new EventTarget();
+    vi.stubGlobal("document", target);
+    try {
+      const { peer, resolved, signalled, fetchIceServers } = await renewable();
+      vi.setSystemTime(Date.now() + 500000);
+      target.dispatchEvent(new Event("resume"));
+      target.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(offers(signalled)).toBe(2);
+      expect(fetchIceServers).toHaveBeenCalledTimes(2);
+      expect(peer.closed).toBe(false);
+      resolved.close();
+      vi.setSystemTime(Date.now() + 800000);
+      target.dispatchEvent(new Event("resume"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("requires the relayed candidate to change when only the opposite end moves", async () => {
+    const { peer } = await renewable();
+    peer.getStats = async () => {
+      const [pair, local, remote] = pairEntries("pair-" + peer.remoteDescriptions.length,
+        { localType: "relay", remoteType: "host", nominated: true });
+      local.id = pair.localCandidateId = "stale-relay";
+      return asReport([pair, local, remote]);
+    };
+    await vi.advanceTimersByTimeAsync(436000);
+    expect(peer.closed).toBe(true);
+  });
+
+  it("does not accept connected on the old TURN pair as a renewal", async () => {
+    const { peer, signalled } = await renewable();
+    peer.getStats = async () => relay("original");
+    await vi.advanceTimersByTimeAsync(436000);
+    expect(offers(signalled)).toBe(2);
+    expect(peer.closed).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("waits for nomination and confirms the carrier without letting a pending restart freeze writes", async () => {
+    const { peer, resolved, confirmCarried, onConnected } = await renewable();
+    peer.getStats = async () => relay("original");
+    await vi.advanceTimersByTimeAsync(421000);
+    expect(confirmCarried).not.toHaveBeenCalled();
+    await resolved.app.send({ payload: "during" });
+    expect(peer.channels.get("app").sent.map((text) => JSON.parse(text))).toEqual([{ payload: "during" }]);
+    expect(resolved.restoring()).toBe(false);
+    peer.getStats = async () => relay("fresh");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(confirmCarried).toHaveBeenCalledOnce();
+    expect(onConnected).toHaveBeenCalledOnce();
+    expect(peer.closed).toBe(false);
+    resolved.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("resets the renewal deadline after a network recovery and ignores the old timer", async () => {
+    const { peer, resolved, signalled } = await renewable();
+    await vi.advanceTimersByTimeAsync(390000);
+    peer.fail();
+    await vi.advanceTimersByTimeAsync(42000);
+    expect(offers(signalled)).toBe(2);
+    await vi.advanceTimersByTimeAsync(378000);
+    expect(offers(signalled)).toBe(3);
+    expect(peer.closed).toBe(false);
+    resolved.close();
+  });
+
+  it("lets the connection close while reauthorization is in flight without signaling a late grant", async () => {
+    const { resolved, fetchIceServers, signalled } = await renewable();
+    let finish;
+    fetchIceServers.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await vi.advanceTimersByTimeAsync(420000);
+    expect(finish).toBeTypeOf("function");
+    resolved.close();
+    finish(grant(2));
+    await vi.advanceTimersByTimeAsync(200000);
+    expect(offers(signalled)).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

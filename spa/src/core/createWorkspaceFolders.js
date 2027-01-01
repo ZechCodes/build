@@ -15,15 +15,29 @@ export function folderDraftsHtml(sources, { deviceId, snapshot, advanced = false
         <option value="remote">Git repository…</option>
       </select>
     </label>` : `<div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>`;
-  return `<div data-folder-drafts>${sources.map((source, index) => folderHtml(source, index, advanced ? addedFolderLabel(source, deviceId, snapshot) : '')).join('')}</div>${add}`;
+  return `<div data-folder-drafts>${sources.map((source, index) => folderHtml(source, index, advanced ? addedFolderLabel(source, deviceId, snapshot) : '', projectOnly)).join('')}</div>${add}`;
 }
-function folderHtml(source, index, label) {
+function localFolderHtml(source, index, projectOnly) {
+  const path = esc(source.path || 'No folder selected');
+  if (!projectOnly) return `<p>${path}</p><button class="btn" type="button" data-folder-choose="${index}">Choose folder…</button>`;
+  return `<div class="project-folder-line"><span title="${path}">${path}</span>
+    <button type="button" data-folder-choose="${index}" aria-label="Change folder ${index + 1}">Change</button></div>`;
+}
+
+function folderHtml(source, index, label, projectOnly) {
+  const title = `Folder ${index + 1}${label ? ` · ${esc(label)}` : ''}`;
   const field = source.kind === 'remote'
     ? `<label for="create-folder-value-${index}">Git remote URL</label><input id="create-folder-value-${index}" data-folder-value="${index}" ${fieldTraits('identifier','next')} value="${esc(source.remote)}">`
-    : `<p>${esc(source.path || 'No folder selected')}</p><button class="btn" type="button" data-folder-choose="${index}">Choose folder…</button>`;
-  return `<fieldset class="field"><legend>Folder ${index + 1}${label ? ` · ${esc(label)}` : ''}</legend>${field}
+    : localFolderHtml(source, index, projectOnly);
+  const optional = projectOnly ? '<span class="sub">(optional)</span>' : '(optional)';
+  const fields = `${field}
     <label for="create-folder-label-${index}">Folder label</label><input id="create-folder-label-${index}" data-folder-name="${index}" ${fieldTraits('identifier','next')} value="${esc(source.name)}">
-    <label for="create-folder-branch-${index}">Base branch (optional)</label><input id="create-folder-branch-${index}" data-folder-branch="${index}" ${fieldTraits('identifier')} value="${esc(source.base_branch)}">
+    <label for="create-folder-branch-${index}">Base branch ${optional}</label><input id="create-folder-branch-${index}" data-folder-branch="${index}" ${fieldTraits('identifier')} value="${esc(source.base_branch)}">`;
+  if (projectOnly) return `<div class="project-folder-card" role="group" aria-labelledby="project-folder-title-${index}">
+    <div class="project-folder-line"><span id="project-folder-title-${index}">${title}</span>
+      <button type="button" data-folder-remove="${index}" aria-label="Remove folder ${index + 1}">Remove</button></div>
+    ${fields}</div>`;
+  return `<fieldset class="field"><legend>${title}</legend>${fields}
     <button class="btn" type="button" data-folder-remove="${index}">Remove folder ${index + 1}</button></fieldset>`;
 }
 export function folderDraftError(sources, required = false) {

@@ -37,9 +37,31 @@
 .project-folder-add { display: grid; gap: 4px; min-width: 0; }
 .create-project-form p { margin: 0; overflow-wrap: anywhere; }
 .create-project-form [data-folder-drafts]:empty { display: none; }
-.create-project-form .field { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; }
-.create-project-form .field + .field { margin-top: 8px; }
-.create-project-form .field legend { font-size: 13px; color: var(--secondary); }
+.project-folder-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.project-folder-card + .project-folder-card { margin-top: 8px; }
+.project-folder-card label { margin-top: 4px; }
+.project-folder-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.project-folder-line:first-child { font-size: 13px; color: var(--secondary); }
+.project-folder-line:first-child span { overflow-wrap: anywhere; }
+.project-folder-line [title] { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-folder-line button {
+  flex: none;
+  min-height: 32px;
+  border: none;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--ink2);
+  font: 13px var(--sans);
+  cursor: pointer;
+}
+.project-folder-line button:hover { color: var(--ink); text-decoration: underline; }
 .project-environment-menu { display: flex; gap: 8px; }
 .project-environment-menu select { min-width: 0; }
 

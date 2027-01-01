@@ -106,12 +106,12 @@ function dynamicOverrideHarness(choice, fallback) {
   return "";
 }
 
-function pickerHtml(id) {
+function pickerHtml(id, projectOnly) {
   return `<div class="project-agent-picker">
     <span id="${id}-label" class="create-label project-agent-picker-label">Project agent</span>
-    <button type="button" class="project-agent-picker-trigger" aria-expanded="false" aria-controls="${id}-popup" aria-labelledby="${id}-label ${id}-value">
+    <button type="button" class="project-agent-picker-trigger${projectOnly ? " select-face" : ""}" aria-expanded="false" aria-controls="${id}-popup" aria-labelledby="${id}-label ${id}-value">
       <span id="${id}-value" class="project-agent-picker-value"></span>
-      <span class="project-agent-picker-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+      ${projectOnly ? "" : `<span class="project-agent-picker-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>`}
     </button>
     <div id="${id}-popup" class="project-agent-picker-popup" role="group" aria-label="Project agent choices" hidden></div>
   </div>`;
@@ -194,7 +194,7 @@ export function mountProjectAgentPicker(host, options = {}) {
     return;
   }
   const id = `project-agent-picker-${++pickerCount}`;
-  host.innerHTML = pickerHtml(id);
+  host.innerHTML = pickerHtml(id, options.projectOnly);
   const trigger = host.querySelector("button");
   const value = host.querySelector(".project-agent-picker-value");
   const popup = host.querySelector(".project-agent-picker-popup");

@@ -1,6 +1,6 @@
 import { segment, verifiedMint } from "./bridge-http-contract.mjs";
 
-// The bridge ends an Opening that has not renewed ten seconds after it starts.
+// Renewal starts at least ten seconds before the Opening ends. Leave room for PATCH.
 const RENEWAL_BUDGET_MS = 8000;
 const END_TIMEOUT_MS = 2000;
 const RETRIED = new Set(["unauthorized", "network_error"]);
@@ -42,6 +42,11 @@ export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, h
     try {
       return await attempt();
     } catch (error) {
+      // A deployment can leave ingress answering 503, then 404. Let the
+      // bridge decide whether the existing Opening can continue in place.
+      // A lost move or a refusal still requires a successful retry.
+      if (error.status === 404 || error.status >= 500) return handle.mint;
+      if (!moves.length && ["network_error", "timeout"].includes(error.code)) return handle.mint;
       if (!RETRIED.has(error.code)) throw error;
       return attempt();
     }
@@ -63,7 +68,8 @@ export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, h
     const moves = [];
     try {
       const expected = Object.fromEntries(SAME_SIGN_IN.map((key) => [key, mint[key]]));
-      return verifiedMint(await requestTwice(handle, moves), expected, hostedOrigin);
+      const next = await requestTwice(handle, moves);
+      return next === mint ? mint : verifiedMint(next, expected, hostedOrigin);
     } catch (error) {
       // The caller closes the connection on any failure; it never waits for this.
       if (isActive(handle) && moves.length) void endSignIn(mint, moves.at(-1));

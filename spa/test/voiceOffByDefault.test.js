@@ -2,6 +2,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { resetHttpConnections, restoreHttpConnections } from "../src/core/httpConnections.js";
 import { mountVoiceSettings } from "../src/views/appSettings/voice.js";
 import { voiceController } from "../src/core/voiceAgent/controller.js";
 import { mountVoiceControls } from "../src/core/voiceAgent/controls.js";
@@ -42,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetVoiceRuntime();
+  resetHttpConnections();
   for (const cleanup of cleanups) cleanup();
   App.devices = [];
   document.head.innerHTML = "";
@@ -85,7 +87,12 @@ describe("the voice switch in App settings", () => {
   it("shows the controls once it is on, and still leaves the microphone alone until Start", async () => {
     await saveVoiceSettings(account, { enabled: true, provider });
     openApp();
-    await vi.waitFor(() => expect(document.querySelector('[data-voice-action="start"]')?.disabled).toBe(false));
+    // Voice mounts before the account's connection choices have been read.
+    const start = () => document.querySelector('[data-voice-action="start"]');
+    await vi.waitFor(() => expect(start()?.disabled).toBe(true));
+    expect(voiceController.state().canStart).toBe(false);
+    await restoreHttpConnections();
+    await vi.waitFor(() => expect(start()?.disabled).toBe(false));
     expect(getUserMedia).not.toHaveBeenCalled();
     expect(WebSocketFake).not.toHaveBeenCalled();
     await saveVoiceSettings(account, { enabled: false });

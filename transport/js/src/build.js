@@ -1,4 +1,4 @@
-// Build-owned additions wrap the byte-preserved imported transport API.
+// Build-owned secret helpers wrap the maintained transport API.
 export * from './index.js';
 import { sealSecretUploadWithSodium } from './secretsUpload.js';
 import { sealSecretEditWithSodium } from './secretEdit.js';

@@ -268,15 +268,15 @@ impl AuthorizationLease {
     pub fn deadline(&self) -> Option<Instant> {
         self.state.lock().unwrap().deadline
     }
-    /// Installs a renewal that reaches at least as far, so renewals landing
-    /// out of order never shorten the lifecycle. Retirement is never undone.
-    fn extend(&self, renewal: &AuthorizationLease) {
+    /// Late renewals cannot shorten a newer verified lifecycle. A decision
+    /// after an outage always replaces temporary authority, even if shorter.
+    fn renew(&self, renewal: &AuthorizationLease, mode: ResumeMode) {
         let renewed = renewal.state.lock().unwrap();
         let mut current = self.state.lock().unwrap();
         let reaches_further = renewed
             .deadline
             .is_none_or(|renewed| current.deadline.is_some_and(|current| renewed >= current));
-        if reaches_further {
+        if reaches_further || matches!(mode, ResumeMode::AfterOutage) {
             current.deadline = renewed.deadline;
             current.live = renewed.live.clone();
         }
@@ -593,6 +593,13 @@ pub struct ClientSessions {
     admission_hook: Mutex<Option<AdmissionHook>>,
 }
 
+#[derive(Clone, Copy)]
+enum ResumeMode {
+    Request,
+    Renew,
+    AfterOutage,
+}
+
 impl ClientSessions {
     // Opening-bound mutations use one lock order everywhere: output gate,
     // session state, active authorization state, then the session registry.
@@ -650,7 +657,16 @@ impl ClientSessions {
     }
     /// Renewal requires a newly verified proof of the exact HTTP family binding.
     pub fn resume(&self, caller: VerifiedCaller, id: &str) -> Result<SessionLease, SessionError> {
-        self.resume_inner(caller, id, true)
+        self.resume_inner(caller, id, ResumeMode::Renew)
+            .map(|(session, _)| session)
+    }
+
+    pub(crate) fn resume_after_outage(
+        &self,
+        caller: VerifiedCaller,
+        id: &str,
+    ) -> Result<SessionLease, SessionError> {
+        self.resume_inner(caller, id, ResumeMode::AfterOutage)
             .map(|(session, _)| session)
     }
     pub(crate) fn resume_with_request_authority(
@@ -658,14 +674,15 @@ impl ClientSessions {
         caller: VerifiedCaller,
         id: &str,
     ) -> Result<(SessionLease, RequestAuthorization), SessionError> {
-        self.resume_inner(caller, id, false)
+        self.resume_inner(caller, id, ResumeMode::Request)
     }
     fn resume_inner(
         &self,
         caller: VerifiedCaller,
         id: &str,
-        renew_lifecycle: bool,
+        mode: ResumeMode,
     ) -> Result<(SessionLease, RequestAuthorization), SessionError> {
+        let renew_lifecycle = !matches!(mode, ResumeMode::Request);
         if renew_lifecycle {
             self.reap_expired();
         }
@@ -710,7 +727,7 @@ impl ClientSessions {
             })),
         };
         if renew_lifecycle {
-            session.0.authorization.extend(&request_authorization);
+            session.0.authorization.renew(&request_authorization, mode);
         } else {
             #[cfg(test)]
             if let Some(hook) = self.admission_hook.lock().unwrap().clone() {

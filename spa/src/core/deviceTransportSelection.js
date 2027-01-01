@@ -46,7 +46,7 @@ const offerTypes = new Map([
   }],
   ["manual", {
     kind: "http", label: "Saved HTTPS address", operator: unknownOperator,
-    reader: `Connects to an HTTPS address you saved for this device. ${httpsPrivacy}`,
+    reader: `Connects to an HTTPS address you entered for this device. ${httpsPrivacy}`,
   }],
 ]);
 

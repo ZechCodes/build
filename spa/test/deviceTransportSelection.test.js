@@ -36,7 +36,7 @@ describe("selection from the committed device record", () => {
       selectedId: "manual", needsConsent: true,
       selection: { kind: "http", origin: personal, source: "manual", wssOnly: true },
     });
-    expect(migrated.selectedOption.reader).toContain("an HTTPS address you saved");
+    expect(migrated.selectedOption.reader).toContain("an HTTPS address you entered");
     expect(selectDeviceTransport(device(), manual, false, automatic).kind).toBe("webrtc");
     expect(connectionOptions(null, manual, false).selection.kind).toBe("blocked");
   });

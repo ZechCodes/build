@@ -249,14 +249,21 @@ impl Authority {
 
 async fn apply(root: PathBuf, opening: Opening, request: Value) -> Result<Value> {
     if request.get("action").and_then(Value::as_str) == Some("test") {
-        let (route, listener) = tokio::task::spawn_blocking(move || owner::stage(&root, request))
+        use super::tls::validation::ProfileError;
+        let staged = tokio::task::spawn_blocking(move || owner::stage(&root, request))
             .await
-            .map_err(|_| ())?
             .map_err(|_| ())?;
         if !opening.is_open() {
             return Err(());
         }
-        return Ok(probe::check(route, listener).await);
+        let reason = match staged {
+            Ok((route, listener)) => return Ok(probe::check(route, listener).await),
+            Err(ProfileError::Name) => "certificate_name",
+            Err(ProfileError::Expired) => "certificate_expired",
+            Err(ProfileError::Untrusted) => "certificate_untrusted",
+            Err(ProfileError::Other(_)) => return Err(()),
+        };
+        return Ok(json!({"reason":reason}));
     }
     tokio::task::spawn_blocking(move || {
         if !opening.is_open() {

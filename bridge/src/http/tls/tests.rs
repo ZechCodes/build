@@ -97,6 +97,7 @@ impl Fixture {
             clock(now),
             false,
         )
+        .map_err(String::from)
     }
 }
 

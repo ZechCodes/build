@@ -45,6 +45,8 @@ def test_tailscale_guide_starts_with_the_connection_check_before_optional_https(
         assert "install-service" not in html
         assert "--direct-termination --accept-direct" in html
         assert "connections profile add" in html
+        assert "--ca " in html
+        assert "Each browser or phone must also trust" in html
         assert "--bind 100.101.102.103:9443" in html
         assert "--origin https://bridge.tailNNNN.ts.net:9443" in html
         assert "Add by URL" in html

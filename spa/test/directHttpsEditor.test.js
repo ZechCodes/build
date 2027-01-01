@@ -72,7 +72,8 @@ it("reports the difference between a valid profile and a failed network check", 
   setup.mockResolvedValueOnce({ ok: false });
   press("test");
   await vi.waitFor(() => expect(get("[data-direct-save]").textContent).toMatch(/Save anyway/));
-  expect(document.body.textContent).toMatch(/network/);
+  expect(get("[data-direct-result]").textContent).toContain("can’t use this address until the bridge answers");
+  expect(get("[data-direct-save]").disabled).toBe(false);
 });
 
 it("prevents saving after a failed profile check and never renders raw errors", async () => {
@@ -205,3 +206,63 @@ it.each([{ reason: "in_use" }, { ok: false, reason: "in_use" }])(
     expect(setup).toHaveBeenCalledTimes(2);
   },
 );
+
+it("rechecks other devices before saving an unverified address", async () => {
+  const registeredElsewhere = vi.fn(() => false);
+  editor = mountDirectHttpsEditor(get("#editor"), "device", { setup, refresh, scope: () => "pair", registeredElsewhere });
+  await launch();
+  fill("host", "desk.example");
+  setup.mockResolvedValueOnce({ ok: false });
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-save]").disabled).toBe(false));
+  registeredElsewhere.mockReturnValue(true);
+  press("save");
+  expect(registeredElsewhere).toHaveBeenCalledWith(row.origin);
+  expect(get("[data-direct-result]").textContent).toContain("different device");
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  expect(setup).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["certificate_name", "doesn’t cover this domain or IP address"],
+  ["certificate_expired", "has expired"],
+  ["certificate_untrusted", "doesn’t trust"],
+])("explains %s only after negotiating certificate reasons", async (reason, message) => {
+  await launch({ ...listing, certificate_reasons: true });
+  fill("host", "desk.example");
+  setup.mockResolvedValueOnce({ reason });
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-test]").disabled).toBe(false));
+  expect(setup.mock.calls.at(-1)[1]).toMatchObject({ action: "test", certificate_reasons: true });
+  expect(get("[data-direct-result]").textContent).toContain(message);
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("Save anyway");
+});
+
+it.each([undefined, false, null, "true", 1])("uses the old bridge request and warning for support %s", async flag => {
+  await launch(flag === undefined ? listing : { ...listing, certificate_reasons: flag });
+  fill("host", "desk.example");
+  setup.mockRejectedValueOnce(new Error("unavailable"));
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-test]").disabled).toBe(false));
+  expect(setup.mock.calls.at(-1)[1]).not.toHaveProperty("certificate_reasons");
+  expect(get("[data-direct-status]").textContent).toContain("couldn’t verify this setup");
+  expect(get("[data-direct-save]").disabled).toBe(true);
+});
+
+it("keeps diagnostics off writes and handles an unknown reason without exposing it", async () => {
+  await launch({ ...listing, certificate_reasons: true });
+  fill("host", "desk.example");
+  setup.mockResolvedValueOnce({ reason: "/private/keys", ok: false });
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-test]").disabled).toBe(false));
+  expect(get("[data-direct-result]").textContent).toContain("couldn’t verify this setup");
+  expect(document.body.textContent).not.toContain("/private");
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  setup.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(listing);
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-save]").disabled).toBe(false));
+  press("save");
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(setup.mock.calls.at(-1)[1]).not.toHaveProperty("certificate_reasons");
+});

@@ -1,9 +1,9 @@
 //! Resolve the npm distribution from its package files. Never interpret a
 //! launcher or let a shebang choose an interpreter after discovery.
 
+use super::bounded_text;
 use std::fs;
-use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use semver::Version;
@@ -126,6 +126,8 @@ fn node_for(root: &Path, home: &Path, bins: &[PathBuf]) -> Option<PathBuf> {
     let prefix = root.parent()?.parent()?.parent()?;
     let preferred = if prefix.starts_with(home.join(".pi/agent/install/releases")) {
         Some(home.join(".local/share/pi-node/current/bin"))
+    } else if prefix.ends_with("libexec/lib") && prefix.ancestors().nth(4)?.ends_with("Cellar") {
+        Some(prefix.ancestors().nth(5)?.join("bin"))
     } else if prefix.ends_with("lib") {
         Some(prefix.parent()?.join("bin"))
     } else {
@@ -164,21 +166,6 @@ fn package_info(root: &Path, entry: &Path) -> Option<Package> {
     }
     let cli = bounded_text(entry, 64 * 1024)?;
     (cli.lines().next() == Some("#!/usr/bin/env node")).then_some(manifest)
-}
-
-fn bounded_text(path: &Path, limit: u64) -> Option<String> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > limit {
-        return None;
-    }
-    let mut text = String::new();
-    file.take(limit + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= limit).then_some(text)
 }
 
 #[cfg(test)]
@@ -267,7 +254,10 @@ mod tests {
         let wrapper = write(brew.join("bin/pi"), b"#!/bin/sh\nexit 1\n");
         let brew_entry = package(&brew.join("libexec/lib"));
         write(home.join("bin/node"), b"\x7fELF");
-        assert_eq!(find(home, &wrapper).unwrap().entry, brew_entry);
+        let brew_node = write(home.join("linuxbrew/bin/node"), b"\x7fELF");
+        let pi = find(home, &wrapper).unwrap();
+        assert_eq!(pi.entry, brew_entry);
+        assert_eq!(pi.program, brew_node);
         let unknown = write(home.join("other/bin/pi"), b"#!/usr/bin/env node\n");
         package(&home.join("other/libexec/lib"));
         assert!(find(home, &unknown).is_none());

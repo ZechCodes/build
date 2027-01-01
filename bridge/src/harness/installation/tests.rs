@@ -3,6 +3,19 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 
 fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    if path.ends_with(NPM_EXECUTABLE) {
+        let manifest = path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("package.json");
+        fs::write(
+            manifest,
+            r#"{"name":"@opencode/cli","version":"2.6.7","bin":{"opencode":"./bin/opencode.exe"}}"#,
+        )
+        .unwrap();
+    }
     std::fs::write(&path, contents).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     path
@@ -177,4 +190,41 @@ fn find_native(
         Ok(Some(Program::Native(path))) => Some(path),
         _ => None,
     }
+}
+
+#[test]
+fn opencode_npm_requires_its_own_manifest_and_declared_bin() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let entry = executable(
+        home.join(".local/lib/node_modules").join(NPM_EXECUTABLE),
+        b"\x7fELF",
+    );
+    let manifest = entry
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("package.json");
+    let search = search(home, OsStr::new(""));
+    for json in [
+        r#"{"name":"other","version":"2.6.7","bin":{"opencode":"./bin/opencode.exe"}}"#,
+        r#"{"name":"@opencode/cli","version":"2.6.7","bin":{"opencode":"other"}}"#,
+        r#"{"name":"@opencode/cli","version":"1.0.0","bin":{"opencode":"./bin/opencode.exe"}}"#,
+    ] {
+        fs::write(&manifest, json).unwrap();
+        assert_eq!(search.find(OpenCode), Err(Invalid));
+    }
+}
+
+#[test]
+fn an_unknown_pi_script_cannot_hide_a_known_native_install() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let wrapper = executable(home.join("first/pi"), b"#!/bin/sh\nexit 1");
+    let bin = home.join(".local/bin/pi");
+    let search = search(home, wrapper.parent().unwrap().as_os_str());
+    assert_eq!(search.find(PiRpc), Err(Invalid));
+    let pi = executable(bin, b"\x7fELF");
+    assert_eq!(search.find(PiRpc), Ok(Some(Program::Native(pi))));
 }

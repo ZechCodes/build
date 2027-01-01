@@ -16,7 +16,7 @@ class Plan:
 
 
 DEFAULT_PLAN = Plan(
-    id="invite_preview", name="Invite preview", invite_preview=True,
+    id="invite_preview", name="Invite-only alpha", invite_preview=True,
     turn_limit_bytes=10_000_000_000, tunnel_limit=3,
 )
 PLANS = {DEFAULT_PLAN.id: DEFAULT_PLAN}

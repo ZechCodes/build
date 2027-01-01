@@ -558,8 +558,8 @@ changing grants. Keep grant-aware versions during rollback once independent
 connections are active. Old versions can ignore denials, create tunnels
 automatically or retire assignments that depend on the new policy.
 
-The **Invite preview** plan includes 10 GB of TURN egress per UTC month
-and three hosted tunnel slots. These preview allowances are reported only.
+The **Invite-only alpha** plan includes 10 GB of TURN egress per UTC month
+and three hosted tunnel slots. These alpha allowances are reported only.
 Changing a role or plan grants no access to Skrift administration or tunnels.
 Override one field or several, keeping any omitted values. Use `default` on
 each field to remove the override and inherit the plan or its allowances.

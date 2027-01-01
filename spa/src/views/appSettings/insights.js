@@ -49,7 +49,7 @@ function planHtml(plan) {
   return `<div class="info-box" role="note">
     <span class="text-icon" aria-hidden="true">${ICON_INFO}</span>
     <div><strong>${esc(plan.name)}</strong>
-      <p>These limits are for the invite preview and may change.</p>
+      <p>These limits are for the invite-only alpha and may change.</p>
     </div>
   </div>`;
 }

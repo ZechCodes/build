@@ -91,7 +91,7 @@ reads `AccountPolicy.build_webrtc` (default true within those gates) and
 service. A null tunnel override inherits legacy `tunnel_access` or the
 [invite rollout](skriftapp/README.md#independent-grants-rollout). The
 migration leaves existing false policies denied for operator review. Neither
-the Build role nor the preview plan enables a service. Grant revisions are
+the Build role nor the alpha plan enables a service. Grant revisions are
 audited independently. The heartbeat combines revisions into a change hint
 that prompts another claim.
 
@@ -122,8 +122,8 @@ previous provisioning policy.
 
 ### Connection usage
 
-The issuer reports the **Invite preview** allowances of 10 GB of TURN egress
-per UTC month and three hosted tunnels. These preview limits may change.
+The issuer reports the **Invite-only alpha** allowances of 10 GB of TURN egress
+per UTC month and three hosted tunnels. These alpha limits may change.
 `skriftapp/buildapp/plans.py` resolves the plan and any per-account overrides
 from `AccountPolicy`. The Build role (member or admin), Skrift permissions,
 alpha membership, tunnel access and promotion revision are independent.

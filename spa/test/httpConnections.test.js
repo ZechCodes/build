@@ -129,7 +129,7 @@ it("restores terminal compatibility offline for the current account and endpoint
   App.devices = [];
   await restoreHttpConnections();
   project("https://127.0.0.1:8444", 2);
-  expect(cachedTerminalTransport(deviceId)).toBeUndefined();
+  expect(cachedTerminalTransport(deviceId)).toBe("unknown");
   expect(connectionOptionsFor(deviceId).selectedId).toBe("automatic");
 });
 

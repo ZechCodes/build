@@ -29,10 +29,10 @@ vi.mock("../src/core/httpConnections.js", async (importOriginal) => ({
   ...(await importOriginal()),
   canTryHttp: (id) => resolvedTransport(id).kind === "http" || !!resolvedTransport(id).automaticRoutes,
   usesHttp: (id) => resolvedTransport(id).kind === "http",
-  deviceTransportFor: (id) => resolvedTransport(id),
+  deviceTransportFor: (id, { existing } = {}) => http.refreshing && !existing
+    ? { kind: "blocked", key: "blocked", reason: "invalid_choice" } : resolvedTransport(id),
   chooseAutomaticRoute: (id, selection, route) => http.resolved.set(id, {
-    ...automaticPlan(selection.automaticRoutes.filter((item) => item.kind === "http"),
-      selection.automaticRoutes.find((item) => item.kind === "webrtc"), route),
+    ...route, automaticRoutes: selection.automaticRoutes, automaticKey: selection.automaticKey,
   }),
   httpEndpointFor: (...args) => http.endpoint(...args),
   rememberHttpTerminalMode: async () => {},
@@ -384,6 +384,22 @@ beforeEach(async () => {
   unsubscribe = subscribeFeed((snapshot) => (feed = snapshot));
 });
 
+it("does not start another Automatic candidate while a changed choice is being read", async () => {
+  const direct = { key: "home", source: "direct", kind: "http" };
+  const tunnel = { key: "tunnel", source: "hosted", kind: "http" };
+  http.resolved.set("dev-a", automaticPlan([direct, tunnel], { key: "webrtc", kind: "webrtc" }));
+  http.open.mockImplementation(() => new Promise(() => {}));
+  const connecting = connectDevice("dev-a").catch(error => error);
+  await vi.advanceTimersByTimeAsync(99);
+  http.refreshing = true;
+  try {
+    await vi.advanceTimersByTimeAsync(101);
+    expect(http.open).toHaveBeenCalledOnce();
+    expect(wire.openSession).not.toHaveBeenCalled();
+    expect(await connecting).toMatchObject({ message: "Automatic attempt superseded" });
+  } finally { http.refreshing = false; }
+});
+
 it.each([false, true])("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption (renewal %s)", async (turnRenewal) => {
   const direct = { key: "home", source: "direct", kind: "http" };
   const rtc = { key: "webrtc", kind: "webrtc" };
@@ -706,6 +722,19 @@ describe("racing a silent peer on a long wake", () => {
     vi.setSystemTime(Date.now() + away);
     window.dispatchEvent(new Event("focus"));
   };
+
+  it("leaves live WebRTC alone on wake when a tunnel is ready for the next fresh connection", async () => {
+    const old = await quietPeer();
+    const rtc = { key: "webrtc", kind: "webrtc" };
+    const tunnel = { key: "tunnel", kind: "http", source: "hosted" };
+    http.resolved.set("dev-a", { ...rtc, automaticKey: rtc.key, automaticRoutes: [tunnel, rtc] });
+    resume();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(contextFor("dev-a").session).toBe(old);
+    expect(openedFor("dev-a")).toHaveLength(1);
+    expect(http.open).not.toHaveBeenCalled();
+    expect(old.close).not.toHaveBeenCalled();
+  });
 
   it("adopts only after a fresh hello, without waiting for the old ping or a sync deadline", async () => {
     const old = await quietPeer();
@@ -2543,6 +2572,21 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(wire.openSession).not.toHaveBeenCalled();
   });
 
+  it("drops a live tunnel and never races or retries it after switching to encrypted only", async () => {
+    onlyLaptop();
+    devices[0].transport = { ...hostedOption, source: "hosted", rtc_allowed: false, assignment_revision: 7 };
+    const previous = { ...fakeSession("dev-a"), transport: "http" };
+    adoptDeviceConnection(previous);
+    http.saveOption.mockImplementation(async (id, option) => http.choices.set(id, choiceForOption(option)));
+    await expect(chooseDeviceTransport("dev-a", { option: { id: "automatic", encryptedOnly: true } })).rejects.toThrow(/end-to-end encrypted/);
+    expect(previous.close).toHaveBeenCalledOnce();
+    devices[0].transport.rtc_allowed = true;
+    await connectDevice("dev-a");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(wire.openSession).toHaveBeenCalled();
+    expect(http.open).not.toHaveBeenCalled();
+  });
+
   it("retires the old lifetime and retries only the newly pinned option", async () => {
     onlyLaptop();
     const previous = (await connectDevice("dev-a")).session;
@@ -2570,6 +2614,22 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(wire.openSession).toHaveBeenCalledOnce();
     expect(context.session).toBe(session);
     expect(session.close).not.toHaveBeenCalled();
+  });
+
+  it("keeps live WebRTC authoritative after a change notice leaves only encrypted Automatic", async () => {
+    onlyLaptop();
+    const session = (await connectDevice("dev-a")).session;
+    const events = await import("../src/core/changeEvents.js");
+    const dispatch = vi.spyOn(events, "dispatchChangeEvent").mockReturnValue(true);
+    http.resolved.set("dev-a", { kind: "webrtc", key: "webrtc", automaticKey: "automatic-e2ee", storageUnavailable: true });
+    http.onRemoteChoice("dev-a");
+    syncDeviceRecoveryPresence(App.devices);
+    await flush();
+    expect(session.close).not.toHaveBeenCalled();
+    expect(wire.openSession).toHaveBeenCalledOnce();
+    openedFor("dev-a")[0].onPush({ type: "state", revision: 1 });
+    expect(dispatch).toHaveBeenCalledWith({ type: "state", revision: 1 }, "dev-a");
+    expect(http.open).not.toHaveBeenCalled();
   });
 
   it("cancels an old dial when another tab changes the choice before greeting", async () => {
@@ -2665,7 +2725,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
     return { renew, patch };
   }
 
-  function serveHttpStream() {
+  function serveHttpStream({ greetingMs = 0 } = {}) {
     const issuer = "https://127.0.0.1:9443";
     const origin = "https://127.0.0.1:8443";
     const identity = { origin, deviceId: "dev-a", endpointEpoch: "endpoint", familyId: "family" };
@@ -2729,6 +2789,10 @@ describe("explicit HTTP selection with independent relay presence", () => {
         } });
         return new Response(stream, { headers: { "content-type": "text/event-stream" } });
       }
+      if (path === "/v1/session-greetings" && greetingMs) {
+        expect(headers.Authorization).toBe("Bearer fixture-bearer");
+        await new Promise(resolve => setTimeout(resolve, greetingMs));
+      }
       const result = path === "/v1/session-greetings" ? greeting
         : path === "/v1/board" ? { items: [{ id: "dev-a-row", title }] } : {};
       return json({ ok: true, result, bridge_epoch: "epoch" });
@@ -2755,6 +2819,29 @@ describe("explicit HTTP selection with independent relay presence", () => {
   };
 
   afterEach(() => vi.restoreAllMocks());
+
+  it("prefers an authenticated tunnel ready at 800 ms over WebRTC ready at 370 ms", async () => {
+    const id = "dev-a";
+    const fixture = serveHttpStream({ greetingMs: 800 });
+    const tunnel = { key: "tunnel", kind: "http", source: "hosted", wssOnly: true };
+    const rtc = { kind: "webrtc", key: "webrtc" };
+    slowMs.set(id, 270);
+    http.resolved.set(id, automaticPlan([tunnel], rtc, rtc));
+    const pending = connectDevice(id);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(fixture.openings).toHaveLength(1);
+    expect(wire.openSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(271);
+    const fallback = lastSession(id);
+    expect(fallback.call.mock.calls.some(([method]) => method === "session.hello")).toBe(true);
+    expect(contextFor(id)?.session).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(429);
+    expect(contextFor(id)?.session).toBeFalsy();
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).session.transportSource).toBe("hosted");
+    expect(fallback.closed).toBe(true);
+    expect(fixture.streams[0].signal.aborted).toBe(false);
+  });
 
   it.each(["refused", "stalled", "lost"])("keeps WebRTC when Automatic HTTPS is %s on a known device", async (failure) => {
     const id = "dev-a";
@@ -2810,15 +2897,17 @@ describe("explicit HTTP selection with independent relay presence", () => {
       const connecting = connectDevice(id).then((context) => {
         times.push(Math.round((performance.now() - start) * 10) / 10);
         expect(canAnswer(context)).toBe(true);
-        expect(context.session.transport === "http").toBe(home === "reachable");
+        // Only the first POST stalls. The second dial retries Direct
+        // before the earlier WebRTC fallback.
+        expect(context.session.transport === "http").toBe(home === "reachable" || (home === "stalled" && n === 1));
       });
       if (!measure) await vi.advanceTimersByTimeAsync(200);
       await connecting;
     }
     if (measure) process.stdout.write(JSON.stringify({ home, times }) + "\n");
-    else expect(times).toEqual({ none: [35, 35], stalled: [135, 35], reachable: [0, 0] }[home]);
-    expect(http.open.mock.calls.length).toBe({ none: 0, stalled: 1, reachable: 2 }[home]);
-    expect(wire.openPeerLink.mock.calls.length).toBe(home === "reachable" ? 0 : 2);
+    else expect(times).toEqual({ none: [35, 35], stalled: [135, 0], reachable: [0, 0] }[home]);
+    expect(http.open.mock.calls.length).toBe({ none: 0, stalled: 2, reachable: 2 }[home]);
+    expect(wire.openPeerLink.mock.calls.length).toBe({ none: 2, stalled: 1, reachable: 0 }[home]);
     if (measure) vi.useFakeTimers();
   });
 
@@ -2884,6 +2973,31 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(account.fetchIceServers).not.toHaveBeenCalled();
     expect(terminalRtc).not.toHaveBeenCalled();
     expect(feed.items.map(({ title }) => title)).toContain("Before background");
+  });
+
+  it("retires live HTTPS when a change read leaves only encrypted Automatic", async () => {
+    const fixture = serveHttpStream();
+    http.resolved.set("dev-a", { kind: "http", key: "tunnel", source: "hosted", wssOnly: true });
+    await connectDevice("dev-a");
+    http.resolved.set("dev-a", { kind: "webrtc", key: "webrtc", automaticKey: "automatic-e2ee", storageUnavailable: true });
+    http.onRemoteChoice("dev-a");
+    await flush();
+    expect(fixture.streams[0].signal.aborted).toBe(true);
+    expect(http.open).toHaveBeenCalledOnce();
+    expect(wire.openSession).toHaveBeenCalledOnce();
+  });
+
+  it("closes a withdrawn tunnel even when its retry retained the WebRTC-only dial key", async () => {
+    const fixture = serveHttpStream();
+    const rtc = { key: "webrtc", kind: "webrtc" };
+    const tunnel = { key: "tunnel", kind: "http", source: "hosted", wssOnly: true };
+    const original = automaticPlan([], rtc);
+    http.resolved.set("dev-a", { ...original, automaticRoutes: [tunnel, rtc] });
+    await connectDevice("dev-a");
+    expect(contextFor("dev-a").session.transportSource).toBe("hosted");
+    http.resolved.set("dev-a", original);
+    syncDeviceRecoveryPresence(App.devices);
+    expect(fixture.streams[0].signal.aborted).toBe(true);
   });
 
   it("retires a live HTTPS opening and forgets in-flight authority when the committed address rotates", async () => {

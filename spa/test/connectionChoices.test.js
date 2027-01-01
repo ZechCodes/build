@@ -53,23 +53,19 @@ it("carries the last hosted route through the update without treating the notice
   expect(read()).toMatchObject({ selectedId: "hosted", selection: { kind: "blocked" } });
 });
 
-it("never migrates a new assignment into Automatic, including after reload and sign-out", async () => {
+it("uses a new assignment without pinning it, including after reload and sign-out", async () => {
   await restoreHttpConnections();
   App.devices = [personal];
   expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "webrtc" } });
   App.devices = [hosted];
   await reload();
-  expect(deviceTransportFor(id).kind).toBe("blocked");
+  expect(deviceTransportFor(id).source).toBe("hosted");
   await selectConnectionOption(id, offer("hosted"));
   await selectConnectionOption(id, { id: "automatic" });
   resetHttpConnections();
   await wipeUiRecords();
   await restoreHttpConnections();
-  const request = vi.fn();
-  vi.stubGlobal("fetch", request);
-  expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "blocked" } });
-  await expect(httpEndpointFor(id, () => true)).rejects.toMatchObject({ code: "scope_ended" });
-  expect(request).not.toHaveBeenCalled();
+  expect(read()).toMatchObject({ selectedId: "automatic", selection: { source: "hosted" } });
 });
 
 it("persists explicit WebRTC, rejects stale picks and isolates the pairing and account", async () => {
@@ -83,10 +79,10 @@ it("persists explicit WebRTC, rejects stale picks and isolates the pairing and a
   await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
   await selectConnectionOption(id, offer("hosted"));
   App.devices = [{ ...hosted, transport_public_key_b64: "different" }];
-  expect(deviceTransportFor(id).kind).toBe("blocked");
+  expect(deviceTransportFor(id).source).toBe("hosted");
   App.devices = [hosted];
   await forgetHttpConnection(id);
-  expect(deviceTransportFor(id).kind).toBe("blocked");
+  expect(deviceTransportFor(id).source).toBe("hosted");
   signIn();
   App.devices = [];
   await restoreHttpConnections();
@@ -143,11 +139,34 @@ it("can reselect a saved address after leaving HTTPS on a legacy issuer", async 
   expect(offer("manual")).toBeUndefined();
 });
 
+it("excludes the last winning tunnel from restricted Automatic across restart and recovery", async () => {
+  const { chooseAutomaticRoute, rememberAutomaticRoute, canTryHttp } = await import("../src/core/httpConnections.js");
+  const paired = { ...hosted, pairing_generation: "a".repeat(64), transport: { ...hosted.transport, build_webrtc: true } };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const plan = deviceTransportFor(id);
+  const tunnel = plan.automaticRoutes.find(row => row.source === "hosted");
+  chooseAutomaticRoute(id, plan, tunnel);
+  await rememberAutomaticRoute(id, tunnel);
+  expect(deviceTransportFor(id).source).toBe("hosted");
+  await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
+  expect(deviceTransportFor(id).kind).toBe("webrtc");
+  await reload();
+  expect(read()).toMatchObject({ encryptedOnly: true, selectedId: "automatic", selection: { kind: "webrtc" } });
+  expect(canTryHttp(id)).toBe(false);
+  expect(() => chooseAutomaticRoute(id, plan, tunnel)).toThrow();
+  App.devices = [{ ...paired, transport: { ...paired.transport, build_webrtc: false, assignment_revision: 2 } }];
+  expect(deviceTransportFor(id)).toMatchObject({ kind: "blocked", reason: "no_encrypted_connection" });
+  await selectConnectionOption(id, { id: "automatic" });
+  await reload();
+  expect(deviceTransportFor(id).source).toBe("hosted");
+});
+
 it("will not retry an old selection after a switch, even through native discovery", async () => {
   App.devices = [hosted];
   await restoreHttpConnections();
   const stale = deviceTransportFor(id);
-  await selectConnectionOption(id, { id: "automatic" });
+  await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
   const discoverSaved = vi.fn();
   window.buildBridgeHttp = { discoverSaved };
   try {
@@ -314,7 +333,8 @@ it("preserves the live WebRTC dial when Automatic gains its first Direct address
   App.devices = [{ ...paired, http_endpoints: [direct] }];
   const selection = deviceTransportFor(id);
   expect(selection.automaticKey ?? selection.key).toBe(rtc.automaticKey ?? rtc.key);
-  expect(selection.automaticRoutes.map(route => route.kind)).toEqual(["webrtc", "http"]);
+  expect(selection.kind).toBe("webrtc");
+  expect(selection.automaticRoutes.map(route => route.kind)).toEqual(["http", "webrtc"]);
   App.devices[0].transport = { ...paired.transport, rtc_allowed: false };
   expect(deviceTransportFor(id).source).toBe("direct");
 });
@@ -336,7 +356,7 @@ it("distinguishes a WebRTC pin from Automatic after the first Direct address win
   expect(deviceTransportFor(id).key).not.toBe(winner.automaticKey);
 });
 
-it("keeps a successful Automatic hint in this pairing only, without overriding pins", async () => {
+it("keeps the live WebRTC winner but restores Direct first on the next dial without overriding pins", async () => {
   const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
   const named = {
     ...personal, pairing_generation: "a".repeat(64), http_endpoints: [
@@ -352,11 +372,11 @@ it("keeps a successful Automatic hint in this pairing only, without overriding p
   expect(deviceTransportFor(id)).toMatchObject({ key: "webrtc", automaticKey: initial.automaticKey });
   await rememberAutomaticRoute(id, rtc);
   await reload();
-  expect(deviceTransportFor(id).key).toBe("webrtc");
+  expect(deviceTransportFor(id).source).toBe("direct");
   await selectConnectionOption(id, offer("direct-" + named.http_endpoints[0].option_id));
   expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
   await selectConnectionOption(id, { id: "automatic" });
-  expect(deviceTransportFor(id).key).toBe("webrtc");
+  expect(deviceTransportFor(id).source).toBe("direct");
   App.devices = [{ ...named, pairing_generation: "b".repeat(64) }];
   expect(deviceTransportFor(id).source).toBe("direct");
   App.devices = [named];
@@ -426,4 +446,145 @@ it("holds one selected Direct address in the native client, across table order a
     expect(discoverSaved).toHaveBeenCalledWith(origin, { deviceId: id, fingerprint: "pin", optionId, endpointEpoch: "epoch", pairingGeneration });
     expect(close).toHaveBeenCalledWith("handle");
   } finally { delete window.buildBridgeHttp; }
+});
+
+it("keeps HTTP out of the dial plan while the saved restriction is loading", async () => {
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
+  resetHttpConnections();
+  const restoring = restoreHttpConnections();
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+  await restoring;
+  expect(read().encryptedOnly).toBe(true);
+});
+
+it.each(["local", "remote"])("retires a tunnel that won a retry under the original WebRTC-only key (%s switch)", async (tab) => {
+  const { rememberAutomaticRoute, chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  const paired = { ...personal, pairing_generation: "a".repeat(64) };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const initial = deviceTransportFor(id);
+  await rememberAutomaticRoute(id, initial);
+  App.devices = [{ ...paired, transport: { ...hosted.transport, build_webrtc: true } }];
+  const plan = deviceTransportFor(id);
+  expect(plan.automaticKey).toBe(initial.automaticKey);
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes.find(route => route.source === "hosted"));
+  const active = deviceTransportFor(id);
+  expect(active.source).toBe("hosted");
+  if (tab === "local") {
+    await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
+  } else {
+    const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+    await writeUiRecord(address, [{ deviceId: id, pairing: pairingOf(paired), writer: "other", choice: { id: "automatic-e2ee" } }]);
+    await vi.waitFor(() => expect(read().encryptedOnly).toBe(true));
+  }
+  expect(deviceTransportFor(id).kind).toBe("webrtc");
+  expect(deviceTransportFor(id).automaticKey).not.toBe(active.automaticKey);
+});
+
+it("stops a default tunnel on a failed settings reread, then restores the saved restriction", async () => {
+  const store = await import("../src/core/localUiStore.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  const { onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  await restoreHttpConnections();
+  App.devices = [hosted];
+  expect(deviceTransportFor(id).source).toBe("hosted");
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const changed = vi.fn(() => deviceTransportFor(id).kind);
+  const stop = onConnectionChoicesChanged(changed);
+  const spy = vi.spyOn(store, "readUiRecord").mockRejectedValueOnce(new Error("store unavailable"));
+  try {
+    await writeUiRecord(address, [{ deviceId: id, pairing: pairingOf(hosted), writer: "other", choice: { id: "automatic-e2ee" } }]);
+    await vi.waitFor(() => expect(changed).toHaveReturnedWith("blocked"));
+    await restoreHttpConnections();
+    expect(read()).toMatchObject({ encryptedOnly: true, selection: { kind: "blocked" } });
+  } finally { spy.mockRestore(); stop(); }
+});
+
+it("retries a failed first settings read without overriding a saved pin", async () => {
+  const store = await import("../src/core/localUiStore.js");
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  resetHttpConnections();
+  const original = store.readUiRecord;
+  const spy = vi.spyOn(store, "readUiRecord");
+  spy.mockImplementation((address, options) => options?.strict ? Promise.reject(new Error("unavailable")) : original(address, options));
+  try {
+    await expect(restoreHttpConnections()).rejects.toThrow("unavailable");
+    expect(deviceTransportFor(id).kind).toBe("blocked");
+  } finally { spy.mockRestore(); }
+  await restoreHttpConnections();
+  expect(read().selectedId).toBe("personal");
+});
+
+it("keeps the restricted dial key separate when another tab switches off, a tunnel wins, then it switches on again", async () => {
+  const { rememberAutomaticRoute, chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  const paired = { ...hosted, transport: { ...hosted.transport, build_webrtc: true }, pairing_generation: "a".repeat(64) };
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const switchInOtherTab = async (enabled) => {
+    const choice = { id: enabled ? "automatic-e2ee" : "automatic" };
+    await writeUiRecord(address, [{ deviceId: id, pairing: pairingOf(paired), writer: "other", choice }]);
+    await vi.waitFor(() => expect(read().encryptedOnly).toBe(enabled));
+  };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  await switchInOtherTab(true);
+  await rememberAutomaticRoute(id, deviceTransportFor(id));
+  await switchInOtherTab(false);
+  const plan = deviceTransportFor(id);
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes.find(route => route.source === "hosted"));
+  const active = deviceTransportFor(id);
+  expect(active.source).toBe("hosted");
+  await switchInOtherTab(true);
+  expect(deviceTransportFor(id).automaticKey).not.toBe(active.automaticKey);
+});
+
+it.each([undefined, "a".repeat(64)])("preserves live WebRTC but starts the next dial with a new tunnel (generation %s)", async (generation) => {
+  const { rememberAutomaticRoute, chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const paired = { ...personal, pairing_generation: generation };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const live = deviceTransportFor(id);
+  await rememberAutomaticRoute(id, live);
+  App.devices = [{ ...paired, transport: { ...hosted.transport, build_webrtc: true } }];
+  const plan = deviceTransportFor(id);
+  expect(plan).toMatchObject({ kind: "webrtc", automaticKey: live.automaticKey });
+  expect(plan.automaticRoutes.map(route => route.key)).toEqual([expect.any(String), "webrtc"]);
+  expect(plan.automaticRoutes[0].source).toBe("hosted");
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes[1]);
+  expect(deviceTransportFor(id).kind).toBe("webrtc");
+  expect(deviceTransportFor(id).automaticRoutes[0].source).toBe("hosted");
+  await reload();
+  expect(deviceTransportFor(id).source).toBe("hosted");
+  await selectConnectionOption(id, offer("webrtc"));
+  expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
+});
+
+it("keeps a live WebRTC fallback when the last tunnel disappears", async () => {
+  const { chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const paired = { ...personal, pairing_generation: "a".repeat(64) };
+  App.devices = [{ ...paired, transport: { ...hosted.transport, build_webrtc: true } }];
+  await restoreHttpConnections();
+  const plan = deviceTransportFor(id);
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes.find(route => route.kind === "webrtc"));
+  App.devices = [paired];
+  expect(deviceTransportFor(id)).toMatchObject({ kind: "webrtc", automaticKey: plan.automaticKey });
+  expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
+});
+
+it("saves a pick across an identical presence refresh but rejects a changed policy during the write", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  const pick = selectConnectionOption(id, offer("webrtc"));
+  App.devices = [structuredClone(personal)];
+  await pick;
+  expect(read().selectedId).toBe("webrtc");
+  const changed = selectConnectionOption(id, offer("personal"));
+  App.devices = [{ ...personal, transport: { ...personal.transport, origin: "https://other.example" } }];
+  await expect(changed).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selectedId).toBe("webrtc");
 });

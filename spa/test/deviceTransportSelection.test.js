@@ -88,7 +88,7 @@ describe("selection from the committed device record", () => {
       selectedId: id, needsConsent: true, selection: { key: model.selection.key },
     });
     expect(connectionOptions(record, null, true, automatic)).toMatchObject({
-      selectedId: "automatic", selection: { kind: "blocked", reason: "choose_connection" },
+      selectedId: "automatic", selection: id === "hosted" ? { source: "hosted" } : { kind: "blocked", reason: "choose_connection" },
     });
   });
 
@@ -194,16 +194,40 @@ describe("registered HTTPS addresses", () => {
       expect(option.reader).not.toEqual(direct.reader);
     }
   });
-  it("orders only ready Direct addresses and allowed WebRTC for Automatic", () => {
+  it("includes only ready Direct, WebRTC and assigned Build tunnel options in Automatic", () => {
     const unknown = { ...office, termination: "unknown" };
     const record = listing([home, unknown], { transport: { ...hostedRoute, rtc_allowed: true } });
     const auto = connectionOptions(record, manual, true, automatic).selection;
     expect(auto).toMatchObject({ kind: "http", origin: home.origin });
-    expect(auto.automaticRoutes.map((route) => route.source ?? route.kind)).toEqual(["direct", "webrtc"]);
-    expect(model([home, office]).selection.automaticRoutes.map((route) => route.origin)).toEqual([home.origin, office.origin]);
-    expect(model([unknown]).selection.kind).toBe("blocked");
+    expect(auto.automaticRoutes.map((route) => route.source ?? route.kind)).toEqual(["direct", "hosted", "webrtc"]);
+    expect(model([home, office]).selection.automaticRoutes.map((route) => route.origin)).toEqual([home.origin, office.origin, hosted]);
+    expect(model([unknown]).selection.source).toBe("hosted");
     expect(model([home], { id: "webrtc" }).selection.kind).toBe("blocked");
     expect(model([home], choiceForOption(rowFor(model([home]), homeId))).selection.automaticRoutes).toBeUndefined();
+  });
+  it("requires encryption before consulting history, even on a legacy or misleading registration", () => {
+    const restricted = choiceForOption({ id: "automatic", encryptedOnly: true });
+    expect(restricted).toEqual({ id: "automatic-e2ee" });
+    const named = { ...home, origin: "https://studio.tail123.ts.net", encrypted: true };
+    const record = listing([named], { transport: { ...hostedRoute, build_webrtc: true, encrypted: true } });
+    const resolve = () => connectionOptions(record, manual, true, restricted);
+    const plan = resolve();
+    expect(plan).toMatchObject({ selectedId: "automatic", encryptedOnly: true, selection: { kind: "webrtc" } });
+    expect(plan.selection.automaticRoutes).toBeUndefined();
+    expect(plan.options.map(row => [row.source, row.endToEnd])).toEqual([
+      ["webrtc", true], ["direct", false], ["hosted", false], ["manual", false],
+    ]);
+    record.transport.build_webrtc = false;
+    expect(resolve().selection).toMatchObject({ kind: "blocked", reason: "no_encrypted_connection" });
+    expect(connectionOptions(record, manual, true, { id: "automatic-future" }).selection.kind).toBe("blocked");
+    expect(connectionOptions(record, manual, true, automatic).selection.source).toBe("direct");
+  });
+
+  it("never makes setup, unverified tunnel assignments or personal addresses automatic", () => {
+    for (const change of [{ assignment_revision: null }, { origin: null }, { reason: "provisioning" }, { source: "personal", assignment_revision: null }]) {
+      const record = listing([], { transport: { ...hostedRoute, ...change } });
+      expect(connectionOptions(record, manual, true, automatic).selection.kind).toBe("blocked");
+    }
   });
   it("lists Direct addresses alongside the hosted tunnel and keeps the pin across a certificate renewal", () => {
     const before = model([home, office]);
@@ -248,13 +272,13 @@ describe("registered HTTPS addresses", () => {
 it("allows Automatic to fall back to WebRTC after hosted readiness without moving a tunnel pin", () => {
   const record = device({ ...hostedRoute, build_webrtc: true });
   const model = connectionOptions(record, null, true, automatic);
-  expect(model.selection.kind).toBe("webrtc");
+  expect(model.selection.automaticRoutes.map(route => route.source ?? route.kind)).toEqual(["hosted", "webrtc"]);
   expect(rowFor(model, "webrtc").state).toBe("ready");
   const pin = choiceForOption(rowFor(model, "hosted"));
   expect(selectDeviceTransport(record, null, true, pin)).toMatchObject({ kind: "http", origin: hosted });
 });
 
-it("keeps a WebRTC pin on denial or downgrade and never promotes an independent offer to HTTPS", () => {
+it("keeps a WebRTC pin on denial or downgrade while Automatic prefers an existing tunnel", () => {
   const pin = { id: "webrtc" };
   for (const transport of [hostedRoute, { ...hostedRoute, rtc_allowed: true, build_webrtc: false },
     { ...hostedRoute, build_webrtc: "true" }]) {
@@ -264,7 +288,7 @@ it("keeps a WebRTC pin on denial or downgrade and never promotes an independent 
   }
   const current = device({ ...hostedRoute, build_webrtc: true });
   expect(connectionOptions(current, null, true)).toMatchObject({
-    selectedId: "automatic", selection: { kind: "webrtc" },
+    selectedId: "automatic", selection: { source: "hosted" },
   });
 });
 

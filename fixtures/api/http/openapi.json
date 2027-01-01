@@ -4718,7 +4718,7 @@
                       "ok": true,
                       "result": {
                         "agent_id": "agent-2",
-                        "inbox_pinned": true
+                        "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
                       }
                     }
                   }
@@ -28733,7 +28733,7 @@
                           "watched": true,
                           "read_through": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C50",
                           "watch_started_after": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C51",
-                          "inbox_pinned": true
+                          "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
                         }
                       }
                     }

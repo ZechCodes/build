@@ -95,8 +95,17 @@ export function deviceDirectories(rows, held, deviceId, snapshot = false) {
     projects: mergeList(held("projects"), projects, deletedKeys(rows, "project"), (project) => project.id || project.project_id, snapshot),
     workspaces: mergeList(held("workspaces"), workspaces, deletedKeys(rows, "workspace"), (workspace) => workspace.id, snapshot),
   };
+  clearAbsentSuspensionSizes(rows, result.workspaces);
   clearRetiredDirectoryFields(rows, result);
   return result;
+}
+
+function clearAbsentSuspensionSizes(rows, workspaces) {
+  for (const workspace of workspaces) {
+    if (!Object.hasOwn(workspace, "suspension_size")) continue;
+    const row = rows.get(deviceRecordId("workspace", workspace.id))?.row;
+    if (row && !Object.hasOwn(row, "suspension_size")) delete workspace.suspension_size;
+  }
 }
 
 export function deviceProjectReplica(rows, project, held) {

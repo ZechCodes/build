@@ -6368,8 +6368,9 @@ Held-trash figures still describe the allocation being held. A completed
 suspend reports the sum of retained and freed space as its before size.
 The project agent uses `suspend_workspace` for work it may return to,
 `reclaim_workspace` for finished work, and `resume_workspace` to reopen the
-existing checkout. `list_workspaces` and `workspace.list` carry the suspended
-status and space figures.
+existing checkout. `list_workspaces`, `workspace.list` and device sync carry
+the same suspended status and space figures. The restore journal stays in the
+local workspace manifest.
 
 The workspace manifest retains its original identity, paths, settings and
 conversation ownership. A suspension journal records each checkout, its source

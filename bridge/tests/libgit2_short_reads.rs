@@ -1,8 +1,9 @@
 //! libgit2 when an agent cuts a pack short while it is being read (#901).
 //!
 //! Both patches are inside libgit2, out of reach of its public API. So this
-//! binary supplies the `read` and `pread` that libgit2's C code links to, and
-//! looks at the window cache's own counter.
+//! binary supplies the `read` and `pread` that libgit2's C code links to,
+//! including glibc's fortified variants, and looks at the window cache's own
+//! counter.
 #![cfg(target_os = "linux")]
 
 use std::cell::Cell;
@@ -51,6 +52,46 @@ unsafe extern "C" fn pread(fd: c_int, buffer: *mut c_void, count: usize, offset:
     cut(count, || unsafe {
         libc::syscall(libc::SYS_pread64, fd, buffer, count, offset)
     })
+}
+
+// With _FORTIFY_SOURCE, glibc can emit calls to these symbols when the C
+// caller's buffer size is known but its requested length is dynamic.
+#[cfg(target_env = "gnu")]
+fn check_buffer(count: usize, buffer_len: usize) {
+    extern "C" {
+        fn __chk_fail() -> !;
+    }
+    if count > buffer_len {
+        // SAFETY: glibc's fortification failure handler takes no arguments.
+        unsafe { __chk_fail() }
+    }
+}
+
+#[cfg(target_env = "gnu")]
+#[no_mangle]
+unsafe extern "C" fn __read_chk(
+    fd: c_int,
+    buffer: *mut c_void,
+    count: usize,
+    buffer_len: usize,
+) -> isize {
+    check_buffer(count, buffer_len);
+    // SAFETY: validated the bound before forwarding the caller's arguments.
+    unsafe { read(fd, buffer, count) }
+}
+
+#[cfg(target_env = "gnu")]
+#[no_mangle]
+unsafe extern "C" fn __pread_chk(
+    fd: c_int,
+    buffer: *mut c_void,
+    count: usize,
+    offset: i64,
+    buffer_len: usize,
+) -> isize {
+    check_buffer(count, buffer_len);
+    // SAFETY: validated the bound before forwarding the caller's arguments.
+    unsafe { pread(fd, buffer, count, offset) }
 }
 
 extern "C" {

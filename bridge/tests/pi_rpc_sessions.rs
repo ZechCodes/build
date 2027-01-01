@@ -1,7 +1,9 @@
 //! Pi through Build's real frame handler, durable chat and scoped MCP.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "project_bridge/native_fixture.rs"]
+mod native_fixture;
 mod project_bridge;
 
 #[path = "pi_rpc/session_provider.rs"]
@@ -75,7 +77,7 @@ fn run_in_clean_home(scenario: &str) {
     let root = tempfile::Builder::new()
         .prefix(PREFIX)
         .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in("/var/tmp")
+        .tempdir_in(native_fixture::scratch())
         .unwrap();
     let home = root.path().canonicalize().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap());
@@ -105,7 +107,7 @@ fn run_in_clean_home(scenario: &str) {
         let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
             .unwrap();
         child.env("PATH", path).env("BRIDGE_PI_BIN", bin.join("pi"));
-    } else if scenario != "production" {
+    } else if scenario != "production" || cfg!(target_os = "macos") {
         let native =
             std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path"))
                 .unwrap();
@@ -131,6 +133,8 @@ fn native_pi_sessions_child() {
         .map(PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
     if scenario == "production" {
+        #[cfg(target_os = "macos")]
+        native_fixture::install(&root, "BUILD_TEST_PI", ".local/bin/pi");
         return production(&root, &exe, None);
     }
     if scenario == "production-node" {
@@ -159,7 +163,7 @@ fn native_pi_sessions_child() {
 fn fresh_child_home() -> PathBuf {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert_eq!(home.canonicalize().unwrap(), home);
-    assert!(home.starts_with("/var/tmp"));
+    native_fixture::check_root(&home);
     assert!(home
         .file_name()
         .unwrap()
@@ -245,7 +249,7 @@ fn dev_setting(root: &Path, exe: &Path, native: &Path) {
     let provider = Provider::start();
     let repo = init_repo(root);
     configure(root, &repo, &provider.address);
-    let outside = tempfile::tempdir_in("/var/tmp").unwrap();
+    let outside = tempfile::tempdir_in(native_fixture::scratch()).unwrap();
     assert_fixture_rejects_external_home(root, exe, outside.path());
     assert_invalid_dev_executable_is_unavailable(root, exe);
 

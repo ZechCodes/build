@@ -1,9 +1,11 @@
 //! Native OpenCode plus the real Build frame handler, store and scoped MCP.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "opencode_sessions/mcp_creation.rs"]
 mod mcp_creation;
+#[path = "project_bridge/native_fixture.rs"]
+mod native_fixture;
 mod project_bridge;
 #[path = "opencode_sessions/subagents.rs"]
 mod subagents;
@@ -482,6 +484,10 @@ fn opencode_sessions_child() {
         return;
     };
     let root = fresh_child_home();
+    #[cfg(target_os = "macos")]
+    if scenario == "production" {
+        native_fixture::install(&root, "BUILD_TEST_OPENCODE", ".opencode/bin/opencode");
+    }
     let binary = std::env::var_os("BUILD_TEST_BRIDGE_BIN")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
@@ -507,7 +513,7 @@ fn opencode_sessions_child() {
 fn fresh_child_home() -> std::path::PathBuf {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
     assert_eq!(home.canonicalize().unwrap(), home);
-    assert!(home.starts_with("/tmp") || home.starts_with("/var/tmp"));
+    native_fixture::check_root(&home);
     assert!(home
         .file_name()
         .unwrap()
@@ -525,7 +531,7 @@ fn fresh_child_home() -> std::path::PathBuf {
 }
 
 fn run_in_clean_home(scenario: &str) {
-    let scratch = std::path::Path::new("/var/tmp");
+    let scratch = native_fixture::scratch();
     if let Some(home) = std::env::home_dir().and_then(|home| home.canonicalize().ok()) {
         assert!(
             !scratch.starts_with(home),
@@ -555,6 +561,13 @@ fn run_in_clean_home(scenario: &str) {
         .env(CHILD, scenario)
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
         .env("OPENCODE_DISABLE_FILEWATCHER", "1");
+    #[cfg(target_os = "macos")]
+    if scenario == "production" {
+        command.env(
+            "BUILD_TEST_OPENCODE",
+            std::env::var_os("BUILD_TEST_OPENCODE").unwrap(),
+        );
+    }
     if scenario != "production" {
         let native = std::env::var_os("BUILD_TEST_OPENCODE").expect("set the native binary path");
         if scenario == "dev-discover" {

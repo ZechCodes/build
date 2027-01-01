@@ -199,8 +199,9 @@ channel, direction, replay and unknown fields before admission. A challenge is c
 app key remains inside the carrier codec. Do not pass voice through `RidingChannel::accept`, register a
 new app route or treat a client LAN hint, DTLS channel label or outer routing field as authorization.
 
-After proof, carry voice on the authenticated peer under DTLS, including through TURN. Preserve
-Build's existing RTC envelope requirements for the selected codec. No new voice-only key or seal.
+After proof, carry voice on the authenticated peer under DTLS alone, including through TURN (#2186), when the
+greeting offers `payload_protocols: ["dtls-json-v1"]` and the sealed proof asks for it. Otherwise voice stays under
+the app session envelope. No new voice-only key or seal.
 
 **One slot.** `voice/` lives beside the execution service. Inject one process-wide handle at startup
 like `app/rtc.rs::PeersSlot`. Use a short slot reservation and isolated bounded async I/O. No

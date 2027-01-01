@@ -1,4 +1,4 @@
-//! One optional encrypted byte lane beside a verified peer's app carrier.
+//! One optional byte lane beside a verified peer's app carrier.
 
 mod budget;
 mod transfer;
@@ -65,8 +65,11 @@ impl PeerAssets {
         let mut state = self.state.lock().unwrap();
         if !state.retired {
             state.app = Some(app);
-            greeting["asset_datachannel"] =
-                json!({"version": 1, "binding": self.binding.simple().to_string()});
+            greeting["asset_datachannel"] = json!({
+                "version": 1,
+                "binding": self.binding.simple().to_string(),
+                "payload_protocols": [wire::CLEAR_PROTOCOL],
+            });
         }
     }
 
@@ -119,9 +122,10 @@ async fn serve(
 ) -> Option<()> {
     let first = next_packet(channel.as_ref()).await?;
     let (app, mut wire) = peer.grant()?;
-    if !matches!(wire.receive(&first), Some((0, Control::Bind))) {
+    let Some((0, Control::Bind { payload_protocol })) = wire.receive(&first) else {
         return None;
-    }
+    };
+    let accepted = Accepted::of(payload_protocol.as_deref())?;
     let mut line = Line {
         channel: channel.as_ref(),
         app_channel,
@@ -130,13 +134,42 @@ async fn serve(
         app,
         wire,
     };
-    line.control(0, json!({"type": "bound"})).await?;
+    line.control(0, accepted.reply()).await?;
+    if accepted == Accepted::Clear {
+        line.wire.go_clear();
+    }
     let opening = line.app.opening();
     let mut downloads = Downloads::default();
     tokio::select! {
         biased;
         _ = opening.closed() => None,
         answer = downloads.run(&mut line) => answer,
+    }
+}
+
+/// What an authenticated bind asked its channel to carry afterwards.
+#[derive(Clone, Copy, PartialEq)]
+enum Accepted {
+    Sealed,
+    Clear,
+}
+
+impl Accepted {
+    /// Nothing for a protocol this bridge never offered: that client is refused,
+    /// not served sealed.
+    fn of(payload_protocol: Option<&str>) -> Option<Self> {
+        match payload_protocol {
+            None => Some(Self::Sealed),
+            Some(wire::CLEAR_PROTOCOL) => Some(Self::Clear),
+            Some(_) => None,
+        }
+    }
+
+    fn reply(self) -> Value {
+        match self {
+            Self::Sealed => json!({"type": "bound"}),
+            Self::Clear => json!({"type": "bound", "payload_protocol": wire::CLEAR_PROTOCOL}),
+        }
     }
 }
 

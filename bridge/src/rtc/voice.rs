@@ -7,8 +7,10 @@
 //! idle again after each voice session.
 
 mod admission;
+mod wire;
 
 use std::{
+    future::Future,
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -20,16 +22,18 @@ use std::{
 
 use futures_util::{sink, stream, Sink, SinkExt, Stream, StreamExt};
 use serde_json::{json, Value};
-use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::time::{sleep, Instant};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use webrtc::data_channel::{DataChannel, DataChannelEvent};
 
+use super::binding::CLEAR_PROTOCOL;
 use super::chunk;
 use crate::carrier::voice_codec::VoiceCodec;
 use crate::carrier::{CarrierHandle, FrameIntake, SessionSender};
 use crate::voice::{VoiceSelection, VoiceService};
 use admission::{Admission, Admitted, ClientMessage, ServerMessage, Step};
+use wire::{ClearPayloads, VoiceWire};
 
 /// The channel's label and the id both ends agreed, after `app` and `term`.
 pub(crate) const VOICE_CHANNEL: (&str, u16) = ("voice", 2);
@@ -47,14 +51,21 @@ const DRAIN_POLL: Duration = Duration::from_millis(10);
 /// Only a client that keeps asking and never reads gets there.
 const BUFFERED_MOST: usize = BUFFERED_HIGH + 2 * MESSAGE_BYTES;
 
-/// How a greeting tells the client this channel exists and what it speaks.
+/// How a greeting tells the client this channel exists, what it speaks and how
+/// else than sealed a session's messages may travel. Clients that predate the
+/// list ignore it and stay sealed.
 fn descriptor() -> Value {
-    json!({"version": 1, "protocol": crate::voice::PROTOCOL})
+    json!({
+        "version": 1,
+        "protocol": crate::voice::PROTOCOL,
+        "payload_protocols": [CLEAR_PROTOCOL],
+    })
 }
 
 /// Asked for every message: the opening this peer serves now.
 type Sender = Arc<dyn Fn() -> Option<SessionSender> + Send + Sync>;
 type Texts = Pin<Box<dyn Stream<Item = String> + Send>>;
+type PartSend = Pin<Box<dyn Future<Output = bool> + Send>>;
 
 struct Offer {
     legacy: Option<VoiceSelection>,
@@ -171,15 +182,16 @@ impl Drop for VoiceChannel {
 /// Returns when the channel closed or carried something it never should.
 async fn serve(channel: Arc<dyn DataChannel>, voice: &PeerVoice, sender: Sender) {
     let mut admission = Admission::new(crate::bridge_epoch::current());
+    let wire = VoiceWire::default();
     let mut texts = channel_texts(channel.clone());
     while let Some(text) = next_text(voice, &mut texts).await {
         let Some(grant) = sender().and_then(|sender| voice.grant(&sender)) else {
             return;
         };
-        let Some(message) = admission::read(&grant.codec, &text) else {
+        let Some(message) = wire.read(&grant.codec, &text) else {
             return;
         };
-        let line = Line::new(&channel, voice, &grant);
+        let line = Line::new(&channel, voice, &grant, &wire);
         let carries =
             match admission.step(message, &grant.codec, Instant::now(), grant.legacy.as_ref()) {
                 Step::Nothing => true,
@@ -216,9 +228,13 @@ async fn converse(
         destination,
         legacy,
         local_debug,
+        payloads,
     }: Admitted,
 ) -> bool {
     let voice = &line.voice.service;
+    if !line.accept(&attempt, payloads).await {
+        return false;
+    }
     if local_debug && !voice.supports_debug() {
         return line.end(&attempt, None).await;
     }
@@ -280,18 +296,30 @@ struct Line<'a> {
     voice: &'a PeerVoice,
     codec: &'a VoiceCodec,
     app: &'a SessionSender,
+    wire: &'a VoiceWire,
+    /// The part being handed to the channel. It outlives an abandoned send, and
+    /// goes ahead of whatever is sent next: a plain message that was counted
+    /// but never left would make the following one unreadable.
+    sending: AsyncMutex<Option<PartSend>>,
     /// Set while a message is part sent: a send abandoned then has left the
     /// client a reassembly that cannot finish.
     torn: AtomicBool,
 }
 
 impl<'a> Line<'a> {
-    fn new(channel: &'a Arc<dyn DataChannel>, voice: &'a PeerVoice, grant: &'a Granted) -> Self {
+    fn new(
+        channel: &'a Arc<dyn DataChannel>,
+        voice: &'a PeerVoice,
+        grant: &'a Granted,
+        wire: &'a VoiceWire,
+    ) -> Self {
         Self {
             channel,
             voice,
             codec: &grant.codec,
             app: &grant.app,
+            wire,
+            sending: AsyncMutex::default(),
             torn: AtomicBool::new(false),
         }
     }
@@ -302,6 +330,19 @@ impl<'a> Line<'a> {
 
     fn is_torn(&self) -> bool {
         self.torn.load(Ordering::Relaxed)
+    }
+
+    /// Tell a client that asked for plain frames that they start now. True at
+    /// once for one that did not.
+    async fn accept(&self, attempt: &str, payloads: Option<ClearPayloads>) -> bool {
+        let Some(payload_protocol) = payloads else {
+            return true;
+        };
+        self.reply(ServerMessage::Accepted {
+            attempt,
+            payload_protocol,
+        })
+        .await
     }
 
     async fn end(&self, attempt: &str, code: Option<&'static str>) -> bool {
@@ -333,13 +374,18 @@ impl<'a> Line<'a> {
         message: ServerMessage<'_>,
         selection: Option<&VoiceSelection>,
     ) -> Option<()> {
+        let mut sending = self.sending.lock().await;
+        finish(&mut sending).await?;
         self.can_send(selection)?;
-        let sealed = self.codec.seal(serde_json::to_value(message).ok()?)?;
-        let parts = chunk::split(&sealed);
+        let text = self.wire.write(self.codec, &message)?;
+        let parts = chunk::split(&text);
         self.torn.store(parts.len() > 1, Ordering::Relaxed);
-        for part in parts {
-            self.can_send(selection)?;
-            self.channel.send_text(&part).await.ok()?;
+        for (index, part) in parts.into_iter().enumerate() {
+            if index > 0 {
+                self.can_send(selection)?;
+            }
+            *sending = Some(part_send(self.channel.clone(), part));
+            finish(&mut sending).await?;
         }
         self.torn.store(false, Ordering::Relaxed);
         Some(())
@@ -349,6 +395,20 @@ impl<'a> Line<'a> {
         (self.is_live() && selection.is_none_or(|selection| selection.ensure_current().is_ok()))
             .then_some(())
     }
+}
+
+fn part_send(channel: Arc<dyn DataChannel>, part: String) -> PartSend {
+    Box::pin(async move { channel.send_text(&part).await.is_ok() })
+}
+
+/// See an already started part into the channel.
+async fn finish(sending: &mut Option<PartSend>) -> Option<()> {
+    let Some(part) = sending.as_mut() else {
+        return Some(());
+    };
+    let sent = part.await;
+    *sending = None;
+    sent.then_some(())
 }
 
 /// One voice session's messages over the channel, as the socket the voice
@@ -392,7 +452,7 @@ impl<'a> VoiceLink<'a> {
     }
 
     fn hear(&self, text: &str) -> Heard {
-        match admission::read(self.line.codec, text) {
+        match self.line.wire.read(self.line.codec, text) {
             Some(ClientMessage::Frame { attempt, frame }) if attempt == self.attempt => {
                 Heard::Message(Message::Binary(frame.into_bytes()))
             }

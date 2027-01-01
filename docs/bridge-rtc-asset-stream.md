@@ -1,7 +1,7 @@
 # WebRTC asset streams
 
 An authenticated `session.hello` on the peer's `app` channel may offer
-`asset_datachannel: {"version":1,"binding":"<32 lowercase hex digits>"}`.
+`asset_datachannel: {"version":1,"binding":"<32 lowercase hex digits>","payload_protocols":["dtls-binary-v1"]}`.
 The offer names that peer's ordered, reliable, negotiated `assets` DataChannel
 (id 3). A client that supports version 1 sends a sealed `bind` control on it
 and waits up to five seconds for `bound`. Only the acknowledged channel
@@ -16,13 +16,34 @@ verified app carrier and read scope when binding and checks them before
 dispatching file work and polling a native send. Closing the asset channel
 ends its streams independently of the app and terminal carriers.
 
+## Encryption
+
+DTLS encrypts this channel between the app and the bridge, including through
+TURN. Records used to be sealed a second time under the session key. They no
+longer are when both ends support `dtls-binary-v1` (#2186), so nothing but DTLS
+keeps file contents from whoever carries the traffic.
+
+The bind stays sealed. It proves that the app holding this session's key is on
+this peer's channel, and no file work happens before it. An app that wants
+records under DTLS alone adds `payload_protocol: "dtls-binary-v1"` to its
+sealed `bind`, only when the greeting offered it. The sealed `bound` repeats
+the name, and every later record in both directions is then the plain record
+below. The app sends nothing between `bind` and `bound`.
+
+Without that field, or with an older app or bridge, every record stays sealed.
+The bridge refuses a name it does not know, and the app refuses a `bound` that
+does not repeat exactly what it asked for. Neither end guesses a record's form
+or changes it again: a sealed record on a plain channel, or a plain one on a
+sealed channel, closes it. Plain records are still checked for binding,
+direction and sequence.
+
 ## Records
 
-Every DataChannel message is binary and at most 16 KiB, including its nonce
-and authentication tag. It contains a 24-byte nonce followed by the existing
-session secretbox's ciphertext. Nonces use the existing transport's random
-nonce generator. All integers in the decrypted header are unsigned and big
-endian.
+Every DataChannel message is binary and at most 16 KiB. A plain message is the
+record itself. A sealed one is a 24-byte nonce followed by the record's
+secretbox ciphertext under the session key, and the limit includes the nonce
+and authentication tag. Nonces use the existing transport's random nonce
+generator. All integers in the header are unsigned and big endian.
 
 | Bytes | Field |
 | --- | --- |
@@ -43,8 +64,8 @@ for retired streams.
 
 | Direction | Control | Fields |
 | --- | --- | --- |
-| App | `bind` | None |
-| Bridge | `bound` | None |
+| App | `bind` | optional `payload_protocol` |
+| Bridge | `bound` | `payload_protocol`, when the bind asked for it |
 | App | `open` | `locator`, optional `range: { start, end? }`, optional `etag`, `credit` |
 | Bridge | `opened` | `asset: { size, offset, length, etag, mime }` |
 | App | `credit` | `count` |
@@ -72,7 +93,7 @@ with `open` and returns them as its reader pulls bytes.
 
 One bridge writer serves the asset channel. It reserves credit and capacity
 before dispatching a chunk read and checks capacity again before handing the
-sealed record to SCTP. The association can have at most 64 KiB outstanding
+record to SCTP. The association can have at most 64 KiB outstanding
 from asset records, with 16 KiB reserved from that cap for asset controls.
 It includes the next complete frame in the budget. Data can use up to 48 KiB
 while app output is idle and up to 32 KiB while app output is pending. The
@@ -80,7 +101,7 @@ writer yields between frames. The app and terminal use their existing
 writers and keep their existing order.
 
 The browser serializes up to 12 outbound controls and up to 32 inbound
-records, including in-flight crypto work, and limits native outbound controls
+records, including in-flight crypto work on a sealed channel, and limits native outbound controls
 to 32 KiB. Cancellation removes a queued request or tells the bridge to
 remove an active reader even with zero data credit. A canceled blocking read
 holds its bridge permit until the file operation settles. Streams without

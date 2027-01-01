@@ -101,6 +101,66 @@ it("leaves the optional channel idle with a legacy greeting", async () => {
   } finally { session.close(); }
 });
 
+const CLEAR = "dtls-binary-v1";
+const offering = (...payload_protocols) => ({ ...greeting, bridge_epoch: "bridge",
+  asset_datachannel: { version: 1, binding, payload_protocols } });
+
+async function asked(payloadProtocol) {
+  const it = await fixture();
+  await it.session.peer(it.app);
+  it.session.acceptGreeting(offering(payloadProtocol));
+  await vi.waitFor(() => expect(it.channel.sent).toHaveLength(1));
+  return { ...it, bind: await it.bridge.receive(it.channel.sent[0]) };
+}
+
+it("drops the payload layer once a bridge that offers it has bound the channel", async () => {
+  const { session, channel, bridge, bind } = await asked(CLEAR);
+  try {
+    expect(bind).toEqual({ id: 0, control: { type: "bind", payload_protocol: CLEAR } });
+    channel.reply(await bridge.control(0, { type: "bound", payload_protocol: CLEAR }));
+    await vi.waitFor(() => expect(session.assets).not.toBeNull());
+    bridge.goClear();
+    const opening = session.assets.open(locator);
+    await vi.waitFor(() => expect(channel.sent).toHaveLength(2));
+    expect(await bridge.receive(channel.sent[1])).toMatchObject({ id: 1, control: { type: "open", locator } });
+    channel.reply(await bridge.control(1, { type: "opened", asset: metadata(3) }));
+    channel.reply(await bridge.data(1, 0, Uint8Array.of(1, 2, 3)));
+    channel.reply(await bridge.control(1, { type: "finished" }));
+    const reader = (await opening).stream.getReader();
+    expect(await reader.read()).toEqual({ done: false, value: Uint8Array.of(1, 2, 3) });
+  } finally { session.close(); }
+});
+
+it("stays sealed with a bridge that offers only protocols it does not know", async () => {
+  const { session, bind } = await asked("dtls-binary-v9");
+  try {
+    expect(bind).toEqual({ id: 0, control: { type: "bind" } });
+  } finally { session.close(); }
+});
+
+it.each([
+  ["no protocol", CLEAR, { type: "bound" }],
+  ["another protocol", CLEAR, { type: "bound", payload_protocol: "dtls-binary-v9" }],
+  ["one nobody asked for", "dtls-binary-v9", { type: "bound", payload_protocol: CLEAR }],
+])("closes when the bridge binds with %s", async (_, offered, answer) => {
+  const { session, channel, bridge } = await asked(offered);
+  try {
+    channel.reply(await bridge.control(0, answer));
+    await vi.waitFor(() => expect(channel.readyState).toBe("closed"));
+    expect(session.assets).toBeNull();
+  } finally { session.close(); }
+});
+
+it("closes when an unsealed record arrives before the channel is bound", async () => {
+  const { session, channel, bridge } = await asked(CLEAR);
+  try {
+    bridge.goClear();
+    channel.reply(await bridge.control(0, { type: "bound", payload_protocol: CLEAR, padding: " ".repeat(64) }));
+    await vi.waitFor(() => expect(channel.readyState).toBe("closed"));
+    expect(session.assets).toBeNull();
+  } finally { session.close(); }
+});
+
 const etag = `"${"a".repeat(64)}"`;
 const locator = { kind: "file", path: "clip.webm" };
 const metadata = (size, offset = 0, length = size) => ({ size, offset, length, etag, mime: "video/webm" });

@@ -257,8 +257,9 @@ carrier and need no change beyond running against whichever carrier is active.
 ### Security and threat model
 
 - **What Cloudflare sees.** TURN allocation source IPs, and DTLS ciphertext when a
-  session is relayed. Under DTLS is our secretbox envelope, so even a DTLS break
-  exposes only the same metadata the relay sees today.
+  session is relayed. DTLS is the only encryption on the channels since #2186
+  removed the secretbox envelope under it, so a DTLS break would expose the
+  traffic itself. An app or bridge from before #2186 still uses the envelope.
 - **What the relay sees.** Unchanged, and less of it: after migration only signaling
   and presence traffic.
 - **New exposure, accepted by decision.** On a direct path each peer learns the other's

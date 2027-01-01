@@ -484,3 +484,30 @@ fn project_creation_refuses_a_model_the_installed_cli_cannot_run() {
     assert!(error.message().contains("2.1.284"), "{error:?}");
     assert!(f.store.writer().pending_creations().unwrap().is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn restart_with_discovery_loading_preserves_the_admitted_project_choice() {
+    use crate::harness::installed::Readings;
+
+    let f = Fixture::new();
+    let readings = Readings::with_creation_fixtures(f._root.path(), true, false);
+    let choice = json!({"provider":"opencode","model":"fixture/fast","effort":"deep"});
+    readings.publish_dynamic_offer(serde_json::from_value(json!({
+        "id":"opencode", "label":"OpenCode", "discovery":{"state":"ready"}, "complete":true,
+        "providers":[{"id":"fixture","label":"Fixture","auth":"not_required","availability":"available",
+            "models":[{"id":"fixture/fast","label":"Fast","efforts":["deep"]}]}]
+    })).unwrap());
+    f.state.lock().unwrap().cli_readings = readings;
+    let id = operation(1059114);
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    submit(&f, "environment.create_project", params, &id).unwrap();
+
+    let f = f.reopen();
+    f.state.lock().unwrap().cli_readings =
+        Readings::with_creation_fixtures(f._root.path(), true, false);
+    f.store.writer().recover_mutations().unwrap();
+    f.run(&id);
+    let outcome = successful_project_only(&f, &id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &choice);
+}

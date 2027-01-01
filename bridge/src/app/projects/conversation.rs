@@ -15,6 +15,8 @@
 use super::{safe_mount_name, Project};
 use crate::agent::AgentOwner;
 use crate::app::{has_agent_choice, model_choice_from, require_str, sha256_hex, AppState};
+use crate::harness::dynamic_catalog::SelectionError::{DiscoveryUnavailable, IncompleteCatalog};
+use crate::harness::installed::held_refusal;
 use crate::models::{AgentProvider, ModelChoice};
 use crate::orchestrator::ActiveRun;
 use serde_json::{json, Value};
@@ -224,12 +226,30 @@ impl AppState {
     /// Saying nothing is no longer "the default harness": it is this device's
     /// project-agent choice, which is where the question belongs now.
     fn asked_project_agent_choice(&self, params: &Value) -> Result<ModelChoice, String> {
-        let choice = if has_agent_choice(params) {
-            model_choice_from(params, self.project_agent_harness())?
-        } else {
-            self.project_agent_choice()
-        };
-        self.cli_readings.admit_choice(&choice)?;
+        if !has_agent_choice(params) {
+            let choice = self.project_agent_choice();
+            self.cli_readings.admit_choice(&choice)?;
+            return Ok(choice);
+        }
+        let choice = self.explicit_project_agent_choice(params)?;
+        // A saved request may be recovering while discovery warms up. Keep
+        // its exact ID unless the device can confirm that it cannot run it.
+        let harness = self.cli_readings.session_harness(choice.provider);
+        if let (Some(id), Some(model)) = (harness.dynamic_catalog_id(), choice.model.as_deref()) {
+            let catalog = self.cli_readings.dynamic_catalog_snapshot();
+            match catalog.validate_selection(id, model, choice.effort.as_deref()) {
+                Ok(_) | Err(DiscoveryUnavailable | IncompleteCatalog) => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Ok(choice)
+    }
+
+    fn explicit_project_agent_choice(&self, params: &Value) -> Result<ModelChoice, String> {
+        let choice = model_choice_from(params, self.project_agent_harness())?;
+        if let Some(reason) = held_refusal(&self.cli_readings, &choice) {
+            return Err(reason);
+        }
         Ok(choice)
     }
 
@@ -237,8 +257,9 @@ impl AppState {
         &self,
         params: &Value,
     ) -> Result<(), String> {
-        let choice = model_choice_from(params, self.project_agent_harness())?;
-        self.cli_readings.admit_choice(&choice)
+        // New requests must pass discovery before either resource is published.
+        let choice = self.explicit_project_agent_choice(params)?;
+        self.cli_readings.validate_catalog_choice(&choice)
     }
 
     /// The choice a NEW agent on `entity_id` is minted on.

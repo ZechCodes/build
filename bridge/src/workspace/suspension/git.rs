@@ -701,10 +701,7 @@ impl Checkout {
                     if matches!(
                         error.kind(),
                         std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
-                    ) =>
-                {
-                    ()
-                }
+                    ) => {}
                 Err(error) => return Err(display(error)),
             }
         }

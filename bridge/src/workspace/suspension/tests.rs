@@ -103,10 +103,10 @@ fn suspension_recovers_before_and_after_discard_commit() {
         let budget = budget(stop());
         row.locked = true;
         row.status = WorkspaceStatus::RecoveryBlocked;
-        row.suspension = Some(record.clone());
+        row.suspension = Some(Box::new(record.clone()));
         publish(&guard, &row).unwrap();
         record.create_area(&guard).unwrap();
-        row.suspension = Some(record.clone());
+        row.suspension = Some(Box::new(record.clone()));
         publish(&guard, &row).unwrap();
         record.apply_suspend(&guard, &inventories, &budget).unwrap();
         assert!(!path.exists());
@@ -217,10 +217,10 @@ fn suspension_restart_rolls_back_a_private_branch_create_and_fast_forward() {
     let mut row = fixture.row.clone();
     row.locked = true;
     row.status = WorkspaceStatus::RecoveryBlocked;
-    row.suspension = Some(record.clone());
+    row.suspension = Some(Box::new(record.clone()));
     publish(&guard, &row).unwrap();
     record.create_area(&guard).unwrap();
-    row.suspension = Some(record.clone());
+    row.suspension = Some(Box::new(record.clone()));
     publish(&guard, &row).unwrap();
     record
         .apply_suspend(&guard, &inventories, &budget(stop()))
@@ -299,10 +299,10 @@ fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
     let mut row = fixture.row.clone();
     row.status = WorkspaceStatus::RecoveryBlocked;
     row.locked = true;
-    row.suspension = Some(record.clone());
+    row.suspension = Some(Box::new(record.clone()));
     publish(&guard, &row).unwrap();
     record.create_area(&guard).unwrap();
-    row.suspension = Some(record.clone());
+    row.suspension = Some(Box::new(record.clone()));
     publish(&guard, &row).unwrap();
     let first = &record.checkouts[0];
     first.git.protect(&record.transaction).unwrap();

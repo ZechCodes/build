@@ -20,6 +20,14 @@ struct Entry {
     directory: bool,
 }
 
+#[derive(PartialEq, Eq)]
+struct DiscardGuard {
+    identity: DiskId,
+    mode: u32,
+    file_len: Option<u64>,
+    file_modified: Option<(i64, i64)>,
+}
+
 impl Inventory {
     pub(super) fn read(root: &Path, budget: &Budget, checkout: bool) -> Result<Self> {
         let mut entries = BTreeMap::new();
@@ -178,12 +186,13 @@ impl Inventory {
 }
 
 impl Entry {
-    fn guard_values(&self) -> (DiskId, u32, Option<(u64, (i64, i64))>) {
-        (
-            self.identity,
-            self.mode,
-            (!self.directory).then_some((self.len, self.modified)),
-        )
+    fn guard_values(&self) -> DiscardGuard {
+        DiscardGuard {
+            identity: self.identity,
+            mode: self.mode,
+            file_len: (!self.directory).then_some(self.len),
+            file_modified: (!self.directory).then_some(self.modified),
+        }
     }
 
     fn bytes(&self) -> u64 {

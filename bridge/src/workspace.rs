@@ -123,7 +123,7 @@ pub struct Workspace {
     #[serde(default)]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) suspension: Option<suspension::Suspension>,
+    pub(crate) suspension: Option<Box<suspension::Suspension>>,
 }
 
 impl Workspace {

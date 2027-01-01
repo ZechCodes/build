@@ -140,7 +140,7 @@ pub(crate) fn refusal(workspace: &Workspace, blockers: &[Blocker]) -> String {
         .join("\n");
     crate::api::v1::reviews::errors::encode(
         "conflict",
-        &format!("Cannot suspend {}.\n{description}", workspace.name),
+        format!("Cannot suspend {}.\n{description}", workspace.name),
         serde_json::json!({ "blockers": blockers }),
     )
 }
@@ -417,7 +417,7 @@ impl Prepared {
     ) -> Result<Workspace> {
         let guard = boundary.validate().map_err(display)?;
         let mut row = workspace.clone();
-        let mut record = self.record;
+        let mut record = Box::new(self.record);
         // The older manifest reader knows this state and lock. It can still
         // load its siblings and refuses destructive operations on this row.
         row.locked = true;

@@ -33,7 +33,12 @@ struct Probe {
     shared: HashSet<String>,
     rift_root: std::path::PathBuf,
     action: Action,
-    prepared: Mutex<Option<(Result<Prepared, String>, Vec<Blocker>)>>,
+    prepared: Mutex<Option<ProbeResult>>,
+}
+
+struct ProbeResult {
+    prepared: Result<Prepared, String>,
+    blockers: Vec<Blocker>,
 }
 
 struct Change {
@@ -71,7 +76,10 @@ impl DeferredGitWork for Probe {
                 "Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts.",
             ));
         }
-        *self.prepared.lock().unwrap() = Some((result, blockers));
+        *self.prepared.lock().unwrap() = Some(ProbeResult {
+            prepared: result,
+            blockers,
+        });
         Ok(Value::Null)
     }
 
@@ -82,7 +90,10 @@ impl DeferredGitWork for Probe {
     }
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<VerbReply, String> {
-        let (prepared, mut blockers) = self
+        let ProbeResult {
+            prepared,
+            mut blockers,
+        } = self
             .prepared
             .lock()
             .unwrap()

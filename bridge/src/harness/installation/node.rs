@@ -2,7 +2,6 @@
 //! launcher or let a shebang choose an interpreter after discovery.
 
 use super::bounded_text;
-use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -171,6 +170,7 @@ fn package_info(root: &Path, entry: &Path) -> Option<Package> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn write(path: PathBuf, bytes: &[u8]) -> PathBuf {

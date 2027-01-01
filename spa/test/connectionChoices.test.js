@@ -287,3 +287,44 @@ it("retires choices and rendered picks when the same device and keys are paired 
   expect(read().selectedId).toBe("automatic");
   await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
 });
+
+it("shows why IPv6 literals cannot open in Chromium, while native desktop can reach the same address", async () => {
+  const optionId = "d4ef42f0-c841-4986-9a25-c1cc6dab35e7";
+  const row = { origin: "https://[2001:db8::1]", option_id: optionId, endpoint_epoch: "epoch", termination: "direct", enabled: true };
+  App.devices = [{ ...hosted, http_endpoints: [row], pairing_generation: "a".repeat(64) }];
+  vi.stubGlobal("navigator", { userAgent: "Chromium/124" });
+  await restoreHttpConnections();
+  const key = "direct-" + optionId;
+  expect(offer(key)).toMatchObject({ state: "disabled", reason: expect.stringMatching(/IPv6.*domain/) });
+  window.buildBridgeHttp = {};
+  try { expect(offer(key).state).toBe("ready"); }
+  finally { delete window.buildBridgeHttp; }
+});
+
+it("holds one selected Direct address in the native client, across table order and reload", async () => {
+  const optionId = "d4ef42f0-c841-4986-9a25-c1cc6dab35e7";
+  const sibling = "c52e1119-d11f-4779-8f27-28b71badf8fd";
+  const row = { origin, option_id: optionId, endpoint_epoch: "epoch", termination: "direct", enabled: true };
+  const other = { ...row, option_id: sibling, origin: "https://public.example" };
+  const pairingGeneration = "a".repeat(64);
+  const project = (http_endpoints) => {
+    App.devices = [{ ...device, transport: { source: "webrtc", rtc_allowed: true }, http_endpoints, pairing_generation: pairingGeneration }];
+  };
+  project([other, row]);
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("direct-" + optionId));
+  project([row, other]);
+  await reload();
+  const selected = deviceTransportFor(id);
+  expect(selected).toMatchObject({ origin, source: "direct", optionId, endpointEpoch: "epoch" });
+  const close = vi.fn();
+  const discoverSaved = vi.fn(async () => ({ ok: true, value: {
+    deviceId: id, origin, fingerprint: "pin", endpointEpoch: "epoch", handle: "handle", optionId: sibling, familyId: "family",
+  } }));
+  window.buildBridgeHttp = { discoverSaved, close };
+  try {
+    await expect(httpEndpointFor(id, () => true)).rejects.toMatchObject({ code: "wrong_bridge" });
+    expect(discoverSaved).toHaveBeenCalledWith(origin, { deviceId: id, fingerprint: "pin", optionId, endpointEpoch: "epoch", pairingGeneration });
+    expect(close).toHaveBeenCalledWith("handle");
+  } finally { delete window.buildBridgeHttp; }
+});

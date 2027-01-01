@@ -2,7 +2,9 @@ import {
   cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
 import { chooseDeviceTransport, connectDevice } from "../connection.js";
-import { onDevicesChanged, readPresence } from "../devices.js";
+import { mountDirectHttpsEditor } from "./directHttpsEditor.js";
+import { deviceFor, onDevicesChanged, readPresence } from "../devices.js";
+import { App } from "../appState.js";
 import { contextFor, onDeviceStateChanged } from "./deviceContexts.js";
 import { refreshAccountUsage } from "./accountUsage.js";
 import { mountConnectionAllowances } from "./connectionAllowances.js";
@@ -43,6 +45,7 @@ const terminalHints = new Map([
 ]);
 
 const pickerHtml = `<h3>Connection options</h3>
+  <div class="connection-actions direct-controls" hidden></div>
   <div class="connection-recovery" data-connection-recovery hidden>
     <div role="status">
       <p class="connection-recovery-title" data-recovery-title></p>
@@ -68,9 +71,13 @@ const pickerHtml = `<h3>Connection options</h3>
   <p class="connection-terminal-note" role="status" data-tunnel-status hidden></p>`;
 
 function optionDetailHtml(option) {
-  return `${option.origin ? `<span class="connection-option-address">${esc(option.origin)}</span>` : ""}
+  return `${option.origin ? `<span class="connection-option-address" id="connection-origin-${esc(option.id)}">${esc(option.origin)}</span>` : ""}
     <span>${esc(option.reader)}</span>
     ${option.reason ? `<span class="connection-option-reason">${esc(option.reason)}</span>` : ""}`;
+}
+
+function addressLabel(option) {
+  return option.optionId && option.origin ? " connection-origin-" + esc(option.id) : "";
 }
 
 function optionHtml(option, { selected, review, working }) {
@@ -80,7 +87,7 @@ function optionHtml(option, { selected, review, working }) {
   return `<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
     <button class="connection-option" type="button" data-connection-pick="${id}"
       aria-disabled="${working || unavailable || (selected && !review)}"
-      aria-current="${selected}" aria-labelledby="connection-label-${id}"
+      aria-current="${selected}" aria-labelledby="connection-label-${id}${addressLabel(option)}"
       aria-describedby="connection-detail-${id} connection-state-${id}">
       <span class="connection-option-head">
         <span class="connection-option-label" id="connection-label-${id}">${esc(option.label)}</span>
@@ -180,6 +187,15 @@ export function mountHttpTransportControls(host, deviceId) {
   let message = "";
   let review = null;
 
+  const editor = mountDirectHttpsEditor(host.querySelector(".direct-controls"), deviceId, {
+    scope: () => {
+      const current = deviceFor(deviceId);
+      if (!current?.pairing_generation || current.approved === false) return null;
+      return JSON.stringify([App.accountEpoch, current.pairing_generation, current.transport_public_key_b64]);
+    },
+    setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
+    refresh: () => readPresence().catch(() => {}),
+  });
   const paintRecovery = (context) => {
     const problem = recoveryFor(model, context);
     recovery.hidden = !problem;
@@ -200,6 +216,7 @@ export function mountHttpTransportControls(host, deviceId) {
   const paint = () => {
     if (!active) return;
     model = connectionOptionsFor(deviceId);
+    editor.paint();
     const context = contextFor(deviceId);
     paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
       selected: model.selectedId === option.id && (!model.needsConsent || option.origin === model.selectedOption?.origin),
@@ -255,7 +272,8 @@ export function mountHttpTransportControls(host, deviceId) {
     const id = button.dataset.connectionPick;
     const option = id === automatic.id ? automatic : model.options.find((row) => row.id === id);
     if (!option) return;
-    return option.kind === "http" ? confirmOption(option, button) : choose(option);
+    const changed = model.needsConsent && model.selectedId === option.id;
+    return option.kind === "http" && (option.source !== "direct" || changed) ? confirmOption(option, button) : choose(option);
   };
   reviewButton.onclick = () => {
     if (!model.needsConsent || review) return;
@@ -283,7 +301,8 @@ export function mountHttpTransportControls(host, deviceId) {
   void restoreHttpConnections().then(paint).catch(() => {});
   paint();
   const allowances = mountConnectionAllowances(host, deviceId);
-  stops.push(allowances.dispose, watchPicker(host, () => {
+  stops.push(editor.dispose, allowances.dispose, watchPicker(host, () => {
+    editor.close();
     review?.abort();
     allowances.close();
   }));

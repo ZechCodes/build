@@ -220,6 +220,7 @@ export function selectDeviceTransport(device, preference, policyAware, choice) {
 const reasonText = new Map([
   ["policy_unknown", "Waiting for Build to refresh this device’s connection policy."],
   ["update_required", "Update the Build bridge to finish HTTPS setup."],
+  ["ipv6_literal", "Chromium blocks literal IPv6 addresses under this app’s content policy. Use a domain name."],
   ["invalid_origin", "The bridge reported an invalid HTTPS address."],
   ["invalid_assignment", "Waiting for Build to verify this device’s HTTPS tunnel."],
   ["setup_pending", "Waiting for this device’s HTTPS setup to finish."],

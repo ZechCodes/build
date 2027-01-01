@@ -1,0 +1,251 @@
+// A short-lived draft. The signed listing supplies the only certificate and
+// bind choices. Neither the draft nor the authorization goes into storage.
+import { canonicalBridgeOrigin } from "./httpEndpoint.js";
+import { confirmAction } from "./confirm.js";
+import { modalDialogHtml, openModal } from "./modal.js";
+import { esc } from "./text.js";
+import "../styles/directHttps.css";
+
+const ipv6Hint = "Chromium blocks IPv6 addresses under this app’s content policy. Use a domain name pointing to the IPv6 address.";
+const badHost = "Enter a domain name or IPv4 address without a scheme, port or path.";
+const fields = `<div class="direct-fields">
+  <label>Domain or IPv4<input name="host" placeholder="desk.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+  <label>Port<input name="port" value="443" inputmode="numeric" maxlength="5" autocomplete="off" required></label>
+</div>
+<p class="sub">A domain name is recommended. Your browser may ask for local network access.</p>
+<label>Bridge certificate and listener<select name="profile" required></select></label>
+<p class="sub" data-direct-bind></p>
+<div class="direct-disclosure">
+  <strong data-direct-origin></strong>
+  <p>Save only if HTTPS ends on this bridge. Your app and bridge can read code, prompts and terminal traffic.</p>
+  <p>Build learns this address, even if it’s private. Saving makes it available to Automatic on all your signed-in devices.</p>
+</div>
+<p class="sub">${ipv6Hint}</p>`;
+
+const warnings = {
+  list: "Connect to this device and check that its bridge supports Direct HTTPS setup. Then try again.",
+  test: "The bridge couldn’t verify this setup. Check the address, certificate and listener, then test again.",
+  write: "Couldn’t confirm the change. Check the addresses on the bridge before trying again.",
+};
+
+export function directOrigin(input, port) {
+  const host = input.trim();
+  if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) throw new Error("Enter a port from 1 to 65535.");
+  if (host.includes("[") || host.split(":").length > 2) throw new Error(ipv6Hint);
+  if (!host || /[:/?#@%\\\s]/u.test(host)) throw new Error(badHost);
+  let origin;
+  try { origin = canonicalBridgeOrigin(`https://${host}:${port}`); }
+  catch { throw new Error(badHost); }
+  const domain = new URL(origin).hostname;
+  if (domain.length > 253 || domain.split(".").some((part) =>
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part))) throw new Error(badHost);
+  return origin;
+}
+
+function inventoryHtml(addresses) {
+  if (!addresses.length) return '<p>No saved addresses on this bridge.</p>';
+  return addresses.map((row, index) => `<div class="direct-address" data-address="${index}">
+    <strong>${esc(row.origin)}</strong>
+    <span class="sub">${row.enabled ? "Enabled" : "Disabled"}</span>
+    <div class="connection-actions">
+      <button class="btn" data-direct-edit>${row.enabled ? "Edit" : "Edit and enable"}</button>
+      ${row.enabled ? '<button class="btn" data-direct-disable>Disable</button>' : ""}
+      <button class="btn" data-direct-remove>Remove</button>
+    </div>
+  </div>`).join("");
+}
+
+function removal(action, row, last, signal) {
+  const verb = action === "remove" ? "Remove" : "Disable";
+  const intro = last && row.enabled
+    ? "This is the last enabled HTTPS address. You could lose your connection. Recover locally with build-bridge connections."
+    : "This affects every signed-in device. Connections using this address will close.";
+  return confirmAction({ title: verb + " " + row.origin + "?", intro, danger: true, confirmLabel: verb, scrollable: true }, { signal });
+}
+
+function prepareFields(form, profiles, address) {
+  const { host, port, profile } = form.elements;
+  if (address) {
+    const parsed = new URL(address.origin);
+    host.value = parsed.hostname;
+    port.value = parsed.port || "443";
+  }
+  for (const entry of profiles) profile.add(new Option(entry.label, entry.id));
+  if (address?.profile_id) profile.value = address.profile_id;
+  const update = () => {
+    const chosen = profiles.find((row) => row.id === profile.value);
+    form.querySelector("[data-direct-bind]").textContent = chosen ? "Listens on " + chosen.bind : "Choose a certificate.";
+    const preview = form.querySelector("[data-direct-origin]");
+    try { preview.textContent = directOrigin(host.value, port.value); }
+    catch { preview.textContent = ""; }
+  };
+  update();
+  return update;
+}
+
+function draft(form, revision, address) {
+  const { host, port, profile } = form.elements;
+  if (!profile.value) throw new Error("Choose a certificate.");
+  return { revision, origin: directOrigin(host.value, port.value), profile_id: profile.value, ...(address && { id: address.id }) };
+}
+
+function editAddress(view, inventory, address) {
+  const { profiles, revision } = inventory;
+  view.title(address ? "Edit Direct HTTPS" : "Add Direct HTTPS");
+  if (!profiles.length) {
+    view.content.innerHTML = `<p>No certificates are available for setup.</p>
+      <p class="sub">On the bridge computer, register a certificate and listening address with <code>build-bridge connections profile add</code>. Then reopen this screen.</p>`;
+    return;
+  }
+  view.content.innerHTML = `<form novalidate><fieldset>${fields}</fieldset>
+    <p role="status" data-direct-result></p>
+    <div class="connection-actions">
+      <button class="btn" type="submit" data-direct-test>Test address</button>
+      <button class="btn primary" type="button" data-direct-save disabled>Save</button>
+    </div></form>`;
+  const form = view.content.querySelector("form");
+  const update = prepareFields(form, profiles, address);
+  const save = form.querySelector("[data-direct-save]");
+  const test = form.querySelector("[data-direct-test]");
+  const result = form.querySelector("[data-direct-result]");
+  const inputs = form.querySelector("fieldset");
+  let tested = null;
+  let draftVersion = 0;
+  const reset = () => {
+    draftVersion++;
+    tested = null;
+    save.disabled = true;
+    save.textContent = "Save";
+    result.textContent = "";
+    update();
+  };
+  form.oninput = reset;
+  form.elements.profile.onchange = reset;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (test.disabled) return;
+    reset();
+    const version = draftVersion;
+    let request;
+    try { request = draft(form, revision, address); }
+    catch (error) { result.textContent = error.message; return; }
+    test.disabled = inputs.disabled = true;
+    result.textContent = "Checking the certificate and address…";
+    const response = await view.call({ action: "test", ...request }, "test");
+    test.disabled = inputs.disabled = false;
+    if (draftVersion !== version || typeof response?.ok !== "boolean") { result.textContent = ""; return; }
+    result.textContent = response.ok
+      ? "The certificate matches and the bridge verified the address."
+      : "The certificate matches, but the bridge couldn’t reach this address. It may work from another network.";
+    save.textContent = response.ok ? "Save" : "Save anyway";
+    tested = request;
+    save.disabled = false;
+  };
+  save.onclick = () => {
+    if (!tested || save.disabled) return;
+    save.disabled = inputs.disabled = test.disabled = true;
+    result.textContent = "";
+    void view.write({ action: address ? "edit" : "add", ...tested, accept_direct: true });
+  };
+  form.elements.host.focus();
+}
+
+function manageAddresses(view, inventory) {
+  const { addresses, revision } = inventory;
+  view.content.innerHTML = inventoryHtml(addresses);
+  view.content.onclick = async (event) => {
+    const button = event.target.closest("button");
+    const group = button?.closest("[data-address]");
+    if (!group || view.busy) return;
+    const row = addresses[Number(group.dataset.address)];
+    if (button.hasAttribute("data-direct-edit")) {
+      view.content.onclick = null;
+      editAddress(view, inventory, row);
+      return;
+    }
+    const action = button.hasAttribute("data-direct-disable") ? "disable" : "remove";
+    const last = !addresses.some((other) => other !== row && other.enabled);
+    if (!await removal(action, row, last, view.signal)) return;
+    await view.write({ action, revision, id: row.id, confirm_last_route: last });
+  };
+}
+
+function openEditor({ trigger, title, current, request, didSave, done }) {
+  const controller = new AbortController();
+  const modal = openModal({
+    dialogHtml: modalDialogHtml(`<header><h3>${title}</h3><button type="button" class="btn" data-direct-close>Cancel</button></header>
+      <div data-direct-content></div><p data-direct-status role="status">Reading bridge settings…</p>`, { className: "direct-editor" }),
+    trap: true, restoreFocus: () => trigger, dismissOnBackdrop: false,
+    onClosing: () => { controller.abort(); done(); },
+  });
+  const status = modal.body.querySelector("[data-direct-status]");
+  modal.body.querySelector("[data-direct-close]").onclick = modal.close;
+  const view = {
+    signal: controller.signal, close: modal.close, busy: false,
+    title(text) {
+      modal.body.querySelector("h3").textContent = text;
+      modal.body.setAttribute("aria-label", text);
+    },
+    content: modal.body.querySelector("[data-direct-content]"),
+    async call(payload, stage) {
+      if (view.busy || view.signal.aborted || !current()) return null;
+      view.busy = true;
+      status.textContent = stage === "write" ? "Saving…" : "";
+      try {
+        const result = await request(payload, { signal: view.signal });
+        return current() && !view.signal.aborted ? result : null;
+      } catch {
+        status.textContent = warnings[stage];
+        return null;
+      } finally {
+        view.busy = false;
+      }
+    },
+    async write(payload) {
+      const saved = await view.call(payload, "write");
+      if (saved) {
+        modal.close();
+        didSave();
+      }
+    },
+  };
+  view.title(title);
+  return view;
+}
+
+export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope }) {
+  host.innerHTML = `<button type="button" class="btn" data-direct-add>Add Direct HTTPS</button>
+    <button type="button" class="btn" data-direct-manage>Manage addresses</button>
+    <span class="sub" role="status"></span>`;
+  const add = host.querySelector("[data-direct-add]");
+  const manage = host.querySelector("[data-direct-manage]");
+  const notice = host.querySelector("[role=status]");
+  let view;
+  let pairing;
+  const current = () => pairing && pairing === scope();
+  const didSave = () => {
+    notice.textContent = "Saved on the bridge. The picker will update after registration.";
+    void refresh();
+  };
+  const open = async (trigger, title, render) => {
+    if (view || !scope()) return;
+    pairing = scope();
+    notice.textContent = "";
+    const dialog = openEditor({
+      trigger, title, current, didSave, done: () => { view = null; },
+      request: (data, options) => setup(deviceId, data, options),
+    });
+    view = dialog;
+    const inventory = await dialog.call({ action: "list" }, "list");
+    if (inventory) render(dialog, inventory);
+  };
+  add.onclick = () => open(add, "Add Direct HTTPS", editAddress);
+  manage.onclick = () => open(manage, "Manage HTTPS addresses", manageAddresses);
+  const close = () => view?.close();
+  const paint = () => {
+    host.hidden = !scope();
+    if (!current()) close();
+  };
+  paint();
+  return { paint, close, dispose: close };
+}

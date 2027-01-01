@@ -1,0 +1,97 @@
+.connection-actions.direct-controls {
+  align-items: center;
+  margin: 0 0 .8rem;
+}
+
+.direct-controls .sub {
+  color: var(--secondary);
+  flex-basis: 100%;
+}
+
+.direct-controls .sub:empty,
+.direct-editor [role=status]:empty {
+  display: none;
+}
+
+.modal.direct-editor {
+  max-width: 31rem;
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  line-height: 1.45;
+}
+
+.direct-editor > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.direct-editor fieldset {
+  padding: 0;
+  margin: 0;
+  border: none;
+  min-width: 0;
+}
+
+.direct-editor .btn, .direct-editor input, .direct-editor select {
+  min-height: 44px;
+}
+
+.direct-editor input, .direct-editor select {
+  min-width: 0;
+  width: 100%;
+}
+
+.direct-editor label {
+  display: grid;
+  min-width: 0;
+  gap: .35rem;
+  font-weight: 550;
+  margin-top: 1rem;
+}
+
+.direct-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.25rem;
+  gap: .65rem;
+}
+
+.direct-editor p {
+  margin: .45rem 0 0;
+}
+
+.direct-editor .sub {
+  color: var(--secondary);
+}
+
+.direct-editor .connection-actions {
+  margin-top: .95rem;
+}
+
+.direct-editor .connection-actions button {
+  flex: auto;
+}
+
+.direct-disclosure {
+  margin: 1rem 0 .75rem;
+  border-block: 1px solid var(--line);
+  padding: .85rem 0;
+  font-size: .875rem;
+}
+
+.direct-disclosure > :first-child:empty + p {
+  margin-top: 0;
+}
+
+.direct-address {
+  margin-top: .9rem;
+  border-top: 1px solid var(--line);
+  padding-top: .9rem;
+}
+
+.direct-address strong {
+  display: block;
+}

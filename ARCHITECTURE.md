@@ -1068,6 +1068,26 @@ events the bridge announces are `ANNOUNCED_EVENTS` in the same file
 (`term.output`, `term.reset`, `term.closed`) comes from `bridge/src/screen.rs`.
 Example pushes are in `fixtures/api/v1/events.json`.
 
+Each WebRTC terminal attachment has an 8 MiB budget for encrypted output and
+reset envelopes. The writer holds the bytes through the last chunk. If a
+frame would exceed the budget, that attachment pauses while the PTY keeps
+painting. The pump sends a fresh screen at the live cursor after the writer
+drains, even if output has stopped. Clients that send `term.ack` also have a
+1 MiB cursor window and must acknowledge their last sent cursor to resume.
+
+At agent EOF, viewers keeping up get `term.closed` immediately. A paused
+WebRTC viewer gets one final `term.reset` before `term.closed` when the writer
+drains and any required ACK arrives, in either order. A later reset would
+make the app show the agent as live again. The last queued frame can wake
+the retained screen once, without a polling task or an app lock. A replacement
+session, reattachment or permanent close cancels the pending delivery.
+Reattaching to an ended agent returns the final snapshot and `live: false`.
+
+Shell exit removes the tab and releases its screen immediately. A paused
+shell viewer can miss the tail of a command that exits before the writer
+drains. The bridge does not retain a retired shell or an extra snapshot
+for a stalled connection.
+
 ### App state and its lock
 
 Each device shares its `AppState` as `Arc<AppMutex>` through

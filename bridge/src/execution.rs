@@ -8,6 +8,7 @@ mod io;
 pub(crate) mod sql;
 #[cfg(test)]
 pub(crate) mod sql_measurements;
+pub(crate) mod terminal_queue;
 
 mod context;
 mod invocation;

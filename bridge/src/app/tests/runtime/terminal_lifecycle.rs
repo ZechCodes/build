@@ -1,6 +1,135 @@
 use super::{agent_tabs::agent_screen_text, *};
 
 #[tokio::test]
+async fn terminal_eof_repairs_a_paused_legacy_viewer_after_drain() {
+    paused_at_terminal_eof(false).await;
+}
+
+#[tokio::test]
+async fn terminal_eof_repairs_an_ack_before_writer_drain() {
+    paused_at_terminal_eof(true).await;
+}
+
+async fn paused_at_terminal_eof(ack_before_drain: bool) {
+    let (dir, repo) = init_repo();
+    let (state, _handler) = shared_state_and_handler(&repo, dir.path());
+    let (key, session, instance, screen) = install_eof_agent(&state, &repo, dir.path());
+
+    let (sender, mut pushes, secret) = SessionSender::observable("paused");
+    screen.attach(&sender, None);
+    let chunk = vec![b'x'; 128 * 1024];
+    for _ in 0..40 {
+        screen.feed(&chunk);
+        screen.flush();
+    }
+    let queued = pushes.len();
+    assert!((1..40).contains(&queued), "the writer stopped at {queued}");
+    let (fast, mut immediate, fast_key) = SessionSender::observable("current");
+    screen.attach(&fast, None);
+    screen.feed(b"\r\nFINAL PROMPT");
+    let final_screen = screen.snapshot();
+    end_of_session(&state, &key, &session, instance.as_ref(), &screen);
+    assert!(
+        !state
+            .lock()
+            .unwrap()
+            .session_registry
+            .test_tab(&key)
+            .unwrap()
+            .live
+    );
+    let tail = SessionSender::decrypt_push(&fast_key, &immediate.try_recv().unwrap());
+    assert_eq!(tail["type"], "term.output");
+    let closed = SessionSender::decrypt_push(&fast_key, &immediate.try_recv().unwrap());
+    assert_eq!(closed["reason"], "agent_session_ended");
+
+    // The pump has returned. Hold the final envelope just as send_text
+    // does until the writer hands off its last chunk.
+    for _ in 1..queued {
+        drop(pushes.try_recv().unwrap());
+    }
+    let last = pushes.try_recv().unwrap();
+    if ack_before_drain {
+        let frame = SessionSender::decrypt_push(&secret, &last);
+        screen.ack("paused", frame["cursor"].as_u64().unwrap());
+    }
+    assert!(pushes.is_empty(), "close overtook the final screen");
+    drop(last);
+    let seen = wait_for_push(&mut pushes, &secret, |p| p["type"] == "term.closed").await;
+    assert_final_reset_and_close(&seen, &final_screen);
+    screen.ack("paused", final_screen.cursor);
+    assert!(pushes.is_empty(), "no reset can revive the ended pane");
+    assert!(immediate.is_empty());
+}
+
+fn assert_final_reset_and_close(seen: &[Value], final_screen: &crate::screen::AttachSnapshot) {
+    assert_eq!(seen.len(), 2, "one final reset before the close");
+    assert_eq!(seen[0]["type"], "term.reset");
+    assert_eq!(seen[0]["cursor"], final_screen.cursor);
+    assert_eq!(seen[0]["data"], final_screen.snapshot);
+    assert_eq!(seen[1]["reason"], "agent_session_ended");
+    assert_eq!(seen[1]["type"], "term.closed");
+}
+
+fn install_eof_agent(
+    state: &Arc<AppMutex>,
+    repo: &Path,
+    dir: &Path,
+) -> (
+    TabKey,
+    Arc<dyn AgentSession>,
+    Option<SessionInstance>,
+    ScreenHandle,
+) {
+    let mut app = state.lock().unwrap();
+    let owner = adopted_run(&mut app, repo, dir, "feature-eof");
+    let root = app.entity_agent_root(&owner).unwrap();
+    let agent_id = primary_agent_id(&app, &owner);
+    let key = TabKey::agent(&root, &agent_id);
+    let tab = gated_tab(
+        &root,
+        TabRole::Agent {
+            owner,
+            agent_id,
+            provider: AgentProvider::default(),
+        },
+        GatedHarness::new(),
+    );
+    let session = tab.session.clone();
+    let instance = tab.session_instance.clone();
+    let screen = screen_of(&tab).clone();
+    app.session_registry.test_insert_tab(key.clone(), tab);
+    (key, session, instance, screen)
+}
+
+#[tokio::test]
+async fn terminal_eof_repairs_a_reattachment_with_the_last_screen_and_ended_state() {
+    let (dir, repo) = init_repo();
+    let (state, handler) = shared_state_and_handler(&repo, dir.path());
+    let (key, session, instance, screen) = install_eof_agent(&state, &repo, dir.path());
+    let (sender, mut pushes, _) = SessionSender::observable("paused");
+    screen.attach(&sender, None);
+    screen.ack("paused", 0);
+    screen.feed(b"first");
+    screen.flush();
+    let last = pushes.try_recv().unwrap();
+    screen.feed(&vec![b'x'; 1024 * 1024]);
+    end_of_session(&state, &key, &session, instance.as_ref(), &screen);
+    assert!(pushes.is_empty(), "the viewer is still paused");
+    let expected = screen.snapshot();
+    let reply = handler.call(
+        sender,
+        req("agent.attach", json!({"id":instance.unwrap().entity_id})),
+    );
+    assert_eq!(reply["result"]["live"], false, "{reply:?}");
+    assert_eq!(reply["result"]["cursor"], expected.cursor);
+    assert_eq!(reply["result"]["snapshot"], expected.snapshot);
+    drop(last);
+    screen.ack("paused", expected.cursor);
+    assert!(pushes.is_empty(), "the new registration owns the snapshot");
+}
+
+#[tokio::test]
 async fn an_agent_tab_renders_startup_output_after_pty_eof_before_publication() {
     struct WaitForPtyEof;
 

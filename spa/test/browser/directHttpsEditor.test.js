@@ -5,7 +5,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
 const modules = {
-  contexts: "src/core/deviceContexts.js", app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
+  support: "src/core/deviceMethodSupport.js", contexts: "src/core/deviceContexts.js", app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
   rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
 };
 const session = await useLayoutSession([{
@@ -17,7 +17,7 @@ const session = await useLayoutSession([{
   },
 }], [Object.values(modules)]);
 
-const profile = { label: "Studio certificate", bind: "192.168.1.12:9443", id: "public" };
+const profile = { label: "Office certificate", bind: "192.168.1.12:9443", id: "office", used_by: [] };
 const addresses = ["https://192.168.1.12:8443", "https://studio.example.com"].map((origin, i) => ({
   origin, option_id: "e6e10b13-dc44-46a4-8409-c98d24d24aa" + i, termination: "direct",
   endpoint_epoch: "epoch-" + i, enabled: true, assignment_revision: null,
@@ -28,12 +28,12 @@ const device = {
   transport: { source: "webrtc", rtc_allowed: true }, http_endpoints: addresses,
 };
 
-async function openSettings(page, basePath, theme) {
+async function openSettings(page, basePath, theme, supported = true) {
   await page.route("https://**", (route) => route.abort("internetdisconnected"));
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [device] } }));
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ device, theme, profile }) => {
+  await page.evaluate(async ({ device, theme, profile, supported }) => {
     document.documentElement.dataset.theme = theme;
     const { app, cache, ring, rail, toolbar } = window.__layoutModules;
     const meta = document.createElement("meta");
@@ -42,12 +42,16 @@ async function openSettings(page, basePath, theme) {
     document.head.append(meta);
     history.replaceState(null, "", "#/device/workstation/settings/connection");
     await cache.writeCached(cache.DEVICES_ADDRESS, [device]);
+    if (supported) await window.__layoutModules.support.rememberDeviceMethodSupport(device.id, ["connections.setup"]);
     app.App.devices = [device];
     app.App.gated = false;
+    const used = { label: "Studio certificate", bind: "192.168.1.12:8443", id: "studio", used_by: [device.http_endpoints[1].option_id] };
+    const replacement = { ...used, label: "Replacement certificate", id: "replacement" };
     window.bridgeSetup = (request) => {
+      if (request.action === "test" && request.profile_id === replacement.id) return { reason: "in_use" };
       if (request.action === "test") return { ok: request.origin === "https://office.example.com" };
-      return { revision: 1, profiles: [profile], addresses: device.http_endpoints.map((row) => ({
-        origin: row.origin, id: row.option_id, enabled: true, profile_id: profile.id,
+      return { revision: 1, profiles: [used, replacement, profile], addresses: device.http_endpoints.map((row, i) => ({
+        origin: row.origin, id: row.option_id, enabled: true, profile_id: i === 1 ? used.id : null,
       })) };
     };
     ring.mountConnectionStatus();
@@ -55,7 +59,7 @@ async function openSettings(page, basePath, theme) {
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { device, theme, profile });
+  }, { device, theme, profile, supported });
 }
 
 it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
@@ -79,6 +83,8 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
       await capture("picker");
       await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
       const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
+      expect(await editor.locator("select").inputValue()).toBe("office");
+      expect(await editor.locator("option:disabled").count()).toBe(2);
       await editor.getByLabel("Domain or IPv4").fill("home.example.com");
       await editor.getByRole("button", { name: "Test address" }).click();
       await editor.getByRole("button", { name: "Save anyway" }).waitFor();
@@ -105,7 +111,45 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
       await page.locator("[data-confirm-cancel]").click();
       await manage.getByRole("button", { name: "Edit", exact: true }).last().click();
       expect(await page.getByLabel("Domain or IPv4").inputValue()).toBe("studio.example.com");
+      await page.locator(".direct-editor select").selectOption("replacement");
+      await page.getByRole("button", { name: "Test address" }).click();
+      await page.getByText(/switch to another connection/i).waitFor();
+      expect(await page.locator("[data-direct-save]").isDisabled()).toBe(true);
+      await capture("in-use");
       await page.keyboard.press("Escape");
       await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await page.evaluate(() => {
+        const inventory = window.bridgeSetup({ action: "list" });
+        inventory.profiles = inventory.profiles.filter((profile) => profile.used_by.length);
+        window.bridgeSetup = () => inventory;
+      });
+      await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
+      await editor.getByText(/All listeners are in use/).waitFor();
+      expect(await editor.getByRole("button", { name: "Test address" }).isDisabled()).toBe(true);
+      await capture("occupied");
     }, { width, height: width < 760 ? 844 : 960, hasTouch: width < 760 });
   }, 30_000);
+
+it("only offers setup when the cached greeting advertises it and closes the draft on downgrade", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await openSettings(page, basePath, "light", false);
+    await page.getByText(addresses[1].origin, { exact: true }).waitFor();
+    const add = page.locator("[data-direct-add]");
+    const manage = page.locator("[data-direct-manage]");
+    expect(await add.isVisible()).toBe(false);
+    const remember = (methods) => page.evaluate((names) =>
+      window.__layoutModules.support.rememberDeviceMethodSupport("workstation", names), methods);
+    await remember(["device.metrics"]);
+    expect(await manage.isVisible()).toBe(false);
+    await remember(["connections.setup"]);
+    await add.click();
+    const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
+    await editor.getByLabel("Domain or IPv4").waitFor();
+    await remember([]);
+    await editor.waitFor({ state: "hidden" });
+    expect(await add.isVisible()).toBe(false);
+    expect(await manage.isVisible()).toBe(false);
+    expect(await page.getByText(addresses[1].origin, { exact: true }).isVisible()).toBe(true);
+  }, { width: 390, height: 844 });
+}, 30_000);

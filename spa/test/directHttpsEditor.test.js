@@ -152,3 +152,56 @@ it("gives local steps for an empty profile list", async () => {
   await vi.waitFor(() => expect(document.body.textContent).toContain("build-bridge connections profile add"));
   expect(get("[data-direct-test]")).toBeNull();
 });
+
+const spare = { id: "office", label: "Office certificate", bind: "192.168.1.3:9443", used_by: [] };
+
+it("marks conflicting listeners in use, including disabled addresses with a different certificate", async () => {
+  await launch({
+    ...listing,
+    profiles: [{ ...profile, used_by: [row.id] }, spare],
+    addresses: [{ ...row, profile_id: null, enabled: false }],
+  });
+  expect(field("profile").value).toBe("office");
+  expect(field("profile").options[0].disabled).toBe(true);
+  expect(field("profile").options[0].text).toBe("Home certificate · In use by https://desk.example");
+  expect(get("[data-direct-bind]").textContent).toContain(spare.bind);
+  fill("host", "desk.example");
+  fill("profile", "home");
+  press("test");
+  expect(setup).toHaveBeenCalledOnce();
+});
+
+it("shows how to proceed if every profile on an older bridge is already in use", async () => {
+  await launch({ ...listing, addresses: [{ ...row, enabled: false }] });
+  expect(field("profile").options[0].disabled).toBe(true);
+  expect(get("[data-direct-test]").disabled).toBe(true);
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  expect(document.body.textContent).toMatch(/all.*in use/i);
+  expect(document.body.textContent).toContain("build-bridge connections profile add");
+});
+
+it.each([{ reason: "in_use" }, { ok: false, reason: "in_use" }])(
+  "allows the current listener in Edit and refuses to save an untested certificate (%j)", async (reply) => {
+    setup.mockResolvedValueOnce({
+      ...listing, addresses: [row], profiles: [
+        { ...profile, used_by: [row.id] },
+        { ...profile, id: "renewed", label: "New certificate", used_by: [row.id] },
+        { ...spare, used_by: [row.id, "other"] },
+      ],
+    });
+    press("manage");
+    await vi.waitFor(() => expect(get("[data-direct-edit]")).not.toBeNull());
+    press("edit");
+    expect(field("profile").value).toBe("home");
+    expect([...field("profile").options].map((o) => o.disabled)).toEqual([false, false, true]);
+    fill("profile", "renewed");
+    setup.mockResolvedValueOnce(reply);
+    press("test");
+    await vi.waitFor(() => expect(get("[data-direct-test]").disabled).toBe(false));
+    expect(get("[data-direct-result]").textContent).toMatch(/in use.*another connection.*disable/i);
+    expect(get("[data-direct-save]").disabled).toBe(true);
+    expect(document.body.textContent).not.toContain("Save anyway");
+    press("save");
+    expect(setup).toHaveBeenCalledTimes(2);
+  },
+);

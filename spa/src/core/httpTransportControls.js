@@ -2,6 +2,7 @@ import {
   cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
 import { chooseDeviceTransport, connectDevice } from "../connection.js";
+import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { mountDirectHttpsEditor } from "./directHttpsEditor.js";
 import { deviceFor, onDevicesChanged, readPresence } from "../devices.js";
 import { App } from "../appState.js";
@@ -197,7 +198,7 @@ export function mountHttpTransportControls(host, deviceId) {
   const editor = mountDirectHttpsEditor(host.querySelector(".direct-controls"), deviceId, {
     scope: () => {
       const current = deviceFor(deviceId);
-      if (!current?.pairing_generation || current.approved === false) return null;
+      if (!current?.pairing_generation || current.approved === false || !deviceMethodSupport(deviceId, "connections.setup")) return null;
       return JSON.stringify([App.accountEpoch, current.pairing_generation, current.transport_public_key_b64]);
     },
     activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
@@ -307,7 +308,11 @@ export function mountHttpTransportControls(host, deviceId) {
     });
   };
 
-  const stops = [onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint)];
+  const stops = [
+    onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint),
+    onDeviceMethodSupportChanged((id) => { if (id === deviceId) editor.paint(); }),
+  ];
+  void readDeviceMethodSupport(deviceId);
   void restoreHttpConnections().then(paint).catch(() => {});
   paint();
   const allowances = mountConnectionAllowances(host, deviceId);

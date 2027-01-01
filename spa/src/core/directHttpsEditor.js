@@ -15,6 +15,7 @@ const fields = `<div class="direct-fields">
 <p class="sub">A domain name is recommended. Your browser may ask for local network access.</p>
 <label>Bridge certificate and listener<select name="profile" required></select></label>
 <p class="sub" data-direct-bind></p>
+<div class="sub" data-direct-occupied></div>
 <div class="direct-disclosure">
   <strong data-direct-origin></strong>
   <p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. Your app and bridge can read code, prompts and terminal traffic.</p>
@@ -66,17 +67,59 @@ function removal(action, row, last, view) {
   return confirmAction({ title: verb + " " + row.origin + "?", intro, danger: true, confirmLabel: verb, scrollable: true }, { signal: view.signal });
 }
 
-function prepareFields(form, profiles, address) {
+function inUseBy(profile, addresses, currentId) {
+  // Older bridges list only the exact profile. Newer bridges also tell us
+  // about wildcard listeners and other certificates on the same port.
+  const owners = profile.used_by ?? addresses.filter((row) => row.profile_id === profile.id).map((row) => row.id);
+  return owners.filter((id) => id !== currentId).map((id) =>
+    addresses.find((row) => row.id === id)?.origin ?? "another address");
+}
+
+function populateProfiles(form, { profiles, addresses }, address) {
+  const { profile } = form.elements;
+  const occupied = form.querySelector("[data-direct-occupied]");
+  const reserved = new Map();
+  for (const entry of profiles) {
+    const owners = inUseBy(entry, addresses, address?.id);
+    const option = new Option(entry.label, entry.id);
+    if (owners.length) {
+      option.disabled = true;
+      const reason = "In use by " + owners.join(", ");
+      option.text += " · " + reason;
+      reserved.set(reason, [...(reserved.get(reason) ?? []), entry.label]);
+    }
+    profile.add(option);
+  }
+  // The selected value is the only visible option on a closed native picker.
+  for (const [reason, labels] of reserved) {
+    const note = document.createElement("p");
+    note.textContent = labels.join(", ") + " · " + reason;
+    occupied.append(note);
+  }
+  const available = [...profile.options].filter((option) => !option.disabled);
+  if (available.length) {
+    profile.value = available.find((option) => option.value === address?.profile_id)?.value ?? available[0].value;
+    return;
+  }
+  profile.add(new Option("No available listeners", ""));
+  profile.selectedIndex = profile.options.length - 1;
+  form.querySelector("[data-direct-test]").disabled = true;
+  form.querySelector("fieldset").disabled = true;
+  form.querySelector("[data-direct-bind]").textContent =
+    "All listeners are in use. To add another, run build-bridge connections profile add on the bridge computer.";
+}
+
+function prepareFields(form, inventory, address) {
   const { host, port, profile } = form.elements;
   if (address) {
     const parsed = new URL(address.origin);
     host.value = parsed.hostname;
     port.value = parsed.port || "443";
   }
-  for (const entry of profiles) profile.add(new Option(entry.label, entry.id));
-  if (address?.profile_id) profile.value = address.profile_id;
+  populateProfiles(form, inventory, address);
   const update = () => {
-    const chosen = profiles.find((row) => row.id === profile.value);
+    if (form.querySelector("fieldset").disabled) return;
+    const chosen = inventory.profiles.find((row) => row.id === profile.value);
     form.querySelector("[data-direct-bind]").textContent = chosen ? "Listens on " + chosen.bind : "Choose a certificate.";
     const preview = form.querySelector("[data-direct-origin]");
     try { preview.textContent = directOrigin(host.value, port.value); }
@@ -91,7 +134,7 @@ function prepareFields(form, profiles, address) {
 
 function draft(form, revision, address) {
   const { host, port, profile } = form.elements;
-  if (!profile.value) throw new Error("Choose a certificate.");
+  if (!profile.value || profile.selectedOptions[0].disabled) throw new Error("Choose an available certificate.");
   return { revision, origin: directOrigin(host.value, port.value), profile_id: profile.value, ...(address && { id: address.id }) };
 }
 
@@ -110,7 +153,7 @@ function editAddress(view, inventory, address) {
       <button class="btn primary" type="button" data-direct-save disabled>Save</button>
     </div></form>`;
   const form = view.content.querySelector("form");
-  const update = prepareFields(form, profiles, address);
+  const update = prepareFields(form, inventory, address);
   const save = form.querySelector("[data-direct-save]");
   const test = form.querySelector("[data-direct-test]");
   const result = form.querySelector("[data-direct-result]");
@@ -139,7 +182,13 @@ function editAddress(view, inventory, address) {
     result.textContent = "Checking the certificate and address…";
     const response = await view.call({ action: "test", ...request }, "test");
     test.disabled = inputs.disabled = false;
-    if (draftVersion !== version || typeof response?.ok !== "boolean") { result.textContent = ""; return; }
+    result.textContent = "";
+    if (draftVersion !== version) return;
+    if (response?.reason === "in_use") {
+      result.textContent = "The bridge can’t test a different certificate while this listener is in use. Switch to another connection, disable this address, then edit and test it again.";
+      return;
+    }
+    if (typeof response?.ok !== "boolean") return;
     result.textContent = response.ok
       ? "The certificate matches and the bridge verified the address."
       : "The certificate matches, but the bridge couldn’t reach this address. It may work from another network.";

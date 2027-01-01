@@ -1,11 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { directHttpsSetup } from "../src/directHttpsSetup.js";
 
-const { call, device } = vi.hoisted(() => ({
-  call: vi.fn(), device: {id:"id", transport_public_key_b64:"key", pairing_generation:"ab".repeat(32)},
+const { call, device, connections } = vi.hoisted(() => ({
+  connections: { setup: true }, call: vi.fn(), device: {id:"id", transport_public_key_b64:"key", pairing_generation:"ab".repeat(32)},
 }));
 vi.mock("../src/appState.js", () => ({App:{accountEpoch:1, devices:[device]}}));
-vi.mock("../src/core/deviceContexts.js", () => ({knownDeviceContext: () => ({call})}));
+vi.mock("../src/core/deviceContexts.js", () => ({knownDeviceContext: () => ({ call, adapter: { capabilities: { connections } } })}));
 vi.mock("@build/secure-transport", () => ({
   authorizeConnectionSetup: async ({approve}) => {
     await approve("digest");
@@ -27,6 +27,28 @@ test("each operation gets its own approval and the issuer never receives the ori
     }
     expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("checks live support even with a previously supported device", async () => {
+  call.mockReset();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  try {
+    connections.setup = false;
+    await expect(directHttpsSetup("id", { action: "list" })).rejects.toThrow();
+    expect(call).not.toHaveBeenCalled();
+    connections.setup = true;
+    call.mockImplementationOnce(async () => {
+      connections.setup = false;
+      return { nonce: "old" };
+    });
+    await expect(directHttpsSetup("id", { action: "list" })).rejects.toThrow();
+    expect(call).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    connections.setup = true;
     vi.unstubAllGlobals();
   }
 });

@@ -214,6 +214,7 @@ function baseCapabilitiesOf(greeting, names, version) {
   const subscriptions = names.has("changes.subscriptions");
   const kinds = greeting?.changes?.kinds;
   return {
+    connections: { setup: names.has("connections.setup") },
     writes: { epoch: names.has("bridge.epoch"), ackConfirmMethods: ackConfirmMethods(greeting, names.has("bridge.epoch")) },
     changes: {
       subscriptions,

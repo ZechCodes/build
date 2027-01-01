@@ -118,6 +118,7 @@ describe("adapter selection", () => {
     expect(selected.major).toBe(3);
     expect(selected.create(vi.fn()).capabilities).toEqual({
       writes: { epoch: false, ackConfirmMethods: [] },
+      connections: { setup: false },
       // The kinds come through as the greeting states them: a caller asks
       // whether this bridge carries the one it is about to name, because every
       // kind in one subscribe shares that call's fate.
@@ -585,4 +586,11 @@ it("enables snapshot retirement only by the named capability", () => {
   expect(caps(["tasks.review.snapshotRetired"]).snapshotRetired).toBe(true);
   expect(caps(["tasks.review.snapshot"]).snapshotRetired).toBe(false);
   expect(caps([]).snapshotRetired).toBe(false);
+});
+
+it("requires the named setup capability regardless of bridge version", () => {
+  const supports = (capabilities) => v1.capabilitiesOf({ api_version: "3.99.0", capabilities }).connections.setup;
+  expect(supports(["connections.setup"])).toBe(true);
+  expect(supports(["connections.list"])).toBe(false);
+  expect(supports([])).toBe(false);
 });

@@ -105,6 +105,7 @@ export { SPA_API_RANGE };
 /** What no adapter claims: every capability off. What a surface reads before
  *  a greeting, and about a bridge nobody here speaks to. */
 const NO_CAPABILITIES = Object.freeze({
+  connections: Object.freeze({ setup: false }),
   writes: Object.freeze({ epoch: false, ackConfirmMethods: Object.freeze([]) }),
   changes: Object.freeze({ subscriptions: false, filesHints: false, kinds: Object.freeze([]), projectSources: false }),
   git: Object.freeze({ projectSources: false }),

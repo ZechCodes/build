@@ -5,6 +5,12 @@ import { App } from "./appState.js";
 import { knownDeviceContext } from "./core/deviceContexts.js";
 import { boundedJson, jsonHeaders } from "./core/httpFetch.js";
 
+function requireSetupSupport(context) {
+  if (context.adapter?.capabilities?.connections?.setup !== true) {
+    throw new Error("This bridge hasn’t advertised Direct HTTPS setup.");
+  }
+}
+
 export async function directHttpsSetup(deviceId, request, { signal } = {}) {
   const epoch = App.accountEpoch;
   const row = () => App.devices.find(d => d.id === deviceId && d.approved !== false);
@@ -13,6 +19,7 @@ export async function directHttpsSetup(deviceId, request, { signal } = {}) {
   const call = context.call;
   const check = () => {
     signal?.throwIfAborted();
+    requireSetupSupport(context);
     const current = row() || {};
     if (!call || call !== context.call || epoch !== App.accountEpoch || !generation || !transportKey
         || generation !== current.pairing_generation || transportKey !== current.transport_public_key_b64) {

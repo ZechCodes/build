@@ -221,7 +221,7 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     /// What to CALL this agent: a short, meaningful name, set when it was
-    /// created or chosen by the agent itself over MCP (`set_name`).
+    /// created, chosen by the agent over MCP (`set_name`) or edited by the user.
     ///
     /// Not the topic. A topic is a subject line and moves with the work — an
     /// agent that finished one thing and started another sets a new one. A
@@ -231,6 +231,9 @@ pub struct Agent {
     /// fallback for exactly as long as that lasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Absent on legacy records and until the user explicitly chooses a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) name_override: Option<NameOverride>,
     /// The agent whose Build MCP call made this one (#216): an
     /// `add_workspace_agent`, or an `assign_task` to a new agent or a new
     /// workspace. `None` for an agent the user made, and for every agent made
@@ -306,6 +309,14 @@ pub struct Agent {
     pub project_role: Option<crate::project_roster::ProjectRole>,
 }
 
+/// `Agent.name` stays the effective stored name for all existing readers.
+/// The presence of this record protects it, including when the user named
+/// an agent that previously had only its ordinal or derived project name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct NameOverride {
+    pub(crate) automatic: Option<String>,
+}
+
 /// Conversations are watched unless somebody says otherwise — see
 /// [`Agent::watched`].
 fn watched_by_default() -> bool {
@@ -355,6 +366,16 @@ pub fn same_agent_name(one: &str, other: &str) -> bool {
 }
 
 impl Agent {
+    pub(crate) fn set_user_name(&mut self, name: String) {
+        if self.name_override.is_none() {
+            self.name_override = Some(NameOverride {
+                automatic: self.name.take(),
+            });
+        }
+        self.name = Some(name);
+        self.name_asked = true;
+    }
+
     /// This agent's record with its conversation's resident items left out:
     /// what an owner commit copies, since the items are written row by row
     /// from the live roster. Exhaustive so a new field cannot be dropped.
@@ -389,6 +410,7 @@ impl Agent {
             start_error,
             topic,
             name,
+            name_override,
             created_by,
             name_asked,
             watched,
@@ -423,6 +445,7 @@ impl Agent {
             start_error: start_error.clone(),
             topic: topic.clone(),
             name: name.clone(),
+            name_override: name_override.clone(),
             created_by: created_by.clone(),
             name_asked: *name_asked,
             watched: *watched,
@@ -468,6 +491,7 @@ impl Agent {
             start_error: None,
             topic: None,
             name: None,
+            name_override: None,
             name_asked: false,
             created_by: None,
             watched: true,

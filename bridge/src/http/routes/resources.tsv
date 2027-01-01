@@ -1,9 +1,10 @@
-# Wire 3.90.0. 223 explicit operations.
+# Wire 3.92.0. 224 explicit operations.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
 agent.list	POST	/v1/entities/{entity_id}/agent-queries
 agent.remove	DELETE	/v1/entities/{entity_id}/agents/{agent_id}
+agent.rename	PUT	/v1/entities/{entity_id}/agents/{agent_id}/name
 agent.start	POST	/v1/agent-starts
 agent.interrupt	POST	/v1/agent-interruptions
 alerts.answer	PUT	/v1/alerts/{alert_id}/answer

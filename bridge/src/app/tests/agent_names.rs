@@ -6,7 +6,8 @@
 //! made or chosen by the agent itself, and it is what all of those places say
 //! instead.
 
-use super::project_agent::{project_agent, workspace};
+use super::project_agent::{added_project, project_agent, workspace};
+use super::project_coordinator::{add_worker, booted};
 use super::tracker::{filed, tracked};
 use super::*;
 use crate::mcp::{BridgeAction, DoneServer};
@@ -263,6 +264,10 @@ fn mcp_agent_creation_wires_a_name_into_the_record() {
         listed(&mut state, entity_id, agent_id)["name"],
         "Flaky test fixer"
     );
+    // A delegating agent cannot lock a worker's name on the user's behalf.
+    state
+        .set_agent_name(entity_id, agent_id, "New focus")
+        .unwrap();
 }
 
 #[test]
@@ -580,4 +585,152 @@ fn the_name_travels_with_everything_the_agent_is_named_on() {
         notice["body"], "#1 moved to In review by Rail scroll.",
         "and the one line a harness reads names it too"
     );
+}
+
+fn rename(state: &mut AppState, owner: &str, agent: &str, name: &str) -> Value {
+    state.handle(req(
+        "agent.rename",
+        json!({
+            "entity_id": owner, "agent_id": agent, "name": name
+        }),
+    ))
+}
+
+#[test]
+fn user_rename_survives_restart_and_reset_without_recording_activity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (_home, repo) = init_repo();
+    let mut state = booted(&root);
+    let project = added_project(&mut state, &repo);
+    let (owner, id) = agent_on(&mut state, &project, "here");
+    state.set_agent_name(&owner, &id, "Automatic").unwrap();
+    let mut before = listed(&mut state, &owner, &id);
+    state.store.as_ref().unwrap().fail_next_write();
+    assert_eq!(rename(&mut state, &owner, &id, "Failed")["ok"], false);
+    assert_eq!(listed(&mut state, &owner, &id), before);
+    state.set_agent_name(&owner, &id, "Automatic").unwrap();
+    let saved = rename(&mut state, &owner, &id, "  New  name ");
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(saved["result"], json!({"agent_id":id, "name":"New name"}));
+    before["name"] = json!("New name");
+    assert_eq!(listed(&mut state, &owner, &id), before);
+    assert!(state.delivery_queue.take_ready(|_| false).is_empty());
+
+    assert_eq!(rename(&mut state, &owner, &id, "Final")["ok"], true);
+    drop(state);
+    let mut state = booted(&root);
+    let row = listed(&mut state, &owner, &id);
+    assert_eq!(row["name"], "Final");
+    let reset = state.handle(req(
+        "conversation.reset",
+        json!({
+            "project_id": project, "entity_id":owner, "agent_id":id,
+            "conversation_id":row["conversation_id"], "expected_thread_id": row["thread_id"],
+            "provider": "codex_app_server", "model": "gpt-5.4", "effort": "high"
+        }),
+    ));
+    assert_eq!(reset["ok"], true, "{reset}");
+    let refused = state
+        .on_agent_mcp_action(
+            &owner,
+            &id,
+            BridgeAction::SetName {
+                name: "Ignore".into(),
+            },
+        )
+        .unwrap_err();
+    assert!(refused.contains("user chose"), "{refused}");
+    assert_eq!(listed(&mut state, &owner, &id)["name"], "Final");
+    let cleared = rename(&mut state, &owner, &id, " ");
+    assert_eq!(cleared["result"]["name"], "Automatic", "{cleared}");
+    state.set_agent_name(&owner, &id, "Again").unwrap();
+}
+
+#[test]
+fn user_rename_on_project_agents_checks_both_chosen_and_derived_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, repo) = init_repo();
+    let mut state = booted(tmp.path());
+    let project = added_project(&mut state, &repo);
+    let (owner, pin) = project_agent(&mut state, &project);
+    let worker = add_worker(&mut state, &owner, json!({ "name": "Original" }));
+    state.edit_agent_record("end_worker", &owner, &worker, |agent| {
+        agent.state = crate::agent::AgentLifecycle::Ended;
+    });
+    assert!(state.set_agent_name(&owner, &worker, "Attempt").is_err());
+    let saved = state.handle(req(
+        "project.rename",
+        json!({"project_id":project, "name":"Example"}),
+    ));
+    assert_eq!(saved["ok"], true, "{saved}");
+    for (name, message) in [
+        ("Example  BOT", "already called"),
+        (" x ", "at least 2"),
+        ("abcdefghijklmnopqrstuvwxyz", "at most 24"),
+    ] {
+        let refused = rename(&mut state, &owner, &worker, name);
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(
+            refused["error"].as_str().unwrap().contains(message),
+            "{refused}"
+        );
+        assert_eq!(
+            state.agent_name(&owner, &worker).as_deref(),
+            Some("Original")
+        );
+    }
+    assert_eq!(
+        rename(&mut state, &owner, &worker, "Test worker")["ok"],
+        true
+    );
+    assert_eq!(
+        rename(&mut state, &owner, &pin, "test worker")["error_code"],
+        "conflict"
+    );
+    assert_eq!(
+        rename(&mut state, &owner, "missing", "Other")["error_code"],
+        "not_found"
+    );
+    assert_eq!(
+        rename(&mut state, &owner, &pin, "Lead")["result"]["name"],
+        "Lead"
+    );
+    assert_eq!(
+        state.sender_identity(&owner, &pin).name.as_deref(),
+        Some("Lead")
+    );
+    assert_eq!(
+        rename(&mut state, &owner, &pin, "")["result"]["name"],
+        "Example Bot"
+    );
+    let cleared = rename(&mut state, &owner, &worker, "");
+    assert_eq!(cleared["result"], json!({"agent_id":worker, "name":null}));
+    assert_eq!(
+        state
+            .entity_agents(&owner)
+            .unwrap()
+            .by_id(&worker)
+            .unwrap()
+            .state,
+        crate::agent::AgentLifecycle::Ended
+    );
+    assert!(state.claim_agent_name_request(&owner, &worker));
+    state.set_agent_name(&owner, &worker, "Recovered").unwrap();
+}
+
+#[test]
+fn user_rename_does_not_reclaim_a_name_taken_while_overridden() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    let (owner, first) = agent_on(&mut state, &project, "here");
+    state.set_agent_name(&owner, &first, "Second").unwrap();
+    assert_eq!(rename(&mut state, &owner, &first, "First")["ok"], true);
+    let second = state.handle(req("agent.add", json!({"entity_id":owner,"name":"second"})));
+    assert_eq!(second["ok"], true, "{second}");
+    assert_eq!(
+        rename(&mut state, &owner, &first, "")["result"],
+        json!({"agent_id":first, "name":null})
+    );
+    assert!(state.claim_agent_name_request(&owner, &first));
 }

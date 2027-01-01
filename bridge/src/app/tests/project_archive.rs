@@ -143,6 +143,10 @@ fn archived_project_refuses_mutations_on_every_path() {
         ),
         ("agent.add", json!({"entity_id":owner})),
         (
+            "agent.rename",
+            json!({"entity_id":owner, "agent_id":pin, "name":"Refused"}),
+        ),
+        (
             "thread.post",
             json!({"entity_id":owner,"agent_id":pin,"body":"Refused"}),
         ),

@@ -35,7 +35,7 @@
 //!
 //! Families: [`board`] (`board.list`, `archived.list`, `project.*`,
 //! `capture.*`, `settings.*`, `models.list`), [`thread`] (`thread.*`,
-//! `agent.add/choose/remove`), [`alerts`] (`alerts.*` and the `set_level`
+//! `agent.add/choose/remove/rename`), [`alerts`] (`alerts.*` and the `set_level`
 //! verbs), [`changes`] (`changes.subscribe/unsubscribe`),
 //! [`device_metrics`] (`device.metrics`, `device.metrics_history`),
 //! [`project_details`] (`project.activity`,
@@ -300,6 +300,7 @@ answered_replies!(
     sync::SnapshotResult,
     sync::ChangesResult,
     tasks::TasksFileResult,
+    thread::AgentRenamed,
     transcription::TranscriptionAnswer,
     transcription::TranscriptionCancelled,
     transcription_live::LiveStarted,

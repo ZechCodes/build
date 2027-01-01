@@ -721,13 +721,13 @@ fn suspending_a_clone_with_many_branches_keeps_devices_syncing() {
         &source,
         &[
             "clone",
-            "--mirror",
             source.to_str().unwrap(),
-            checkout.join(".git").to_str().unwrap(),
+            checkout.to_str().unwrap(),
         ],
     );
-    git_in(&checkout, &["config", "core.bare", "false"]);
-    git_in(&checkout, &["reset", "--hard"]);
+    git_in(&checkout, &["checkout", "-b", "private-topic"]);
+    let inherited = "refs/heads/inherited-*:refs/heads/inherited-*";
+    git_in(&checkout, &["fetch", "origin", inherited]);
 
     let suspended = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
 

@@ -354,6 +354,7 @@ mod workspace_reclaim_branches;
 mod workspace_reclaim_final_budget;
 mod workspace_reclaim_races;
 mod workspace_sizes;
+mod workspace_suspension;
 mod workspaces;
 
 mod conversation_watch_baselines;

@@ -48,8 +48,8 @@ function devicesNow() {
 /** The whole of what the ring and its menu say (core/connectionStatusModel.js). */
 export const connectionsNow = () => connectionStatus({ devices: devicesNow(), recoveries: deviceRecoverySnapshot() });
 
-export const connectionLabelOf = (deviceId) =>
-  connectionsNow().rows.find((row) => row.id === deviceId)?.label ?? "Offline";
+export const connectionRowOf = (deviceId) =>
+  connectionsNow().rows.find((row) => row.id === deviceId) ?? { label: "Offline" };
 
 /** Hear every move of a connection except the devices list's own changes and a
  *  countdown's seconds. */

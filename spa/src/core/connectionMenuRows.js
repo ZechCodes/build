@@ -47,17 +47,23 @@ function readingsHtml(row) {
 const readingsId = (row) => `connection-readings-${row.id}`;
 
 /** The link covers its whole row (styles.css), readings included. */
-const overviewLink = (row) =>
-  `<a class="mt" href="${esc(hashFromRoute(deviceOverviewRoute(row.id)))}" data-device-overview="${esc(row.id)}"
-    aria-describedby="${esc(readingsId(row))}">${esc(row.name)}</a>`;
+function overviewLink(row) {
+  const addressId = `connection-address-${row.id}`;
+  const description = row.hostname ? `${addressId} ${readingsId(row)}` : readingsId(row);
+  const title = row.hostname ? ` title="${esc(row.hostname)}"` : "";
+  const address = row.hostname ? `<span hidden id="${esc(addressId)}">${esc(row.label)} ${esc(row.hostname)}</span>` : "";
+  return `<a class="mt" href="${esc(hashFromRoute(deviceOverviewRoute(row.id)))}" data-device-overview="${esc(row.id)}"
+    aria-describedby="${esc(description)}"${title}>${esc(row.name)}</a>${address}`;
+}
 
 export function connectionRowHtml(row, terminalFallback) {
+  const description = row.hostname ? ` aria-description="${esc(row.hostname)}"` : "";
   const limits = usageLimitsOf(row.id).map((limit) =>
     `<div class="connection-device-limit">${esc(usageLimitText(limit))}</div>`).join("");
   return `<div class="mi" data-patch-key="${esc(row.id)}" data-device="${esc(row.id)}" data-status="${esc(row.status)}" tabindex="-1">
     <div class="connection-device-summary">
       ${overviewLink(row)}
-      <span class="md" title="${esc(row.label)}">${esc(row.label)}</span>
+      <span class="md" title="${esc(row.hostname || row.label)}"${description}>${esc(row.label)}</span>
       ${settingsButton(row)}
     </div>
     ${readingsHtml(row)}

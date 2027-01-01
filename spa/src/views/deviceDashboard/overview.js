@@ -19,8 +19,10 @@ function readingHtml(key, name, { percent, text, detail, note }) {
   </li>`;
 }
 
-export const connectionHtml = (label) =>
-  `<p class="device-dashboard-connection">Connection <strong data-device-connection>${esc(label)}</strong></p>`;
+export function connectionHtml({ label, hostname }) {
+  const detail = hostname ? ` title="${esc(hostname)}" aria-description="${esc(hostname)}"` : "";
+  return `<p class="device-dashboard-connection">Connection <strong data-device-connection${detail}>${esc(label)}</strong></p>`;
+}
 
 const UNITS = "Readings cover the whole machine, not only Build. Memory counts 1 GB as 1,024 MB and drives as 1,000 MB, the way each is sold.";
 

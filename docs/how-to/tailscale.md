@@ -15,7 +15,8 @@ to enter an address or change the bridge settings.
 - **WebRTC** means Build found a direct connection. It could be using Tailscale, your local network or another direct route.
 - **TURN** means a relay carries the encrypted connection. You can keep working. Check again after half a minute.
 - **Transport unknown** means Build can’t tell yet. Check again once the task opens.
-- **Tunnel** means hosted HTTPS. A hostname means personal HTTPS. Neither uses WebRTC for the task.
+- **Tailscale** means Build is using HTTPS at a hostname ending in `.ts.net`. Hover over the label to see the hostname, or open **Connection** to see the full address.
+- **Tunnel** means hosted HTTPS. Other HTTPS connections show the hostname.
 
 To try it away from Wi-Fi, switch your phone to mobile data. Check that
 Tailscale is connected and reopen the task. If it updates, you’re done.
@@ -156,13 +157,15 @@ those features if you need to restore the previous setup.
 
 ## Connect from your phone or laptop
 
-With Tailscale connected, choose the address in the device's **Connection**
-picker. If you use an older bridge with only one address, you can also add
-it by URL.
+With Tailscale connected, open the device’s **Connection** picker. Choose
+**Tailscale** with your bridge’s address underneath. Open a task and look
+for **Tailscale** beside the computer’s name in the ring menu.
+
+If you use an older bridge with only one address, you can also add it by URL.
 
 1. With Tailscale connected, open the ring in Build. Choose **App settings** → **Devices & keys** → **Add by URL…**.
 2. Enter your full address, including the port, such as `https://bridge.tailNNNN.ts.net:9443`. Press **Verify address**. Allow local network access if your browser asks.
-3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for the hostname next to your computer in the ring menu.
+3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for **Tailscale** beside your computer in the ring menu.
 
 If verification fails, check the full name, port and certificate. If the
 bridge started before Tailscale connected, it retries when the address

@@ -410,6 +410,28 @@ describe("the menu behind the ring", () => {
     expect(rows()[0].status).toBe("studio.example");
   });
 
+  it("keeps the active Tailscale domain available until the device switches to WebRTC", async () => {
+    const hostname = "studio.tail123.ts.net";
+    for (const [id, source] of [["a", "personal"], ["b", "manual"]]) {
+      contexts.sessions.set(id, { transport: "http", transportSource: source, transportHostname: hostname });
+    }
+    mountConnectionStatus();
+    await press();
+    expect(rows().map((row) => row.status)).toEqual(["Tailscale", "Tailscale"]);
+    const row = menu().querySelector('[data-device="a"]');
+    expect(row.querySelector(".md").title).toBe(hostname);
+    const link = row.querySelector(".mt");
+    const description = () => link.getAttribute("aria-describedby").split(" ")
+      .map((id) => document.getElementById(id).textContent).join(" ");
+    expect(description()).toContain(hostname);
+    contexts.sessions.delete("a");
+    contexts.paths.set("a", "direct");
+    contexts.listener();
+    expect(rows()[0].status).toBe("WebRTC");
+    expect(description()).not.toContain(hostname);
+    expect(row.innerHTML).not.toContain(hostname);
+  });
+
   it("uses the active HTTP source and keeps terminal fallback below the transport", async () => {
     App.devices[0].transport = { source: "personal" };
     App.devices[1].transport = { source: "hosted" };

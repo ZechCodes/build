@@ -474,7 +474,7 @@ impl Suspension {
             checkout.git.protect(&self.transaction)?;
             checkout
                 .git
-                .save_branches(&original_path, &self.transaction)?;
+                .save_branches(&original_path, &self.transaction, budget)?;
             checkout.git.lock(&original_path, &self.lock_reason())?;
             let discard = slot(&area, "discard", index);
             guard
@@ -560,7 +560,7 @@ impl Suspension {
                 checkout.original,
             )?;
             checkout.git.unlock(&self.lock_reason())?;
-            checkout.git.rollback_branches(&self.transaction)?;
+            checkout.git.rollback_branches(&self.transaction, budget)?;
             checkout.git.unprotect(&self.transaction)?;
         }
         self.remove_area(guard, budget)
@@ -591,7 +591,7 @@ pub(crate) fn resume(
     require_space(available, needed)?;
     set_phase(&mut row, Phase::Resuming);
     publish(&guard, &row)?;
-    if let Err(error) = apply_resume(&guard, &mut row) {
+    if let Err(error) = apply_resume(&guard, &mut row, &budget) {
         return recover_failure(&guard, row, error);
     }
     set_phase(&mut row, Phase::Resumed);
@@ -655,10 +655,11 @@ impl Suspension {
     }
 }
 
-fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace) -> Result<()> {
+fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace, budget: &Budget) -> Result<()> {
     let record = row.suspension.clone().expect("resume has a record");
     let area = record.check_area(guard)?;
     for (index, checkout) in record.checkouts.iter().enumerate() {
+        budget.check().map_err(|_| "Restoring checkouts exceeded its time budget. Retry resume.")?;
         let scratch = slot(&area, "restore", index);
         guard.suspension_mkdir(&scratch).map_err(display)?;
         let scratch_path = guard.expected_root().join(&scratch);
@@ -673,6 +674,7 @@ fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace) -> Result<()> {
         relocate_retained(guard, &checkout.retained, &saved, &scratch)?;
         checkout.git.recreate(&scratch_path)?;
     }
+    budget.check().map_err(|_| "Restoring checkouts exceeded its time budget. Retry resume.")?;
     record.check_resume(guard)?;
     for (index, checkout) in record.checkouts.iter().enumerate() {
         guard
@@ -765,6 +767,7 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         .as_ref()
         .expect("resumed workspace has a record");
     for checkout in &record.checkouts {
+        budget.check().map_err(|_| "Restored checkouts still need finalization. Retry resume.")?;
         let expected = checkout
             .restore
             .ok_or("Resumed checkout identity is missing from the journal.")?;

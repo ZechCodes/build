@@ -218,7 +218,7 @@ impl WorkspaceRegistry {
         let suspended: Vec<_> = self
             .workspaces
             .values()
-            .filter(|row| row.suspension.is_some())
+            .filter(|row| row.managed && row.suspension.is_some())
             .cloned()
             .collect();
         for row in suspended {

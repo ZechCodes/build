@@ -150,7 +150,7 @@ fn suspension_recovers_resume_before_and_after_publishing_checkout() {
         let path = fixture.root.join("source");
         set_phase(&mut row, Phase::Resuming);
         publish(&guard, &row).unwrap();
-        apply_resume(&guard, &mut row).unwrap();
+        apply_resume(&guard, &mut row, &budget(stop())).unwrap();
         assert_eq!(fs::read(path.join(".env")).unwrap(), b"protected");
         if commit {
             set_phase(&mut row, Phase::Resumed);

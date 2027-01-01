@@ -264,13 +264,13 @@ impl AppState {
                     } else {
                         ToldAs::Tracker
                     },
-                    agent_id,
                     words: NoticeWords {
                         resume_workspace: comment.is_some() && addressing.is_for(&agent_id),
                         line,
                         recordings,
                         quoted,
                     },
+                    agent_id,
                 }
             })
             .collect();

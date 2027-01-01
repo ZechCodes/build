@@ -55,7 +55,7 @@ fn models_list_serves_the_catalog_and_effort_levels() {
         .iter()
         .find(|provider| provider["id"] == "codex_app_server")
         .unwrap();
-    assert_eq!(codex["label"], "Codex TUI");
+    assert_eq!(codex["label"], "Codex");
     assert_eq!(app_server["label"], "Codex");
     assert_eq!(codex["models"], app_server["models"]);
     assert_eq!(codex["efforts"], app_server["efforts"]);
@@ -73,7 +73,7 @@ fn models_list_serves_the_catalog_and_effort_levels() {
         .iter()
         .find(|provider| provider["id"] == "pi")
         .unwrap();
-    assert_eq!(pi["label"], "Pi TUI");
+    assert_eq!(pi["label"], "Pi");
     assert!(providers.iter().all(|provider| provider["id"] != "pi_rpc"));
     assert_eq!(pi["models"], json!([]));
     assert_eq!(

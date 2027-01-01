@@ -3364,12 +3364,17 @@ mod tests {
         };
         for ordinary in [server, project] {
             let mut expected = tools_list(ordinary());
-            for name in ["add_workspace_agent", "add_project_agent"] {
+            for name in ["add_workspace_agent", "add_project_agent", "assign_task"] {
                 let tool = expected
                     .iter_mut()
                     .find(|tool| tool["name"] == name)
                     .unwrap();
-                let harness = &mut tool["inputSchema"]["properties"]["harness"];
+                let properties = &mut tool["inputSchema"]["properties"];
+                let harness = if name == "assign_task" {
+                    &mut properties["assignee"]["properties"]["harness"]
+                } else {
+                    &mut properties["harness"]
+                };
                 let choices = harness["enum"].as_array_mut().unwrap();
                 assert!(!choices.contains(&json!("pi_rpc")));
                 choices.push(json!("pi_rpc"));

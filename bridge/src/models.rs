@@ -604,7 +604,7 @@ mod tests {
             .into_iter()
             .find(|catalog| catalog.id == AgentProvider::Pi)
             .expect("Pi is advertised");
-        assert_eq!(pi.label, "Pi TUI");
+        assert_eq!(pi.label, "Pi");
         assert!(pi.models.is_empty());
         assert_eq!(
             pi.efforts,
@@ -624,7 +624,7 @@ mod tests {
             .find(|provider| provider.id == AgentProvider::Codex)
             .unwrap();
 
-        assert_eq!(claude.label, "Claude Code TUI");
+        assert_eq!(claude.label, "Claude Code");
         assert!(claude
             .models
             .iter()
@@ -634,7 +634,7 @@ mod tests {
             .iter()
             .find(|model| model.id == "gpt-5.6-sol")
             .unwrap();
-        assert_eq!(codex.label, "Codex TUI");
+        assert_eq!(codex.label, "Codex");
         assert!(sol.efforts.contains(&"ultra"));
         let luna = codex
             .models
@@ -717,28 +717,25 @@ mod tests {
         assert_eq!(tui.efforts, app_server.efforts);
     }
 
-    /// An agent is locked to its harness, so the harnesses sit side by
-    /// side and each needs a name of its own. The default carrier owns the
-    /// plain name; the word the code uses for the difference stays out of every
-    /// label a human reads.
     #[test]
-    fn every_catalog_label_a_human_reads_is_distinct_and_free_of_jargon() {
-        let labels: Vec<&str> = provider_catalogs()
-            .iter()
-            .map(|catalog| catalog.label)
-            .collect();
-        for label in &labels {
-            assert!(
-                !label.to_lowercase().contains("headless"),
-                "{label:?} names the provider the way the code does"
-            );
+    fn legacy_labels_match_native_names_without_changing_session_lineage() {
+        for (legacy, native, lineage) in [
+            (
+                AgentProvider::Claude,
+                AgentProvider::ClaudeAdk,
+                "Claude Code TUI",
+            ),
+            (
+                AgentProvider::Codex,
+                AgentProvider::CodexAppServer,
+                "Codex TUI",
+            ),
+            (AgentProvider::Pi, AgentProvider::PiRpc, "Pi"),
+        ] {
+            assert_eq!(legacy.label(), native.label());
+            assert!(!legacy.label().contains("TUI"));
+            assert_eq!(harness_for(legacy).lineage_name(), lineage);
         }
-        let distinct: std::collections::BTreeSet<&&str> = labels.iter().collect();
-        assert_eq!(distinct.len(), labels.len(), "{labels:?} are not distinct");
-        assert_eq!(AgentProvider::ClaudeAdk.label(), "Claude Code");
-        assert_eq!(AgentProvider::Claude.label(), "Claude Code TUI");
-        assert_eq!(AgentProvider::Codex.label(), "Codex TUI");
-        assert_eq!(AgentProvider::CodexAppServer.label(), "Codex");
     }
 
     #[test]

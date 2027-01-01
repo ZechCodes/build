@@ -156,7 +156,7 @@ fn settings_report_the_default_harness_and_the_compat_modes() {
     assert_eq!(settings["claude_mode"], "headless");
     assert_eq!(settings["codex_mode"], "headless");
     assert_eq!(settings["agent_modes"]["claude"], "headless");
-    assert_eq!(settings["agent_modes"]["codex"], "tui");
+    assert_eq!(settings["agent_modes"]["codex"], "headless");
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn independent_agent_modes_merge_persist_and_ignore_fallback_changes() {
         json!({ "agent_modes": { "claude": "tui" } }),
     ));
     assert_eq!(claude["result"]["agent_modes"]["claude"], "tui");
-    assert_eq!(claude["result"]["agent_modes"]["codex"], "tui");
+    assert_eq!(claude["result"]["agent_modes"]["codex"], "headless");
     let codex = state.handle(req(
         "settings.set",
         json!({ "agent_modes": { "codex": "headless" } }),

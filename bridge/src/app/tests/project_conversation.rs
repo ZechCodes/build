@@ -350,7 +350,18 @@ fn every_mint_on_a_project_owner_spends_the_device_project_agent_choice() {
         .to_string();
     let added = state.handle(req("agent.add", json!({ "entity_id": owner })));
     assert_eq!(added["ok"], true, "{added:?}");
-    assert_eq!(added["result"]["agent"]["provider"], "codex", "{added:?}");
+    assert_eq!(
+        added["result"]["agent"]["provider"], "codex_app_server",
+        "{added:?}"
+    );
+    assert_eq!(
+        state.runs[&owner].model_choice.provider,
+        crate::models::AgentProvider::CodexAppServer
+    );
+    assert_eq!(
+        state.handle(req("settings.get", json!({})))["result"]["project_agent"]["provider"],
+        "codex"
+    );
     assert_eq!(
         added["result"]["agent"]["model"], "gpt-5.6-sol",
         "{added:?}"
@@ -453,7 +464,7 @@ fn an_unchosen_project_agent_leaves_the_default_harness_standing() {
 
     assert_eq!(
         state.runs[&owner].model_choice.provider,
-        crate::models::AgentProvider::Codex
+        crate::models::AgentProvider::CodexAppServer
     );
     assert_eq!(state.runs[&owner].model_choice.model, None);
 }

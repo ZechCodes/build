@@ -45,6 +45,7 @@ pub(in crate::app) struct ExternalScanCache {
 struct ProjectCache {
     external_scan: Option<ExternalScanCache>,
     external_scan_failed_at: Option<Instant>,
+    external_scan_started_at: Option<Instant>,
 }
 
 pub(in crate::app) struct CachedValue<'a> {
@@ -55,6 +56,7 @@ pub(in crate::app) struct CachedValue<'a> {
 pub(in crate::app) struct ExternalScanRead<'a> {
     pub worktrees: &'a [ExternalWorktree],
     pub settled_at: Option<Instant>,
+    pub started_at: Option<Instant>,
     pub has_readable_scan: bool,
 }
 
@@ -350,6 +352,7 @@ impl DiffCache {
             .unwrap_or_default();
         ExternalScanRead {
             worktrees,
+            started_at: project.and_then(|cache| cache.external_scan_started_at),
             has_readable_scan: project
                 .and_then(|cache| cache.external_scan.as_ref())
                 .is_some(),
@@ -373,9 +376,15 @@ impl DiffCache {
     }
 
     pub(in crate::app) fn claim_refresh(&mut self, key: DiffCacheKey) -> Option<RefreshClaim> {
-        self.diff_refreshes_in_flight
-            .insert(key.clone())
-            .then_some(RefreshClaim { key })
+        if !self.diff_refreshes_in_flight.insert(key.clone()) {
+            return None;
+        }
+        if let DiffCacheKey::ExternalScan(project) = &key {
+            if let Some(cache) = self.project_cache.get_mut(project) {
+                cache.external_scan_started_at = Some(Instant::now());
+            }
+        }
+        Some(RefreshClaim { key })
     }
 
     pub(in crate::app) fn supersede(&mut self, key: &DiffCacheKey) {

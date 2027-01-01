@@ -1,6 +1,181 @@
 use crate::app::workspaces::count_path_canonicalizations;
 use crate::app::AppState;
+use crate::carrier::SessionSender;
+use crate::changes::{Kind, Mode, Scope, SubscriptionSpec};
+use crate::git_fixture::{git_in, init_repo_named};
+use crate::transport::Frame;
+use serde_json::json;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+fn external_checkout(root: &Path) -> (AppState, String, std::path::PathBuf) {
+    let context =
+        crate::harness::HarnessContext::resolved(root.join("mcp.sock"), root.to_owned()).unwrap();
+    let repo = init_repo_named(root, "repo");
+    let checkout = root.join("external");
+    git_in(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "external",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    let mut app = AppState::new_unrooted_configured(root.join("worktrees"), "main", true, context);
+    let project = app.add_project(repo, "main".into());
+    app.initialize_snapshot_projection();
+    app.force_stale_diff_caches = true;
+    (app, project, checkout)
+}
+
+fn checkout_dirty_files(app: &AppState, project: &str) -> usize {
+    app.board.diff().external_scan(project).worktrees[0].dirty_files
+}
+
+#[test]
+fn settled_checkout_scan_waits_for_live_board_demand() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut app, project, checkout) = external_checkout(root.path());
+    let (session, _pushes, _key) = SessionSender::observable("board");
+    let mut subscription = SubscriptionSpec {
+        id: "board".into(),
+        scope: Scope::Board,
+        kinds: [Kind::State].into_iter().collect(),
+        mode: Mode::Off,
+        priority: Default::default(),
+    };
+    app.changes.subscribe(&session, subscription.clone());
+    std::fs::write(checkout.join("outside-build.txt"), "new file\n").unwrap();
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert_eq!(checkout_dirty_files(&app, &project), 0);
+
+    subscription.mode = Mode::Realtime;
+    app.changes.subscribe(&session, subscription);
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert_eq!(checkout_dirty_files(&app, &project), 1);
+    assert!(app.changes.has_pending());
+
+    app.changes.unsubscribe_scoped(&session);
+    std::fs::remove_file(checkout.join("outside-build.txt")).unwrap();
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert_eq!(checkout_dirty_files(&app, &project), 1);
+}
+
+#[test]
+fn a_snapshot_board_poll_keeps_periodic_checkout_refresh_active() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut app, project, checkout) = external_checkout(root.path());
+    std::fs::write(checkout.join("outside-build.txt"), "new file\n").unwrap();
+    poll_snapshot(&app, "board.list");
+    assert_eq!(checkout_dirty_files(&app, &project), 0);
+
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert_eq!(checkout_dirty_files(&app, &project), 1);
+}
+
+fn poll_snapshot(app: &AppState, method: &str) {
+    let answer = app.snapshot_service().call(Frame {
+        session_id: "poller".into(),
+        message_id: "poll".into(),
+        frame_type: "data".into(),
+        sender: "client".into(),
+        created_at: "t".into(),
+        payload: json!({"id": "poll", "method": method, "params": {}}),
+    });
+    assert_eq!(answer["ok"], true, "{answer}");
+}
+
+#[test]
+fn workspace_list_poll_refreshes_a_settled_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut app, _, checkout) = external_checkout(root.path());
+    let (id, repositories) = app
+        .workspace_summary_memberships()
+        .into_iter()
+        .find(|(_, paths)| paths.contains(&checkout))
+        .expect("the external checkout has a workspace alias");
+    let dirty = |app: &AppState| {
+        app.workspace_summary_of(&id, &repositories).unwrap().1["dirty"]
+            .as_bool()
+            .unwrap()
+    };
+    std::fs::write(checkout.join("outside-build.txt"), "new file\n").unwrap();
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert!(!dirty(&app));
+
+    poll_snapshot(&app, "workspace.list");
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert!(dirty(&app));
+}
+
+#[test]
+fn a_project_can_hold_only_one_device_scan_slot() {
+    let mut slots = super::BoardGitSlots::default();
+    let stalled = slots.for_project("one".into());
+    let _held: Vec<_> = stalled
+        .iter()
+        .map(|slot| slot.try_acquire().unwrap())
+        .collect();
+    let same_project = slots.for_project("one".into());
+    assert!(same_project[0].try_acquire().is_err());
+    let another_project = slots.for_project("two".into());
+    let _other: Vec<_> = another_project
+        .iter()
+        .map(|slot| slot.try_acquire().unwrap())
+        .collect();
+    assert!(another_project[1].try_acquire().is_err());
+}
+
+#[test]
+fn attached_external_watch_recounts_a_second_edit_and_a_new_file() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut app, project, checkout) = external_checkout(root.path());
+    let (session, _pushes, _key) = SessionSender::observable("board");
+    app.changes.subscribe(
+        &session,
+        SubscriptionSpec {
+            id: "board".into(),
+            scope: Scope::Board,
+            kinds: [Kind::State].into_iter().collect(),
+            mode: Mode::Realtime,
+            priority: Default::default(),
+        },
+    );
+    let tracked = checkout.join("README.md");
+    std::fs::write(&tracked, "# project\nfirst edit\n").unwrap();
+    app.install_board_refresh(app.capture_board_refresh().load());
+    app.watchers.watch_counted(&app.changes);
+    app.install_board_refresh(app.capture_board_refresh().load());
+    let checkout = checkout.canonicalize().unwrap();
+    assert!(app.watchers.counts().stands_for_test(&checkout));
+    let after_first_edit = app.board.diff().external_scan(&project).worktrees[0].uncommitted;
+    assert_eq!(after_first_edit.insertions, 1);
+
+    std::fs::write(&tracked, "# project\nfirst edit\nsecond edit\n").unwrap();
+    wait_for_checkout_invalidation(&app, &checkout);
+    app.install_board_refresh(app.capture_board_refresh().load());
+    let after_second_edit = app.board.diff().external_scan(&project).worktrees[0].uncommitted;
+    assert_eq!(
+        after_second_edit.files_changed,
+        after_first_edit.files_changed
+    );
+    assert_eq!(after_second_edit.insertions, 2);
+
+    std::fs::write(checkout.join("untracked.txt"), "new file\n").unwrap();
+    wait_for_checkout_invalidation(&app, &checkout);
+    app.install_board_refresh(app.capture_board_refresh().load());
+    assert_eq!(checkout_dirty_files(&app, &project), 2);
+}
+
+fn wait_for_checkout_invalidation(app: &AppState, checkout: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.watchers.counts().stands_for_test(checkout) {
+        assert!(Instant::now() < deadline, "watch did not see the edit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 fn fixture(root: &Path) -> AppState {
     let context =

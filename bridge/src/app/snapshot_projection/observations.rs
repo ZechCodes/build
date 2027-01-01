@@ -93,9 +93,10 @@ impl AppState {
             let (sample, workers) = match &group[0] {
                 DiffCacheRefresh::RunStat { .. } => (&mut timings.run_stat, workers),
                 DiffCacheRefresh::ExternalScan { .. } => (&mut timings.external_scan, 1),
-                DiffCacheRefresh::WorkspaceSummary { .. } => {
-                    (&mut timings.workspace_summary, workers)
-                }
+                DiffCacheRefresh::WorkspaceSummary { .. } => (
+                    &mut timings.workspace_summary,
+                    workers.min(crate::app::board::BOARD_GIT_WORKERS),
+                ),
             };
             *sample = run_group(
                 group,

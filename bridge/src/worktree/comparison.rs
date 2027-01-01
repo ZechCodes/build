@@ -74,7 +74,21 @@ fn upstream_of(repo: &git2::Repository, branch: &str) -> Option<(String, git2::O
 
 /// Count of non-empty `git status --porcelain` lines in `worktree_path`.
 pub(super) fn worktree_status_line_count(worktree_path: &Path) -> Result<usize, WorktreeError> {
-    Ok(run_git(worktree_path, &["status", "--porcelain"])?
+    // The scan only needs an observation. Refreshing the on-disk index would
+    // invalidate the watcher's count, and Git can preload it on many threads.
+    let status = run_git(
+        worktree_path,
+        &[
+            "--no-optional-locks",
+            "-c",
+            "core.preloadIndex=false",
+            "-c",
+            "index.threads=1",
+            "status",
+            "--porcelain",
+        ],
+    )?;
+    Ok(status
         .lines()
         .filter(|line| !line.trim().is_empty())
         .count())

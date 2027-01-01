@@ -457,6 +457,10 @@ fn suspension_resume_refuses_a_moved_missing_or_occupied_branch() {
     let id = workspace(&mut app, &project, "branch-check");
     let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
     let branch = git_answer(&checkout, &["symbolic-ref", "HEAD"]);
+    let lock = git2::Repository::open(&checkout)
+        .unwrap()
+        .path()
+        .join("locked");
     let original = git_answer(&checkout, &["rev-parse", "HEAD"]);
     git_in(
         &checkout,
@@ -466,6 +470,15 @@ fn suspension_resume_refuses_a_moved_missing_or_occupied_branch() {
     let params = json!({ "workspace_id": id });
     let suspended = app.handle(req("workspace.suspend", params.clone()));
     assert_eq!(suspended["ok"], true, "{suspended}");
+
+    let reason = std::fs::read_to_string(&lock).unwrap();
+    let changed_reason = format!(" {reason}");
+    std::fs::write(&lock, &changed_reason).unwrap();
+    let changed = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(changed["ok"], false, "{changed}");
+    assert!(changed.to_string().contains("registration was changed"));
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), changed_reason);
+    std::fs::write(&lock, reason).unwrap();
 
     git_in(&source, &["update-ref", &branch, &original, &head]);
     let moved = app.handle(req("workspace.resume", params.clone()));

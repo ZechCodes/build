@@ -463,7 +463,7 @@ impl Checkout {
                 admin, admin_id, ..
             } => {
                 if DiskId::read(admin)? != *admin_id
-                    || read_lock(admin)?.as_deref().map(str::trim) != Some(reason)
+                    || !matches_lock_reason(read_lock(admin)?.as_deref(), reason)
                 {
                     return Err(
                         "The linked worktree registration was changed. Restore it before resuming."
@@ -557,7 +557,7 @@ impl Checkout {
         if &lock == previous_lock {
             return Ok(());
         }
-        if lock.as_deref().map(str::trim) != Some(reason) {
+        if !matches_lock_reason(lock.as_deref(), reason) {
             return Err("Git worktree lock changed. Restore Build's lock before retrying.".into());
         }
         let path = admin.join("locked");
@@ -800,6 +800,11 @@ fn read_lock(admin: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(display(error)),
     }
+}
+
+fn matches_lock_reason(lock: Option<&str>, reason: &str) -> bool {
+    // Git appends a newline. Our atomic replacement of a Build lock does not.
+    lock.is_some_and(|lock| lock.strip_suffix('\n').unwrap_or(lock) == reason)
 }
 
 fn sync_directory(path: &Path) -> Result<()> {

@@ -103,7 +103,9 @@ fn suspension_holds_notice_until_direct_post_resumes_the_same_agent_after_restar
     let params = json!({ "workspace_id": id });
     let ensured = app.handle(req("workspace.ensure_conversation", params.clone()));
     let owner = ensured["result"]["run_id"].as_str().unwrap();
-    let agent = primary_agent_id(&app, owner);
+    let added = app.handle(req("agent.add", json!({ "entity_id": owner })));
+    assert_eq!(added["ok"], true, "{added}");
+    let agent = added["result"]["agent"]["id"].as_str().unwrap().to_owned();
     let address = app
         .resolve_conversation_address(owner, Some(&agent))
         .unwrap();

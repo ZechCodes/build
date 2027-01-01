@@ -1428,6 +1428,43 @@ fn suspension_refuses_to_replace_a_source_tip_with_its_own_unmerged_commit() {
     assert!(!has(&source, &after));
 }
 
+fn assert_refuses_with_only_temporary_cover(temporary_ref: &str) {
+    let f = Fixture::new();
+    let (source, checkout, _, after) = restarted_workspace(&f);
+    git_in(&source, &["checkout", "crash"]);
+    git_in(&source, &["commit", "--allow-empty", "-m", "Only on crash"]);
+    let unmerged = rev(&source, "crash");
+    if temporary_ref == "refs/stash" {
+        fs::write(source.join("stash-me"), "local scratch").unwrap();
+        git_in(&source, &["stash", "push", "--include-untracked"]);
+        assert_eq!(rev(&source, "refs/stash^1"), unmerged);
+    } else {
+        git_in(&source, &["update-ref", temporary_ref, &unmerged]);
+    }
+    git_in(&source, &["checkout", "main"]);
+    let cover = rev(&source, temporary_ref);
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("its tip is not covered"), "{error}");
+    assert_eq!(rev(&source, "crash"), unmerged);
+    assert_eq!(rev(&source, temporary_ref), cover);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(!has(&source, &after));
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_refuses_when_only_a_stash_covers_the_source_tip() {
+    assert_refuses_with_only_temporary_cover("refs/stash");
+}
+
+#[test]
+fn suspension_refuses_when_only_review_refs_cover_the_source_tip() {
+    for reference in ["refs/build/reviews/fixture", "refs/heads/review/fixture"] {
+        assert_refuses_with_only_temporary_cover(reference);
+    }
+}
+
 #[test]
 fn suspension_refuses_a_restarted_branch_if_the_source_branch_moves_after_inspection() {
     let f = Fixture::new();

@@ -450,3 +450,18 @@ it('omits discard when a separately repaired agent survives a failed workspace a
  await failWorkspaceRetry('second checkout refused');
  expect(recoveryActionLabels()).toEqual(safeActions);
 });
+
+it('keeps a pending device default through the environment editor',async()=>{
+ await seedProjectCatalog();
+ const pending=Promise.withResolvers();
+ mocks.legacy.mockReturnValueOnce(pending.promise);
+ await bind({create:true,createProject:true,projectOnly:true});
+ await open({projectOnly:true});
+ await vi.waitFor(()=>expect(mocks.legacy).toHaveBeenCalledWith('settings.get'));
+ const menu=query('#create-project-environment');
+ menu.value='new';menu.dispatchEvent(new Event('change'));
+ await screen.flushDraft();
+ pending.resolve({project_agent:savedAgent});
+ click('[data-create-back]');
+ await vi.waitFor(()=>expect(query('.project-agent-picker-trigger').textContent).toContain('GPT-6 Sol · high'));
+});

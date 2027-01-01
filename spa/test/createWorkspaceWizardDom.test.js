@@ -517,3 +517,23 @@ it("requires a new choice when the selected model disappears from the device", a
   await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
   expect(mocks.submit.mock.calls[0][0].projectAgent).toEqual({provider:"claude_adk",model:"a"});
 });
+
+it("does not submit an environment that disappeared while the form was open", async () => {
+  const current=snapshot();
+  current.devices[0].status="online";
+  mocks.read.mockResolvedValue(current);
+  await open({projectOnly:true});
+  name("Existing draft");
+  mocks.read.mockResolvedValue({...current,environments:[{...current.environments[0],id:"e3",name:"Docs"}]});
+  mocks.follow();
+  const menu=dialog().querySelector("#create-project-environment");
+  await vi.waitFor(()=>expect(menu.textContent).toContain("Docs"));
+  expect(menu.selectedOptions[0].textContent).toMatch(/Platform.*unavailable/i);
+  dialog().querySelector("[data-create-go]").click();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  menu.value="d1/e3";
+  menu.dispatchEvent(new Event("change"));
+  dialog().querySelector("[data-create-go]").click();
+  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+  expect(mocks.submit.mock.calls[0][0]).toMatchObject({target:{id:"e3"},name:"Existing draft"});
+});

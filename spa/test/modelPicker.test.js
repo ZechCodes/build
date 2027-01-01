@@ -85,7 +85,7 @@ describe("the catalog a create surface offers", () => {
     { providers: [{ id: "codex_app_server", installed: false }] },
   ])("explains when the device cannot run the app server", (catalog) => {
     const offered = creatableCatalog(catalog);
-    expect(offered.providers[1].unavailableReason).toMatch(/app server/);
+    expect(offered.providers[1].unavailableReason).toBe("Codex is unavailable on this device.");
     expect(offered.providers[1].installed).toBe(false);
   });
 

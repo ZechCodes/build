@@ -217,7 +217,8 @@ it("keeps the reason outside the compact harness buttons and prevents an unavail
   trigger().click();
   const blocked = host.querySelector('[data-agent-picker-provider="codex_app_server"]');
   expect(blocked.disabled).toBe(true);
-  expect(blocked.textContent).not.toContain("app server");
-  expect(host.querySelector(".model-update-note").textContent).toMatch(/Codex.*unavailable.*app server/);
-  expect(() => projectAgentParams(older, choice)).toThrow(/app server/);
+  const reason = "Codex is unavailable on this device.";
+  expect(blocked.textContent).not.toContain(reason);
+  expect(host.querySelector(".model-update-note").textContent).toBe(reason);
+  expect(() => projectAgentParams(older, choice)).toThrow(reason);
 });

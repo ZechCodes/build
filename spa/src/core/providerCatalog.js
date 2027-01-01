@@ -85,9 +85,9 @@ export function catalogForProvider(catalog, providerId) {
 const CODEX_MINIMUM = "0.153.0";
 
 function codexUnavailable(row) {
-  if (!row || row.installed === false) return "Codex is unavailable. This device needs the Codex app server.";
+  if (!row || row.installed === false) return "Codex is unavailable on this device.";
   if (parse(row.cli_version) && compare(row.cli_version, CODEX_MINIMUM) < 0) {
-    return `Codex is unavailable. Update Codex to ${CODEX_MINIMUM} or newer to run the app server.`;
+    return `Codex is unavailable. Update it to ${CODEX_MINIMUM} or newer.`;
   }
   return "";
 }

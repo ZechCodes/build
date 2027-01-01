@@ -261,8 +261,9 @@ it("shows why Codex is unavailable instead of offering the terminal carrier", ()
   const host = mount(agentChoicePanelHtml(piAccountCatalog, { provider: "codex" }, { open: true }));
   const option = host.querySelector('option[value="codex_app_server"]');
   expect(option?.disabled).toBe(true);
-  expect(host.textContent).toMatch(/Codex.*unavailable.*app server/i);
-  expect(() => agentChoiceParams(piAccountCatalog, { provider: "codex" })).toThrow(/app server/);
+  const reason = "Codex is unavailable on this device.";
+  expect(option.textContent).toBe(reason);
+  expect(() => agentChoiceParams(piAccountCatalog, { provider: "codex" })).toThrow(reason);
 });
 
 it.each([["0.152.0", true], ["0.153.0-beta.1", true], ["0.153.0", false], [null, false]])(
@@ -270,8 +271,12 @@ it.each([["0.152.0", true], ["0.153.0-beta.1", true], ["0.153.0", false], [null,
     const old = { providers: [{ id: "codex_app_server", installed: true, cli_version }] };
     const choice = { provider: "codex" };
     const host = mount(agentChoicePanelHtml(old, choice, { open: true }));
-    expect(host.querySelector("#agent-choice-provider option:checked").disabled).toBe(disabled);
-    if (disabled) expect(() => agentChoiceParams(old, choice)).toThrow(/0.153.0/);
-    else expect(agentChoiceParams(old, choice)).toEqual({ provider: "codex_app_server" });
+    const option = host.querySelector("#agent-choice-provider option:checked");
+    expect(option.disabled).toBe(disabled);
+    if (disabled) {
+      const reason = "Codex is unavailable. Update it to 0.153.0 or newer.";
+      expect(option.textContent).toBe(reason);
+      expect(() => agentChoiceParams(old, choice)).toThrow(reason);
+    } else expect(agentChoiceParams(old, choice)).toEqual({ provider: "codex_app_server" });
   },
 );

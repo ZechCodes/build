@@ -16,10 +16,10 @@ async function openProjectSheet(page, basePath) {
     const project = {
       project_id: "project", name: "Project", path: "/project", sources: [],
       isolation: null, isolation_default: "worktree", isolation_effective: "worktree", isolation_available: { rift: false },
-      compaction_thresholds: { codex: 150000 },
+      compaction_thresholds: { codex_app_server: 150000 },
       compaction: {
         inherited: Object.fromEntries(providers.map((provider) => [provider, inherited])),
-        effective: Object.fromEntries(providers.map((provider) => [provider, provider === "codex"
+        effective: Object.fromEntries(providers.map((provider) => [provider, provider === "codex_app_server"
           ? { tokens: 150000, source: { kind: "project", id: "project" } } : inherited])),
       },
     };
@@ -36,10 +36,10 @@ async function openProjectSheet(page, basePath) {
         if (method !== "project.set_compaction") return {};
         window.__compactionCalls.push(params);
         const answer = structuredClone(window.__project);
-        const tokens = params.compaction_thresholds.codex;
-        if (tokens === null) delete answer.compaction_thresholds.codex;
-        else answer.compaction_thresholds.codex = tokens;
-        answer.compaction.effective.codex = tokens === null ? answer.compaction.inherited.codex
+        const tokens = params.compaction_thresholds.codex_app_server;
+        if (tokens === null) delete answer.compaction_thresholds.codex_app_server;
+        else answer.compaction_thresholds.codex_app_server = tokens;
+        answer.compaction.effective.codex_app_server = tokens === null ? answer.compaction.inherited.codex_app_server
           : { tokens, source: { kind: "project", id: "project" } };
         window.__project = answer;
         return answer;
@@ -47,8 +47,8 @@ async function openProjectSheet(page, basePath) {
     });
     await window.__projectSheet.whenCachePainted();
   });
-  await page.waitForFunction(() => document.querySelector('[data-compaction-harness="codex"] input')?.value === "150000"
-    && !document.querySelector('[data-compaction-harness="codex"] [data-compaction-inherit]')?.disabled);
+  await page.waitForFunction(() => document.querySelector('[data-compaction-harness="codex_app_server"] input')?.value === "150000"
+    && !document.querySelector('[data-compaction-harness="codex_app_server"] [data-compaction-inherit]')?.disabled);
   // Let the initial independent support read and project pull finish painting.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
@@ -58,7 +58,7 @@ for (const update of ["project push", "late greeting"]) {
     it(`keeps the full project sheet's ${action} button focused through a ${update} and activates it with Enter`, async () => {
       await session.withPage(async ({ page, basePath }) => {
         await openProjectSheet(page, basePath);
-        const row = page.locator('[data-compaction-harness="codex"]');
+        const row = page.locator('[data-compaction-harness="codex_app_server"]');
         if (action === "save") await row.locator("input").fill("175000");
         const button = row.locator(`[data-compaction-${action}]`);
         await button.focus();
@@ -80,9 +80,9 @@ for (const update of ["project push", "late greeting"]) {
         await page.keyboard.press("Enter");
         await page.waitForFunction(() => window.__compactionCalls.length === 1);
         expect(await page.evaluate(() => window.__compactionCalls[0])).toEqual({
-          project_id: "project", compaction_thresholds: { codex: action === "inherit" ? null : 175000 },
+          project_id: "project", compaction_thresholds: { codex_app_server: action === "inherit" ? null : 175000 },
         });
-        await page.waitForFunction(() => document.querySelector('[data-compaction-harness="codex"] [role="status"]').textContent.includes("Saved."));
+        await page.waitForFunction(() => document.querySelector('[data-compaction-harness="codex_app_server"] [role="status"]').textContent.includes("Saved."));
         expect(await row.locator("input").inputValue()).toBe(action === "inherit" ? "" : "175000");
         expect(await row.locator("[data-compaction-effective]").innerText()).toBe(action === "inherit" ? "Effective: 200k tokens" : "Effective: 175k tokens");
         expect(await row.locator("[data-compaction-inherit]").innerText()).toBe("Inherit — 200k tokens from device");

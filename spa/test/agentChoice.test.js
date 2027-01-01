@@ -33,6 +33,10 @@ const catalog = {
   ],
 };
 
+catalog.providers[1].models = catalog.providers[2].models;
+catalog.providers[1].efforts = catalog.providers[2].efforts;
+catalog.providers.push({ ...catalog.providers[0], id: "claude_adk" });
+
 /** What the bridge serves: four harnesses, under an account whose
  *  default is the plain Claude Code one. */
 const fourHarnesses = {
@@ -63,21 +67,16 @@ const mount = (html) => {
 
 describe("which provider a choice is on", () => {
   it("takes the one it named, then the catalog's default, then whatever there is", () => {
-    expect(chosenProviderId(catalog, { provider: "codex" })).toBe("codex");
-    expect(chosenProviderId(catalog, NO_AGENT_CHOICE)).toBe("claude");
-    expect(chosenProviderId({ providers: [{ id: "codex" }] }, { provider: "gone" })).toBe("codex");
+    expect(chosenProviderId(catalog, { provider: "codex" })).toBe("codex_app_server");
+    expect(chosenProviderId(catalog, NO_AGENT_CHOICE)).toBe("claude_adk");
+    expect(chosenProviderId({ providers: [{ id: "codex" }] }, { provider: "gone" })).toBe("codex_app_server");
     expect(chosenProviderId({ providers: [] }, NO_AGENT_CHOICE)).toBe("");
   });
 
-  it("keeps a stale saved provider in its family when an agent mode changes", () => {
-    const offered = {
-      default_provider: "claude",
-      providers: [{ id: "claude" }, { id: "codex" }],
-    };
-
-    expect(chosenProviderId(offered, { provider: "codex_app_server" })).toBe("codex");
-    expect(chosenProviderId(offered, { provider: "claude_adk" })).toBe("claude");
-    expect(chosenProviderId({ ...offered, default_provider: "codex_app_server" }, NO_AGENT_CHOICE)).toBe("codex");
+  it("resolves old provider IDs against the native offer", () => {
+    const offered = creatableCatalog(fourHarnesses);
+    expect(chosenProviderId(offered, { provider: "codex" })).toBe("codex_app_server");
+    expect(chosenProviderId(offered, { provider: "claude" })).toBe("claude_adk");
   });
 });
 
@@ -90,8 +89,8 @@ describe("the panel", () => {
 
   it("offers the catalog's agents, the chosen agent's models, and its efforts", () => {
     const host = mount(agentChoicePanelHtml(catalog, { provider: "codex", model: "gpt", effort: "medium" }, { open: true }));
-    expect([...host.querySelectorAll("#agent-choice-provider option")].map((o) => o.value)).toEqual(["claude", "codex"]);
-    expect(host.querySelector("#agent-choice-provider").value).toBe("codex");
+    expect([...host.querySelectorAll("#agent-choice-provider option")].map((o) => o.value)).toEqual(["claude_adk", "codex_app_server"]);
+    expect(host.querySelector("#agent-choice-provider").value).toBe("codex_app_server");
     expect([...host.querySelectorAll("#agent-choice-model option")].map((o) => o.value)).toEqual(["", "gpt"]);
     expect(host.querySelector("#agent-choice-effort").value).toBe("medium");
   });
@@ -105,7 +104,7 @@ describe("the panel", () => {
     const host = mount(agentChoicePanelHtml(fourHarnesses, NO_AGENT_CHOICE, { open: true }));
 
     const options = [...host.querySelectorAll("#agent-choice-provider option")];
-    expect(options.map((option) => option.value)).toEqual(["claude_adk", "codex"]);
+    expect(options.map((option) => option.value)).toEqual(["claude_adk", "codex_app_server"]);
     expect(options.map((option) => option.textContent)).toEqual(["Claude Code", "Codex"]);
   });
 
@@ -121,15 +120,15 @@ describe("the panel", () => {
   it("keeps two panels apart by their own prefix", () => {
     const host = mount(agentChoicePanelHtml(catalog, NO_AGENT_CHOICE, { prefix: "tb-choice", open: true }));
     expect(host.querySelector("#tb-choice-provider")).toBeTruthy();
-    expect(readAgentChoice(host, "tb-choice").provider).toBe("claude");
+    expect(readAgentChoice(host, "tb-choice").provider).toBe("claude_adk");
   });
 });
 
 describe("the choice as params", () => {
   it("always sends the displayed agent while omitting empty model and effort", () => {
-    expect(agentChoiceParams(catalog, NO_AGENT_CHOICE)).toEqual({ provider: "claude" });
+    expect(agentChoiceParams(catalog, NO_AGENT_CHOICE)).toEqual({ provider: "claude_adk" });
     expect(agentChoiceParams(catalog, { provider: "claude", model: "opus", effort: "high" })).toEqual({
-      provider: "claude",
+      provider: "claude_adk",
       model: "opus",
       effort: "high",
     });
@@ -137,7 +136,7 @@ describe("the choice as params", () => {
 
   it("drops an effort the chosen model does not support", () => {
     expect(agentChoiceParams(catalog, { provider: "claude", model: "haiku", effort: "high" })).toEqual({
-      provider: "claude",
+      provider: "claude_adk",
       model: "haiku",
     });
   });
@@ -151,35 +150,18 @@ describe("the choice as params", () => {
     expect(agentChoiceParams(fourHarnesses, NO_AGENT_CHOICE)).toEqual({ provider: "claude_adk" });
   });
 
-  it("offers the installed Pi harness without models or a CLI version and creates on its default model", () => {
-    const offered = creatableCatalog(piAccountCatalog);
-    expect(offered.providers.find(({ id }) => id === "pi")).toMatchObject({
-      label: "Pi TUI", installed: true, models: [], cli_version: null,
-      efforts: piAccountCatalog.providers[0].efforts,
-    });
-    const host = mount(agentChoicePanelHtml(offered, NO_AGENT_CHOICE, { open: true }));
-    expect([...host.querySelectorAll("#agent-choice-provider option")].map((option) => option.textContent)).toEqual([
-      "Claude Code",
-      "Codex",
-      "Pi TUI",
-    ]);
-    expect(host.querySelector("#agent-choice-provider").value).toBe("pi");
-    expect(host.querySelector("#agent-choice-model").disabled).toBe(true);
-    expect(host.querySelector("#agent-choice-effort").disabled).toBe(false);
-    expect([...host.querySelectorAll("#agent-choice-effort option")].map(({ value }) => value)).toEqual([
-      "", ...piAccountCatalog.providers[0].efforts,
-    ]);
-    expect(host.querySelector(".model-update-note")).toBeNull();
-    expect(agentChoiceParams(piAccountCatalog, readAgentChoice(host))).toEqual({ provider: "pi" });
-    host.querySelector("#agent-choice-effort").value = "high";
-    expect(agentChoiceParams(piAccountCatalog, readAgentChoice(host))).toEqual({ provider: "pi", effort: "high" });
-  });
-
-  it("drops a stale model preference when creating on a harness with no models", () => {
-    const choice = { provider: "pi", model: "opus", effort: "low" };
-    const host = mount(agentChoicePanelHtml(piAccountCatalog, choice, { open: true }));
-    expect(host.querySelector("#agent-choice-model").value).toBe("");
-    expect(agentChoiceParams(piAccountCatalog, choice)).toEqual({ provider: "pi", effort: "low" });
+  it("resolves saved Pi to the native harness only when the device offers it", () => {
+    const choice = { provider: "pi", model: "local/test", effort: "low" };
+    const old = mount(agentChoicePanelHtml(piAccountCatalog, choice, { open: true }));
+    const saved = old.querySelector("#agent-choice-provider option:checked");
+    expect(saved.value).toBe("pi_rpc");
+    expect(saved.disabled).toBe(true);
+    expect(old.textContent).toMatch(/Pi.*unavailable/);
+    expect(() => agentChoiceParams(piAccountCatalog, choice)).toThrow(/Pi.*unavailable/);
+    const native = { id: "pi_rpc", installed: true, dynamic: {}, models: [{ id: choice.model, supports_effort: true }] };
+    const updated = { ...piAccountCatalog, providers: [...piAccountCatalog.providers, native] };
+    expect(agentChoiceParams(updated, choice)).toEqual({ ...choice, provider: "pi_rpc" });
+    expect(agentChoiceParams(updated, NO_AGENT_CHOICE)).toEqual({ provider: "pi_rpc" });
   });
 
   it("keeps custom model choices for other harnesses whose catalog is empty", () => {
@@ -190,21 +172,6 @@ describe("the choice as params", () => {
     expect(agentChoiceParams(fourHarnesses, choice)).toEqual({ provider: "claude_adk", model: "company-custom-model" });
   });
 
-  it.each(["headless", "tui"])("keeps Pi selectable when the other agents use %s mode", (mode) => {
-    const withModes = { ...piAccountCatalog, default_provider: "claude_adk", agent_modes: { claude: mode, codex: mode } };
-    const choice = { provider: "pi", model: "", effort: "minimal" };
-    const host = mount(agentChoicePanelHtml(withModes, choice, { open: true }));
-    expect(host.querySelector("#agent-choice-provider").value).toBe("pi");
-    expect(agentChoiceParams(withModes, readAgentChoice(host))).toEqual({ provider: "pi", effort: "minimal" });
-  });
-
-  it.each([false, undefined])("keeps Pi out of creation until the bridge reports it installed (%s)", (installed) => {
-    const unavailable = { ...piAccountCatalog, providers: [{ ...piAccountCatalog.providers[0], installed }] };
-    expect(creatableCatalog(unavailable).providers.map(({ id }) => id)).not.toContain("pi");
-    const host = mount(agentChoicePanelHtml(unavailable, { provider: "pi", model: "", effort: "" }, { open: true }));
-    expect(host.querySelector("#agent-choice-provider").value).toBe("claude_adk");
-    expect(agentChoiceParams(unavailable, readAgentChoice(host))).toEqual({ provider: "claude_adk" });
-  });
 });
 
 describe("reconciling a changed choice", () => {
@@ -289,3 +256,22 @@ describe("the composer's model menu", () => {
     expect(modelMenuSelection("model:", current)).toEqual({ provider: "claude", model: "", effort: "" });
   });
 });
+
+it("shows why Codex is unavailable instead of offering the terminal carrier", () => {
+  const host = mount(agentChoicePanelHtml(piAccountCatalog, { provider: "codex" }, { open: true }));
+  const option = host.querySelector('option[value="codex_app_server"]');
+  expect(option?.disabled).toBe(true);
+  expect(host.textContent).toMatch(/Codex.*unavailable.*app server/i);
+  expect(() => agentChoiceParams(piAccountCatalog, { provider: "codex" })).toThrow(/app server/);
+});
+
+it.each([["0.152.0", true], ["0.153.0-beta.1", true], ["0.153.0", false], [null, false]])(
+  "checks the bridge's Codex app server minimum when the CLI reports %s", (cli_version, disabled) => {
+    const old = { providers: [{ id: "codex_app_server", installed: true, cli_version }] };
+    const choice = { provider: "codex" };
+    const host = mount(agentChoicePanelHtml(old, choice, { open: true }));
+    expect(host.querySelector("#agent-choice-provider option:checked").disabled).toBe(disabled);
+    if (disabled) expect(() => agentChoiceParams(old, choice)).toThrow(/0.153.0/);
+    else expect(agentChoiceParams(old, choice)).toEqual({ provider: "codex_app_server" });
+  },
+);

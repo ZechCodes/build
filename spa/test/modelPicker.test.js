@@ -41,29 +41,14 @@ const CATALOG = {
 };
 
 describe("the harnesses an agent can be created on", () => {
-  it("offers one card per harness — an agent is locked to the one it was made on", () => {
-    expect(STARTABLE_PROVIDERS.map((provider) => provider.id)).toEqual([
-      "claude_adk",
-      "claude",
-      "codex_app_server",
-      "codex",
-      "pi",
+  it("offers the two native providers and keeps family names for existing agents", () => {
+    expect(STARTABLE_PROVIDERS).toEqual([
+      { id: "claude_adk", label: "Claude Code" },
+      { id: "codex_app_server", label: "Codex" },
     ]);
-    expect(STARTABLE_PROVIDERS.map((provider) => provider.label)).toEqual([
-      "Claude Code",
-      "Claude Code TUI",
-      "Codex",
-      "Codex TUI",
-      "Pi TUI",
-    ]);
-  });
-
-  it("gives every harness its own name, so no two agents read alike", () => {
-    expect(providerLabel("claude_adk")).toBe("Claude Code");
-    expect(providerLabel("claude")).toBe("Claude Code TUI");
-    expect(providerLabel("codex_app_server")).toBe("Codex");
-    expect(providerLabel("codex")).toBe("Codex TUI");
-    expect(providerLabel("pi")).toBe("Pi TUI");
+    expect(providerLabel("claude")).toBe("Claude Code");
+    expect(providerLabel("codex")).toBe("Codex");
+    expect(providerLabel("pi")).toBe("Pi");
   });
 
   it("says what an unnamed or unknown provider is, rather than nothing", () => {
@@ -94,66 +79,24 @@ describe("the catalog a create surface offers", () => {
     ],
   });
 
-  it("keeps Codex on the TUI for a bridge with a flat catalog", () => {
-    const offered = creatableCatalog(normalizeModelCatalog({
-      default_provider: "codex_app_server",
-      models: MODELS,
-      efforts: EFFORTS,
-    }));
-
-    expect(offered.providers.map((provider) => provider.id)).toEqual(["claude_adk", "codex"]);
-  });
-
-  it("keeps Codex on the TUI for a bridge that lists only the original three providers", () => {
-    const offered = creatableCatalog({
-      default_provider: "codex_app_server",
-      providers: [
-        { id: "claude_adk", label: "Claude Code", models: MODELS, efforts: EFFORTS },
-        { id: "claude", label: "Claude Code TUI", models: [], efforts: [] },
-        { id: "codex", label: "Codex", models: [], efforts: [] },
-      ],
-    });
-
-    expect(offered.providers.map((provider) => provider.id)).toEqual(["claude_adk", "codex"]);
-  });
-
-  it("offers two generic agents out of the four concrete harnesses the bridge serves", () => {
-    const offered = creatableCatalog(fourProviders("claude_adk"));
-
-    expect(offered.providers.map((provider) => provider.id)).toEqual(["claude_adk", "codex"]);
-    expect(offered.providers.map((provider) => provider.label)).toEqual(["Claude Code", "Codex"]);
-  });
-
-  it("gives the Claude Code card the carrier the account chose, and only then", () => {
-    const claudeIds = (defaultProvider) =>
-      creatableCatalog(fourProviders(defaultProvider)).providers.map((provider) => provider.id);
-
-    expect(claudeIds("claude")).toEqual(["claude", "codex"]);
-    expect(claudeIds("claude_adk")).toEqual(["claude_adk", "codex"]);
-    expect(claudeIds("codex")).toEqual(["claude_adk", "codex"]);
-    expect(claudeIds("codex_app_server")).toEqual(["claude_adk", "codex_app_server"]);
-  });
-
-  it("gives the Codex card the app-server carrier only when that is the account default", () => {
-    const codexId = (defaultProvider) =>
-      creatableCatalog(fourProviders(defaultProvider)).providers[1].id;
-
-    expect(codexId("codex")).toBe("codex");
-    expect(codexId("codex_app_server")).toBe("codex_app_server");
-    expect(codexId("claude")).toBe("codex");
-    expect(codexId("claude_adk")).toBe("codex");
-  });
-
   it.each([
-    [{ claude: "headless", codex: "headless" }, ["claude_adk", "codex_app_server"]],
-    [{ claude: "headless", codex: "tui" }, ["claude_adk", "codex"]],
-    [{ claude: "tui", codex: "headless" }, ["claude", "codex_app_server"]],
-    [{ claude: "tui", codex: "tui" }, ["claude", "codex"]],
-  ])("uses explicit agent modes independently of the fallback agent: %o", (agent_modes, expected) => {
-    const offered = creatableCatalog({ ...fourProviders("claude_adk"), agent_modes });
-
-    expect(offered.providers.map((provider) => provider.id)).toEqual(expected);
+    normalizeModelCatalog({ default_provider: "codex_app_server", models: MODELS, efforts: EFFORTS }),
+    { providers: [{ id: "codex", installed: true }] },
+    { providers: [{ id: "codex_app_server", installed: false }] },
+  ])("explains when the device cannot run the app server", (catalog) => {
+    const offered = creatableCatalog(catalog);
+    expect(offered.providers[1].unavailableReason).toMatch(/app server/);
+    expect(offered.providers[1].installed).toBe(false);
   });
+
+  it.each(["claude", "claude_adk", "codex", "codex_app_server"])(
+    "ignores legacy modes for device default %s", (id) => {
+      for (const mode of ["headless", "tui"]) {
+        const offered = creatableCatalog({ ...fourProviders(id), agent_modes: { claude: mode, codex: mode } });
+        expect(offered.providers.map(row => row.id)).toEqual(["claude_adk", "codex_app_server"]);
+      }
+    },
+  );
 
   it("carries each agent the models the bridge listed for the carrier behind it", () => {
     const appServerOffered = creatableCatalog(fourProviders("codex_app_server"));
@@ -163,14 +106,14 @@ describe("the catalog a create surface offers", () => {
     expect(appServerOffered.providers[0].efforts).toEqual(EFFORTS);
     expect(appServerOffered.providers[1].models.map((model) => model.id)).toEqual(["gpt-app"]);
     expect(appServerOffered.providers[1].efforts).toEqual(["medium"]);
-    expect(tuiOffered.providers[1].models.map((model) => model.id)).toEqual(["gpt-tui"]);
-    expect(tuiOffered.providers[1].efforts).toEqual(["low"]);
+    expect(tuiOffered.providers[1].models.map((model) => model.id)).toEqual(["gpt-app"]);
+    expect(tuiOffered.providers[1].efforts).toEqual(["medium"]);
   });
 
   it("offers both agents before the bridge has listed a single model", () => {
     const offered = creatableCatalog({});
 
-    expect(offered.providers.map((provider) => provider.id)).toEqual(["claude_adk", "codex"]);
+    expect(offered.providers.map((provider) => provider.id)).toEqual(["claude_adk", "codex_app_server"]);
     expect(offered.providers.every((provider) => provider.models.length === 0)).toBe(true);
   });
 
@@ -189,7 +132,6 @@ describe("provider catalog", () => {
   });
 
   it("keeps every harness the bridge lists, each as itself", () => {
-    // Every harness is an agent a person can create, so nothing is folded away:
     // an agent locked to one of them needs its own models under its own id.
     const normalized = normalizeModelCatalog({
       default_provider: "claude_adk",

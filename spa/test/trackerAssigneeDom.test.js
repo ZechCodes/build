@@ -234,7 +234,7 @@ describe("the picker", () => {
     await choose("new_workspace");
     press("[data-assign-go]");
     await flush();
-    expect(call.mock.calls[0][1].assignee).toEqual({ kind: "new_workspace", provider: "claude" });
+    expect(call.mock.calls[0][1].assignee).toEqual({ kind: "new_workspace", provider: "claude_adk" });
   });
 
   it("keeps the dialog up and says why when the assign is refused", async () => {

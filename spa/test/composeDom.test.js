@@ -105,7 +105,8 @@ beforeEach(async () => {
   modelCatalog = {
     default_provider: "claude",
     providers: [
-      { id: "claude", label: "Claude Code", models: [{ id: "opus", label: "Opus", supports_effort: true }], efforts: ["low"] },
+      { id: "codex_app_server", label: "Codex", models: [], efforts: [] },
+      { id: "claude_adk", label: "Claude Code", models: [{ id: "opus", label: "Opus", supports_effort: true }], efforts: ["low"] },
     ],
   };
   bridge.call = vi.fn(async (method) => {
@@ -595,7 +596,7 @@ describe("the advanced panel", () => {
     // only a harness. The Claude Code entry is the carrier this account's
     // default names, so the carrier question is never put to the writer.
     const providers = [...document.querySelectorAll("#compose-choice-provider option")];
-    expect(providers.map((option) => option.value)).toEqual(["claude", "codex"]);
+    expect(providers.map((option) => option.value)).toEqual(["claude_adk", "codex_app_server"]);
     expect(providers.map((option) => option.textContent)).toEqual(["Claude Code", "Codex"]);
     expect($("#compose-choice-model")).toBeTruthy();
     expect($("#compose-choice-effort")).toBeTruthy();
@@ -604,7 +605,7 @@ describe("the advanced panel", () => {
   it("updates an open picker after a catalog cache write and keeps the chosen agent", async () => {
     await openAdvanced();
     $("[data-agent-choice-toggle]").click();
-    $("#compose-choice-provider").value = "codex";
+    $("#compose-choice-provider").value = "codex_app_server";
     $("#compose-choice-provider").dispatchEvent(new Event("change", { bubbles: true }));
     $("#compose-choice-provider").focus();
     type("#compose-text", "keep this draft");
@@ -612,12 +613,12 @@ describe("the advanced panel", () => {
     const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
     await writeCached(deviceModelsAddress("dev-1"), {
       ...modelCatalog,
-      providers: [...modelCatalog.providers, {
-        id: "codex", label: "Codex", models: [{ id: "new-model", label: "New model" }], efforts: [],
+      providers: [...modelCatalog.providers.slice(1), {
+        id: "codex_app_server", label: "Codex", models: [{ id: "new-model", label: "New model" }], efforts: [],
       }],
     });
     await vi.waitFor(() => expect($("#compose-choice-model").textContent).toContain("New model"));
-    expect($("#compose-choice-provider").value).toBe("codex");
+    expect($("#compose-choice-provider").value).toBe("codex_app_server");
     expect(document.activeElement).toBe($("#compose-choice-provider"));
     expect($("#compose-text").value).toBe("keep this draft");
   });
@@ -629,7 +630,7 @@ describe("the advanced panel", () => {
     }));
     await openAdvanced();
     $("[data-agent-choice-toggle]").click();
-    $("#compose-choice-provider").value = "codex";
+    $("#compose-choice-provider").value = "codex_app_server";
     $("#compose-choice-provider").dispatchEvent(new Event("change", { bubbles: true }));
     const { readUiRecord } = await import("../src/core/localUiStore.js");
     const { uiAddress } = await import("../src/core/localUiState.js");
@@ -647,7 +648,7 @@ describe("the advanced panel", () => {
     expect(bridge.call).toHaveBeenCalledWith("branch.dispatch", {
       instruction: "add a /health endpoint",
       project_id: "p2",
-      provider: "claude",
+      provider: "claude_adk",
     });
     expect(bridge.call).not.toHaveBeenCalledWith("capture.create", expect.anything());
     expect(location.hash).toBe("#/device/dev-1/project/p1/branch/build%2Flogin/changes");
@@ -667,7 +668,7 @@ describe("the advanced panel", () => {
       project_id: "p1",
       instruction: "finish the redirect",
       branch: "build/login",
-      provider: "claude",
+      provider: "claude_adk",
       model: "opus",
     });
     // The branch was made on the machine creation goes to, so the route says so.

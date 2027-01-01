@@ -1752,6 +1752,13 @@ The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
+Settled external scans and workspace summaries refresh periodically while a
+live board subscription or a recent board or workspace snapshot read asks for
+them. The ten-second interval for each scan or summary starts when its refresh
+is claimed.
+Periodic external scans and summaries share two workers, with at most one per
+project. Initial fills and explicit checkout or Git refreshes can run without
+board demand. Finish, reclaim and deletion still measure their own Git evidence.
 
 External scans and exact-path updates order checkouts by newest HEAD commit
 time, then canonical path, with undated commits last. The wire carries both
@@ -6024,7 +6031,10 @@ only once `status_key` moves. Stage and discard still take readable paths.
 
 #### When counts are taken
 
-Board refreshes ask for every checkout's counts every ten seconds (#164).
+When a board is in use, periodic refreshes ask for external checkout counts
+every ten seconds (#164, #2191). Each project describes its checkouts in
+sequence. Git status leaves the index untouched and uses one thread for index
+work. Rift base sync uses one pack thread and skips automatic Git maintenance.
 `CheckoutCounts` (`bridge/src/app/checkout_counts.rs`) serves the last answer
 instead of walking the tree while all of these hold:
 - The branch, HEAD, base, upstream and the project's own base tip are the ones
@@ -6038,12 +6048,12 @@ instead of walking the tree while all of these hold:
 Failed and partial counts are never kept. An explicit refresh, or one whose
 cached value was thrown away, always counts.
 
-`app/watchers.rs` watches a checkout when a client subscribes to it, or when the
-board asks for its counts and it was active in the last five days: a commit,
-branch change, staged or edited file, or an agent running there. A subscription
-(an open workspace) is honoured whatever the activity. An inactive checkout
-gives its watches back and is counted every five minutes, or at once when one of
-its tips moves. A change found by that check makes it active again.
+`app/watchers.rs` watches a checkout when a client subscribes to it or the open
+board asks for its external counts or workspace summary. Run stats watch
+checkouts active in the last five days: a commit, branch change, staged or edited
+file, or an agent running there. Their inactive checkouts give up those watches
+and are counted every five minutes or when one of their tips moves. A change
+found by that check makes the checkout active again.
 
 A watcher stops vouching for its counts when the event queue overflows, `notify`
 reports an error, a new directory cannot be watched, an ignore file changes, or

@@ -1,16 +1,16 @@
 //! The counts last taken from each checkout, and when one can be served again
 //! instead of walking the tree.
 //!
-//! The board asks for every checkout's counts every ten seconds. An answer is
+//! A watched board asks for external checkout counts every ten seconds. An answer is
 //! reused while the commits it was measured between stand still and a watcher
 //! vouches that nothing in the checkout has moved since it was taken. A
 //! watched checkout is still counted in full every [`FULL_CHECK`], which is
 //! what bounds an event the kernel, `notify` or the ignore rules kept from us.
-//! A checkout no watcher covers is counted on every ask, except one nobody has
-//! worked in for days, which settles for the same slow check.
+//! An uncovered checkout is counted on every board refresh. Run stats can
+//! reuse an inactive checkout's count until the slow check.
 //!
-//! Asking also says which checkouts are worth a watcher: the reconciler in
-//! [`super::watchers`] starts one for each active checkout asked about.
+//! The reconciler in [`super::watchers`] watches checkouts while the board has demand,
+//! and active checkouts whose run counts are used.
 //!
 //! Every read here touches the disk, so nothing in this module but
 //! [`CheckoutCounts::set_agent_roots`] runs under the app mutex.
@@ -46,6 +46,12 @@ pub(in crate::app) enum Reuse {
     Never,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CountDemand {
+    Run,
+    Board,
+}
+
 #[derive(Default)]
 pub(in crate::app) struct CheckoutCounts {
     checkouts: Mutex<HashMap<PathBuf, Checkout>>,
@@ -56,8 +62,10 @@ pub(in crate::app) struct CheckoutCounts {
 }
 
 struct Checkout {
-    /// `None` for one that is only watched, for a subscription.
+    /// Last request for a run stat.
     asked: Option<Instant>,
+    /// Last request for an external scan or workspace summary.
+    board_asked: Option<Instant>,
     activity: Activity,
     coverage: Option<Arc<Coverage>>,
     /// Bumped whenever a watcher comes or goes. What a watcher saw is not
@@ -81,6 +89,7 @@ impl Checkout {
     fn new() -> Self {
         Self {
             asked: None,
+            board_asked: None,
             activity: Activity::Unknown,
             coverage: None,
             watching: 0,
@@ -97,6 +106,11 @@ impl Checkout {
 
     fn is_asked_about(&self) -> bool {
         self.asked.is_some_and(|at| at.elapsed() < FORGET_AFTER)
+    }
+
+    fn is_asked_about_on_board(&self) -> bool {
+        self.board_asked
+            .is_some_and(|at| at.elapsed() < FORGET_AFTER)
     }
 
     fn vouched(&self) -> Option<(Arc<Coverage>, u64)> {
@@ -155,6 +169,7 @@ impl CheckoutCounts {
         base: &str,
         project_base: Option<git2::Oid>,
         reuse: Reuse,
+        demand: CountDemand,
         count: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
         let Ok(root) = root.canonicalize() else {
@@ -166,7 +181,7 @@ impl CheckoutCounts {
             return count();
         };
         let question = (TypeId::of::<T>(), base.to_string());
-        let kept = self.ask(&root, &question, &basis, reuse);
+        let kept = self.ask(&root, &question, &basis, reuse, demand);
         if let Some(value) = kept.as_ref().and_then(|value| value.downcast_ref::<T>()) {
             return Ok(value.clone());
         }
@@ -199,16 +214,31 @@ impl CheckoutCounts {
         question: &Question,
         basis: &Basis,
         reuse: Reuse,
+        demand: CountDemand,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
         let mut checkouts = self.checkouts();
         let checkout = checkouts
             .entry(root.to_path_buf())
             .or_insert_with(Checkout::new);
-        if checkout.asked.replace(Instant::now()).is_none() {
+        let now = Instant::now();
+        let wake = match demand {
+            CountDemand::Run => checkout.asked.replace(now).is_none(),
+            CountDemand::Board => {
+                checkout.board_asked = Some(now);
+                checkout.coverage.is_none()
+            }
+        };
+        if wake {
             self.wake.notify_one();
         }
         let kept = checkout.answers.get(question)?;
-        if reuse == Reuse::Unmoved && kept.basis == *basis && checkout.stands(root, kept) {
+        // Edits must appear while the board is open even in old checkouts.
+        let can_reuse = demand == CountDemand::Run || checkout.coverage.is_some();
+        if reuse == Reuse::Unmoved
+            && can_reuse
+            && kept.basis == *basis
+            && checkout.stands(root, kept)
+        {
             return Some(Arc::clone(&kept.value));
         }
         if checkout.activity.is_inactive() && !kept.basis.same_head(basis) {
@@ -231,14 +261,23 @@ impl CheckoutCounts {
     /// Forget the checkouts nobody asks about any more, look again at those
     /// whose activity is due, and name the ones that should have a watcher.
     /// BLOCKING: looking again can walk a tree.
-    pub(in crate::app) fn active_roots(&self) -> BTreeSet<PathBuf> {
+    pub(in crate::app) fn active_roots(&self, watching_board: bool) -> BTreeSet<PathBuf> {
+        let board_wants =
+            |checkout: &Checkout| watching_board && checkout.is_asked_about_on_board();
         let due: Vec<PathBuf> = {
             let mut checkouts = self.checkouts();
-            checkouts
-                .retain(|_, checkout| checkout.is_asked_about() || checkout.coverage.is_some());
+            checkouts.retain(|_, checkout| {
+                checkout.is_asked_about()
+                    || checkout.is_asked_about_on_board()
+                    || checkout.coverage.is_some()
+            });
             checkouts
                 .iter()
-                .filter(|(_, checkout)| checkout.is_asked_about() && checkout.activity.is_due())
+                .filter(|(_, checkout)| {
+                    checkout.is_asked_about()
+                        && !board_wants(checkout)
+                        && checkout.activity.is_due()
+                })
                 .map(|(root, _)| root.clone())
                 .collect()
         };
@@ -252,9 +291,10 @@ impl CheckoutCounts {
         self.checkouts()
             .iter()
             .filter(|(root, checkout)| {
-                checkout.is_asked_about()
-                    && (checkout.activity.is_active()
-                        || agents.iter().any(|agent| shares(root, agent)))
+                board_wants(checkout)
+                    || (checkout.is_asked_about()
+                        && (checkout.activity.is_active()
+                            || agents.iter().any(|agent| shares(root, agent))))
             })
             .map(|(root, _)| root.clone())
             .collect()

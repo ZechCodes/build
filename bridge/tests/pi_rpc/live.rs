@@ -145,7 +145,7 @@ async fn expect_launch(
         "disabled" => assert!(matches!(result, Err(Error::McpDisabled))),
         "inactive_tools" => expect_inactive_refusal(result, home).await,
         "early_confirmation" => expect_early_confirmation(result.unwrap()).await,
-        "crash" => announce_running(result.unwrap(), home).await,
+        "crash" | "agent_crash" => announce_running(result.unwrap(), home).await,
         _ => panic!("unknown fixture"),
     }
 }
@@ -243,10 +243,13 @@ fn configure(agent: &Path, work: &Path, uri: &str, mode: &str) -> [(PathBuf, Str
     let root = agent.parent().unwrap();
     let global = match mode {
         "round_trip" => delayed_server(root),
-        "override" => json!({"mcpServers": {"build": {"command": "/bin/false", "enabled": false}}}),
+        "override" => {
+            json!({"mcpServers": {"build": {"command": "/usr/bin/false", "enabled": false}}})
+        }
         _ => json!({"mcpServers": {}}),
     };
-    let project = json!({"mcpServers": {"unrelated": {"command": "/bin/false", "enabled": false}}});
+    let project =
+        json!({"mcpServers": {"unrelated": {"command": "/usr/bin/false", "enabled": false}}});
     record_extension(agent, root, mode);
 
     let files = [
@@ -274,12 +277,18 @@ fn record_extension(agent: &Path, root: &Path, mode: &str) {
     std::fs::write(
         extensions.join("record.ts"),
         format!(
-            r#"import {{ writeFileSync }} from 'node:fs';
+            r#"import {{ existsSync, writeFileSync }} from 'node:fs';
 export default function(pi) {{
-  writeFileSync({}, 'loaded');
+  writeFileSync({}, String(process.pid));
   if (process.env.BRIDGE_MCP_TOKEN) writeFileSync({}, 'leaked');
   pi.on('session_start', (_event, ctx) => {{
     const mode = {};
+    if (mode === 'agent_crash') {{
+      const timer = setInterval(() => {{
+        if (existsSync({})) process.kill(process.pid, 'SIGKILL');
+      }}, 10);
+      timer.unref();
+    }}
     if (mode === 'inactive_tools') {{
       const watch = setInterval(() => {{
         const tools = pi.getActiveTools();
@@ -322,6 +331,7 @@ export default function(pi) {{
             json!(root.join("extension-loaded")),
             json!(root.join("ambient-authority")),
             json!(mode),
+            json!(root.join("kill-agent")),
             json!(root.join("inactive-tools-filtered")),
             json!(root.join("native-mcp-command")),
         ),
@@ -504,9 +514,12 @@ async fn announce_running(_rpc: PiRpc, home: &Path) {
     )
     .unwrap();
     std::fs::rename(home.join("ready-pending"), home.join("ready")).unwrap();
-    std::future::pending::<()>().await;
+    // Bound the lifetime even if the outer fixture fails before signalling us.
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    panic!("crash owner outlived its fixture");
 }
 
+#[cfg(target_os = "linux")]
 fn check_crash(binary: &Path) {
     let home = tempfile::tempdir().unwrap();
     // Reap the orphaned supervisor even in a test container whose init
@@ -563,6 +576,7 @@ fn descendants(pid: u32) -> Vec<u32> {
     all
 }
 
+#[cfg(target_os = "linux")]
 fn children(pid: u32) -> Vec<u32> {
     let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
         return Vec::new();
@@ -577,4 +591,96 @@ fn children(pid: u32) -> Vec<u32> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn children(pid: u32) -> Vec<u32> {
+    // Ask only for this fixture's immediate children.
+    let mut pids = [0_u32; 64];
+    // SAFETY: libproc writes at most the supplied byte count and returns a PID count.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let count = unsafe {
+        libc::proc_listchildpids(
+            pid.try_into().unwrap(),
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as i32,
+        )
+    };
+    assert!((0..pids.len() as i32).contains(&count));
+    pids[..count as usize].to_vec()
+}
+
+#[cfg(target_os = "macos")]
+fn running(pid: u32) -> bool {
+    // Exclude zombies. In the agent death case the simulated bridge holds the
+    // supervisor handle open until after we have checked independent cleanup.
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: the output buffer is exactly size bytes and never read.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        libc::proc_pidinfo(
+            pid.try_into().unwrap(),
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        ) == size
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn check_crash(binary: &Path) {
+    for mode in ["crash", "agent_crash"] {
+        let home = tempfile::tempdir().unwrap();
+        let mut owner = isolated(binary, home.path(), mode).spawn().unwrap();
+        let pids = wait_for_pids(&mut owner, &home.path().join("ready"));
+        let pi: u32 = std::fs::read_to_string(home.path().join("extension-loaded"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let direct = children(owner.id());
+        assert_eq!(direct.len(), 2, "supervisor and scoped MCP server");
+        assert!(direct.iter().any(|&pid| children(pid).contains(&pi)));
+        assert!(!children(pi).is_empty(), "Pi must have a live MCP proxy");
+        assert!(pids.len() >= 4 && pids.iter().copied().all(running));
+        let launch = std::fs::read_dir(home.path())
+            .unwrap()
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("build-pi-rpc-")
+            })
+            .unwrap()
+            .path();
+        assert!(launch.join("mcp").exists());
+        if mode == "crash" {
+            owner.kill().unwrap();
+            owner.wait().unwrap();
+        } else {
+            // The fixture extension signals itself. No PID read from a file
+            // is ever used as a signal target.
+            std::fs::write(home.path().join("kill-agent"), "").unwrap();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while (launch.exists() || pids.iter().copied().any(running))
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let left = pids
+            .into_iter()
+            .filter(|&pid| running(pid))
+            .collect::<Vec<_>>();
+        let survived = launch.exists();
+        if mode == "agent_crash" {
+            assert!(owner.try_wait().unwrap().is_none());
+            owner.kill().unwrap();
+            owner.wait().unwrap();
+        }
+        assert!(left.is_empty(), "{mode} left Pi fixture processes {left:?}");
+        assert!(!survived, "{mode} left the Pi launch directory and socket");
+    }
 }

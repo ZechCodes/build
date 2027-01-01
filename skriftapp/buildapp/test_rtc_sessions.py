@@ -360,6 +360,8 @@ def test_hosted_bridge_after_upgrade_and_operator_withdrawal(account, provider, 
     assert not transport["rtc_allowed"] and transport["build_webrtc"]
     gateway = account.client.post("/api/gateway-token", headers=headers, params={"device_id": str(account.device)})
     assert gateway.status_code == 201
+    validate = f"/internal/gateway-token/{gateway.json()['token']}"
+    assert account.client.get(validate, headers=RELAY).status_code == 200
     session = issue(account, headers=headers).json()["rtc_session_id"]
 
     async def change(db):
@@ -373,6 +375,7 @@ def test_hosted_bridge_after_upgrade_and_operator_withdrawal(account, provider, 
 
     on_database(account.client, change)
     assert not account.client.get(relay, headers=RELAY).json()["rtc_allowed"]
+    assert account.client.get(validate, headers=RELAY).status_code == 404
     assert issue(account, headers=headers).status_code == 403
     assert rows(account)[0].retry_at is not None
     check(account, session, False)

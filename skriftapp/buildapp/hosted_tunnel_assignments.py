@@ -1,18 +1,19 @@
 """Shared issuer reads and mode-report contract for hosted tunnel assignments."""
 
+import os
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp.alpha_membership import current_alpha_membership
+from buildapp.alpha_membership import current_alpha_membership, redeemed_invites_for
 from buildapp.bridge_http_models import BridgeHttpEndpoint, BridgeHttpFamily
 from buildapp.hosted_tunnel_models import HostedTunnelAssignment
-from buildapp.models import AccountPolicy, Device
+from buildapp.models import AccountPolicy, Device, HostedModeReport
 
 CHANGE_CHANNEL = "build_hosted_tunnels_changed"
 
@@ -43,16 +44,61 @@ class HostedModeSource(Protocol):
         """
 
 
+def pairing_report(identity: PairingIdentity):
+    """A previous owner, authorization epoch or incarnation cannot opt this bridge in."""
+    return select(HostedModeReport).where(
+        HostedModeReport.device_id == identity.device_id,
+        HostedModeReport.owner_user_id == identity.owner_user_id,
+        HostedModeReport.pairing_created_at == identity.pairing_created_at,
+        HostedModeReport.authorization_epoch == identity.authorization_epoch,
+    )
+
+
+async def independent_rtc(db, device):
+    identity = PairingIdentity.from_device(device)
+    if identity is None:
+        return False
+    return bool(await db.scalar(pairing_report(identity).with_only_columns(HostedModeReport.independent_rtc)))
+
+
+async def explicit_setup(db, identity):
+    return bool(await db.scalar(pairing_report(identity).with_only_columns(HostedModeReport.explicit_setup)))
+
+
+def _tunnel_grant(identity):
+    # Reserve from the invite default only on a compatible pairing. Once
+    # reserved, draining the rollout or downgrading a bridge preserves its slot.
+    assigned = select(HostedTunnelAssignment.device_id).where(
+        HostedTunnelAssignment.device_id == identity.device_id,
+        HostedTunnelAssignment.owner_user_id == identity.owner_user_id,
+        HostedTunnelAssignment.pairing_created_at == identity.pairing_created_at,
+        HostedTunnelAssignment.authorization_epoch == identity.authorization_epoch,
+    ).exists()
+    report = pairing_report(identity).where(HostedModeReport.explicit_setup.is_(True))
+    supported = report.where(HostedModeReport.independent_rtc.is_(True)).exists()
+    retained = report.exists() & assigned
+    invite = redeemed_invites_for(identity.owner_user_id).exists()
+    # A promotion followed by a legacy operator withdrawal must stay withdrawn.
+    inherited = (AccountPolicy.build_tunnel.is_(None)
+                 & (func.coalesce(AccountPolicy.promotion_revision, 0) == 0) & invite)
+    rollout = os.environ.get("BUILD_INVITE_TUNNELS") == "1"
+    return AccountPolicy.build_tunnel.is_not(False) & or_(
+        AccountPolicy.tunnel_access.is_(True),
+        (supported | retained) & AccountPolicy.build_tunnel.is_(True),
+        inherited & (retained | (supported & rollout)),
+    )
+
+
 async def eligible_pairing(db: AsyncSession, identity: PairingIdentity) -> bool:
-    # A scalar query rechecks the pairing even when its ORM object is cached or
-    # the old device ID was reused after unpairing.
-    approved = await db.scalar(select(Device.id).join(AccountPolicy, AccountPolicy.id == Device.owner_user_id).where(
+    # One fresh SQL decision even with a cached device, a missing policy row
+    # or an operator change racing the provider.
+    approved = await db.scalar(select(Device.id).outerjoin(AccountPolicy, AccountPolicy.id == Device.owner_user_id).where(
         Device.id == identity.device_id,
         Device.owner_user_id == identity.owner_user_id,
         Device.approved.is_(True),
         Device.created_at == identity.pairing_created_at,
         Device.authorization_epoch == identity.authorization_epoch,
-        AccountPolicy.tunnel_access.is_(True),
+        _tunnel_grant(identity),
         current_alpha_membership(identity.owner_user_id),
     ))
     return approved is not None

@@ -124,6 +124,12 @@ async def set_policy(
                 target_user_id=user_id, actor=actor,
                 old_policy=report["old_policy"], new_policy=report["new_policy"],
             ))
+            if old.build_webrtc and not new.build_webrtc:
+                from buildapp.turn_logins import revoke_account
+
+                # Commit the withdrawal even if the optional queue needs the
+                # worker's live-authority sweep to finish the revocation.
+                await revoke_account(db, user_id)
             await db.commit()
         return report
 

@@ -145,9 +145,12 @@ def test_entitlement_hint_changes_on_promotion_and_removal(client):
     bridge = paired_bridge(client)
     timestamp = int(datetime.now(timezone.utc).timestamp()) - 2
 
-    async def policy(enabled):
+    async def policy(enabled, rtc_revision=0, tunnel_revision=0):
         async with client.app.state.make_session() as session:
-            await session.merge(AccountPolicy(id=USER, tunnel_access=enabled, promotion_revision=1))
+            await session.merge(AccountPolicy(
+                id=USER, tunnel_access=enabled, promotion_revision=1,
+                webrtc_revision=rtc_revision, tunnel_revision=tunnel_revision,
+            ))
             await session.commit()
 
     def beat(offset):
@@ -163,7 +166,12 @@ def test_entitlement_hint_changes_on_promotion_and_removal(client):
     with client.portal() as portal:
         portal.call(policy, False)
     withdrawn = beat(2)
-    assert len({before, granted, withdrawn}) == 3
+    with client.portal() as portal:
+        portal.call(policy, False, 1)
+    rtc_changed = beat(3)
+    with client.portal() as portal:
+        portal.call(policy, False, 1, 1)
+    assert len({before, granted, withdrawn, rtc_changed, beat(4)}) == 5
 
 
 def test_a_heartbeat_makes_the_listing_report_online(client):

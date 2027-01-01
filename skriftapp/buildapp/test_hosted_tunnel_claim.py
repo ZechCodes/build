@@ -568,6 +568,12 @@ def test_claim_http_cache_bounds_and_secret_redaction(monkeypatch, assignments, 
         assert denied.status_code == 200
         assert denied.headers["x-build-rtc-allowed"] == "false"
         assert denied.json() == delivered.json()
+        assert "x-build-rtc-independent" not in denied.headers
+        fresh = client.post(path + "/challenge", json={"proof": signed(key, device, CHALLENGE, **HOSTED)})
+        upgraded = proof_for(key, device, fresh.json(), HOSTED | {"independent_rtc": True})
+        allowed = client.post(path, json={"proof": upgraded})
+        assert allowed.headers["x-build-rtc-independent"] == allowed.headers["x-build-rtc-allowed"] == "true"
+        assert allowed.json() == delivered.json()
 
         def fail():
             raise RuntimeError(SYNTHETIC_SECRET)
@@ -641,3 +647,108 @@ async def test_automatic_can_fall_back_to_rtc_after_hosted_readiness(db, assignm
     assert listing["source"] == "hosted"
     assert listing["rtc_allowed"] is False  # released apps retain their route
     assert listing["build_webrtc"] is True
+
+
+def test_new_claim_is_accepted_by_legacy_contract_and_signature_covers_capability(monkeypatch, assignments):
+    """Also runnable unchanged against the released issuer and its strict proof-only body."""
+    monkeypatch.setattr(
+        BridgeHttpController, "dependencies", {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)}
+    )
+    maker = in_memory_session_maker()
+    app = asgi_app([BridgeHttpController], session_maker=maker)
+
+    async def seed():
+        async with maker() as db:
+            _, device, key = await entitled(db)
+            await submit(db, device, key)
+            assignments.assign(device)
+            return device, key
+
+    with TestClient(app=app) as client:
+        with client.portal() as portal:
+            device, key = portal.call(seed)
+        path = f"/api/devices/{device.id}/hosted-tunnel"
+        pending = client.post(path + "/challenge", json={"proof": signed(key, device, CHALLENGE, **HOSTED)})
+        proof = proof_for(key, device, pending.json(), HOSTED | {"independent_rtc": True})
+        header, body, signature = proof.split(".")
+        claims = json.loads(jwt.utils.base64url_decode(body))
+        assert claims.pop("independent_rtc") is True
+        for changed in (claims, claims | {"independent_rtc": False}):
+            edited = jwt.utils.base64url_encode(json.dumps(changed).encode()).decode()
+            refused = client.post(path, json={"proof": f"{header}.{edited}.{signature}"})
+            assert refused.status_code == 401
+            assert "x-build-rtc-independent" not in refused.headers
+        delivered = client.post(path, json={"proof": proof})
+        assert delivered.status_code == 200
+        assert delivered.json()["credentials"]["TunnelSecret"] == SYNTHETIC_SECRET
+        assert delivered.json()["generation"] == GENERATION
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("downgrade", [{}, {"independent_rtc": "true"}, {"independent_rtc": 1}])
+async def test_signed_capability_follows_current_bridge_and_pairing(db, assignments, downgrade, monkeypatch):
+    from buildapp.device_transport import rtc_allowed
+
+    monkeypatch.setenv("BUILD_RTC_BOOTSTRAP", "off")
+    owner, device, key, _, minted = await setup_hosted_endpoint(db, assignments)
+    modern = HOSTED | {"independent_rtc": True}
+    old = await submit(db, device, key)
+    assert await submit(db, device, key, modern) == old
+    assert await rtc_allowed(db, device)
+    assert await submit(db, device, key, HOSTED | downgrade) == old
+    assert not await rtc_allowed(db, device)
+    assert (await introspect(db, device, key, minted))["active"]
+    assert await submit(db, device, key, modern) == old
+    await auth.revoke_device(db, device.id, utc_now())
+    await db.commit()
+    assert not await rtc_allowed(db, device)
+    assert await claim._saved_report(db, device) is None
+    assert "build_webrtc" not in await transport_projection(db, device, None, policy=await account_policy(db, owner))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rtc,tunnel", [(False, False), (False, True), (True, False), (True, True)])
+async def test_independent_withdrawals_preserve_sibling_authority(db, assignments, rtc, tunnel):
+    from buildapp.device_transport import rtc_allowed
+
+    owner, device, key, _, minted = await setup_hosted_endpoint(db, assignments)
+    modern = HOSTED | {"independent_rtc": True}
+    await submit(db, device, key, modern)
+    policy = await db.get(AccountPolicy, owner)
+    policy.build_webrtc = rtc
+    policy.build_tunnel = tunnel
+    await db.commit()
+    assert await rtc_allowed(db, device) is rtc
+    assert (await introspect(db, device, key, minted))["active"] is tunnel
+    result = await submit(db, device, key, modern)
+    assert result["status"] == ("assigned" if tunnel else "off")
+    if tunnel:
+        assert (await auth.renew(db, owner, BINDING, device.id, minted["family_id"], "hosted", ISSUER,
+                                 utc_now()))["origin"] == f"https://{assignments.row.hostname}"
+
+
+@pytest.mark.asyncio
+async def test_personal_address_is_unchanged_by_signed_web_rtc_support(db, assignments):
+    from buildapp.device_transport import rtc_allowed
+
+    owner, device, key = await entitled(db, registered)
+    assert not await rtc_allowed(db, device)
+    assert await submit(db, device, key, PERSONAL | {"independent_rtc": True}) == {"status": "personal"}
+    endpoint = await auth._endpoint(db, device.id)
+    listing = await transport_projection(db, device, endpoint, policy=await account_policy(db, owner))
+    assert listing["origin"] == ORIGIN and listing["source"] == "personal"
+    assert listing["build_webrtc"] and not listing["rtc_allowed"]
+    assert await rtc_allowed(db, device)
+    assert await submit(db, device, key, PERSONAL) == {"status": "personal"}
+    assert not await rtc_allowed(db, device)
+
+
+@pytest.mark.asyncio
+async def test_capability_is_not_a_setup_request_and_downgrade_cannot_create_one(db, assignments):
+    _, device, key = await entitled(db)
+    modern = HOSTED | {"independent_rtc": True}
+    assert await submit(db, device, key, modern) == {"status": "off"}
+    assert await submit(db, device, key) == {"status": "off"}
+    assert not await db.get(HostedTunnelAssignment, device.id)
+    assignments.assign(device, state="pending", setup_reason="capacity")
+    assert await submit(db, device, key, modern) == {"status": "setup", "reason": "capacity"}

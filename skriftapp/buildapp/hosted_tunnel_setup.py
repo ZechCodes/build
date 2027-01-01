@@ -9,7 +9,9 @@ from sqlalchemy import func, select, text
 from buildapp.accounts import account_policy
 from buildapp.alpha_membership import holds_a_redeemed_invite
 from buildapp.cloudflare_tunnels import BridgeZone
-from buildapp.hosted_tunnel_assignments import PairingIdentity, eligible_pairing, notify_hosted_tunnels_changed
+from buildapp.hosted_tunnel_assignments import (
+    PairingIdentity, eligible_pairing, explicit_setup, independent_rtc, notify_hosted_tunnels_changed,
+)
 from buildapp.hosted_tunnel_credentials import load_wrapping_key
 from buildapp.hosted_tunnel_models import HostedTunnelAssignment
 from buildapp.hosted_tunnel_source import hosted_mode_source, issuer_has_credentials
@@ -19,7 +21,7 @@ from buildapp.plans import plan_for
 
 
 def _zone():
-    if not setup_required() or not issuer_has_credentials():
+    if not issuer_has_credentials():
         return None
     try:
         return BridgeZone(os.environ["HOSTED_TUNNEL_ZONE_NAME"], os.environ["HOSTED_TUNNEL_HOST_PREFIX"])
@@ -28,6 +30,8 @@ def _zone():
 
 
 async def _full(db, owner, policy):
+    if not setup_required():
+        return False
     plan = plan_for(policy)
     if not plan.invite_preview or not await holds_a_redeemed_invite(db, owner):
         return False
@@ -38,12 +42,20 @@ async def _full(db, owner, policy):
     return count >= plan.tunnel_limit
 
 
+async def _can_setup(db, device, pairing):
+    if not pairing or not await eligible_pairing(db, pairing):
+        return False
+    if await independent_rtc(db, device):
+        return True
+    return setup_required() and not await explicit_setup(db, pairing)
+
+
 async def offer(db, device, policy):
     """Advertise only to an eligible registered pairing without an assignment."""
-    if not policy.tunnel_access or _zone() is None:
+    if _zone() is None:
         return None
     pairing = PairingIdentity.from_device(device)
-    if pairing is None or await db.get(HostedTunnelAssignment, device.id):
+    if await db.get(HostedTunnelAssignment, device.id) or not await _can_setup(db, device, pairing):
         return None
     revision = await hosted_mode_source.revision(db, pairing)
     if revision is None:
@@ -65,7 +77,7 @@ async def _locked_pairing(db, owner, device_id):
         Device.id == device_id, Device.owner_user_id == owner, Device.approved.is_(True),
     ).with_for_update().execution_options(populate_existing=True))
     pairing = PairingIdentity.from_device(device) if device else None
-    if pairing is None or not await eligible_pairing(db, pairing):
+    if not await _can_setup(db, device, pairing):
         raise PermissionDeniedException("Tunnel setup unavailable")
     return pairing
 

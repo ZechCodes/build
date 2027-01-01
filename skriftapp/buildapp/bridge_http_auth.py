@@ -36,7 +36,7 @@ from buildapp.bridge_http_proofs import (
     verify,
     verify_registration,
 )
-from buildapp.models import Device
+from buildapp.models import Device, HostedModeReport
 from buildapp.pairing_crypto import fingerprint
 from buildapp.token_hash import token_hash as hash_token
 
@@ -683,6 +683,9 @@ async def revoke_device(db, device_id, now, *, bump_epoch=True):
             .where(Device.id == device_id)
             .values(authorization_epoch=Device.authorization_epoch + 1)
         )
+        # A legacy issuer can later reuse this device ID and update just
+        # the old columns. Do not let it carry support across approval.
+        await db.execute(delete(HostedModeReport).where(HostedModeReport.device_id == device_id))
     await db.execute(
         update(BridgeHttpChallenge)
         .where(BridgeHttpChallenge.device_id == device_id, BridgeHttpChallenge.consumed_at.is_(None))

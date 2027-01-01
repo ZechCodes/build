@@ -239,7 +239,10 @@ class DevicesController(Controller):
         await db_session.commit()
         return Response({
             "ok": True,
-            "entitlement_revision": 2 * policy.promotion_revision + int(policy.tunnel_access),
+            # A change prompts a fresh signed claim, including on released bridges.
+            "entitlement_revision": 2 * (
+                policy.promotion_revision + policy.webrtc_revision + policy.tunnel_revision
+            ) + int(policy.tunnel_access),
         })
 
     @get("/api/devices/{device_id:uuid}/status")

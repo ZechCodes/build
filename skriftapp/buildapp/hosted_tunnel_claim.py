@@ -4,17 +4,17 @@ import base64
 import hmac
 import json
 import re
+from dataclasses import dataclass
 from uuid import uuid4
 
 from sqlalchemy import select
 
 from buildapp import bridge_http_auth as auth
 from buildapp import hosted_tunnel_source as source
-from buildapp.accounts import account_policy
 from buildapp.alpha_membership import is_alpha_member
 from buildapp.bridge_http_models import BridgeHttpChallenge
 from buildapp.device_transport import rtc_allowed
-from buildapp.hosted_tunnel_assignments import notify_hosted_tunnels_changed
+from buildapp.hosted_tunnel_assignments import PairingIdentity, explicit_setup, notify_hosted_tunnels_changed
 from buildapp.models import HostedModeReport
 
 CHALLENGE = "hosted-tunnel-challenge"
@@ -91,6 +91,12 @@ def _check_challenge(challenge, device, saved, report, claims):
         auth.refuse()
 
 
+@dataclass(frozen=True)
+class RtcPermission:
+    allowed: bool
+    independent: bool
+
+
 async def claim_assignment(db, device_id, proof, issuer, now):
     device = await auth.current_device(db, device_id)
     claims = auth.verify(proof, device, CLAIM, issuer, now)
@@ -100,23 +106,28 @@ async def claim_assignment(db, device_id, proof, issuer, now):
     saved = await _saved_report(db, device)
     _check_challenge(challenge, device, saved, report, claims)
     await auth._spend(db, challenge, claims["nonce"], now)
-    await _save_report(db, device, saved, report)
-    policy = await account_policy(db, device.owner_user_id)
-    payload = await _claim_result(db, device, report, claims["generation"], now, policy.tunnel_access)
-    return payload, await rtc_allowed(db, device, policy=policy)
+    # The one-use signed claim carries the capability. Keep the challenge
+    # digest stable across rolling upgrades and the strict JSON reply unchanged.
+    independent = claims.get("independent_rtc") is True
+    await _save_report(db, device, saved, report, independent)
+    entitled = await source.has_tunnel_access(db, device)
+    payload = await _claim_result(db, device, report, claims["generation"], now, entitled)
+    return payload, RtcPermission(await rtc_allowed(db, device), independent)
 
 
-async def _save_report(db, device, saved, report):
+async def _save_report(db, device, saved, report, independent):
     pairing = _pairing_fields(device)
-    if saved is not None and (
-        _report_fields(saved), (saved.mode, saved.hosted_capable),
-    ) == (pairing, report):
+    current = saved is not None and _report_fields(saved) == pairing
+    if current and (saved.mode, saved.hosted_capable, saved.independent_rtc) == (*report, independent):
         return
     if saved is None:
         saved = HostedModeReport(device_id=device.id)
         db.add(saved)
     saved.owner_user_id, saved.pairing_created_at, saved.authorization_epoch = pairing
     saved.mode, saved.hosted_capable = report
+    saved.independent_rtc = independent
+    # Downgrading the bridge must not start automatic provisioning.
+    saved.explicit_setup = independent or (current and saved.explicit_setup)
     saved.revision = uuid4()
     await db.flush()
     await notify_hosted_tunnels_changed(db)
@@ -152,6 +163,9 @@ async def _release_current(db, device, generation):
     if not source.ready_assignment(row):
         if generation is not None:
             return _setup("assignment_changed")
+        if row is None and await explicit_setup(db, PairingIdentity.from_device(device)):
+            # No reservation yet. Keep the bridge on its normal WebRTC cadence.
+            return {"status": "off"}
         return _setup(source.setup_reason(row))
     if generation != row.generation:
         return _setup("assignment_changed")

@@ -13,6 +13,7 @@ from buildapp.hosted_tunnel_assignments import (
     HostedModeSource,
     PairingIdentity,
     eligible_pairing,
+    explicit_setup,
     notify_hosted_tunnels_changed,
     withdraw_hosted_endpoint,
 )
@@ -76,12 +77,12 @@ class AssignmentStore:
                 # A DB shared during an environment migration must not send
                 # this row to a provider configured for a different zone.
                 return row
-            if setup_required():
-                # A signed mode advertises capability. Only the owner's request
-                # can reserve the slot. Refresh under the device lock in case
-                # that reservation landed after our first mode snapshot.
-                if row is None:
+            if row is None:
+                if not requested or setup_required() or await explicit_setup(db, requested):
                     return None
+            else:
+                # A reservation may have committed since the worker read
+                # the mode snapshot. Recheck before retiring it.
                 identity = PairingIdentity.from_assignment(row)
                 if requested != identity and identity in await self.reports.hosted_pairings(db):
                     requested = identity
@@ -114,9 +115,13 @@ class AssignmentStore:
             reports = await self.reports.hosted_pairings(db)
             for report in reports:
                 # Rotation retains the slot. A new pairing needs fresh consent.
-                if setup_required() and report != PairingIdentity.from_assignment(row):
+                if report.device_id != row.device_id:
                     continue
-                if report.device_id == row.device_id and await eligible_pairing(db, report):
+                if report != PairingIdentity.from_assignment(row) and (
+                    setup_required() or await explicit_setup(db, report)
+                ):
+                    continue
+                if await eligible_pairing(db, report):
                     new_generation(row, report, self.zone, self._wrapping_key)
                     await notify_hosted_tunnels_changed(db)
                     return

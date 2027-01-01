@@ -1173,10 +1173,10 @@ index dc8ec545f..124719450 100644
                  };
 diff --git a/webrtc/src/peer_connection/turn_renewal_tests.rs b/webrtc/src/peer_connection/turn_renewal_tests.rs
 new file mode 100644
-index 000000000..b0ae5b03a
+index 000000000..cfc727d70
 --- /dev/null
 +++ b/webrtc/src/peer_connection/turn_renewal_tests.rs
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,546 @@
 +//! Driver handoffs over direct sockets and, optionally, loopback coturn.
 +use super::*;
 +use crate::runtime::{Receiver, timeout};
@@ -1347,12 +1347,10 @@ index 000000000..b0ae5b03a
 +            let open = || {
 +                let mut settings = SettingEngine::default();
 +                if disconnect {
-+                    // Let both agents go idle before the restart.
-+                    settings.set_ice_timeouts(
-+                        Some(Duration::from_millis(500)),
-+                        None,
-+                        Some(Duration::ZERO),
-+                    );
++                    // Keep the normal five-second ICE grace period for DTLS
++                    // and SCTP setup. Without keepalives both peers then idle
++                    // into a real disconnect before the restart.
++                    settings.set_ice_timeouts(None, None, Some(Duration::ZERO));
 +                }
 +                Side::configured(
 +                    RTCConfigurationBuilder::new().build(),

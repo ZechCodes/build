@@ -168,12 +168,10 @@ fn recover_sends(disconnect: bool) {
             let open = || {
                 let mut settings = SettingEngine::default();
                 if disconnect {
-                    // Let both agents go idle before the restart.
-                    settings.set_ice_timeouts(
-                        Some(Duration::from_millis(500)),
-                        None,
-                        Some(Duration::ZERO),
-                    );
+                    // Keep the normal five-second ICE grace period for DTLS
+                    // and SCTP setup. Without keepalives both peers then idle
+                    // into a real disconnect before the restart.
+                    settings.set_ice_timeouts(None, None, Some(Duration::ZERO));
                 }
                 Side::configured(
                     RTCConfigurationBuilder::new().build(),

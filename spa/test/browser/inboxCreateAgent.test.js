@@ -61,6 +61,9 @@ async function seed() {
     return answers[method] ? Promise.resolve(answers[method]) : new Promise(() => {});
   };
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Laptop" }]);
+  // Opening a project reads device defaults before asking for its owner.
+  // Keep that read local while the roster is deliberately unavailable.
+  await write("settings", {});
   await write("projects", [project]);
   await write("workspaces", [workspace]);
   await write("feed", { items: Object.values(owned), runs: Object.values(owned), projects: [project], workspaces: [workspace] });

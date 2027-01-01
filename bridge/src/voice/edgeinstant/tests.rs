@@ -301,7 +301,17 @@ pub(crate) async fn send_synthetic_speech(mut socket: WebSocketStream<TcpStream>
     let mut pace = tokio::time::interval(std::time::Duration::from_millis(80));
     assistant(&mut socket).await;
     for block in 0.. {
-        pace.tick().await;
+        // The microphone stays live while the model talks. Drain it between
+        // deltas so the fake provider doesn't stall the bridge's writes.
+        loop {
+            tokio::select! {
+                _ = pace.tick() => break,
+                input = socket.next() => match input {
+                    Some(Ok(_)) => continue,
+                    _ => return,
+                },
+            }
+        }
         let spoken = delta(block * SAMPLES, SAMPLES, &pcm).to_string();
         if socket
             .send(tungstenite::Message::Text(spoken))

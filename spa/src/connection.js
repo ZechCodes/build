@@ -219,10 +219,18 @@ export function stopWatchingForWake() {
   stopWakeWatch = null;
 }
 
+function selectionStillCurrent(deviceId, key) {
+  const selection = deviceTransportFor(deviceId);
+  // A tunnel can win a retry under the original WebRTC-only dial key.
+  // If it is withdrawn, that key alone cannot identify the live endpoint.
+  const endpoint = contextFor(deviceId)?.session?.transportSelectionKey;
+  return dialSelectionKey(deviceId, selection) === key && (!endpoint || endpoint === selection.key);
+}
+
 export function syncDeviceRecoveryPresence(devices) {
   const listed = new Set(devices.map((device) => device.id));
   for (const [deviceId, key] of attemptedSelections) {
-    if (listed.has(deviceId) && dialSelectionKey(deviceId) === key) continue;
+    if (listed.has(deviceId) && selectionStillCurrent(deviceId, key)) continue;
     retireAttemptSelection(deviceId);
     if (listed.has(deviceId)) retryDeviceConnection(deviceId);
   }

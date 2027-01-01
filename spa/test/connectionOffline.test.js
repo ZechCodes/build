@@ -2942,6 +2942,19 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(feed.items.map(({ title }) => title)).toContain("Before background");
   });
 
+  it("closes a withdrawn tunnel even when its retry retained the WebRTC-only dial key", async () => {
+    const fixture = serveHttpStream();
+    const rtc = { key: "webrtc", kind: "webrtc" };
+    const tunnel = { key: "tunnel", kind: "http", source: "hosted", wssOnly: true };
+    const original = automaticPlan([], rtc);
+    http.resolved.set("dev-a", { ...original, automaticRoutes: [tunnel, rtc] });
+    await connectDevice("dev-a");
+    expect(contextFor("dev-a").session.transportSource).toBe("hosted");
+    http.resolved.set("dev-a", original);
+    syncDeviceRecoveryPresence(App.devices);
+    expect(fixture.streams[0].signal.aborted).toBe(true);
+  });
+
   it("retires a live HTTPS opening and forgets in-flight authority when the committed address rotates", async () => {
     const fixture = serveHttpStream();
     const transport = { source: "hosted", rtc_allowed: false, origin: "https://127.0.0.1:8443", reason: null, assignment_revision: 7 };

@@ -563,3 +563,15 @@ it.each([undefined, "a".repeat(64)])("preserves live WebRTC but starts the next 
   await selectConnectionOption(id, offer("webrtc"));
   expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
 });
+
+it("keeps a live WebRTC fallback when the last tunnel disappears", async () => {
+  const { chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const paired = { ...personal, pairing_generation: "a".repeat(64) };
+  App.devices = [{ ...paired, transport: { ...hosted.transport, build_webrtc: true } }];
+  await restoreHttpConnections();
+  const plan = deviceTransportFor(id);
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes.find(route => route.kind === "webrtc"));
+  App.devices = [paired];
+  expect(deviceTransportFor(id)).toMatchObject({ kind: "webrtc", automaticKey: plan.automaticKey });
+  expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
+});

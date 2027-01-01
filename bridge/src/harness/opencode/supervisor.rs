@@ -1,4 +1,4 @@
-//! A dedicated subreaper owns the OpenCode tree. Its stdin pipe is a lifetime
+//! A dedicated supervisor manages the OpenCode tree. Its stdin pipe is a lifetime
 //! lease, so even abrupt bridge death runs cleanup outside the bridge.
 
 use std::io::{self, Read};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{poll, PollFd, PollFlags};
 use tokio::sync::watch;
 
+#[cfg(target_os = "linux")]
 use super::super::child_process::reap_tree;
 use super::{startup_address, Error};
 
@@ -123,13 +124,12 @@ fn readable(fd: std::os::fd::BorrowedFd<'_>, timeout: Duration) -> io::Result<bo
 }
 
 pub fn run() -> io::Result<()> {
-    use rustix::process::{getpid, set_child_subreaper};
     use std::process::Stdio;
 
     let binary = std::env::var_os(BINARY_ENV).ok_or(io::ErrorKind::InvalidInput)?;
     wait_for_gate()?;
-    set_child_subreaper(Some(getpid()))?;
-    let mut server = crate::core_dump::command(binary)
+    let mut command = crate::core_dump::command(binary);
+    command
         .args([
             "serve",
             "--stdio",
@@ -144,8 +144,20 @@ pub fn run() -> io::Result<()> {
         .env_remove(GATE_ENV)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    #[cfg(target_os = "macos")]
+    {
+        super::super::child_process::macos::supervise(&mut command, &io::stdin(), false)
+    }
+    #[cfg(target_os = "linux")]
+    supervise(&mut command)
+}
+
+#[cfg(target_os = "linux")]
+fn supervise(command: &mut std::process::Command) -> io::Result<()> {
+    use rustix::process::{getpid, set_child_subreaper};
+    set_child_subreaper(Some(getpid()))?;
+    let mut server = command.spawn()?;
 
     let ended = wait_for_lease(&mut server);
     // Give OpenCode's stdio shutdown time to close SQLite and MCP cleanly.
@@ -192,6 +204,7 @@ fn wait_for_gate() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn wait_for_lease(server: &mut Child) -> io::Result<()> {
     let stdin = io::stdin();
     loop {
@@ -205,11 +218,12 @@ fn wait_for_lease(server: &mut Child) -> io::Result<()> {
 }
 
 /// Use a kernel parent lease for the Build stdio child. Check the parent
-/// again after registering the signal to close the race with bridge exit.
+/// again after registering the watch to close the race with bridge exit.
 pub fn bind_mcp_lifetime() -> io::Result<()> {
     super::super::child_process::bind_parent(MCP_PARENT_ENV)
 }
 
+#[cfg(target_os = "linux")]
 fn wait_for_server(server: &mut Child) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(1);
     while Instant::now() < deadline && server.try_wait()?.is_none() {

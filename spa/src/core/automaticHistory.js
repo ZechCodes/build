@@ -28,14 +28,17 @@ export function createAutomaticHistory(accountId, current) {
       const winner = active.get(device.id);
       if (winner?.pairing === pairing) {
         const route = routes.find((item) => item.key === winner.key);
-        if (route) return { ...automaticPlan(https, rtc, route), automaticKey: winner.automaticKey };
+        if (route) return { ...automaticPlan(https, rtc, route), automaticKey: winner.routeSetKey };
       }
       const hint = saved.get(device.id);
       const preferred = hint?.pairing === pairing ? routes.find((route) => routeId(route) === hint.route) : null;
       return automaticPlan(https, rtc, preferred);
     },
     choose(device, selection, route) {
-      active.set(device.id, { pairing: pairingOf(device), key: route.key, automaticKey: selection.automaticKey });
+      // Reuse only the route set. A sibling tab can change the restriction
+      // between dials, so the planner must always apply the current policy.
+      const routeSetKey = selection.routeSetKey ?? selection.automaticKey;
+      active.set(device.id, { pairing: pairingOf(device), key: route.key, routeSetKey });
     },
     async remember(device, route) {
       const hint = { deviceId: device.id, pairing: pairingOf(device), route: routeId(route) };

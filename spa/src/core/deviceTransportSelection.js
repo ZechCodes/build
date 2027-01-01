@@ -174,7 +174,8 @@ function automaticSelection(device, options, issuerReason, history, encryptedOnl
     const plan = history && https.length ? history.plan(device, https, rtc) : automaticPlan(https, rtc);
     // A live plan may keep its old key when a sibling joins and wins a retry.
     // A stricter policy must still retire that attempt, even across tabs.
-    return encryptedOnly ? { ...plan, automaticKey: encryptedAutomatic + plan.automaticKey } : plan;
+    if (!encryptedOnly) return plan;
+    return { ...plan, routeSetKey: plan.automaticKey, automaticKey: encryptedAutomatic + plan.automaticKey };
   }
   if (encryptedOnly) return hold("no_encrypted_connection");
   if (options.some((row) => row.state === "ready")) return hold("choose_connection");

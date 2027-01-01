@@ -32,7 +32,15 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
         .assert_serves(&ca, &primary.leaf, &original_epoch)
         .await;
 
-    let mut sibling = Listener::start(&directory, &ca, &issuer, "[::1]", "::1", false);
+    let mut sibling = Listener::start_with_identity(
+        &directory,
+        &ca,
+        &issuer,
+        "[::1]",
+        "::1",
+        false,
+        primary.identity.clone(),
+    );
     let sibling_epoch = issuer.next(&sibling, true).await.acknowledge();
     sibling.wait_ready(true).await;
 
@@ -178,6 +186,7 @@ impl TestCa {
 }
 
 struct Listener {
+    option_id: Option<String>,
     identity: StoredIdentity,
     address: SocketAddr,
     origin: String,
@@ -202,7 +211,20 @@ impl Listener {
         let mut identity = crate::identity::generate("live renewal test");
         identity.approved = true;
         identity.approved_by = Some(ISSUER.into());
-        let device_dir = directory.path().join(&identity.device_id);
+        Self::start_with_identity(directory, ca, issuer, host, bind, imported, identity)
+    }
+
+    fn start_with_identity(
+        directory: &tempfile::TempDir,
+        ca: &TestCa,
+        issuer: &Issuer,
+        host: &str,
+        bind: &str,
+        imported: bool,
+        identity: StoredIdentity,
+    ) -> Self {
+        let id = uuid::Uuid::new_v4().to_string();
+        let device_dir = directory.path().join(&id);
         std::fs::create_dir(&device_dir).unwrap();
         let cert_path = device_dir.join("cert.pem");
         let key_path = device_dir.join("key.pem");
@@ -217,7 +239,9 @@ impl Listener {
             .unwrap();
         let origin = format!("https://{host}:{}", address.port());
         let direct = Direct {
-            id: "direct-test".into(),
+            named: !imported,
+            direct_termination: !imported,
+            id: id.clone(),
             enabled: true,
             settings: HttpSettings {
                 bind: address,
@@ -249,6 +273,7 @@ impl Listener {
         };
         let task = tokio::spawn(async move { endpoint.run(direct, signals).await });
         Self {
+            option_id: (!imported).then_some(id),
             identity,
             address,
             origin,
@@ -315,6 +340,7 @@ impl Listener {
         );
         assert_eq!(claims["challenge_id"], challenge_id);
         assert_eq!(claims["origin"], self.origin);
+        assert_eq!(claims["option_id"], json!(self.option_id));
         assert_eq!(claims["endpoint_epoch"], epoch);
         let record = EndpointRecord::current(&self.state_path).unwrap().unwrap();
         assert_eq!(record.registered_epoch.as_deref(), Some(epoch));
@@ -384,9 +410,14 @@ impl Issuer {
         let claims = verify_proof(
             &listener.identity,
             &body,
-            "build-http-registration+jwt",
+            if listener.option_id.is_some() {
+                "build-http-option-registration+jwt"
+            } else {
+                "build-http-registration+jwt"
+            },
             &audience,
         );
+        assert_eq!(claims["option_id"], json!(listener.option_id));
         assert_eq!(claims["enabled"], enabled);
         assert_eq!(claims["origin"], listener.origin);
         assert_eq!(claims["iss"], listener.identity.device_id);
@@ -417,6 +448,7 @@ impl PendingRegistration {
                 "origin": self.claims["origin"],
                 "endpoint_epoch": epoch,
                 "enabled": self.claims["enabled"],
+                "option_id": self.claims["option_id"],
             }))
             .unwrap();
         epoch
@@ -426,6 +458,7 @@ impl PendingRegistration {
 async fn challenge() -> Json<Value> {
     Json(json!({
         "challenge_id": "registration-fixture",
+        "http_options": true,
         "nonce": "registration-nonce",
         "expires_at": unix_now().unwrap() + 60,
     }))

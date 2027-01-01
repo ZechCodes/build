@@ -111,6 +111,9 @@ trait AssertionSigner: Send + Sync {
     fn issuer(&self) -> &str;
     fn device_id(&self) -> &str;
     fn origin(&self) -> &str;
+    fn option_id(&self) -> Option<&str> {
+        None
+    }
     fn endpoint_epoch(&self) -> &str;
     fn introspection_url(&self) -> String;
     fn assertion(&self, token_hash: &str, now: u64) -> Result<String, AuthError>;
@@ -125,6 +128,9 @@ impl AssertionSigner for DeviceProofSigner {
     }
     fn origin(&self) -> &str {
         self.origin()
+    }
+    fn option_id(&self) -> Option<&str> {
+        self.option_id()
     }
     fn endpoint_epoch(&self) -> &str {
         self.endpoint_epoch()

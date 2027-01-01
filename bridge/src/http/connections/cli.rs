@@ -1,4 +1,4 @@
-//! Owner-side configuration for the single personal HTTPS slot.
+//! Owner-side configuration for local HTTPS addresses and app profiles.
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
@@ -14,6 +14,8 @@ use crate::http::{
 
 const USAGE: &str = "Usage
   build-bridge connections list
+  build-bridge connections profile add --label NAME --bind IP:PORT --cert ABS_PATH --key ABS_PATH [--ca ABS_PATH]
+  build-bridge connections profile remove ID
   build-bridge connections add --origin HTTPS_ORIGIN --bind IP:PORT --cert ABS_PATH --key ABS_PATH [ROUTE_OPTIONS] --accept-direct
   build-bridge connections test [ID]
   build-bridge connections test --origin HTTPS_ORIGIN --bind IP:PORT --cert ABS_PATH --key ABS_PATH [ROUTE_OPTIONS]
@@ -25,6 +27,9 @@ const USAGE: &str = "Usage
 
 Route options include --origin, --bind, --cert, --key, --ca ABS_PATH,
 --default-roots, --app-origin HTTPS_ORIGIN (repeatable), and --default-app-origin.
+Use --direct-termination only when the client connects straight to this
+bridge. Without that declaration new routes require an explicit client choice.
+A profile permits an owner to use that certificate and bind from the app.
 Use protected local files for TLS keys. Review the Direct HTTPS disclosure
 before passing --accept-direct.";
 
@@ -52,7 +57,8 @@ fn configure(root: &Path, command: &str, args: &[&str]) -> Result<String, String
     let mut connections = Connections::load(root)?;
     match (command, args) {
         ("list", []) => list(&connections),
-        ("add", flags) => add(root, &mut connections, flags),
+        ("add", flags) => save_route(root, &mut connections, None, flags),
+        ("profile", flags) => profile(root, &mut connections, flags),
         ("test", flags) => test(&connections, flags),
         ("edit", [id, flags @ ..]) => {
             let index = route_index(&connections, id)?;
@@ -75,6 +81,12 @@ fn list(connections: &Connections) -> Result<String, String> {
         "Configured HTTPS mode {mode} (revision {})",
         connections.revision
     );
+    for profile in &connections.profiles {
+        summary.push_str(&format!(
+            "\nProfile {}  {}  bind {}",
+            profile.id, profile.label, profile.bind
+        ));
+    }
     for direct in &connections.direct {
         let origin = CanonicalOrigin::parse(&direct.settings.origin)
             .map_err(|_| "invalid saved Direct HTTPS origin")?;
@@ -84,8 +96,15 @@ fn list(connections: &Connections) -> Result<String, String> {
             "disabled"
         };
         summary.push_str(&format!(
-            "\n{}  {}  bind {}  {status}",
-            direct.id, origin, direct.settings.bind
+            "\n{}  {}  bind {}  {status}  {}",
+            direct.id,
+            origin,
+            direct.settings.bind,
+            if direct.direct_termination {
+                "direct"
+            } else {
+                "explicit choice"
+            }
         ));
         if direct.imported && tls::validate(direct).is_ok_and(|tls| tls.unknown_issuer) {
             summary.push_str(&format!("\n{}", direct.issuer_warning()));
@@ -94,7 +113,7 @@ fn list(connections: &Connections) -> Result<String, String> {
     Ok(summary)
 }
 
-fn route_index(connections: &Connections, id: &str) -> Result<usize, String> {
+pub(super) fn route_index(connections: &Connections, id: &str) -> Result<usize, String> {
     connections
         .direct
         .iter()
@@ -102,11 +121,51 @@ fn route_index(connections: &Connections, id: &str) -> Result<usize, String> {
         .ok_or_else(|| "Direct HTTPS route not found".into())
 }
 
-fn add(root: &Path, connections: &mut Connections, args: &[&str]) -> Result<String, String> {
-    if !connections.direct.is_empty() {
-        return Err("the Direct HTTPS slot is occupied. Use connections edit or remove.".into());
+fn profile(root: &Path, connections: &mut Connections, flags: &[&str]) -> Result<String, String> {
+    match flags {
+        ["add", args @ ..] => {
+            let options = RouteOptions::parse(args)?;
+            if options.origin.is_some()
+                || options.enable
+                || options.default_roots
+                || options.accept_direct
+                || options.direct_termination
+                || options.default_app_origin
+                || !options.app_origins.is_empty()
+            {
+                return Err(USAGE.into());
+            }
+            let id = uuid::Uuid::new_v4().to_string();
+            connections.profiles.push(super::owner::Profile {
+                id: id.clone(),
+                label: options.label.ok_or("--label is required")?.to_owned(),
+                bind: parse_bind(options.bind.ok_or("--bind is required")?)?,
+                tls_cert: required_path(options.cert, None, "--cert")?,
+                tls_key: required_path(options.key, None, "--key")?,
+                ca: options.ca(None)?,
+            });
+            connections.commit(root)?;
+            Ok(format!("Saved certificate and bind profile {id}."))
+        }
+        ["remove", id] => {
+            let index = connections
+                .profiles
+                .iter()
+                .position(|p| p.id == *id)
+                .ok_or("profile not found")?;
+            if connections
+                .direct
+                .iter()
+                .any(|d| connections.profiles[index].matches(d))
+            {
+                return Err("edit or remove addresses using this profile first".into());
+            }
+            connections.profiles.remove(index);
+            connections.commit(root)?;
+            Ok("Removed certificate and bind profile.".into())
+        }
+        _ => Err(USAGE.into()),
     }
-    save_route(root, connections, None, args)
 }
 
 fn save_route(
@@ -132,7 +191,11 @@ fn save_route(
         Some(index) => connections.direct[index] = route,
         None => connections.direct.push(route),
     }
-    connections.mode = OriginMode::Personal;
+    // Before first start a local add still explicitly chooses personal
+    // mode. An existing hosted tunnel stays independent of named addresses.
+    if connections.revision == 0 {
+        connections.mode = OriginMode::Personal;
+    }
     connections.commit(root)?;
     let saved = format!("Saved Direct HTTPS route {id}.");
     Ok(match disclosure {
@@ -143,7 +206,8 @@ fn save_route(
 
 fn consent_required(previous: Option<&Direct>, next: &Direct) -> bool {
     previous.is_none_or(|previous| {
-        previous.settings.origin != next.settings.origin
+        previous.direct_termination != next.direct_termination
+            || previous.settings.origin != next.settings.origin
             || previous.settings.allowed_origins != next.settings.allowed_origins
             || previous.ca != next.ca
             || (!previous.enabled && next.enabled)
@@ -152,7 +216,7 @@ fn consent_required(previous: Option<&Direct>, next: &Direct) -> bool {
 
 fn consent(route: &Direct, mode: OriginMode) -> String {
     let mut text = format!(
-        "Direct HTTPS at {} terminates TLS on this bridge. The app and bridge can read code, prompts, and terminal traffic. Any proxy that terminates TLS can also read this traffic. The paired issuer receives this address, even on a private network. Direct HTTPS is eligible for Automatic on clients that support it.",
+        "Direct HTTPS at {} terminates TLS on this bridge. The app and bridge can read code, prompts, and terminal traffic. Any proxy that terminates TLS can also read this traffic. The paired issuer receives this address, even on a private network.",
         route.settings.origin,
     );
     match &route.settings.allowed_origins {
@@ -164,13 +228,19 @@ fn consent(route: &Direct, mode: OriginMode) -> String {
     }
     text.push_str(" Clients need to trust the certificate chain.");
     if mode == OriginMode::Hosted {
-        text.push_str("\nThis occupies the HTTPS slot and can disconnect clients using a Build hosted tunnel.");
+        text.push_str("\nA configured Build hosted tunnel stays separate.");
+    }
+    if route.direct_termination {
+        text.push_str(" Only confirm direct termination if there is no intervening TLS proxy. Automatic can try this address.");
+    } else {
+        text.push_str(" Clients must choose this address explicitly.");
     }
     text
 }
 
 fn test(connections: &Connections, args: &[&str]) -> Result<String, String> {
     let route = match args {
+        [] if connections.direct.len() > 1 => return Err("choose an HTTPS address by ID".into()),
         [] => connections
             .direct
             .first()
@@ -200,6 +270,7 @@ fn retire(
     match flags {
         ["--confirm-last-route"] => (),
         [] if !remove && !connections.direct[index].enabled => return Ok("Direct HTTPS is already disabled.".into()),
+        [] if connections.has_sibling(index) => (),
         [] => return Err("This is the last Direct HTTPS route. Removing or disabling it can disconnect clients. Rerun with --confirm-last-route to confirm.".into()),
         _ => return Err(USAGE.into()),
     }
@@ -219,7 +290,7 @@ fn use_hosted(
     connections: &mut Connections,
     flags: &[&str],
 ) -> Result<String, String> {
-    if !connections.direct.is_empty() {
+    if connections.direct.iter().any(|route| !route.named) {
         return Err("Remove the Direct HTTPS route before requesting hosted HTTPS.".into());
     }
     let disclosure = "Requesting hosted HTTPS can provision a Build tunnel for eligible devices. Cloudflare terminates TLS and can read or change code, prompts, authorization headers, and terminal traffic.";
@@ -251,6 +322,8 @@ struct RouteOptions<'a> {
     default_app_origin: bool,
     enable: bool,
     accept_direct: bool,
+    direct_termination: bool,
+    label: Option<&'a str>,
 }
 
 impl<'a> RouteOptions<'a> {
@@ -269,6 +342,8 @@ impl<'a> RouteOptions<'a> {
                 "--default-app-origin" => options.default_app_origin = true,
                 "--enable" => options.enable = true,
                 "--accept-direct" => options.accept_direct = true,
+                "--direct-termination" => options.direct_termination = true,
+                "--label" => set_once(&mut options.label, &mut args)?,
                 _ => return Err(USAGE.into()),
             }
         }
@@ -276,6 +351,9 @@ impl<'a> RouteOptions<'a> {
     }
 
     fn build(self, previous: Option<&Direct>) -> Result<Direct, String> {
+        if self.label.is_some() {
+            return Err("--label requires profile add".into());
+        }
         if self.enable && previous.is_none() {
             return Err("--enable requires editing an existing route".into());
         }
@@ -319,6 +397,11 @@ impl<'a> RouteOptions<'a> {
             },
             ca,
             imported: false,
+            named: previous.is_none_or(|route| route.named),
+            direct_termination: self.direct_termination
+                || previous.is_some_and(|route| {
+                    route.direct_termination && self.origin.is_none() && self.bind.is_none()
+                }),
         })
     }
 
@@ -382,7 +465,7 @@ fn canonical_app_origins<'a>(
     Ok(allowed)
 }
 
-fn parse_origin(input: &str) -> Result<CanonicalOrigin, String> {
+pub(super) fn parse_origin(input: &str) -> Result<CanonicalOrigin, String> {
     let origin =
         CanonicalOrigin::parse(input).map_err(|_| "--origin requires an exact HTTPS origin")?;
     let authority = origin.as_str().strip_prefix("https://").unwrap_or_default();
@@ -434,7 +517,7 @@ fn absolute_path(input: &str) -> Result<PathBuf, String> {
     Ok(path.to_owned())
 }
 
-fn validate_local(route: &Direct) -> Result<tls::ValidatedTls, String> {
+pub(super) fn validate_local(route: &Direct) -> Result<tls::ValidatedTls, String> {
     let settings = &route.settings;
     let origin = parse_origin(&settings.origin)?;
     let allowed = settings.allowed_origins.as_deref().unwrap_or_default();
@@ -510,6 +593,94 @@ mod tests {
 
     fn owned(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn app_uses_only_local_profiles_and_rechecks_revision() {
+        use crate::http::connections::owner::{apply, stage};
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let root = fixture.directory.path();
+        let mut args = owned(&["profile", "add", "--label", "Home"]);
+        args.extend_from_slice(&fixture.arguments[2..]);
+        fixture.execute(args).unwrap();
+        let list = apply(root, json!({"action":"list"})).unwrap();
+        assert!(!list.to_string().contains(FILE_MARKER));
+        let profile_id = &list["profiles"][0]["id"];
+        let mut request =
+            json!({"action":"test", "origin": ORIGIN, "revision":1, "profile_id":profile_id});
+        let (_, active) = stage(root, request.clone()).unwrap();
+        assert!(!active);
+        assert!(fixture.state().direct.is_empty());
+        request["action"] = json!("add");
+        assert!(apply(root, request.clone()).is_err());
+        request["accept_direct"] = json!(true);
+        for key in [
+            "bind",
+            "tls_key",
+            "tls_cert",
+            "command",
+            "ca",
+            "allowed_origins",
+        ] {
+            let mut invalid = request.clone();
+            invalid[key] = json!("/other");
+            assert!(apply(root, invalid).is_err());
+        }
+        let saved = apply(root, request.clone()).unwrap();
+        assert_eq!(saved["revision"], 2);
+        assert_eq!(saved["addresses"][0]["profile_id"], *profile_id);
+        assert!(!saved.to_string().contains(FILE_MARKER));
+        assert!(apply(root, request).is_err());
+        assert_eq!(fixture.state().mode, OriginMode::Hosted);
+        let id = &saved["addresses"][0]["id"];
+        let mut retire = json!({"action":"disable","revision":2,"id":id});
+        assert!(apply(root, retire.clone()).is_err());
+        retire["confirm_last_route"] = json!(true);
+        let disabled = apply(root, retire).unwrap();
+        assert_eq!(disabled["addresses"][0]["enabled"], false);
+        let edited = apply(root, json!({"action":"edit", "id":id, "origin":ORIGIN, "revision":3, "profile_id":profile_id, "accept_direct":true})).unwrap();
+        assert_eq!(edited["addresses"][0]["id"], *id);
+        assert_eq!(edited["addresses"][0]["enabled"], true);
+        assert!(fixture
+            .execute(owned(&["profile", "remove", profile_id.as_str().unwrap()]))
+            .is_err());
+        apply(
+            root,
+            json!({"action":"remove","revision":4,"id":id,"confirm_last_route":true}),
+        )
+        .unwrap();
+        fixture
+            .execute(owned(&["profile", "remove", profile_id.as_str().unwrap()]))
+            .unwrap();
+    }
+
+    #[test]
+    fn independent_routes_refuse_origin_and_bind_aliases() {
+        let mut fixture = Fixture::new();
+        fixture.add(&["--accept-direct"]).unwrap();
+        let first = fixture.state().direct[0].id.clone();
+        fixture.arguments[3] = "127.0.0.1:9444".into();
+        fixture.arguments[1] = "https://BRIDGE.example.test:443/".into();
+        assert!(fixture.add(&["--accept-direct"]).is_err());
+        fixture.arguments[1] = "https://bridge.example.test:444".into();
+        for bind in [
+            "0.0.0.0:9443",
+            "[::]:9443",
+            "[::ffff:127.0.0.1]:9443",
+            "127.0.0.1:9443",
+        ] {
+            fixture.arguments[3] = bind.into();
+            assert!(fixture.add(&["--accept-direct"]).is_err());
+        }
+        fixture.arguments[3] = "127.0.0.1:9444".into();
+        fixture.add(&["--accept-direct"]).unwrap();
+        let second = fixture.state().direct[1].id.clone();
+        assert_ne!(first, second);
+        fixture.execute(owned(&["disable", &first])).unwrap();
+        assert!(fixture.execute(owned(&["remove", &second])).is_err());
+        fixture.execute(owned(&["remove", &first])).unwrap();
+        assert_eq!(fixture.state().active().unwrap().id, second);
     }
 
     #[test]

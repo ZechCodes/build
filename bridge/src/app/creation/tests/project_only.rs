@@ -107,6 +107,16 @@ fn project_only_recovers_after_environment_or_project_publication() {
         assert!(crash.unwrap_err().is::<SimulatedCrash>());
         let f = f.reopen();
         f.store.writer().recover_mutations().unwrap();
+        if boundary == Boundary::ProjectPersisted {
+            // Startup restores claims before the worker resumes. An immediate
+            // open on a second client must also honor the original request.
+            recovery::restore(&f.state, &f.store.writer(), f.record(&id)).unwrap();
+            f.state
+                .lock()
+                .unwrap()
+                .project_ensure_conversation(&json!({"project_id":"proj-2"}))
+                .unwrap();
+        }
         f.run(&id);
         let recovered = successful_project_only(&f, &id);
         assert_eq!(
@@ -296,6 +306,12 @@ fn project_agent_failure_keeps_the_project_for_conversation_retry() {
     assert!(app.workspaces.list(None).is_empty());
     let owner = conversation["entity_id"].as_str().unwrap();
     let pin = app.project_pin(owner).unwrap().to_owned();
+    assert!(app.runs[owner]
+        .agents
+        .primary()
+        .unwrap()
+        .creation_id
+        .is_none());
     drop(app);
     assert_idle_project_agent(&f, owner, &pin);
     let workspace = operation(1059111);
@@ -556,4 +572,11 @@ fn opening_a_just_published_project_does_not_replace_its_requested_agent() {
     drop(observer);
     let outcome = successful_project_only(&f, &id).outcome.unwrap();
     assert_project_agent(&f, &outcome["result"], &choice);
+    let app = f.state.lock().unwrap();
+    let owner = outcome["result"]["conversation"]["entity_id"]
+        .as_str()
+        .unwrap();
+    let pin = app.runs[owner].agents.primary().unwrap();
+    assert_eq!(pin.creation_id.as_deref(), Some(id.as_str()));
+    assert_eq!(pin.creation_choice.as_ref(), Some(&pin.choice));
 }

@@ -233,26 +233,13 @@ impl AppState {
             holder: holder.as_deref(),
             addressee: addressee.as_ref(),
         };
-        let mentions = self.addressed_comment_mentions(write, comment, &mut readers.told);
         let audience = self.comment_audience(write, &notice, &readers);
         let recipients = readers
             .told
             .into_iter()
             .filter(|agent_id| readers.by_alert.as_ref() != Some(agent_id))
             .map(|agent_id| {
-                let mentioned = mentions.contains(&agent_id);
-                let line = if mentioned {
-                    notice_line(
-                        &notice,
-                        &write.task,
-                        &who,
-                        NoticeVoice::Agent {
-                            holds_it: holder.as_deref() == Some(&agent_id),
-                        },
-                    )
-                } else {
-                    recipient_line(&notice, &write.task, &who, &agent_id, addressing)
-                };
+                let line = recipient_line(&notice, &write.task, &who, &agent_id, addressing);
                 let line = match &audience {
                     Some(audience) => audience.said_after(line, &agent_id),
                     None => line,
@@ -272,21 +259,18 @@ impl AppState {
                     Vec::new()
                 };
                 NoticeRecipient {
-                    told_as: if mentioned {
-                        ToldAs::Mention
-                    } else if readers.owner.as_ref() == Some(&agent_id) {
+                    told_as: if readers.owner.as_ref() == Some(&agent_id) {
                         ToldAs::Owner
                     } else {
                         ToldAs::Tracker
                     },
+                    agent_id,
                     words: NoticeWords {
-                        resume_workspace: comment.is_some()
-                            && (addressing.is_for(&agent_id) || mentioned),
+                        resume_workspace: comment.is_some() && addressing.is_for(&agent_id),
                         line,
                         recordings,
                         quoted,
                     },
-                    agent_id,
                 }
             })
             .collect();
@@ -296,29 +280,6 @@ impl AppState {
             recipients,
             audience,
         })
-    }
-
-    fn addressed_comment_mentions(
-        &self,
-        write: &TaskWrite,
-        comment: Option<&TaskComment>,
-        recipients: &mut Vec<String>,
-    ) -> std::collections::BTreeSet<String> {
-        let Some((comment, project)) = comment.zip(self.project_by_key(&write.task.project_path))
-        else {
-            return std::collections::BTreeSet::new();
-        };
-        let mut mentions = super::identities::comment_mentions(&comment.body);
-        mentions.retain(|id| {
-            write.actor.agent_id() != Some(id)
-                && self.agent_of_this_project(&project.id, id).is_ok()
-        });
-        for id in &mentions {
-            if !recipients.contains(id) {
-                recipients.push(id.clone());
-            }
-        }
-        mentions
     }
 
     fn quoted_reply(&self, comment: &TaskComment, source: Option<&TaskComment>) -> Option<String> {

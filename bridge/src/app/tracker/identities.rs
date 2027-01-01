@@ -69,69 +69,6 @@ fn collect_written_agent_ids(text: &str, ids: &mut BTreeSet<String>) {
     }
 }
 
-/// An explicit address in prose can wake its agent. Code examples and quoted
-/// snippets with literal references do not request a wake.
-pub(super) fn comment_mentions(body: &str) -> BTreeSet<String> {
-    let mut mentioned = BTreeSet::new();
-    let mut fence: Option<(u8, usize)> = None;
-    let mut inline = None;
-    for line in body.lines() {
-        if inline.is_none() && advance_comment_fence(line.trim_start(), &mut fence) {
-            continue;
-        }
-        if fence.is_none() {
-            collect_comment_line(line, &mut inline, &mut mentioned);
-        }
-    }
-    mentioned
-}
-
-fn advance_comment_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
-    let Some(delimiter) = line
-        .bytes()
-        .next()
-        .filter(|byte| matches!(byte, b'`' | b'~'))
-    else {
-        return false;
-    };
-    let count = line.bytes().take_while(|byte| *byte == delimiter).count();
-    if count < 3 {
-        return false;
-    }
-    match *fence {
-        None => *fence = Some((delimiter, count)),
-        Some((marker, width))
-            if marker == delimiter && count >= width && line[count..].trim().is_empty() =>
-        {
-            *fence = None;
-        }
-        _ => {}
-    }
-    true
-}
-
-fn collect_comment_line(
-    mut line: &str,
-    inline: &mut Option<usize>,
-    mentioned: &mut BTreeSet<String>,
-) {
-    while let Some((text, tail)) = line.split_once('`') {
-        if inline.is_none() {
-            collect_written_agent_ids(text, mentioned);
-        }
-        let width = 1 + tail.bytes().take_while(|byte| *byte == b'`').count();
-        if *inline == Some(width) {
-            *inline = None;
-        } else if inline.is_none() {
-            *inline = Some(width);
-        }
-        line = &tail[width - 1..];
-    }
-    if inline.is_none() {
-        collect_written_agent_ids(line, mentioned);
-    }
-}
-
 /// Assignment history uses two payload shapes: `assignee.agent_id` and
 /// `dispatched.agent_id`. Walking object keys keeps both, including future
 /// event kinds that carry the same explicit agent reference.

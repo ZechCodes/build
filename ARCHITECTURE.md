@@ -6270,9 +6270,9 @@ The suspension manifest records when automatic suspension was selected.
 The digest reports each successful suspension once, with the measured freed
 bytes, and lists failures with their blockers and workspaces that opted out.
 An agent can resume a workspace by messaging or assigning its agent, or
-explicitly resuming it. Task comments addressed to a holder or mentioning
-an agent are durable before asynchronous resume begins. Passive notices
-wait for resume. A failed resume leaves the comment and its notice queued.
+explicitly resuming it. A task comment that already calls for an agent to
+answer is durable before asynchronous resume begins. Passive notices wait
+for resume. A failed resume leaves the comment and its notice queued.
 Linked task timelines record `workspace_idle` on the first listing in a
 quiet period and `workspace_pruned` after cleanup, without waking trackers.
 Suspended workspaces are skipped by regular Git and size observations.

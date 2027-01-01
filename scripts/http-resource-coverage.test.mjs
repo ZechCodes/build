@@ -1089,7 +1089,7 @@ const sourceFingerprintParts = {
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
   "core/workspaceLifecycleSetting.js": ["6c54b425", "3ca39bac", "30870c35", "c6e3b51b", "4921009a", "c4b129a5", "8e32f6b2", "5d49348c"],
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
-  "core/workspaceLock.js": ["ceca9b03", "a087c3fd", "41577152", "4d22380e", "3d44098f", "d516b462", "1e795e37", "76a4823d"],
+  "core/workspaceLock.js": ["d053ab98", "74f37928", "e5ed56c9", "f5fe2290", "7b426b04", "39ebac35", "69b318a2", "d968810f"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
   "core/workspaceReviewEntry.js": ["c696fe96", "dce3321f", "2857665c", "3b808137", "2c441173", "249da532", "f2fd51cf", "82653c54"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],

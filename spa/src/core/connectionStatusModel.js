@@ -12,6 +12,8 @@
 // the next). A machine that is simply blocked is none of these: recovery has
 // stood down, and the rail says so where that machine's rows are.
 
+import { isTailscaleHostname } from "./httpEndpoint.js";
+
 export const CONNECTED = "connected";
 export const ATTEMPTING = "attempting";
 export const WAITING = "waiting";
@@ -83,18 +85,21 @@ const transportLabels = new Map([
   ["tunnel", "Tunnel"],
 ]);
 
-const transportLabel = (device) =>
-  (device.path === "custom" ? device.hostname : transportLabels.get(device.path)) || "Transport unknown";
+function transportLabel({ path, hostname }) {
+  if (path === "custom" && isTailscaleHostname(hostname)) return { label: "Tailscale", hostname };
+  const label = path === "custom" ? hostname : transportLabels.get(path);
+  return { label: label || "Transport unknown" };
+}
 
 function rowLabel(status, seconds, device) {
   if (status === CONNECTED) return transportLabel(device);
-  if (status === OFFLINE) return device?.idleLabel || "Offline";
-  return status === WAITING && seconds > 0 ? `Reconnecting in ${seconds} s` : "Reconnecting";
+  if (status === OFFLINE) return { label: device?.idleLabel || "Offline" };
+  return { label: status === WAITING && seconds > 0 ? `Reconnecting in ${seconds} s` : "Reconnecting" };
 }
 
 const rowFor = (id, name, status, seconds, device) => {
   const path = status === CONNECTED ? device?.path || null : null;
-  return { id, name, status, seconds, path, label: rowLabel(status, seconds, device) };
+  return { id, name, status, seconds, path, ...rowLabel(status, seconds, device) };
 };
 
 /** Every machine, in the account's own order, each with what is true of IT —

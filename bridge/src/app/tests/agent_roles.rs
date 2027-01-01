@@ -284,14 +284,7 @@ fn list_harnesses_is_the_lookup_and_says_what_fills_each_role() {
         .on_agent_mcp_action(&owner, &agent_id, BridgeAction::ListHarnesses)
         .expect("any working agent may read it");
 
-    let harnesses = table["harnesses"].as_array().unwrap();
-    assert_eq!(
-        harnesses
-            .iter()
-            .map(|entry| entry["id"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["claude_adk", "codex_app_server"]
-    );
+    assert_native_harnesses(&table["harnesses"]);
     assert_eq!(table["role_models"][2]["provider"], "codex_app_server");
     assert_eq!(
         table["roles_in_effect"]["executor"]["provider"],
@@ -301,11 +294,6 @@ fn list_harnesses_is_the_lookup_and_says_what_fills_each_role() {
         state.handle(req("settings.get", json!({})))["result"]["role_models"][2]["provider"],
         "codex"
     );
-    for harness in harnesses {
-        assert!(harness["installed"].is_boolean(), "{harness:?}");
-        assert!(harness["binary"].is_string(), "{harness:?}");
-        assert!(harness["models"].is_array(), "{harness:?}");
-    }
     assert_eq!(table["default_harness"], "claude_adk");
     assert_eq!(table["roles"].as_array().unwrap().len(), 4);
     assert_eq!(table["capabilities"].as_array().unwrap().len(), 3);
@@ -333,6 +321,22 @@ fn list_harnesses_is_the_lookup_and_says_what_fills_each_role() {
             .contains("steps"),
         "{table:?}"
     );
+}
+
+fn assert_native_harnesses(rows: &Value) {
+    let harnesses = rows.as_array().unwrap();
+    assert_eq!(
+        harnesses
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["claude_adk", "codex_app_server"]
+    );
+    for harness in harnesses {
+        assert!(harness["installed"].is_boolean(), "{harness:?}");
+        assert!(harness["binary"].is_string(), "{harness:?}");
+        assert!(harness["models"].is_array(), "{harness:?}");
+    }
 }
 
 /// A list this device could not honour is refused when it is SAVED, not when

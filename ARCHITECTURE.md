@@ -194,6 +194,7 @@ the relay binary `bridge/src/bin/relay.rs`.
 | Subcommand | What it does |
 | --- | --- |
 | `serve` (default) | runs the daemon |
+| `connections help` | manage the local Direct HTTPS address, test the files and recover access without an app, pairing connection or running daemon |
 | `secrets get --id <id> [--env <channel>]` | reads a value from the private release socket using only launch-supplied `BRIDGE_SECRET_*` context; exact stdout bytes, fixed stderr errors |
 | `secrets stage-task --env <channel> --stdin --target <target> --draft-id <uuid> --request-id <uuid> --name <name>` | sends a bounded stdin value after `ready` on the purpose-specific staging socket. Existing targets require `--task-id`, and `--ttl-seconds` is optional. Stdout is tagged metadata. Exit 0 means `staged`, and exit 3 means `already_staged`. |
 | `secrets stage-status --env <channel> --request-id <uuid>` | looks up task-stage metadata and state using the current staging authority. Exit 0 reports `stage_status`. |
@@ -8682,6 +8683,15 @@ with its own lock file. A digest of the imported environment detects
 changes and removal at startup. Only saved settings control the listener.
 Invalid settings keep HTTPS off at startup. If a hosted first start cannot
 create the file, the bridge runs hosted and retries on the next start.
+
+`build-bridge connections` edits the channel's local settings by expected
+revision. Only the CLI accepts paths or binds. The daemon checks the saved
+selection every two seconds and retires the affected listener before
+applying a valid change. Missing, unreadable or malformed settings leave the
+running selection intact and produce one warning until reads recover.
+Disabling or removing Direct HTTPS leaves the slot
+personal. After removal, `connections hosted --confirm-hosted` explicitly
+returns to account-managed setup. See the [local example](docs/how-to/tailscale.md).
 
 The optional HTTPS listener prepares on the liveness runtime, independently of
 relay, MCP and agent startup (`http/supervisor.rs`). The bridge registers its

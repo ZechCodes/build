@@ -13,6 +13,9 @@ use super::discovery::CanonicalOrigin;
 use super::endpoint_state::{persist_bytes, StateTransaction};
 use super::settings::{HttpSettings, OriginMode};
 
+pub mod cli;
+pub mod live;
+
 const FILE: &str = "connections.json";
 const LIMIT: u64 = 65536;
 const IMPORT_WARNING: &str = "Saved HTTPS settings take precedence. Changing or removing BRIDGE_HTTP_* has no effect. Use build-bridge connections to check or change the listener.";

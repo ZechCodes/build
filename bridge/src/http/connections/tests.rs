@@ -217,3 +217,57 @@ fn only_an_unsaved_hosted_first_start_survives_a_write_failure() {
     fs::write(root.path().join(FILE), b"{").unwrap();
     assert!(Connections::initialize(root.path(), |_| None).is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn running_hosted_keeps_its_tunnel_until_a_valid_change() {
+    live_read_failure(OriginMode::Hosted).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_direct_keeps_its_listener_until_a_valid_change() {
+    live_read_failure(OriginMode::Personal).await;
+}
+
+async fn live_read_failure(mode: OriginMode) {
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let root = crate::test_support::private_tempdir();
+    let path = root.path().join(FILE);
+    let mut saved = Connections::initialize(root.path(), |key| {
+        if mode == OriginMode::Hosted {
+            None
+        } else {
+            legacy(key)
+        }
+    })
+    .unwrap();
+    let current = live::Selection::from_settings(Ok(saved.clone()));
+    let original = fs::read(&path).unwrap();
+    let change = live::changed(root.path(), &current);
+    tokio::pin!(change);
+    fs::write(&path, b"{").unwrap();
+    let startup = live::Selection::from_settings(Connections::load(root.path()));
+    assert_eq!(startup.mode, OriginMode::Personal);
+    assert!(startup.direct.is_none());
+    assert!(timeout(Duration::from_secs(5), &mut change).await.is_err());
+    fs::remove_file(&path).unwrap();
+    assert!(timeout(Duration::from_secs(3), &mut change).await.is_err());
+    fs::write(&path, original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(timeout(Duration::from_secs(3), &mut change).await.is_err());
+    saved.mode = OriginMode::Personal;
+    saved.direct.clear();
+    saved.commit(root.path()).unwrap();
+    let next = timeout(Duration::from_secs(5), change).await.unwrap();
+    assert_eq!(next.mode, OriginMode::Personal);
+    assert!(next.direct.is_none());
+}
+
+#[test]
+fn unsaved_hosted_start_is_a_valid_initial_selection() {
+    let root = crate::test_support::private_tempdir();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o770)).unwrap();
+    let startup = live::Selection::from_settings(Connections::initialize(root.path(), |_| None));
+    assert_eq!(startup.mode, OriginMode::Hosted);
+}

@@ -43,6 +43,7 @@ struct AgentLayout {
     thread: String,
     generation: u64,
     level: crate::alert::AttentionLevel,
+    inbox_pinned_at: Option<String>,
     snooze: Option<crate::snooze::Snooze>,
     choice_revision: u64,
 }
@@ -64,6 +65,7 @@ fn agent_layouts(
                 thread: thread.id.clone(),
                 generation: thread.generation_revision,
                 level: agent.level(),
+                inbox_pinned_at: agent.inbox_pinned_at.clone(),
                 snooze: agent.snooze.clone(),
                 choice_revision: agent.choice_revision,
             }
@@ -297,6 +299,7 @@ impl AgentLayout {
             && self.thread == thread.id
             && self.generation == thread.generation_revision
             && self.level == agent.level()
+            && self.inbox_pinned_at == agent.inbox_pinned_at
             && self.snooze == agent.snooze
             && self.choice_revision == agent.choice_revision
     }

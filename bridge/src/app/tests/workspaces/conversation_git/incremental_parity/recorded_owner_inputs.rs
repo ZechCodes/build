@@ -74,7 +74,7 @@ fn branch_clock_resumes(app: &mut AppState) {
 
 fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
     use Field::{Push, Run};
-    let cases: [(_, _, Edit); 22] = [
+    let cases: [(_, _, Edit); 23] = [
         ("attention", Run("/muted"), |app, _| {
             app.board.attention_mut().set_muted(OWNER, true);
         }),
@@ -183,6 +183,10 @@ fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
         ),
         ("watched", Run("/agents/0/watched"), |app, _| {
             owner(app).agents.sole_mut().watched = false;
+        }),
+        ("inbox_pin", Run("/agents/0/inbox_pinned_at"), |app, _| {
+            owner(app).agents.sole_mut().inbox_pinned_at =
+                Some("2027-01-01T00:00:00.123456789Z".into());
         }),
         ("snooze", Run("/agents/0/snooze"), |app, _| {
             owner(app).agents.sole_mut().snooze = Some(crate::snooze::Snooze { until: None });
@@ -309,7 +313,7 @@ fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
         incremental == image(&full, &requests),
         "{name} {path:?}: reads or pushes differ from full rebuild"
     );
-    if !matches!(name, "choice-revision" | "watched" | "snooze") {
+    if !matches!(name, "choice-revision" | "watched" | "snooze" | "inbox_pin") {
         assert_eq!(
             counts.outputs.len(),
             1,

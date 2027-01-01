@@ -1750,3 +1750,60 @@ fn suspension_rebuilds_872_packed_tracking_refs_and_handles_a_changed_namespace(
     assert!(repo.find_reference(old_name).is_err());
     assert_eq!(rev(&checkout, new_name), rev(&source, new_name));
 }
+
+#[test]
+fn suspension_ignores_copied_transaction_refs_after_the_source_releases_them() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let foreign = format!("refs/build/suspension/{}/{}", uuid::Uuid::new_v4(), rev(&source, "main"));
+    let tip = rev(&source, "main");
+    // Rift copies the source's Git directory, including loose and packed refs.
+    git_in(&source, &["update-ref", &foreign, &tip]);
+    git_in(&checkout, &["update-ref", &foreign, &tip]);
+    git_in(&checkout, &["pack-refs", "--all"]);
+    git_in(&source, &["update-ref", "-d", &foreign]);
+    let expected = rev(&checkout, "HEAD");
+    fs::write(checkout.join(".env"), "local secret").unwrap();
+
+    let row = try_suspend(&f).unwrap();
+    let serialized = serde_json::to_string(row.suspension.as_ref().unwrap()).unwrap();
+    assert!(!serialized.contains(foreign.split('/').nth(3).unwrap()));
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), expected);
+    assert_eq!(fs::read_to_string(checkout.join(".env")).unwrap(), "local secret");
+    assert!(git2::Repository::open(&checkout).unwrap().find_reference(&foreign).is_err());
+}
+
+#[test]
+fn suspension_compacts_a_thousand_distinct_branch_tips() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let mut tips = Vec::new();
+    {
+        let source = git2::Repository::open(&source).unwrap();
+        let checkout = git2::Repository::open(&checkout).unwrap();
+        let parent = source.head().unwrap().peel_to_commit().unwrap();
+        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        for index in 0..1000 {
+            let name = format!("refs/heads/tip-{index}");
+            let oid = source.commit(Some(&name), &signature, &signature, &name, &parent.tree().unwrap(), &[&parent]).unwrap();
+            let data = source.odb().unwrap();
+            let data = data.read(oid).unwrap();
+            assert_eq!(checkout.odb().unwrap().write(git2::ObjectType::Commit, data.data()).unwrap(), oid);
+            checkout.reference(&name, oid, false, "fixture").unwrap();
+            tips.push(oid);
+        }
+    }
+
+    let row = try_suspend(&f).unwrap();
+    let transaction = &row.suspension.as_ref().unwrap().transaction;
+    let refs = transaction_refs(&source, transaction);
+    assert_eq!(refs.len(), 1);
+    let pinned = git2::Repository::open(&source).unwrap();
+    let pinned = pinned.find_reference(&refs[0]).unwrap().peel_to_commit().unwrap();
+    let parents: std::collections::HashSet<_> = pinned.parent_ids().collect();
+    assert!(tips.iter().all(|oid| parents.contains(oid)));
+    back(&f, &row).unwrap();
+    assert!(transaction_refs(&source, transaction).is_empty());
+    assert_eq!(rev(&checkout, "tip-999"), tips[999].to_string());
+}

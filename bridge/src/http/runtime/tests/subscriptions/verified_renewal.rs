@@ -17,11 +17,15 @@ const OTHER_BEARER: &str = "other-family-token";
 const INTROSPECT: &str = "/api/bridge-http/introspect";
 
 fn active(family: &str) -> ResponseTemplate {
+    active_for(family, 300)
+}
+
+fn active_for(family: &str, seconds: u64) -> ResponseTemplate {
     let exp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs()
-        + 300;
+        + seconds;
     ResponseTemplate::new(200).set_body_json(json!({
         "active": true, "issuer": "https://getbuild.ing", "account_id": "account-a",
         "device_id": "device-a", "origin": "https://bridge.example", "endpoint_epoch": "epoch-a",

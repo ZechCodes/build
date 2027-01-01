@@ -162,3 +162,25 @@ async fn an_outage_cannot_restore_a_superseded_bearer_even_in_the_same_family() 
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_shorter_issuer_deadline_supersedes_the_outage_extension() {
+    with_manual_time(async {
+        let mut opening = hosted_opening(ResponseTemplate::new(503)).await;
+        advance(WINDOW * 2 / 3).await;
+        opening.renew_current().await;
+        opening.issuer(ROTATED, active_for("family-a", 3)).await;
+        assert_eq!(opening.renew_as(ROTATED).await.0, StatusCode::OK);
+        opening
+            .issuer(OPENING_BEARER, ResponseTemplate::new(404))
+            .await;
+        assert_eq!(
+            opening.renew_as(OPENING_BEARER).await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        advance(Duration::from_secs(4)).await;
+        opening.ended_at().await;
+        opening.mounted.shutdown().await;
+    })
+    .await;
+}

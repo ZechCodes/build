@@ -605,6 +605,12 @@ fn user_rename_survives_restart_and_reset_without_recording_activity() {
     let project = added_project(&mut state, &repo);
     let (owner, id) = agent_on(&mut state, &project, "here");
     state.set_agent_name(&owner, &id, "Automatic").unwrap();
+    let pin = state.handle(req(
+        "conversation.set_inbox_pin",
+        json!({"entity_id":owner,"agent_id":id,"pinned":true}),
+    ));
+    let pinned_at = &pin["result"]["inbox_pinned_at"];
+    assert!(pinned_at.is_string(), "{pin}");
     let mut before = listed(&mut state, &owner, &id);
     state.store.as_ref().unwrap().fail_next_write();
     assert_eq!(rename(&mut state, &owner, &id, "Failed")["ok"], false);
@@ -622,6 +628,7 @@ fn user_rename_survives_restart_and_reset_without_recording_activity() {
     let mut state = booted(&root);
     let row = listed(&mut state, &owner, &id);
     assert_eq!(row["name"], "Final");
+    assert_eq!(&row["inbox_pinned_at"], pinned_at);
     let reset = state.handle(req(
         "conversation.reset",
         json!({

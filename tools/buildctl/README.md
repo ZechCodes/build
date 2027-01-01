@@ -259,7 +259,8 @@ next authorized deploy or rollback. An installed unit receives updated
 environment settings when buildctl installs it again.
 
 `bridge status` reports `http.configured`, plus `origin` and `bind` for an
-enabled saved address. Status reads `http.toml` before `connections.json`
+enabled saved address. When several addresses are enabled, each has its own
+`origin` and `bind` in `http.addresses`. Status reads `http.toml` before `connections.json`
 exists. An invalid or unreadable saved file produces `http.configured=false`
 and an `http.error` naming `connections.json`. The fields describe the
 configuration. Check the bridge logs for listener health. Status is read-only

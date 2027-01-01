@@ -182,11 +182,8 @@ fn watch_files(
 }
 
 impl Endpoint {
-    async fn prepare(
-        &self,
-        settings: &HttpSettings,
-        current: &Current,
-    ) -> Result<PreparedHttp, String> {
+    async fn prepare(&self, route: &Direct, current: &Current) -> Result<PreparedHttp, String> {
+        let settings = &route.settings;
         let origin = CanonicalOrigin::parse(&settings.origin)
             .map_err(|error| format!("invalid HTTP origin: {error}"))?;
         let issuer = CanonicalOrigin::parse(&self.issuer)
@@ -203,6 +200,8 @@ impl Endpoint {
             allowed_origins: policy.canonical_allowed_origins(),
             certificate_fingerprint: current.0.load().identity.certificate_fingerprint.clone(),
             assignment_generation: None,
+            option_id: route.named.then(|| route.id.clone()),
+            direct_termination: route.direct_termination,
         };
         let record = prepare_record(&self.state_path, Some(desired))
             .await?
@@ -281,7 +280,7 @@ impl Endpoint {
             biased;
             () = wait_for_shutdown(&mut signals.shutdown) => return Ok(Transition::Shutdown),
             changed = &mut replacement => return Ok(Transition::Replace(changed)),
-            result = self.prepare(&files.route.settings, &current) => result,
+            result = self.prepare(&files.route, &current) => result,
         };
         let prepared = match prepared {
             Ok(prepared) => prepared,
@@ -291,7 +290,13 @@ impl Endpoint {
             }
         };
 
-        let invocation = restart_invocation(&self.state_path);
+        // All named listeners share the service's planned-restart marker.
+        let restart_path = if files.route.named {
+            self.state_path.with_file_name("http-endpoint.json")
+        } else {
+            self.state_path.clone()
+        };
+        let invocation = restart_invocation(&restart_path);
         let (stop, stopped) = watch::channel(false);
         let serving = runtime::serve_mounted(
             prepared.listener,
@@ -321,7 +326,7 @@ impl Endpoint {
             .map_err(|error| format!("HTTP listener failed: {error}"))?;
         if matches!(transition, Transition::Shutdown)
             && !invocation
-                .is_some_and(|id| crate::http::endpoint_restart::planned(&self.state_path, &id))
+                .is_some_and(|id| crate::http::endpoint_restart::planned(&restart_path, &id))
         {
             self.withdraw_on_stop().await;
         }

@@ -1,6 +1,6 @@
 //! TURN relayer for async peer connections.
 
-use crate::runtime::Runtime;
+use crate::runtime::{AsyncUdpSocket, Runtime};
 use log::{debug, error, trace, warn};
 use rtc::ice::url::SchemeType;
 use rtc::peer_connection::configuration::{RTCIceServer, RTCIceTransportPolicy};
@@ -47,6 +47,101 @@ struct ManagedTurnClient {
     local_addr: SocketAddr,
     relay_addr: Option<SocketAddr>,
     gather_finished: bool,
+}
+
+/// One old UDP path, detached from the active candidate gatherers. Keep the
+/// same TURN client (including permission and channel state) only for
+/// encrypted traffic to the selected peer. No new permissions or refreshes.
+pub(crate) struct IceHandoff {
+    pub(crate) path: TransportContext,
+    pub(crate) until: Instant,
+    pub(crate) socket: Arc<dyn AsyncUdpSocket>,
+    pub(crate) local: SocketAddr,
+    allocation: Option<(SocketAddr, TurnClient)>,
+}
+
+impl IceHandoff {
+    pub(crate) async fn send(&mut self, msg: TaggedBytesMut) -> Result<usize> {
+        if !self.accepts(&msg) {
+            return Err(Error::Other("ICE handoff expired or mismatched".into()));
+        }
+        if let Some((server, client)) = &mut self.allocation {
+            client
+                .relay(self.path.local_addr)?
+                .send_to(&msg.message, self.path.peer_addr)?;
+            while let Some(packet) = client.poll_write() {
+                self.socket.send_to(&packet.message, *server).await?;
+            }
+        } else {
+            self.socket
+                .send_to(&msg.message, self.path.peer_addr)
+                .await?;
+        }
+        Ok(msg.message.len())
+    }
+
+    pub(crate) fn receive(&mut self, mut msg: TaggedBytesMut) -> Option<TaggedBytesMut> {
+        if let Some((server, client)) = &mut self.allocation {
+            if msg.transport.peer_addr != *server {
+                return None;
+            }
+            let now = msg.now;
+            client.handle_read(msg).ok()?;
+            loop {
+                if let TurnEvent::DataIndicationOrChannelData(_, peer, message) =
+                    client.poll_event()?
+                {
+                    if peer != self.path.peer_addr {
+                        return None;
+                    }
+                    msg = TaggedBytesMut {
+                        now,
+                        transport: self.path,
+                        message,
+                    };
+                    break;
+                }
+            }
+        }
+        self.accepts(&msg).then_some(msg)
+    }
+
+    // All Build channels ride DTLS. In particular, old STUN checks must
+    // never validate a pair for the replacement generation.
+    fn accepts(&self, msg: &TaggedBytesMut) -> bool {
+        msg.transport == self.path
+            && Instant::now() < self.until
+            && matches!(msg.message.first(), Some(20..=63))
+    }
+}
+
+impl Drop for IceHandoff {
+    fn drop(&mut self) {
+        if let Some((_, client)) = &mut self.allocation {
+            release(client, self.path.local_addr, &*self.socket);
+        }
+    }
+}
+
+// A zero-lifetime Refresh on the original socket and login, best effort.
+// Never block selection on an old socket or flush old queued data at close.
+fn release(client: &mut TurnClient, relay_addr: SocketAddr, socket: &dyn AsyncUdpSocket) {
+    while client.poll_write().is_some() {}
+    if client
+        .relay(relay_addr)
+        .and_then(|mut relay| relay.close())
+        .is_ok()
+        && let Some(packet) = client.poll_write()
+    {
+        let transmit = crate::runtime::Transmit {
+            destination: packet.transport.peer_addr,
+            contents: &packet.message,
+            segment_size: None,
+            src_ip: None,
+            ecn: None,
+        };
+        let _ = crate::runtime::poll_once(|cx| socket.poll_send(cx, &transmit));
+    }
 }
 
 pub(crate) struct RTCTurnRelayer {
@@ -102,6 +197,37 @@ impl RTCTurnRelayer {
 
     pub(crate) fn state(&self) -> RTCIceGatheringState {
         self.state
+    }
+
+    /// Called just before replacing the UDP sockets. Only the active
+    /// allocation may survive this transition, outside the new gatherer.
+    pub(crate) fn retire(
+        &mut self,
+        sockets: &HashMap<SocketAddr, Arc<dyn AsyncUdpSocket>>,
+        selected: Option<(TransportContext, Instant)>,
+    ) -> Option<IceHandoff> {
+        let path = selected.and_then(|(path, until)| {
+            let key = self.relay_addrs.get(&path.local_addr);
+            let local = key.map_or(path.local_addr, |key| key.local_addr);
+            let socket = sockets.get(&local)?.clone();
+            let allocation =
+                key.and_then(|key| self.clients.remove(key).map(|c| (key.peer_addr, c.client)));
+            Some(IceHandoff {
+                path,
+                until,
+                socket,
+                local,
+                allocation,
+            })
+        });
+        for client in self.clients.values_mut() {
+            if let Some(relay) = client.relay_addr
+                && let Some(socket) = sockets.get(&client.local_addr)
+            {
+                release(&mut client.client, relay, &**socket);
+            }
+        }
+        path
     }
 
     pub(crate) fn update_configuration(
@@ -217,13 +343,13 @@ impl RTCTurnRelayer {
 
             if let Err(err) = managed.client.refresh_allocations() {
                 warn!(
-                    "TURN credential rotation: refresh failed for {} via {}: {}",
-                    managed.local_addr, managed.url, err
+                    "TURN credential rotation: refresh failed for {}: {}",
+                    managed.local_addr, err
                 );
             } else {
                 debug!(
-                    "TURN credentials rotated for {} via {}, allocation kept",
-                    managed.local_addr, managed.url
+                    "TURN credentials rotated for {}, allocation kept",
+                    managed.local_addr
                 );
             }
         }
@@ -263,12 +389,12 @@ impl RTCTurnRelayer {
                 }
 
                 if url.is_secure() {
-                    warn!("Skipping unsupported secure TURN url {}", url);
+                    warn!("Skipping unsupported secure TURN server");
                     continue;
                 }
 
                 if url.proto.to_string() != "udp" {
-                    warn!("Skipping unsupported non-UDP TURN url {}", url);
+                    warn!("Skipping unsupported non-UDP TURN server");
                     continue;
                 }
 
@@ -276,10 +402,7 @@ impl RTCTurnRelayer {
                 let resolved_addrs = match runtime.resolve_host(&turn_server_addr).await {
                     Ok(addrs) => addrs,
                     Err(err) => {
-                        error!(
-                            "Failed to resolve TURN server {}: {}",
-                            turn_server_addr, err
-                        );
+                        error!("Failed to resolve TURN server: {}", err.kind());
                         continue;
                     }
                 };

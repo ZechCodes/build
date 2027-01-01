@@ -11,7 +11,7 @@ use rustls::ServerConfig;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-mod validation;
+pub(super) mod validation;
 pub use validation::{validate, ValidatedTls};
 
 const MAX_PEM_BYTES: u64 = 65_536;

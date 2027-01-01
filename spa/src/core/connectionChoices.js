@@ -9,7 +9,12 @@ import { readUiRecord, subscribeUiRecords } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 
 export const automatic = Object.freeze({ id: "automatic" });
-export const pairingOf = (device) => JSON.stringify([device.fingerprint, device.transport_public_key_b64]);
+export function pairingOf(device) {
+  const keys = [device.fingerprint, device.transport_public_key_b64];
+  // Keep the old key on older issuers. Never carry it to a new generation.
+  if (device.pairing_generation !== undefined) keys.push(device.pairing_generation);
+  return JSON.stringify(keys);
+}
 const rows = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
 // Acknowledging a disclosure repaints the picker in every window. It
 // neither changes the route nor requires a fresh read of desktop settings.

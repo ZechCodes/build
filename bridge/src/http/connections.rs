@@ -15,6 +15,10 @@ use super::settings::{HttpSettings, OriginMode};
 
 pub mod cli;
 pub mod live;
+pub mod owner;
+pub mod probe;
+
+const MAX_ROUTES: usize = 16;
 
 const FILE: &str = "connections.json";
 const LIMIT: u64 = 65536;
@@ -52,6 +56,12 @@ pub struct Direct {
     // Only the first daemon import sets this. An edit builds a strict route.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported: bool,
+    // Older settings use a shared hosted/personal registration. Do not move
+    // that endpoint or lose its persisted predecessor on upgrade.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_termination: bool,
 }
 
 impl Direct {
@@ -72,6 +82,8 @@ pub struct Connections {
     imported_environment: Option<[u8; 32]>,
     pub mode: OriginMode,
     pub direct: Vec<Direct>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profiles: Vec<owner::Profile>,
 }
 
 impl Connections {
@@ -131,6 +143,13 @@ impl Connections {
         Ok(imported)
     }
 
+    fn has_sibling(&self, index: usize) -> bool {
+        self.direct
+            .iter()
+            .enumerate()
+            .any(|(i, d)| i != index && d.enabled)
+    }
+
     pub fn active(&self) -> Option<&Direct> {
         self.direct.iter().find(|address| address.enabled)
     }
@@ -149,6 +168,7 @@ impl Connections {
                     imported_environment: None,
                     mode: OriginMode::Hosted,
                     direct: Vec::new(),
+                    profiles: Vec::new(),
                 })
             }
             Err(_) => return Err("cannot open connection settings".into()),
@@ -180,16 +200,33 @@ impl Connections {
         if self.version != 1 || self.revision == 0 {
             return Err("unsupported connection settings version or revision".into());
         }
-        if self.direct.len() > 1 || self.mode == OriginMode::Hosted && !self.direct.is_empty() {
-            return Err("only one HTTPS address is supported".into());
-        }
         self.validate_profile()
     }
 
     fn validate_profile(&self) -> Result<(), String> {
-        if let Some(route) = self.direct.first() {
+        if self.direct.len() > MAX_ROUTES || self.profiles.len() > MAX_ROUTES {
+            return Err("at most 16 HTTPS addresses and certificate profiles are supported".into());
+        }
+        for (i, profile) in self.profiles.iter().enumerate() {
+            profile.validate()?;
+            if self.profiles[..i]
+                .iter()
+                .any(|other| other.id == profile.id)
+            {
+                return Err("duplicate certificate profile".into());
+            }
+        }
+        let mut origins = std::collections::HashSet::new();
+        let mut legacy = self.mode == OriginMode::Hosted;
+        for (i, route) in self.direct.iter().enumerate() {
+            if !route.named && std::mem::replace(&mut legacy, true) {
+                return Err("only one legacy HTTP slot is available".into());
+            }
+            if route.imported && (route.named || route.direct_termination) {
+                return Err("invalid HTTPS import".into());
+            }
             let settings = &route.settings;
-            if uuid::Uuid::parse_str(&route.id).is_err()
+            if !canonical_id(&route.id)
                 || settings.bind.port() == 0
                 || !settings.tls_cert.is_absolute()
                 || !settings.tls_key.is_absolute()
@@ -197,7 +234,17 @@ impl Connections {
             {
                 return Err("invalid direct HTTPS settings".into());
             }
-            CanonicalOrigin::parse(&settings.origin).map_err(|_| "invalid HTTPS address")?;
+            let origin =
+                CanonicalOrigin::parse(&settings.origin).map_err(|_| "invalid HTTPS address")?;
+            if !origins.insert(origin)
+                || self.direct[..i].iter().any(|other| {
+                    other.id == route.id || overlap(other.settings.bind, settings.bind)
+                })
+            {
+                return Err(
+                    "each HTTPS address needs a unique origin, ID and non-overlapping bind".into(),
+                );
+            }
             if let Some(allowed) = &settings.allowed_origins {
                 if !(1..=16).contains(&allowed.len())
                     || allowed.iter().any(|s| CanonicalOrigin::parse(s).is_err())
@@ -237,6 +284,22 @@ impl Connections {
     }
 }
 
+fn canonical_id(value: &str) -> bool {
+    uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
+}
+
+fn overlap(a: std::net::SocketAddr, b: std::net::SocketAddr) -> bool {
+    if a.port() != b.port() {
+        return false;
+    }
+    let a = a.ip().to_canonical();
+    let b = b.ip().to_canonical();
+    // A wildcard IPv6 socket may also accept IPv4 peers.
+    a == b
+        || (a.is_unspecified() && (a.is_ipv6() || b.is_ipv4()))
+        || (b.is_unspecified() && (b.is_ipv6() || a.is_ipv4()))
+}
+
 fn import(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Direct>, String> {
     let enabled = HttpSettings::resolve(&lookup)?;
     // Retain complete disabled profiles for editing. A partial disabled
@@ -264,6 +327,8 @@ fn import(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Direct>, Str
         settings,
         ca: None,
         imported: true,
+        named: false,
+        direct_termination: false,
     }))
 }
 

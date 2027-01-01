@@ -11,11 +11,12 @@
 // fold for finished work for free, rather than this file inventing a second
 // one beside it.
 //
-// The rows come off the project's cached task list. It asks the bridge for
-// nothing: the list is already on disk (core/trackerCache.js), the ordered
-// pass keeps it warm, and an `tasks` push makes core/cacheSync.js rewrite
-// that record — so subscribing to the RECORD gives a live surface with no
-// read, no second subscription and no full pass.
+// The rows come off cached lists, and subscribing to those RECORDS is what
+// makes the surface live. The project's whole list is one of them, but under
+// scoped sync ownership only a mounted Tasks view keeps that one current. So
+// while it is mounted this supplier also follows two small lists of the agent
+// in focus (core/trackerAgentTaskLists.js). The sync layer reads them when they
+// are registered, on a reconnect and on a `tasks` push (#2200).
 //
 // It supplies from that cache alone and never asks whether the bridge is
 // connected or what its greeting said, so a cold or offline start shows the
@@ -25,27 +26,35 @@
 // is one a reader learns to skip.
 
 import { subscribeCache } from "./localCache.js";
-import { tasksAddress, readTasksRecord } from "./trackerCache.js";
+import { tasksAddress, readTasksCached } from "./trackerCache.js";
 import { agentTaskEntries } from "./trackerAgentTasks.js";
+import { followAgentTaskLists, withNewerRows } from "./trackerAgentTaskLists.js";
+
+const NO_LISTS = { agentId: null, rows: () => [], decides: () => false, dispose() {} };
 
 /**
  * Mount the supplier.
  *
  * `onChanged` is called whenever the answer to `entriesFor` would differ — a
- * pushed list, or the first read landing — and the rail re-syncs its surfaces
- * off it. Nothing here knows which agent is in focus: the rail asks per agent
- * at paint time, because the focus moves far more often than the list does.
+ * published list, or the first read landing — and the rail re-syncs its
+ * surfaces off it. The rail says which agent is in focus through `follow`, and
+ * asks for that agent's rows at paint time.
  */
 export function mountAgentTasks({ deviceId, projectId, onChanged } = {}) {
-  const state = { tasks: [], disposed: false };
+  const state = { whole: null, tasks: [], lists: NO_LISTS, disposed: false };
   const named = Boolean(deviceId) && Boolean(projectId);
+
+  function changed() {
+    state.tasks = withNewerRows(state.whole?.value?.tasks || [], state.lists.rows());
+    onChanged?.();
+  }
 
   async function reread() {
     if (!named) return;
-    const record = await readTasksRecord(deviceId, projectId);
+    const whole = await readTasksCached(deviceId, projectId);
     if (state.disposed) return;
-    state.tasks = record?.tasks || [];
-    onChanged?.();
+    state.whole = whole;
+    changed();
   }
 
   const unsubscribe = named && subscribeCache(tasksAddress(deviceId, projectId), () => void reread());
@@ -59,15 +68,25 @@ export function mountAgentTasks({ deviceId, projectId, onChanged } = {}) {
      *  question (#63). */
     tasks: () => state.tasks,
 
+    /** Keep this agent's own lists current until the focus moves. Asking again
+     *  for the agent already followed does nothing. */
+    follow(agentId) {
+      if (!named || state.disposed || state.lists.agentId === (agentId || null)) return;
+      state.lists.dispose();
+      state.lists = agentId ? followAgentTaskLists({ deviceId, projectId, agentId, onChanged: changed }) : NO_LISTS;
+    },
+
     /** This agent's tasks as surface entries, or none at all — which is what
      *  keeps the pill away from an agent holding and tracking nothing. */
     entriesFor(agentId, working = false) {
       if (!named || !agentId) return null;
-      const entries = agentTaskEntries(state.tasks, agentId, { working, deviceId, projectId });
+      const decided = state.lists.agentId === agentId && state.lists.decides(state.whole);
+      const entries = agentTaskEntries(decided ? state.lists.rows() : state.tasks, agentId, { working, deviceId, projectId });
       return entries.length ? entries : null;
     },
     dispose() {
       state.disposed = true;
+      state.lists.dispose();
       if (unsubscribe) unsubscribe();
     },
   };

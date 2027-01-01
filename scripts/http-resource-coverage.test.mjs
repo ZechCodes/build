@@ -13,7 +13,8 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["8a74b203", "26ceb56a", "4cde218d", "2c5bb09c", "94477fa7", "3ac1ac8b", "31a555dd", "b3bae1ff"].join("");
+// #929 adds the setup flag to this return statement. All 96 audited lookups retain their contexts.
+const baseCapabilitiesFingerprint = ["cb5ba86d", "b24a9735", "e71beab3", "fc3db75e", "fe911462", "49ead208", "fede8d05", "1b2e7ef5"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -571,7 +572,8 @@ const sourceFingerprintParts = {
   // #2172: attachment previews and saves keep the conversation they were drawn from; thread.attachment is unchanged.
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
-  "core/agentRail.js": ["54c5548e", "1ccecef5", "f0e15e2f", "635f8b15", "a0aeb83e", "6c86a0a4", "be671cdb", "d551ebee"],
+  // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
+  "core/agentRail.js": ["22622a13", "7d3bdf40", "9537cb1b", "7d45a365", "601b6b55", "a311c160", "0ee88c41", "526808fa"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -590,7 +592,8 @@ const sourceFingerprintParts = {
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
-  "core/bridgeApi/v1/index.js": ["a1599f4a", "41a0da30", "956d6a47", "af521395", "651e81a9", "0a520263", "2fd0a40d", "2fda45fe"],
+  // #929: The greeting advertises connections.setup as a capability.
+  "core/bridgeApi/v1/index.js": ["3796bb46", "c7ed5083", "c36d27f8", "b4bef09f", "05991ad1", "8e0a43b3", "6c97f948", "ba82e0ce"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -625,7 +628,8 @@ const sourceFingerprintParts = {
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
-  "core/changeEvents.js": ["a6b46122", "00cce95b", "a6ff2b4c", "c582b2a7", "84ae631b", "58939d41", "0616f308", "264d13ac"],
+  // #929: Unconfirmed greetings default to setup disabled.
+  "core/changeEvents.js": ["f30d3809", "9743c97f", "1744eb77", "42440c09", "43ca7720", "8af55ccf", "6dfb18b9", "7bcc9976"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -657,6 +661,8 @@ const sourceFingerprintParts = {
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
   "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
+  // #929: The dialog passes owner actions to the setup callback.
+  "core/directHttpsEditor.js": ["8fc9ee33", "5b824796", "dfe68562", "b19fd1d6", "fcab364f", "b4418047", "999fb7cf", "b49faeed"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -699,8 +705,13 @@ const sourceFingerprintParts = {
   // #689: Earlier openings can omit the four live transcription methods.
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
-  "core/httpSession.js": ["1d7809a6", "e6b7989c", "0302f051", "f287ad09", "183aa271", "281c8d21", "edfd8140", "e8d2daf5"],
+  // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
+  "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
+  // #929: Cached support for connections.setup gates the editor.
+  "core/httpTransportControls.js": ["0024b5fa", "a9fab4cc", "935d8473", "d940a4c9", "ed1b9448", "3659e23c", "76cb3656", "065ce63f"],
+  // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
+  "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
@@ -1344,6 +1355,14 @@ const dynamicSites = {
   "core/deviceMetricsRefresh.js": [
     "ask ( deviceId )",
     "context . rpc ( METHOD )"
+  ],
+  // #929: local dialog calls. List, test, add, edit, disable and remove are
+  // sealed payloads for connections.setup. No action selects an RPC method.
+  "core/directHttpsEditor.js": [
+    "call ( payload )",
+    'dialog . call ( { action : "list" } )',
+    "view . call ( payload )",
+    'view . call ( { action : "test" , ... request } )'
   ],
   "core/fileUploadRpc.js": [
     "callRpc ( method )"
@@ -2147,7 +2166,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /222 explicit resource routes; generated artifacts current/);
+  assert.match(output, /223 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2174,7 +2193,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 222);
+  assert.equal(manifest.operations.length, 223);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

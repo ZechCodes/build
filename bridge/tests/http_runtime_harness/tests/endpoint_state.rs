@@ -19,6 +19,8 @@ fn policy() -> EndpointPolicy {
         allowed_origins: vec!["https://app.example".into()],
         certificate_fingerprint: "certificate".into(),
         assignment_generation: None,
+        option_id: None,
+        direct_termination: false,
     }
 }
 

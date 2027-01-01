@@ -1,3 +1,4 @@
+import { optionBinding, registeredOffers, sourceFor } from "./registeredHttps.js";
 import { canonicalBridgeOrigin } from "./httpEndpoint.js";
 
 export const webrtcSelection = Object.freeze({ kind: "webrtc", key: "webrtc" });
@@ -5,9 +6,9 @@ const hold = (reason) => ({ kind: "blocked", key: "blocked", reason });
 
 /**
  * @typedef {Object} ConnectionOption
- * @property {"webrtc"|"personal"|"hosted"|"manual"} id Stable picker value.
- * @property {"webrtc"|"personal"|"hosted"|"manual"} source Which existing route supplied the offer.
- * @property {"webrtc"|"http"} kind The transport implementation. All current HTTP offers are HTTPS tunnels for consent.
+ * @property {string} id Stable picker value, including the option ID for named addresses.
+ * @property {"webrtc"|"personal"|"hosted"|"manual"|"direct"} source Which existing route supplied the offer.
+ * @property {"webrtc"|"http"} kind The transport implementation.
  * @property {string} label
  * @property {string} reader Who can read work and terminal traffic.
  * @property {string} operator
@@ -25,6 +26,10 @@ const offerTypes = new Map([
   ["webrtc", {
     kind: "webrtc", label: "Build WebRTC", operator: "Build and Cloudflare TURN",
     reader: "Your app and bridge can read your code, prompts and terminal traffic. TURN can see connection details and encrypted traffic.",
+  }],
+  ["direct", {
+    kind: "http", label: "Direct HTTPS", operator: "Bridge",
+    reader: "HTTPS ends on the bridge. Only your app and bridge can read code, prompts and terminal traffic.",
   }],
   ["personal", { kind: "http", label: "Personal HTTPS", operator: unknownOperator, reader: unknownReader }],
   ["hosted", {
@@ -92,7 +97,7 @@ function legacyOffer(device, preference, legacy, rtcReason) {
 export function choiceForOption(option) {
   const id = option?.id;
   if (id === "automatic" || id === "webrtc") return { id };
-  const type = offerTypes.get(id);
+  const type = offerTypes.get(sourceFor(id));
   if (!type) return null;
   const { origin, operator, revision, assignmentRevision } = option;
   if (!canonicalOrigin(origin) || operator !== type.operator || !validRevision(revision)) return null;
@@ -135,8 +140,8 @@ function automaticSelection(device, options, issuerReason) {
 function httpsSelection(device, option) {
   const { id, origin, source, assignmentRevision, operator, revision } = option;
   const fingerprint = typeof device.fingerprint === "string" ? device.fingerprint : undefined;
-  const key = JSON.stringify([id, origin, assignmentRevision, operator, revision, fingerprint]);
-  return { kind: "http", key, origin, source, fingerprint, wssOnly: true };
+  const key = JSON.stringify([id, origin, assignmentRevision, operator, revision, fingerprint, optionBinding(option)]);
+  return { kind: "http", key, origin, source, fingerprint, wssOnly: true, ...optionBinding(option) };
 }
 
 const selectionByKind = new Map([
@@ -157,7 +162,8 @@ function retainPin(device, options, choice, current) {
   const needsConsent = current?.state === "ready";
   const reasonCode = needsConsent ? "route_changed" : current?.reasonCode ?? "route_unavailable";
   const origin = canonicalOrigin(choice.origin);
-  const saved = offer(choice.id, {
+  const saved = offer(sourceFor(choice.id), {
+    id: choice.id,
     ...(origin && { origin }),
     ...(validRevision(choice.assignmentRevision) && { assignmentRevision: choice.assignmentRevision }),
     ...(validRevision(choice.revision) && { revision: choice.revision }),
@@ -171,19 +177,27 @@ function resolvePin(device, options, choice) {
   if (current && (current.kind === "webrtc" || sameDisclosure(choice, current))) {
     return selected(device, options, current, current.state === "ready" && choice.consentPending === true);
   }
-  if (offerTypes.has(choice.id)) return retainPin(device, options, choice, current);
+  if (offerTypes.has(sourceFor(choice.id))) return retainPin(device, options, choice, current);
   return { options, selectedId: "automatic", selectedOption: null, selection: hold("invalid_choice"), needsConsent: false };
+}
+
+function listedHttps(device, transport, saved) {
+  const previous = issuerHttpsOffer(transport);
+  const registered = registeredOffers(device, previous, canonicalOrigin, offer);
+  const replaced = previous?.id === "personal" && registered.some((row) => row.optionId === "legacy");
+  const projected = replaced ? null : previous;
+  const matchingPersonal = projected?.id === "personal" && projected.origin === saved?.origin;
+  const distinct = matchingPersonal || registered.some((row) => row.origin === saved?.origin) ? null : saved;
+  return { registered, projected, matchingPersonal, distinct };
 }
 
 function currentOffers(device, preference, policyAware) {
   const transport = hasIssuerProjection(device?.transport) ? device.transport : null;
   const legacy = !!device && device.transport === undefined && !policyAware;
   const rtcReason = rtcPolicyReason(legacy, transport);
-  const projected = issuerHttpsOffer(transport);
   const saved = legacyOffer(device, preference, legacy, rtcReason);
-  const matchingPersonal = projected?.id === "personal" && projected.origin === saved?.origin;
-  const distinct = matchingPersonal ? null : saved;
-  const options = [offer("webrtc", {}, rtcReason), projected, distinct].filter(Boolean);
+  const { registered, projected, matchingPersonal, distinct } = listedHttps(device, transport, saved);
+  const options = [offer("webrtc", {}, rtcReason), ...registered, projected, distinct].filter(Boolean);
   return { options, transport, projected, saved, matchingPersonal };
 }
 
@@ -206,6 +220,7 @@ export function selectDeviceTransport(device, preference, policyAware, choice) {
 const reasonText = new Map([
   ["policy_unknown", "Waiting for Build to refresh this device’s connection policy."],
   ["update_required", "Update the Build bridge to finish HTTPS setup."],
+  ["ipv6_literal", "Use a domain name that points to this IPv6 address."],
   ["invalid_origin", "The bridge reported an invalid HTTPS address."],
   ["invalid_assignment", "Waiting for Build to verify this device’s HTTPS tunnel."],
   ["setup_pending", "Waiting for this device’s HTTPS setup to finish."],

@@ -223,7 +223,7 @@
   }
 
   /* Fields keep their shared style and take a finger's height from its tokens. */
-  .app-settings-frame {
+  .app-settings-frame, .direct-editor {
     --select-height: 44px;
     --select-compact-height: 44px;
   }

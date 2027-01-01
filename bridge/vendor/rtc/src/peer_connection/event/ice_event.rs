@@ -78,6 +78,9 @@ pub struct RTCPeerConnectionIceEvent {
     /// Contains all information about the candidate including address, port,
     /// protocol, priority, and type.
     pub candidate: RTCIceCandidate,
+    /// Snapshot taken when the core admitted this candidate. The driver
+    /// may deliver the event after another restart.
+    pub username_fragment: Option<String>,
 
     /// The STUN or TURN URL used to gather this candidate.
     ///

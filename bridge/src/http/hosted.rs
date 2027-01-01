@@ -511,6 +511,8 @@ mod tests {
             allowed_origins: vec![issuer.into()],
             certificate_fingerprint: "fixture-leaf".into(),
             assignment_generation: Some(5),
+            option_id: None,
+            direct_termination: false,
         };
         let pending = EndpointRecord::prepare(&path, Some(policy))
             .unwrap()

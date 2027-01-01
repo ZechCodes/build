@@ -422,3 +422,62 @@ fn hosted_registration_proof_carries_the_assignment_generation() {
     );
     assert_eq!(claims(&hosted)["enabled"], false);
 }
+
+#[tokio::test]
+async fn named_registration_requires_support_and_exact_echo() {
+    use wiremock::{matchers::path, Mock, ResponseTemplate};
+    let server = wiremock::MockServer::start().await;
+    let mut client = registrar(&server).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    std::sync::Arc::get_mut(&mut client.signer)
+        .unwrap()
+        .set_option(Some(id.clone()), true)
+        .unwrap();
+    let endpoint = format!("/api/devices/{}/http-endpoint", client.signer.device_id());
+    for (supported, echoed) in [(false, None), (true, None), (true, Some(id.clone()))] {
+        server.reset().await;
+        Mock::given(path(format!("{endpoint}/challenge")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "challenge_id":"challenge", "nonce":"nonce", "expires_at":unix_now().unwrap()+60,
+                "http_options":supported,
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(path(&endpoint))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "origin":"https://bridge.example", "endpoint_epoch":"epoch-1", "enabled":true,
+                "option_id":echoed,
+            })))
+            .mount(&server)
+            .await;
+        let result = client.register(None, true).await;
+        assert_eq!(result.is_ok(), supported && echoed.is_some());
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            if supported { 2 } else { 1 }
+        );
+    }
+    let signer = &client.signer;
+    for proof in [
+        signer.discovery_proof("c", "nonce", 1_800_000_000).unwrap(),
+        signer
+            .introspection_assertion(&"a".repeat(64), 1_800_000_000)
+            .unwrap(),
+        signer
+            .registration_proof_candidates("c", "nonce", &[None], true, 1_800_000_000)
+            .unwrap(),
+    ] {
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(proof.split('.').nth(1).unwrap())
+            .unwrap();
+        let fields: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(fields["option_id"], id);
+        if fields["enabled"] == true {
+            assert_eq!(fields["termination"], "direct");
+            assert_eq!(
+                jsonwebtoken::decode_header(&proof).unwrap().typ.as_deref(),
+                Some("build-http-option-registration+jwt")
+            );
+        }
+    }
+}

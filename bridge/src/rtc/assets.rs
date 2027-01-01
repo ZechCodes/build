@@ -392,3 +392,38 @@ impl Downloads {
         }
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+async fn turn_renewal_refusal_retires_the_asset_lane_before_peer_cleanup() {
+    use super::{recording::RecordingPeerFactory, superseded_tests::webrtc_peer, SessionPeers};
+
+    let peers = SessionPeers::with_factory(RecordingPeerFactory::new());
+    let target = Uuid::new_v4();
+    let register = |name: &'static str, id| {
+        let sender = SessionSender::detached(name);
+        sender.opening().bind_rtc_session(Some(id)).unwrap();
+        let peer = Arc::new(webrtc_peer(name));
+        let (app, _outgoing) = CarrierHandle::open_channel();
+        let lane = PeerAssets::new(peer.intake.clone(), app);
+        *peer.peer_assets.lock().unwrap() = Some(lane.clone());
+        peers.peers.lock().unwrap().live.insert(
+            name.into(),
+            (sender.opening(), peer, peers.authority.holding_peer()),
+        );
+        (sender, lane)
+    };
+    let (sender, lane) = register("downloading", target);
+    let (other, sibling) = register("independent", Uuid::new_v4());
+    // The same wait as serve(), including a transfer with no credit.
+    let stopped = lane.retired();
+    tokio::pin!(stopped);
+    assert!(futures_util::poll!(&mut stopped).is_pending());
+    peers.close_matching(Some(target));
+    // No yield here. The spawned peer.close() cannot have run yet.
+    assert!(futures_util::poll!(&mut stopped).is_ready());
+    assert!(lane.state.lock().unwrap().retired);
+    assert!(!sender.opening().is_open());
+    assert!(!sibling.state.lock().unwrap().retired);
+    assert!(other.opening().is_open());
+}

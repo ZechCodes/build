@@ -220,6 +220,8 @@ impl Session {
             allowed_origins,
             certificate_fingerprint: tls.certificate_fingerprint.clone(),
             assignment_generation: Some(self.assignment.generation),
+            option_id: None,
+            direct_termination: false,
         };
         let listener = prepare_listener(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), |_| async {
             self.register(origin, desired.clone(), false)

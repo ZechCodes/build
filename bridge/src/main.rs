@@ -326,6 +326,7 @@ async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf, channel_root
         .as_ref()
         .map(|stored| stored.name.clone())
         .unwrap_or_else(identity::default_device_name);
+    let app = app.with_connection_setup(loaded.stored.as_ref(), &runtime.config);
     run_daemon(runtime, loaded, app.with_device_name(name)).await;
 }
 
@@ -716,7 +717,7 @@ fn start_http_service(
 ) -> Option<HttpService> {
     let selection = personal_http_settings(&runtime.config.state_root);
     let Some(stored) = stored.cloned() else {
-        if selection.direct.is_some() {
+        if !selection.direct.is_empty() {
             exit_startup(
                 "HTTP requires the file-backed paired identity; provisioned relay-only keys are insufficient".into(),
             );
@@ -885,7 +886,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     let local_transport = LocalTransport::new();
     // Created before both the heartbeat that learns of it and the peers it
     // ends, so neither can miss what the other says.
-    let authority = DeviceAuthority::default();
+    let authority = DeviceAuthority::with_session_checks(&runtime.config.api_url, &identity);
     let _presence_beats = {
         let _on_liveness = liveness.handle().enter();
         PresenceReporter::start_with_transport(

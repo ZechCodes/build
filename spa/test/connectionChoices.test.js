@@ -518,3 +518,26 @@ it("retries a failed first settings read without overriding a saved pin", async 
   await restoreHttpConnections();
   expect(read().selectedId).toBe("personal");
 });
+
+it("keeps the restricted dial key separate when another tab switches off, a tunnel wins, then it switches on again", async () => {
+  const { rememberAutomaticRoute, chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  const paired = { ...hosted, transport: { ...hosted.transport, build_webrtc: true }, pairing_generation: "a".repeat(64) };
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const switchInOtherTab = async (enabled) => {
+    const choice = { id: enabled ? "automatic-e2ee" : "automatic" };
+    await writeUiRecord(address, [{ deviceId: id, pairing: pairingOf(paired), writer: "other", choice }]);
+    await vi.waitFor(() => expect(read().encryptedOnly).toBe(enabled));
+  };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  await switchInOtherTab(true);
+  await rememberAutomaticRoute(id, deviceTransportFor(id));
+  await switchInOtherTab(false);
+  const plan = deviceTransportFor(id);
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes.find(route => route.source === "hosted"));
+  const active = deviceTransportFor(id);
+  expect(active.source).toBe("hosted");
+  await switchInOtherTab(true);
+  expect(deviceTransportFor(id).automaticKey).not.toBe(active.automaticKey);
+});

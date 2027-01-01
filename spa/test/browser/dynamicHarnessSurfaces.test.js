@@ -98,7 +98,7 @@ it("distinguishes Pi TUI and Pi by visible text before and after choosing their 
   }, { width: 390, height: 844, hasTouch: true });
 }, 45_000);
 
-it("keeps the saved choice on Escape and commits loading Pi's default with Enter", async () => {
+it("keeps the selected harness on Escape and commits loading Pi's default with Enter", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openProjectWizard(page, basePath);
     const trigger = page.locator(".project-agent-picker-trigger");
@@ -109,7 +109,7 @@ it("keeps the saved choice on Escape and commits loading Pi's default with Enter
     await pi.press("Enter");
     expect(await page.locator("dynamic-model-picker option").count()).toBe(1);
     await page.keyboard.press("Escape");
-    expect(await trigger.getAttribute("title")).toBe(original);
+    expect(await trigger.getAttribute("title")).toBe("Pi · Default");
     expect(await trigger.getAttribute("aria-expanded")).toBe("false");
 
     await trigger.press("Enter");

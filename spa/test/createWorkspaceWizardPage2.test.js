@@ -250,3 +250,45 @@ it('preserves project-only intent when resuming after the environment landed', a
  expect(mocks.submit.mock.calls[1][0]).toMatchObject({target:{kind:'environment',id:'env'},continues:'one',
    withoutWorkspace:true,draft:{withoutWorkspace:true,landed:{environmentCreationOperationId:'one'}}});
 });
+
+it('opens the most recent environment once, selects a new draft and adds a project-only remote', async()=>{
+ const data=snapshot();
+ data.features.d1.projectOnly=true;
+ data.environments=['Alpha','Zulu'].map(id=>({id,name:id,deviceId:'d1'}));
+ data.visits=[{kind:'environment',key:'d1/Zulu',at:Date.now()}];
+ mocks.read.mockResolvedValue(data);
+ await open({projectOnly:true});
+ const menu=query('#create-project-environment');
+ expect(menu.value).toBe('d1/Zulu');
+ expect(menu.classList.contains('create-picker')).toBe(true);
+ expect([...menu.options].filter(o=>o.value!=='new').map(o=>o.textContent)).toEqual(['Zulu · Laptop','Alpha · Laptop']);
+ expect(query('[data-create-new-environment], [data-create-advanced], #create-workspace-search')).toBeNull();
+ expect(query('[data-project-agent-picker] button')).not.toBeNull();
+ menu.value='new';menu.dispatchEvent(new Event('change'));
+ click('[data-folder-add="remote"]');input('[data-folder-value]','https://example.org/new.git');
+ click('[data-create-next]');
+ expect(query('#create-project-environment').selectedOptions[0].textContent).toMatch(/new.*Laptop/);
+ const add=query('[data-project-add]');
+ add.value='remote';add.dispatchEvent(new Event('change'));
+ input('[data-folder-value]','https://example.org/extra.git');
+ click('[data-create-go]');
+ await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+ expect(mocks.submit.mock.calls[0][0]).toMatchObject({target:{kind:'new-environment',sources:[{name:'new'}]},addedSources:[{name:'extra'}]});
+});
+
+it('does not send hidden extra sources after switching to an older bridge', async()=>{
+ const current=twoDevices();
+ current.features.d1.projectOnly=true;
+ current.features.d2.addedSources=false;
+ current.environments=[{id:'a',name:'A',deviceId:'d1'},{id:'b',name:'B',deviceId:'d2'}];
+ mocks.read.mockResolvedValue(current);
+ await open({projectOnly:true});
+ const choose=(selector,value)=>{const field=query(selector);field.value=value;field.dispatchEvent(new Event('change'));};
+ choose('[data-project-add]','remote');
+ input('[data-folder-value]','https://example.org/extra.git');
+ choose('#create-project-environment','d2/b');
+ expect(query('[data-folder-value]')).toBeNull();
+ click('[data-create-go]');
+ await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
+ expect(mocks.submit.mock.calls[0][0].addedSources).toEqual([]);
+});

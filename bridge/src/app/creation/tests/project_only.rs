@@ -94,7 +94,8 @@ fn project_only_recovers_after_environment_or_project_publication() {
         let f = Fixture::new();
         let id = operation(1059101 + n as u128);
         let mut params = environment_params(json!({"path":f._root.path().join("home")}));
-        params["project"]["project_agent"] = json!({});
+        params["project"]["project_agent"] =
+            json!({"provider":"codex_app_server","model":"gpt-6-sol","effort":"high"});
         let accepted = submit(&f, "environment.create", params.clone(), &id).unwrap();
         let observer = observe_boundary(move |at| {
             if at == boundary {
@@ -106,6 +107,16 @@ fn project_only_recovers_after_environment_or_project_publication() {
         assert!(crash.unwrap_err().is::<SimulatedCrash>());
         let f = f.reopen();
         f.store.writer().recover_mutations().unwrap();
+        if boundary == Boundary::ProjectPersisted {
+            // Startup restores claims before the worker resumes. An immediate
+            // open on a second client must also honor the original request.
+            recovery::restore(&f.state, &f.store.writer(), f.record(&id)).unwrap();
+            f.state
+                .lock()
+                .unwrap()
+                .project_ensure_conversation(&json!({"project_id":"proj-2"}))
+                .unwrap();
+        }
         f.run(&id);
         let recovered = successful_project_only(&f, &id);
         assert_eq!(
@@ -117,7 +128,7 @@ fn project_only_recovers_after_environment_or_project_publication() {
             result["environment"]["environment_id"],
             accepted.execution["environment_id"]
         );
-        assert!(result["conversation"]["pinned_agent_id"].is_string());
+        assert_project_agent(&f, result, &params["project"]["project_agent"]);
         assert_eq!(
             submit(&f, "environment.create", params, &id)
                 .unwrap()
@@ -247,6 +258,7 @@ fn assert_idle_project_agent(f: &Fixture, owner: &str, pin: &str) {
         app.agent_name(owner, pin).as_deref(),
         Some("Project and agent Bot")
     );
+    assert_eq!(agent.choice.provider, crate::models::AgentProvider::Codex);
     assert_eq!(agent.choice.model.as_deref(), Some("gpt-5"));
     assert_eq!(agent.choice.effort.as_deref(), Some("high"));
     assert_eq!(agent.state, crate::agent::AgentLifecycle::Idle);
@@ -261,7 +273,8 @@ fn assert_idle_project_agent(f: &Fixture, owner: &str, pin: &str) {
 fn project_agent_failure_keeps_the_project_for_conversation_retry() {
     let f = Fixture::new();
     let id = operation(1059107);
-    let params = json!({"environment_id":"env-1","name":"Project and agent","project_agent":{},"workspace":{}});
+    let choice = json!({"provider":"codex","model":"gpt-5","effort":"high"});
+    let params = json!({"environment_id":"env-1","name":"Project and agent","project_agent":choice,"workspace":{}});
     let accepted = submit(&f, "environment.create_project", params, &id).unwrap();
     // Block only this project's scratch directory. Its parent must remain traversable.
     let scratch = crate::app::projects::scratch_dir(
@@ -283,14 +296,24 @@ fn project_agent_failure_keeps_the_project_for_conversation_retry() {
     assert!(record.execution.get("workspace").is_none());
     std::fs::remove_file(scratch).unwrap();
     let mut app = f.state.lock().unwrap();
-    let params = json!({"project_id":"proj-2"});
+    let mut params = choice;
+    params["project_id"] = json!("proj-2");
     let conversation = app.project_ensure_conversation(&params).unwrap();
     assert_eq!(
         app.project_ensure_conversation(&params).unwrap(),
         conversation
     );
     assert!(app.workspaces.list(None).is_empty());
+    let owner = conversation["entity_id"].as_str().unwrap();
+    let pin = app.project_pin(owner).unwrap().to_owned();
+    assert!(app.runs[owner]
+        .agents
+        .primary()
+        .unwrap()
+        .creation_id
+        .is_none());
     drop(app);
+    assert_idle_project_agent(&f, owner, &pin);
     let workspace = operation(1059111);
     let params = json!({"project_id":"proj-2","continues":id});
     submit(&f, "workspace.create", params, &workspace).unwrap();
@@ -361,4 +384,205 @@ fn project_discard_retires_only_the_automatic_untouched_conversation() {
             assert!(f.store.load_all_run_rosters().unwrap().is_empty());
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn retired_project_model_is_refused_before_creation_or_conversation_retry() {
+    let f = Fixture::new();
+    let readings =
+        crate::harness::installed::Readings::with_creation_fixtures(f._root.path(), true, false);
+    readings.publish_dynamic_offer(
+        serde_json::from_value(json!({
+            "id":"opencode", "label":"OpenCode", "discovery":{"state":"ready"},
+            "complete":true, "providers":[]
+        }))
+        .unwrap(),
+    );
+    f.state.lock().unwrap().cli_readings = readings;
+    let choice = json!({"provider":"opencode","model":"fixture/retired"});
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    let error = submit(
+        &f,
+        "environment.create_project",
+        params,
+        &operation(1059112),
+    )
+    .unwrap_err();
+    assert!(
+        error.message().contains("selected model is missing"),
+        "{error:?}"
+    );
+    assert!(f.store.writer().pending_creations().unwrap().is_empty());
+    let mut app = f.state.lock().unwrap();
+    let mut retry = choice;
+    retry["project_id"] = json!("proj-1");
+    let error = app.project_ensure_conversation(&retry).unwrap_err();
+    assert!(error.contains("selected model is missing"), "{error}");
+    assert_eq!(app.projects.len(), 1);
+    assert!(app.runs.is_empty());
+}
+
+fn assert_project_agent(f: &Fixture, result: &Value, choice: &Value) {
+    let app = f.state.lock().unwrap();
+    let conversation = &result["conversation"];
+    let owner = app
+        .project_conversation_run(result["project"]["project_id"].as_str().unwrap())
+        .unwrap();
+    let agent = app.runs[&owner].agents.primary().unwrap();
+    assert_eq!(conversation["entity_id"], owner);
+    assert_eq!(conversation["pinned_agent_id"], agent.id);
+    assert_eq!(json!(agent.choice), *choice);
+    let agents = conversation["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["id"], agent.id);
+    for key in ["provider", "model", "effort"] {
+        assert_eq!(agents[0][key], choice[key].as_str().unwrap_or_default());
+    }
+}
+
+// The Chromium fixture reads the temporary source, sends the wizard request
+// unmodified, then opens the project from the returned durable result.
+#[test]
+fn project_agent_browser_probe() {
+    if std::env::var_os("BUILD_TEST_PROJECT_WIZARD").is_none() {
+        return;
+    }
+    let f = Fixture::new();
+    let home = f._root.path().join("home");
+    let listing = f.state.lock().unwrap().environment_list();
+    println!(
+        "{}",
+        json!({"home":home,"environments":listing["environments"]})
+    );
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).unwrap();
+    let request: Value = serde_json::from_str(&line).unwrap();
+    let id = request["operation_id"].as_str().unwrap();
+    let params = &request["params"];
+    let method = request["method"].as_str().unwrap();
+    let project = match method {
+        "environment.create_project" => params,
+        "environment.create" => {
+            assert_eq!(params["sources"], json!([{"path":home,"name":"home"}]));
+            &params["project"]
+        }
+        _ => panic!("unexpected wizard method {method}"),
+    };
+    assert!(project.get("added_sources").is_none());
+    assert!(project.get("workspace").is_none());
+    submit(&f, method, params.clone(), id).unwrap();
+    f.run(id);
+    let outcome = successful_project_only(&f, id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &project["project_agent"]);
+    println!("{outcome}");
+}
+
+#[test]
+fn project_creation_refuses_a_model_the_installed_cli_cannot_run() {
+    use crate::harness::installed::{CliProbe, CliReading, Readings};
+
+    struct OldClaude;
+    impl CliProbe for OldClaude {
+        fn read(&self, _: &str) -> CliReading {
+            CliReading {
+                version: Some(semver::Version::new(2, 1, 280)),
+                listed: None,
+            }
+        }
+    }
+    let f = Fixture::new();
+    f.state.lock().unwrap().cli_readings = Readings::answering_inline(&OldClaude);
+    let mut params = environment_params(json!({"path":f._root.path().join("home")}));
+    params["project"]["project_agent"] =
+        json!({"provider":"claude_adk","model":"claude-sonnet-5-5"});
+    let error = submit(&f, "environment.create", params, &operation(1059113)).unwrap_err();
+    assert!(error.message().contains("2.1.284"), "{error:?}");
+    assert!(f.store.writer().pending_creations().unwrap().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn restart_with_discovery_loading_preserves_the_admitted_project_choice() {
+    use crate::harness::installed::Readings;
+
+    let f = Fixture::new();
+    let readings = Readings::with_creation_fixtures(f._root.path(), true, false);
+    let choice = json!({"provider":"opencode","model":"fixture/fast","effort":"deep"});
+    readings.publish_dynamic_offer(serde_json::from_value(json!({
+        "id":"opencode", "label":"OpenCode", "discovery":{"state":"ready"}, "complete":true,
+        "providers":[{"id":"fixture","label":"Fixture","auth":"not_required","availability":"available",
+            "models":[{"id":"fixture/fast","label":"Fast","efforts":["deep"]}]}]
+    })).unwrap());
+    f.state.lock().unwrap().cli_readings = readings;
+    let id = operation(1059114);
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    submit(&f, "environment.create_project", params, &id).unwrap();
+
+    let f = f.reopen();
+    f.state.lock().unwrap().cli_readings =
+        Readings::with_creation_fixtures(f._root.path(), true, false);
+    f.store.writer().recover_mutations().unwrap();
+    f.run(&id);
+    let outcome = successful_project_only(&f, &id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &choice);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dynamic_harness_default_is_supported_while_discovery_is_incomplete() {
+    let f = Fixture::new();
+    let readings =
+        crate::harness::installed::Readings::with_creation_fixtures(f._root.path(), true, false);
+    readings.publish_dynamic_offer(
+        serde_json::from_value(json!({
+            "id":"opencode", "label":"OpenCode", "discovery":{"state":"ready"},
+            "complete":false, "providers":[]
+        }))
+        .unwrap(),
+    );
+    f.state.lock().unwrap().cli_readings = readings;
+    let id = operation(1059115);
+    let choice = json!({"provider":"opencode"});
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    submit(&f, "environment.create_project", params, &id).unwrap();
+    f.run(&id);
+    let outcome = successful_project_only(&f, &id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &choice);
+}
+
+#[test]
+fn opening_a_just_published_project_does_not_replace_its_requested_agent() {
+    let f = Fixture::new();
+    let id = operation(1059116);
+    let choice = json!({"provider":"codex_app_server","model":"gpt-6-sol","effort":"high"});
+    let params = json!({"environment_id":"env-1","name":"Release","project_agent":choice});
+    submit(&f, "environment.create_project", params, &id).unwrap();
+    let state = f.state.clone();
+    let expected = choice.clone();
+    let observer = observe_boundary(move |at| {
+        if at == Boundary::ProjectPersisted {
+            let mut app = state.lock().unwrap();
+            let row = app.projects.get("proj-2").unwrap();
+            let prepare_delivery = app.project_conversation_job(row).unwrap();
+            let scratch = crate::app::projects::scratch_dir_for_project(&app.state_root, row);
+            app.project_ensure_conversation(&json!({"project_id":"proj-2"}))
+                .unwrap();
+            drop(app);
+            // Task delivery and custody prepare their first pin outside the lock.
+            let detached = prepare_delivery(scratch);
+            assert_eq!(json!(detached.agents.primary().unwrap().choice), expected);
+        }
+    });
+    f.run(&id);
+    drop(observer);
+    let outcome = successful_project_only(&f, &id).outcome.unwrap();
+    assert_project_agent(&f, &outcome["result"], &choice);
+    let app = f.state.lock().unwrap();
+    let owner = outcome["result"]["conversation"]["entity_id"]
+        .as_str()
+        .unwrap();
+    let pin = app.runs[owner].agents.primary().unwrap();
+    assert_eq!(pin.creation_id.as_deref(), Some(id.as_str()));
+    assert_eq!(pin.creation_choice.as_ref(), Some(&pin.choice));
 }

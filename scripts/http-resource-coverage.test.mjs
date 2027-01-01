@@ -794,7 +794,8 @@ const sourceFingerprintParts = {
   // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
   "core/projectAgentsCache.js": ["df092d26", "8fdabdd1", "668840f8", "93c32b41", "b6767aca", "8a31e047", "37a5ab43", "22b0a7b9"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
-  "core/projectAgentSetting.js": ["6ca6a5cf", "ca6f667a", "1e147c2c", "d7316775", "aa322f56", "352af7b8", "03f13d46", "27ef7ea5"],
+  // #960 also reads settings.get on first use of New project, on its selected device.
+  "core/projectAgentSetting.js": ["2f14eb55", "777ada6c", "026258df", "18961e5c", "e3492f41", "a06600a4", "7a58661c", "72c7f975"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
   "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],
@@ -1224,7 +1225,8 @@ const sourceFingerprintParts = {
   "core/createWorkspaceTargets.js": ["d0cd00d5", "5aff6659", "8571716e", "5c73a8cf", "3ec6fa46", "c20cd98c", "8745059a", "6d73398d"],
   "core/writeOperationProgress.js": ["b9b772a7", "5a3414ab", "0d62e1e9", "72ec36ed", "053bbb26", "28063cd4", "1c1e1f88", "b8300944"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
-  "core/createWorkspaceWizardModel.js": ["eeb2ef39", "2947a98d", "4eace6ce", "4783eb09", "a9f8e70b", "59d2c417", "9016882f", "3b4c2bba"],
+  // #960 orders cached environments by recency for New project. No change to method selection.
+  "core/createWorkspaceWizardModel.js": ["34ee83a1", "0406c4b4", "37b56285", "1a005364", "aa15da74", "8b337e2c", "c78aa2d6", "cda24022"],
   // #276: Reads device.metrics_history while the device page is open, one read per device and range at a time.
   "core/deviceMetricHistory.js": ["daca389e", "edc495a2", "1f2eee82", "7862d34f", "114805a1", "dae6631a", "044e275c", "ea39ce1b"],
   // #275: Reads device.metrics while a device menu or overview is open, one read per device at a time.

@@ -4,9 +4,7 @@ mod notice;
 mod policy;
 
 use super::StoredAnswer;
-use crate::app::projects::{
-    new_project_conversation, recut_project_scratch, scratch_dir_for_project,
-};
+use crate::app::projects::{recut_project_scratch, scratch_dir_for_project};
 use crate::app::scopes::{
     ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet, ScopeSetBuilder,
 };
@@ -390,15 +388,14 @@ impl<'state, 'facts> CustodyAttempt<'state, 'facts> {
             .get(&project)
             .ok_or("custody project was removed")?;
         let scratch = scratch_dir_for_project(&app.state_root, row);
-        let name = row.name.clone();
-        let choice = app.project_agent_choice_job();
+        let prepare = app.project_conversation_job(row)?;
         let active = ActiveReservation::enter(Reservation::from(app));
         if !self.observation_is_live()? {
             return Ok(false);
         }
         recut_project_scratch(&scratch)?;
         let root = AppState::canonical_root(&scratch);
-        let run = new_project_conversation(name, scratch, choice());
+        let run = prepare(scratch);
         let agent = run.pinned_agent_id.clone().expect("new coordinator");
         let Some(notice) = PreparedNotice::address(
             project,

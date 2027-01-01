@@ -1396,8 +1396,31 @@ fn restarted_workspace(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) 
 fn suspension_saves_a_restarted_branch_with_a_covered_source_tip() {
     let f = Fixture::new();
     let (source, checkout, before, after) = restarted_workspace(&f);
+    git_in(&source, &["config", "fetch.unpackLimit", "100"]);
+    // Local clones hard-link loose objects. The fetched commit uses the same
+    // tracked blob, which Git must not freshen in the source during staging.
+    let blob = rev(&source, "main:.gitignore");
+    let loose = source
+        .join(".git/objects")
+        .join(&blob[..2])
+        .join(&blob[2..]);
+    let old_time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    fs::File::open(&loose)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(old_time))
+        .unwrap();
 
     let row = try_suspend(&f).unwrap();
+    assert_eq!(fs::metadata(loose).unwrap().modified().unwrap(), old_time);
+    assert_eq!(
+        git::open(&source)
+            .unwrap()
+            .config()
+            .unwrap()
+            .get_i64("fetch.unpackLimit")
+            .unwrap(),
+        100
+    );
     assert_eq!(rev(&source, "refs/heads/crash"), after);
     assert_eq!(rev(&source, "refs/heads/main"), before);
     back(&f, &row).unwrap();

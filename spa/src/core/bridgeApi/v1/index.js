@@ -195,7 +195,7 @@ const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true, iconRoutes = true,
+  taskSecretRoute = true, managementRoutes = true, iconRoutes,
 } = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
@@ -205,11 +205,12 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
   const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  const icons = { v1: iconRoutes && supportsIcons(names, greeting) };
+  const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
   return { ...base, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
 }
 
-function supportsIcons(names, greeting) {
+function supportsIcons(names, greeting, version, mounted = true) {
+  if (!mounted || !satisfies(version, ">=3.93.0 <4.0.0")) return false;
   return ["icons.v1", "icon.list", "icon.read", "icon.set"].every(name => names.has(name))
     && eventsOf(greeting).includes("icons.changed");
 }

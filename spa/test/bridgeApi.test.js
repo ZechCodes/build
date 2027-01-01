@@ -601,6 +601,7 @@ it("requires icon reads, saves and invalidation before offering the editor", () 
   const capabilities = ["icons.v1", "icon.list", "icon.read", "icon.set"];
   const events = ["icons.changed"];
   const supports = (over = {}) => v1.capabilitiesOf(greetingV1({ api_version: "3.93.0", capabilities, events, ...over })).icons.v1;
+  expect(supports({ api_version: "3.92.0" })).toBe(false);
   expect(supports()).toBe(true);
   expect(supports({ events: [] })).toBe(false);
   for (const omitted of capabilities) {

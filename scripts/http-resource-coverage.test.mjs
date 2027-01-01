@@ -158,8 +158,8 @@ const metadataUses = {
     // #179: one capability lookup; it offers the Rift install and produces no method.
     ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     // #950: the icon capability and invalidation gate the three mapped resources.
-    ["icons.v1","{ return [ [\"icons.v1\"] , \"icon.list\" ,",["ea873a54", "eaf507f8", "ce74bc6a", "7dfda71a", "aa8276d7", "1609f2ee", "da1bf21d", "b6de17dd"].join("")],
-    ["icons.changed",". includes ( [\"icons.changed\"] ) ; }",["ea873a54", "eaf507f8", "ce74bc6a", "7dfda71a", "aa8276d7", "1609f2ee", "da1bf21d", "b6de17dd"].join("")],
+    ["icons.v1","; return [ [\"icons.v1\"] , \"icon.list\" ,",["28568759", "8b0c21fe", "148afdf6", "6262edee", "516135fc", "d0aba712", "0982cfcb", "0feffb22"].join("")],
+    ["icons.changed",". includes ( [\"icons.changed\"] ) ; }",["28568759", "8b0c21fe", "148afdf6", "6262edee", "516135fc", "d0aba712", "0982cfcb", "0feffb22"].join("")],
     // #748: the existing alert event gate also checks both single-alert verbs.
     ["alerts.v1",". has ( [\"alerts.v1\"] ) && eventsOf","bd6512dfda04026eaeb188f478486c5bc3830143bc5e726a00db18e1b20c4011"],
     ["alerts.changed",". includes ( [\"alerts.changed\"] ) ; return","bd6512dfda04026eaeb188f478486c5bc3830143bc5e726a00db18e1b20c4011"],
@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["30490e0c", "c946996b", "0384132a", "f43df87b", "edd8c3b8", "5b64b4dd", "acd22018", "54718437"],
+  "core/bridgeApi/v1/index.js": ["1254391e", "d56677c2", "a028539e", "9214dcc0", "fe8af36d", "5d0fb420", "fe6ea987", "075059e3"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],

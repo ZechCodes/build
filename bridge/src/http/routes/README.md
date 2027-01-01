@@ -49,6 +49,14 @@ Opening `transport` advertises the mounted operation IDs, plus
 transport member. Clients reject incompatible versions or partial required
 operation sets before enabling the HTTP connection.
 
+Wire 3.93.0 adds three optional icon operations. `GET /v1/icons` lists
+the device's overrides without images. `POST /v1/icon-queries` reads one
+owner and revision, with a JSON request cap of 8 KiB. `PUT /v1/icons`
+sets or clears the choice and requires `bridge:write`. Its 192 KiB JSON
+cap allows a 96 KiB PNG encoded as base64 plus metadata. Both owner selectors
+stay in the JSON body. The `icons.changed` event tells listeners to refresh
+the list and carries no identity or image bytes.
+
 The optional dynamic model catalog uses the existing `GET /v1/models`
 resource. On a device advertising `models.dynamicCatalog`, send
 `Accept: application/json; build-model-catalog=dynamic` to opt in to

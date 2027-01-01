@@ -11,6 +11,8 @@ export const SELECT_SOURCES = {
   "core/captureDecision.js": "task controls",
   "core/composeView.js": "compose",
   "core/composerSettings.js": "dynamic model picker",
+  "core/createProjectForm.js": "createProject.test.js / project name and environment",
+  "core/createWorkspaceFolders.js": "createProject.test.js / add folder or repository",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
   "core/createWorkspaceLegacy.js": "task controls",

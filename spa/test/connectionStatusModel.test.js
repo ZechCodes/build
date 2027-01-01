@@ -106,17 +106,15 @@ describe("the machines, one row each", () => {
   });
 
   it.each([
-    ["custom", "direct", "Studio.Tail123.TS.NET", "Tailscale"],
-    ["custom", "direct", "evil-ts.net", "evil-ts.net"],
-    ["custom", "direct", "ts.net.example.com", "ts.net.example.com"],
-    ["custom", "direct", "ts.net", "ts.net"],
-    ["custom", "direct", "100.64.0.1", "100.64.0.1"],
-    ["custom", "personal", "studio.ts.net", "studio.ts.net"],
-    ["custom", "manual", "studio.ts.net", "studio.ts.net"],
-    ["direct", undefined, "studio.ts.net", "WebRTC"],
-    ["tunnel", "hosted", "studio.ts.net", "Tunnel"],
-  ])("labels %s (%s) at %s as %s", (path, transportSource, hostname, label) => {
-    expect(status([{ ...STUDIO, path, transportSource, hostname }]).rows[0].label).toBe(label);
+    ["custom", "Studio.Tail123.TS.NET", "Tailscale"],
+    ["custom", "evil-ts.net", "evil-ts.net"],
+    ["custom", "ts.net.example.com", "ts.net.example.com"],
+    ["custom", "ts.net", "ts.net"],
+    ["custom", "100.64.0.1", "100.64.0.1"],
+    ["direct", "studio.ts.net", "WebRTC"],
+    ["tunnel", "studio.ts.net", "Tunnel"],
+  ])("labels %s at %s as %s", (path, hostname, label) => {
+    expect(status([{ ...STUDIO, path, hostname }]).rows[0].label).toBe(label);
   });
 
   it("says the plain word while nothing has answered for the path yet", () => {

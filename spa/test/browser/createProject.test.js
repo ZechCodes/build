@@ -135,7 +135,10 @@ async function checkLongList(page, trigger) {
   })).toBe(true);
   await page.locator('[data-agent-picker-model="gpt-6-astra"]').click();
   await effort.locator("select").selectOption("high");
-  await page.locator("#create-work-input").click();
+  // On short screens the picker opens upward, over the name field.
+  const popup = await page.locator(".project-agent-picker-popup").boundingBox();
+  if (popup.y < (await trigger.boundingBox()).y) await trigger.click();
+  else await page.locator("#create-work-input").click();
   expect(await trigger.getAttribute("aria-expanded")).toBe("false");
   expect(await trigger.textContent()).toContain("GPT-6 Astra · high");
 }

@@ -265,7 +265,6 @@ export function mountProjectAgentPicker(host, options = {}) {
     if (inputs.projectOnly) {
       popup.setAttribute("popover", "manual");
       popup.showPopover?.();
-      positionMenu();
       window.addEventListener("resize", positionMenu);
     }
     trigger.setAttribute("aria-expanded", "true");
@@ -282,12 +281,12 @@ export function mountProjectAgentPicker(host, options = {}) {
   function positionMenu() {
     const rect = trigger.getBoundingClientRect();
     const below = innerHeight - rect.bottom;
-    const above = rect.top > below;
     popup.style.width = `${rect.width}px`;
+    const above = below < popup.scrollHeight + 18 && rect.top > below;
     popup.style.left = `${rect.left}px`;
     popup.style.top = above ? "auto" : `${rect.bottom + 6}px`;
     popup.style.bottom = above ? `${innerHeight - rect.top + 6}px` : "auto";
-    popup.style.maxHeight = `${Math.max(rect.top, below) - 16}px`;
+    popup.style.maxHeight = `${(above ? rect.top : below) - 16}px`;
   }
 
   function closeOutside(event) {
@@ -309,6 +308,7 @@ export function mountProjectAgentPicker(host, options = {}) {
 
   function paintPopup() {
     replaceModelPickerContents(popup, popupHtml(catalog, browsing, defaultChoice, id, inputs.projectOnly));
+    if (inputs.projectOnly) positionMenu();
     const selected = popup.querySelector(`${MODEL_BUTTON}[aria-pressed="true"]`);
     if (selected) scrollWithin(selected.parentElement, selected, { block: "nearest", behavior: "auto" });
   }

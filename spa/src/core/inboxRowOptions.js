@@ -1,5 +1,5 @@
 // What an Inbox row offers on hover, focus or a long press (#639):
-// Notifications (Watch on a bridge without levels), Pin, Snooze, Rename on a chat, Done
+// Notifications (Watch on a bridge without levels), Pin, Rename on a chat, Snooze, Done
 // and, on a task, Close.
 //
 // `support` says what the row's device serves, from the cache:
@@ -78,8 +78,8 @@ export function inboxRowOptions(row, support, now = Date.now()) {
   return [
     ...notificationOptions(row, kind, support, now),
     ...pinOptions(support),
-    ...snoozeOptions(row, support, now),
     ...(row.kind === "chat" && support.rename ? [RENAME] : []),
+    ...snoozeOptions(row, support, now),
     ...kind.endings(row, support),
   ];
 }

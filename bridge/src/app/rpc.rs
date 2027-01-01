@@ -168,6 +168,7 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "workspace.remove_directory",
     "workspace.rename",
     "workspace.set_locked",
+    "workspace.set_auto_suspend",
     "workspace.retry",
 ];
 

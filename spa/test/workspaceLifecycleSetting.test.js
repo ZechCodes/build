@@ -217,3 +217,47 @@ describe("the panel", () => {
     expect(text("#workspacelifecycleerr")).toBe("no session");
   });
 });
+
+describe("automatic suspension settings", () => {
+  const automatic = () => host().querySelector("#workspaceautosuspend");
+  const checkTime = () => host().querySelector("#workspacechecktime");
+  const supported = { ...DAY, workspace_auto_suspend: true, workspace_idle_digest_at: "09:00" };
+
+  it("offers both controls on a capable bridge and saves through device settings", async () => {
+    let saved = supported;
+    const callRpc = vi.fn(async (method, params) => {
+      if (method === "settings.set") saved = { ...saved, ...params };
+      return saved;
+    });
+    await mountWorkspaceLifecycleSetting(host(), { callRpc });
+    expect(automatic().checked).toBe(true);
+    expect(checkTime().value).toBe("09:00");
+
+    automatic().checked = false;
+    await automatic().onchange();
+    checkTime().value = "17:30";
+    await checkTime().onchange();
+    expect(callRpc).toHaveBeenCalledWith("settings.set", { workspace_auto_suspend: false });
+    expect(callRpc).toHaveBeenCalledWith("settings.set", { workspace_idle_digest_at: "17:30" });
+  });
+
+  it("paints cached values and pins, then hides the new controls for an older bridge", async () => {
+    await writeCached(deviceSettingsAddress("dev-1"), {
+      ...supported,
+      workspace_pinned: ["workspace_auto_suspend", "workspace_idle_digest_at"],
+    });
+    let answer;
+    const callRpc = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    const mounted = mountWorkspaceLifecycleSetting(host(), { callRpc, deviceId: "dev-1" });
+    await vi.waitFor(() => expect(checkTime().value).toBe("09:00"));
+    expect(automatic().disabled).toBe(true);
+    expect(checkTime().disabled).toBe(true);
+    expect(text("#workspaceautosuspendpinned")).toContain("BRIDGE_WORKSPACE_AUTO_SUSPEND");
+    expect(text("#workspacechecktimepinned")).toContain("BRIDGE_WORKSPACE_IDLE_DIGEST_AT");
+
+    answer({ ...DAY, workspace_idle_digest_at: "09:00" });
+    await mounted;
+    expect(host().querySelector("[data-auto-suspend-controls]").hidden).toBe(true);
+    expect(hours().disabled).toBe(false);
+  });
+});

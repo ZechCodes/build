@@ -4,6 +4,7 @@
     "tasks_set_inbox_pin",
     "workspace_resume",
     "workspace_suspend",
+    "workspace_set_auto_suspend",
     "connections_setup",
     "tasks_secretDetail",
     "secrets_inventory",

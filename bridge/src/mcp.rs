@@ -456,6 +456,11 @@ pub enum BridgeAction {
     SuspendWorkspace {
         workspace_id: String,
     },
+    /// Set whether the daily check may suspend one of this project's workspaces.
+    SetWorkspaceAutoSuspend {
+        workspace_id: String,
+        enabled: bool,
+    },
     /// Restore a suspended workspace at the same paths.
     ResumeWorkspace {
         workspace_id: String,
@@ -751,6 +756,7 @@ impl BridgeAction {
             BridgeAction::ReclaimWorkspace { .. } => "reclaim_workspace",
             BridgeAction::SuspendWorkspace { .. } => "suspend_workspace",
             BridgeAction::ResumeWorkspace { .. } => "resume_workspace",
+            BridgeAction::SetWorkspaceAutoSuspend { .. } => "set_workspace_auto_suspend",
             BridgeAction::AddWorkspaceDirectory { .. } => "add_workspace_directory",
             BridgeAction::RemoveWorkspaceDirectory { .. } => "remove_workspace_directory",
             // The task tracker's twelve, on both working surfaces.
@@ -852,6 +858,7 @@ impl BridgeAction {
             | BridgeAction::RemoveEnvironmentSource { .. }
             | BridgeAction::SuspendWorkspace { .. }
             | BridgeAction::ResumeWorkspace { .. }
+            | BridgeAction::SetWorkspaceAutoSuspend { .. }
             | BridgeAction::ReclaimWorkspace { .. } => &[McpSurface::Project],
             // Managing another agent's session belongs to the coordinator.
             BridgeAction::CompactAgent { .. } | BridgeAction::SetAgentModel { .. } => {
@@ -2067,9 +2074,21 @@ impl DoneServer {
                 "required": ["workspace_id"]
             }
         }), workspace_suspension_tool("suspend_workspace",
-            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard a workspace."),
+            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. You can suspend a locked workspace and the user's removal lock stays in effect. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard an unlocked workspace."),
             workspace_suspension_tool("resume_workspace",
             "Restore a suspended workspace at its recorded paths, branches and commits. The same agents, conversations and queued notices are available after resume."),
+            json!({
+                "name": "set_workspace_auto_suspend",
+                "description": "Choose whether the daily quiet-workspace check may suspend this workspace. Disable it for a workspace serving ongoing work even when its agent is idle. Manual suspension remains available.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string", "description": "From list_workspaces. Must be in your project." },
+                        "enabled": { "type": "boolean" }
+                    },
+                    "required": ["workspace_id", "enabled"]
+                }
+            }),
             compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
             "name": "post_thread_message",
             "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or chose to get its messages), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question, a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. The comment_task result says whether the user was notified and lists the agents notified. Do not post in your thread or message anyone it lists about the same comment, not even as Waiting: an ask on a task needs no thread message. A question the user asked in your thread is still answered there, and finished work still gets its one Complete or Blocked. {POST_ONLY} {PLAIN_UPDATE_OR_ASK} {ASK_STAYS_OPEN} {WAITING_AND_BLOCKED}"),
@@ -2284,6 +2303,25 @@ impl DoneServer {
                 Ok(workspace_id) => acted(id, BridgeAction::SuspendWorkspace { workspace_id }),
                 Err(message) => refused(id, message),
             },
+            "set_workspace_auto_suspend" => {
+                let workspace_id = match required_argument(params, "workspace_id") {
+                    Ok(id) => id,
+                    Err(message) => return refused(id, message),
+                };
+                let Some(enabled) = params
+                    .and_then(|params| params.get("enabled"))
+                    .and_then(Value::as_bool)
+                else {
+                    return refused(id, "enabled must be a boolean.");
+                };
+                acted(
+                    id,
+                    BridgeAction::SetWorkspaceAutoSuspend {
+                        workspace_id,
+                        enabled,
+                    },
+                )
+            }
             "resume_workspace" => match required_argument(params, "workspace_id") {
                 Ok(workspace_id) => acted(id, BridgeAction::ResumeWorkspace { workspace_id }),
                 Err(message) => refused(id, message),
@@ -5300,6 +5338,7 @@ mod tests {
                     "reclaim_workspace",
                     "suspend_workspace",
                     "resume_workspace",
+                    "set_workspace_auto_suspend",
                     "compact_agent",
                     "set_agent_model"
                 ][..],
@@ -6038,6 +6077,8 @@ mod tests {
             (server(), "resume_workspace"),
             (router(), "suspend_workspace"),
             (router(), "resume_workspace"),
+            (server(), "set_workspace_auto_suspend"),
+            (router(), "set_workspace_auto_suspend"),
             (router(), "list_workspace_agents"),
         ] {
             let refused = server.handle_message(&format!(

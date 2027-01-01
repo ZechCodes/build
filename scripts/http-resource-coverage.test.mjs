@@ -663,7 +663,7 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
-  "core/directHttpsEditor.js": ["7e96ddd4", "c942d904", "12259276", "5ac4724b", "0b12a18b", "9c0e00c1", "f973abcc", "47b71208"],
+  "core/directHttpsEditor.js": ["4cc3a92b", "5581d4ed", "9f6d7b3a", "693cea86", "13fdcd25", "3fce2bc3", "64c72036", "1391c775"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.

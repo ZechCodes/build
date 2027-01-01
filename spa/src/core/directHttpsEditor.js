@@ -11,7 +11,7 @@ const ipv6Hint = "Use a domain name that points to this IPv6 address.";
 const badHost = "Enter a domain name or IPv4 address without a scheme, port or path.";
 const fields = `<div class="direct-fields">
   <label>Domain or IPv4<input name="host" placeholder="desk.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-  <label>Port<input name="port" value="443" inputmode="numeric" maxlength="5" autocomplete="off" required></label>
+  <label>Port<input name="port" value="443" inputmode="numeric" maxlength="5" autocomplete="off" autocapitalize="off" required></label>
 </div>
 <p class="sub">A domain name is recommended. Your browser may ask for local network access.</p>
 <label>Bridge certificate and listener<select name="profile" required></select></label>

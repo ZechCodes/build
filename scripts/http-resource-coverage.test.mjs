@@ -591,7 +591,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["781f577c", "d09b740b", "04fbff4e", "b137062c", "08b52826", "85b0743b", "c73e7de2", "23595aeb"],
+  "core/agentRail.js": ["bf6dc186", "b62f650d", "72a14afa", "f5a64194", "ce8d62d5", "167bf8d3", "379bd706", "3c18f822"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -742,7 +742,7 @@ const sourceFingerprintParts = {
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
-  "core/inboxCreateAgent.js": ["e55396b1", "edcccc9e", "9475ed5f", "bf4b3fed", "96093b35", "f7a2b92c", "46bb8ade", "343560a7"],
+  "core/inboxCreateAgent.js": ["9f7397c8", "77e6305c", "610006f0", "9cc22d54", "78b53fd1", "24a25b3d", "b2dacaa3", "8f02cd5a"],
   // #410: hands the composer the words a page's request opens on; tasks.create is unchanged.
   "core/inboxCreateTaskPanel.js": ["072a59ce", "c45c75f4", "ab8b7324", "093b6467", "4cca0942", "145c09d7", "b1ced60d", "92ef52ef"],
   // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
@@ -1192,7 +1192,7 @@ const sourceFingerprintParts = {
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
   "views/projectSettingsSources.js": ["a9e7bbe0", "7c1ab165", "42acbd2f", "5ce64367", "622a4eb8", "f590595a", "5ecb8a92", "50dfb891"],
-  "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
+  "views/projectTaskStallSettings.js": ["33e8856f", "e84a6ca5", "76b7290e", "c14a425d", "bca28980", "765a0cf6", "013813e7", "95ce24be"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
   // #402: only the header comment changed.
@@ -1219,12 +1219,12 @@ const sourceFingerprintParts = {
   "core/taskTimelinePages.js": ["4b1c5ce2", "cfb4adb7", "ed71a3bc", "25707eb6", "e0fc5791", "54d172e8", "7b1e1236", "897f794d"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
-  "core/createWorkspaceProgress.js": ["f479a599", "8282e977", "a341e159", "8bd923f0", "36c03ccb", "0e96d46d", "6d779836", "aeabb40b"],
+  "core/createWorkspaceProgress.js": ["d6ca750c", "966772f3", "3fe89904", "c1a2c70d", "0c85f80b", "ddfe75df", "6161caaa", "a717c9e9"],
   // #1087: project and environment discards keep their existing methods/selectors,
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.
   // #1088: project/workspace names are separate and blank workspace names are omitted; RPC methods and target dispatch edges remain unchanged.
-  "core/createWorkspaceTargets.js": ["d0cd00d5", "5aff6659", "8571716e", "5c73a8cf", "3ec6fa46", "c20cd98c", "8745059a", "6d73398d"],
+  "core/createWorkspaceTargets.js": ["dab3d718", "b224932a", "b391d9a5", "2ce0827e", "ad6d5179", "5f55a715", "cdbf4cc0", "ec38ffc5"],
   "core/writeOperationProgress.js": ["b9b772a7", "5a3414ab", "0d62e1e9", "72ec36ed", "053bbb26", "28063cd4", "1c1e1f88", "b8300944"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   // #960 orders cached environments by recency for New project. No change to method selection.

@@ -705,6 +705,7 @@ fn instructions_explain_build_and_how_to_speak() {
         );
     }
     assert!(said.contains("read aloud"));
+    assert!(said.contains("Trailhead's Project Builder is Trailhead Builder"));
     assert!(!said.contains("as JSON"));
     assert!(said.len() < 3 * 1024);
 }

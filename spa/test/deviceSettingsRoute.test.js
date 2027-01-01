@@ -82,6 +82,12 @@ describe("searching a device's settings", () => {
     expect(names("zzz")).toEqual([]);
   });
 
+  it.each(["project builder", "project agent"])("finds Project Builder settings for %s", (query) => {
+    expect(searchDeviceSettings(query)).toContainEqual(expect.objectContaining({
+      category: "project-agent", name: "Project Builder",
+    }));
+  });
+
   it("says where Transcription went", () => {
     for (const query of ["transcription", "whisper", "recordings"]) {
       expect(searchDeviceSettings(query)).toMatchObject([{ trail: "App settings", place: "Transcription", route: appSettingsRoute("transcription") }]);

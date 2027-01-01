@@ -141,11 +141,12 @@ For the complete workspace behavior, see
 ### Create a project
 
 Choose **New project** in the Inbox and pick an environment or draft a new
-one. Give the project a name or let Build suggest one. **Project agent**
+one. Give the project a name or let Build suggest one. **Project Builder**
 starts with the device's preferred harness and model. Open it to choose a
 different harness, model or reasoning effort for this project.
 
-**Create project** opens the new board with its agent ready in the Inbox.
+**Create project** opens the new board with its Project Builder ready in the
+Inbox. The default name comes from the project, such as **Trailhead Builder**.
 The harness starts when you send the first message. You can create a
 workspace later from the project. Older devices that require a first
 workspace show **Create project and workspace** before you confirm.
@@ -160,7 +161,7 @@ target you choose determines where the workspace runs. **New workspace in
 this project** starts with that project already selected.
 
 The optional name field previews the branch name. When a new project is
-part of the request you can choose its project agent here too.
+part of the request you can choose its Project Builder here too.
 **Advanced** offers isolation and lists the
 directories the workspace will contain. **Create workspace** starts one
 attempt: a workspace in the selected project, a new project and its first
@@ -185,8 +186,8 @@ In **Environments** settings, **New project in…** preselects the environment.
 
 The progress screen shows Creating…, Done, Failed or **Checking…**. Checking
 means Build is finding out what happened; it does not offer a retry that could
-create duplicate work. If setting up the project agent fails, choose
-**Try project agent again** to use the same project.
+create duplicate work. If setting up the Project Builder fails, choose
+**Try Project Builder again** to use the same project.
 If the project was created but its workspace failed,
 the screen lists what landed, including the environment when it was created
 by this attempt, and offers **Try the workspace again**, **Keep it** and
@@ -302,7 +303,7 @@ numbers and terminal ids identify what needs attention:
 
 - Unfinished or provisioning workspaces: **finish or delete workspace W**.
   A pending workspace creation says **wait for workspace W creation to finish**.
-- Running, starting or queued agents: **stop worker X** or **stop coordinator X**.
+- Running, starting or queued agents: **stop worker X** or **stop Project Builder X**.
   Queued, in-flight or settling wakes say **wait for pending wake for O**,
   where O is the owning conversation's id.
 - Terminals: **wait for terminal creation to finish**, or **close the open

@@ -1456,7 +1456,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_task",
-                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted unless you pass `level`. A task filed from something the user reported is not one they asked to follow. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
+                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the Project Builder is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted unless you pass `level`. A task filed from something the user reported is not one they asked to follow. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1520,7 +1520,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. Reuse an idle agent if it fits the work. Use `new_workspace` for work that changes files and needs its own branch. Use `new_agent` to put an agent in the existing workspace to help with its work. Use `new_project_agent` for work that changes no files. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. Don't create a workspace just to review. Tell a project agent assigned to review to leave the shared sources unchanged. Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes. Give any new agent a short job name in `agent_name`. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. Reuse an idle agent if it fits the work. Use `new_workspace` for work that changes files and needs its own branch. Use `new_agent` to put an agent in the existing workspace to help with its work. Use `new_project_agent` for work that changes no files. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. Don't create a workspace just to review. Tell a project worker assigned to review to leave the shared sources unchanged. Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes. Give any new agent a short job name in `agent_name`. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1529,7 +1529,7 @@ impl DoneServer {
                             "type": "object",
                             "description": "Who gets it, and where the work runs. Pass null to unassign.",
                             "properties": {
-                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"], "description": "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent." },
+                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"], "description": "Use `project_agent` for the Project Builder. Use `agent` with `agent_id` for an existing project worker or workspace agent." },
                                 "agent_id": { "type": "string", "description": "With kind=agent. An agent of your project; one outside it is refused." },
                                 "workspace_id": { "type": "string", "description": "With kind=new_agent: the workspace the new agent works in." },
                                 "name": { "type": "string", "description": "With kind=new_workspace, the WORKSPACE name. The task's title when omitted." },
@@ -1983,7 +1983,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_project_agent",
-                "description": "Default to a project agent for work that changes no files. This includes reviews, research, planning, and answering questions. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
+                "description": "Default to a project worker for work that changes no files. This includes reviews, research, planning, and answering questions. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -4948,7 +4948,7 @@ mod tests {
                 ["kind"]["description"];
             assert_eq!(
                 kind,
-                "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent.",
+                "Use `project_agent` for the Project Builder. Use `agent` with `agent_id` for an existing project worker or workspace agent.",
             );
             for (name, guidance) in [
                 (
@@ -4971,7 +4971,7 @@ mod tests {
                 (
                     "add_project_agent",
                     &[
-                        "Default to a project agent for work that changes no files.",
+                        "Default to a project worker for work that changes no files.",
                         "Choose one for edits only when the work calls for changes in those shared sources.",
                         "For a review, tell the agent to leave the shared sources unchanged",
                     ],
@@ -4980,7 +4980,7 @@ mod tests {
                     "open_review",
                     &[
                         "Don't create a workspace just to review.",
-                        "If no project agent is idle, add one first with `add_project_agent`.",
+                        "If no project worker is idle, add one first with `add_project_agent`.",
                         "Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes.",
                     ],
                 ),

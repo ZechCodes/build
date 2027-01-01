@@ -217,6 +217,53 @@ fn a_worker_assigns_a_task_to_a_new_project_worker() {
     assert!(!agent.watched, "an agent's new worker is unwatched");
     assert_eq!(agent.choice.provider, crate::models::AgentProvider::Codex);
     assert_eq!(notices(&mut project.state, &owner, &made), 1);
+    let items = super::super::project_agent::items(&mut project.state, &owner, &made);
+    let assignment = items
+        .iter()
+        .find(|item| item["data"]["from_task"]["task_id"] == task)
+        .unwrap();
+    assert!(
+        assignment["data"]["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("A project worker on "),
+        "{assignment}"
+    );
+}
+
+#[test]
+fn a_project_builders_assignment_uses_its_display_name() {
+    let mut project = WorkerProject::new();
+    let worker = project.worker("Reader");
+    let (owner, pin) = (project.owner.clone(), project.pin.clone());
+    let renamed = project.state.handle(req(
+        "project.rename",
+        json!({ "project_id": project.project_id, "name": "Trailhead" }),
+    ));
+    assert_eq!(renamed["ok"], true, "{renamed}");
+    let task = file(&mut project, "Read the map");
+    project
+        .state
+        .on_agent_mcp_action(
+            &owner,
+            &pin,
+            BridgeAction::TrackerAssignTask {
+                task_id: task.clone(),
+                assignee: json!({ "kind": "agent", "agent_id": worker }),
+                note: None,
+                track: None,
+            },
+        )
+        .unwrap();
+    let items = super::super::project_agent::items(&mut project.state, &owner, &worker);
+    let assignment = items
+        .iter()
+        .find(|item| item["data"]["from_task"]["task_id"] == task)
+        .unwrap();
+    assert_eq!(
+        assignment["data"]["body"],
+        "Trailhead Builder assigned you Build task #1 — Read the map"
+    );
 }
 
 /// A worker's session authenticated before its conversation was cleared

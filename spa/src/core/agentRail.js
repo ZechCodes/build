@@ -2818,7 +2818,7 @@ function mountRailOnContext(host, context, swap) {
     if (notice) return;
     const message = document.createElement("p");
     message.className = "sub rail-project-agents-update";
-    message.textContent = "Update this device to use project agents.";
+    message.textContent = "Update this device to use project workers.";
     panel.querySelector(".rail-head")?.after(message);
   };
 
@@ -3481,7 +3481,7 @@ function mountRailOnContext(host, context, swap) {
     deviceId: context.deviceId ?? null,
     projectId: entity.projectId || context.projectId,
     // What this project is called, for the one row that names Build's own
-    // agent for it: "Build Bot" rather than four characters of an id (#40).
+    // agent for it: "Build Builder" rather than four characters of an id (#40).
     projectName: projectName || knownProjectName(context),
     projectBadge: standingProjectBadge(),
   });
@@ -4742,7 +4742,7 @@ function mountRailOnContext(host, context, swap) {
   const projectWorkerCreationParams = (workerCreation) => {
     if (!workerCreation) return {};
     if (!bridgeCapabilities(context.deviceId).agents?.projectWorkers) {
-      throw new Error("Update this device to use project agents.");
+      throw new Error("Update this device to use project workers.");
     }
     return { project_role: "worker" };
   };

@@ -194,7 +194,7 @@ impl AppState {
             && !self.is_pinned_coordinator(agent_id)
         {
             return Err(
-                "conflict: only the creator or project coordinator can cancel this review opening"
+                "conflict: only the creator or Project Builder can cancel this review opening"
                     .into(),
             );
         }

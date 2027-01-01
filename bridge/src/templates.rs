@@ -864,9 +864,9 @@ mod tests {
                 "read whether the task it returns is blocked. If it is, stop",
                 "If it is not, that work finished meanwhile: check with `get_task` how it ended, move your task back to In progress, and continue.",
                 "Blocked on the user's decision: ask on your task with `comment_task` and an ask alert",
-                "Blocked on something only your coordinator can fix",
+                "Blocked on something only your Project Builder can fix",
                 "say on your task with `comment_task` what is wrong",
-                "If you are the project's coordinator and cannot fix it yourself, ask the user on the task instead",
+                "If you are the Project Builder and cannot fix it yourself, ask the user on the task instead",
             ] {
                 assert!(text.contains(step), "{name} lacks {step:?}: {template}");
             }
@@ -1060,8 +1060,8 @@ mod tests {
             },
         ));
         assert!(
-            project.contains("agent for the project Build"),
-            "the agent is told which project it is the agent of: {project}"
+            project.contains("Project Builder for Build"),
+            "the builder is told which project it runs: {project}"
         );
         assert!(
             project.contains("workspaces") && project.contains("agents"),
@@ -1426,7 +1426,7 @@ mod tests {
                 "Run independent work in parallel in separate workspaces.",
                 "Each piece must need none of your uncommitted changes and touch none of the same files.",
                 "Use an agent in the existing workspace to help with its work.",
-                "Default to a project agent for work that changes no files.",
+                "Default to a project worker for work that changes no files.",
                 "Don't create a workspace just to review.",
                 "Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes.",
                 // Rule 2: where a task goes (#1217 S4).

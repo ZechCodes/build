@@ -136,7 +136,7 @@ describe("a surface", () => {
     ["Agent modes", () => agentModesPanelHtml(), "bot"],
     ["Models and roles", () => agentRolesPanelHtml(), "bot"],
     ["Fallback agent", () => defaultHarnessPanelHtml(), "bot"],
-    ["Project agent", () => projectAgentPanelHtml(), "bot"],
+    ["Project Builder", () => projectAgentPanelHtml(), "bot"],
     ["Agent defaults", () => harnessDefaultsPanelHtml(), "bot"],
     ["Quiet workspaces", () => workspaceLifecyclePanelHtml(), "monitor"],
     ["Work isolation", () => isolationPanelHtml(), "monitor"],
@@ -267,7 +267,7 @@ describe("a project's own agent", () => {
   });
 
   it("names the provider in the badge's tooltip, which the logo used to show", () => {
-    expect(agentIconHtml({ provider: "claude", isProjectAgent: true, projectBadge: BADGE })).toMatch(/title="Project agent · Claude[^"]*"/);
+    expect(agentIconHtml({ provider: "claude", isProjectAgent: true, projectBadge: BADGE })).toMatch(/title="Project Builder · Claude[^"]*"/);
     expect(agentIconHtml({ isProjectAgent: true, projectBadge: BADGE })).not.toContain("title=");
   });
 

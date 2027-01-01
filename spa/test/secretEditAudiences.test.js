@@ -14,6 +14,6 @@ it("names the project agent in the audience picker without changing the recipien
     const stop = watchSecretEditAudiences(deviceId, row, {}, rows => { stop(); resolve(rows); });
   });
   expect(choices.find(item => item.grant.scope === "agent")).toMatchObject({
-    label: "Agent · Build Bot (Build)", grant: { agent_id: agent.id, owner_id: "owner" },
+    label: "Agent · Build Builder (Build)", grant: { agent_id: agent.id, owner_id: "owner" },
   });
 });

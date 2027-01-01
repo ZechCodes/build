@@ -373,7 +373,7 @@ describe("Dashboard cache projection", () => {
       items: [{ projectKey: PROJECT, entity_id: "project-run", agents: [{ id: "project-agent", working: true }] }],
     };
     expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].holder)
-      .toBe("Build Bot");
+      .toBe("Build Builder");
   });
 
   it("includes only cached moves into Done in the last 24 hours, with the latest linked SHA", () => {
@@ -627,7 +627,7 @@ describe("Backlog", () => {
     const feed = { projects: [{ projectKey: PROJECT, name: "Build" }] };
     const sections = backlogOf(tasks, { feed, projectKey: PROJECT });
     expect(sections.activeGroups.map((group) => [group.title, group.entries.map((entry) => [entry.task.id, entry.holder, entry.columnName])])).toEqual([
-      ["Assigned", [["agent", "Still review", "Backlog"], ["project", "Build Bot", "Backlog"]]],
+      ["Assigned", [["agent", "Still review", "Backlog"], ["project", "Build Builder", "Backlog"]]],
     ]);
     expect(rows(sections.backlog)).toEqual([["loose", "Ready"], ["filed", "Backlog"]]);
     expect(sections.needsYou.map((entry) => entry.task.id)).toEqual(["mine"]);

@@ -12,7 +12,7 @@ export const DEVICE_SETTINGS_CATEGORIES = new Map([
   ["projects", "Projects"],
   ["connection", "Connection"],
   ["agents", "Agents"],
-  ["project-agent", "Project agent"],
+  ["project-agent", "Project Builder"],
   ["models", "Models & roles"],
   ["compaction", "Compaction"],
   ["isolation", "Work isolation"],

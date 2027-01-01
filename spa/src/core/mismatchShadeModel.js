@@ -55,7 +55,7 @@ const agentWorkspaceKey = (row) => (row.workspaceId ? workspaceKey(row.deviceId,
 /** `local` is a chat the panel keeps to itself: the page's address never names it. */
 export const agentChat = (row, { local = false } = {}) => ({
   name: row.name, projectKey: row.projectKey, workspaceKey: agentWorkspaceKey(row),
-  ofWholeProject: !row.workspaceId, isProjectAgent: Boolean(row.pinned && !row.workspaceId), agentId: row.agentId, ownRoute: local ? null : row.route,
+  ofWholeProject: !row.workspaceId, isProjectAgent: row.isProjectAgent, agentId: row.agentId, ownRoute: local ? null : row.route,
 });
 
 /** A chat no cached roster lists, such as a new agent's composer. */
@@ -145,10 +145,9 @@ function workspaceChoice({ chat, feed }) {
 
 const agentChoice = (kind, row) => row && { act: AGENT_CHOICE, kind, name: row.name, row };
 
-/** The project's own agent. A roster from before pins names it by being alone. */
+/** The project's own agent, as identified by the cached roster. */
 function projectAgentChoice({ place, rows }) {
-  const agents = rows.filter((row) => row.projectKey === place.projectKey && !row.workspaceId);
-  return agentChoice("Project agent", agents.find((row) => row.pinned) || (agents.length === 1 ? agents[0] : null));
+  return agentChoice("Project Builder", rows.find((row) => row.projectKey === place.projectKey && row.isProjectAgent));
 }
 
 const liveThenRecent = (left, right) =>

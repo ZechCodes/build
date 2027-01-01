@@ -63,6 +63,14 @@ fn legacy_space_upper_limit() -> bool {
 }
 
 impl Space {
+    fn completed(&mut self) {
+        // Preview may be uncertain about files that will be kept, or about
+        // the original directory allocation. Only removal measurements
+        // qualify the completed freed total.
+        self.upper_limit = false;
+        self.before_bytes = self.retained_bytes;
+    }
+
     fn account_removed(&mut self, removed: DiskSpace) {
         self.freed_bytes = self.freed_bytes.saturating_add(removed.bytes);
         self.before_bytes = self.retained_bytes.saturating_add(self.freed_bytes);
@@ -514,6 +522,7 @@ impl Prepared {
         if let Err(error) = result {
             return recover_failure(&guard, row, error);
         }
+        row.suspension.as_mut().expect("staged suspension").space.completed();
         set_phase(&mut row, Phase::Suspended);
         // A sync error can arrive after rename published this commit. In
         // that case the next opener reads the actual phase and settles it.

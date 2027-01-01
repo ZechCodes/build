@@ -13,7 +13,7 @@ const hasClientScopes = (scope) => typeof scope === "string" && ["bridge:read", 
 const sameBinding = (mint, identity) => mint.device_id === identity.deviceId && mint.origin === identity.origin
   && mint.endpoint_epoch === identity.endpointEpoch && mint.family_id === identity.familyId;
 
-export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, isCurrent = () => true, now = Date.now }) {
+export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, signal: connectionSignal, isCurrent = () => true, now = Date.now }) {
   if (new URL(issuer).origin !== issuer || !nonempty(accountId)) throw httpFailure("authentication");
   const hosted = (path, body, method = "POST") => httpRequest(async (signal) => {
     const response = await fetchImpl(issuer + path, {
@@ -27,7 +27,7 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, is
       throw Object.assign(httpFailure(code), { status: response.status });
     }
     return boundedJson(response, 16 * 1024);
-  }, { isCurrent, timeoutMs: 5000 });
+  }, { isCurrent, timeoutMs: 5000, signal: connectionSignal });
 
   const verifyPending = (pending, expectedOrigin) => {
     if (!validPending(pending, accountId, issuer, now)) throw httpFailure("authentication");
@@ -74,7 +74,7 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, is
       if (response.status === 429) throw httpFailure("rate_limited");
       if (!response.ok) throw httpFailure("discovery_failed");
       return boundedJson(response, 16 * 1024);
-    }, { isCurrent, timeoutMs: 5000 });
+    }, { isCurrent, timeoutMs: 5000, signal: connectionSignal });
     if (typeof proof !== "string" || proof.length > 16 * 1024) throw httpFailure("protocol");
     const mint = verifyMint(await hosted("/api/bridge-discovery/complete", { challenge_id: challengeId, proof }), pending.origin);
     if (expected && !matchesSavedDevice(mint, expected)) throw httpFailure("wrong_bridge");

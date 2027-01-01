@@ -301,6 +301,57 @@ it("retires choices and rendered picks when the same device and keys are paired 
   await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
 });
 
+it("keeps a successful Automatic hint in this pairing only, without overriding pins", async () => {
+  const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const named = {
+    ...personal, pairing_generation: "a".repeat(64), http_endpoints: [
+      { option_id: crypto.randomUUID(), origin: "https://home.example", termination: "direct", endpoint_epoch: "first", enabled: true },
+    ],
+  };
+  App.devices = [named];
+  await restoreHttpConnections();
+  const initial = deviceTransportFor(id);
+  expect(initial.source).toBe("direct");
+  const rtc = initial.automaticRoutes[1];
+  chooseAutomaticRoute(id, initial, rtc);
+  expect(deviceTransportFor(id)).toMatchObject({ key: "webrtc", automaticKey: initial.automaticKey });
+  await rememberAutomaticRoute(id, rtc);
+  await reload();
+  expect(deviceTransportFor(id).key).toBe("webrtc");
+  await selectConnectionOption(id, offer("direct-" + named.http_endpoints[0].option_id));
+  expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
+  await selectConnectionOption(id, { id: "automatic" });
+  expect(deviceTransportFor(id).key).toBe("webrtc");
+  App.devices = [{ ...named, pairing_generation: "b".repeat(64) }];
+  expect(deviceTransportFor(id).source).toBe("direct");
+  App.devices = [named];
+  signIn();
+  await reload();
+  expect(deviceTransportFor(id).source).toBe("direct");
+});
+
+it("keeps a winning Direct path through sibling renewal and discards an ineligible last winner", async () => {
+  const { chooseAutomaticRoute, rememberAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const home = {
+    option_id: crypto.randomUUID(), origin: "https://home.example", termination: "direct", endpoint_epoch: "first", enabled: true,
+  };
+  const office = { ...home, origin: "https://office.example", option_id: crypto.randomUUID() };
+  const listing = (one, two) => [{ ...personal, pairing_generation: "a".repeat(64), http_endpoints: [one, two] }];
+  App.devices = listing(home, office);
+  await restoreHttpConnections();
+  const initial = deviceTransportFor(id);
+  const second = initial.automaticRoutes.find((route) => route.origin === office.origin);
+  chooseAutomaticRoute(id, initial, second);
+  await rememberAutomaticRoute(id, second);
+  App.devices = listing({ ...home, endpoint_epoch: "next" }, office);
+  expect(deviceTransportFor(id)).toMatchObject({ automaticKey: initial.automaticKey, origin: office.origin });
+  await reload();
+  expect(deviceTransportFor(id).origin).toBe(office.origin);
+  App.devices = listing(home, { ...office, termination: "unknown" });
+  expect(deviceTransportFor(id).origin).toBe(home.origin);
+  expect(() => chooseAutomaticRoute(id, initial, second)).toThrow();
+});
+
 it("shows why IPv6 literals cannot open in Chromium, while native desktop can reach the same address", async () => {
   const optionId = "d4ef42f0-c841-4986-9a25-c1cc6dab35e7";
   const row = { origin: "https://[2001:db8::1]", option_id: optionId, endpoint_epoch: "epoch", termination: "direct", enabled: true };

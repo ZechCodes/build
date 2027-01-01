@@ -1,6 +1,6 @@
 import { folderDraftsHtml } from "./createWorkspaceFolders.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { createPickerOptions } from "./inboxCreatePicker.js";
+import { createPickerOptions } from "./createPicker.js";
 import { isolationOptionsHtml } from "./isolation.js";
 import { projectNameText } from "./projectDevice.js";
 import { esc } from "./text.js";
@@ -15,19 +15,17 @@ function environmentOption(target, devices) {
 function environmentField(state, targets) {
   const [first, ...choices] = targets.map(target => environmentOption(target, state.folderReferences.devices));
   const canCreate = state.newEnvironmentDevices.length > 0;
-  const create = { value: "new", label: "New environment…" };
-  const entries = canCreate
-    ? createPickerOptions({ first: first || { value: "", label: "Choose an environment", disabled: true }, choices, create })
-    : targets.map(target => {
-        const { value, label } = environmentOption(target, state.folderReferences.devices);
-        return `<option value="${esc(value)}">${esc(label)}</option>`;
-      }).join("");
+  const entries = createPickerOptions({
+    first: first || { value: "", label: "Choose an environment", disabled: true },
+    choices, selected: state.target?.key,
+    ...(canCreate ? { create: { value: "new", label: "New environment…" } } : {}),
+  });
   const edit = state.target?.kind === "new-environment"
     ? '<button class="btn" type="button" data-create-edit aria-label="Edit new environment">Edit</button>' : "";
   return `<div class="project-field">
     <label for="create-project-environment">Environment</label>
     <div class="project-environment-menu">
-      <select id="create-project-environment"${canCreate ? ' class="inbox-create-picker"' : ""}>${entries}</select>${edit}
+      <select id="create-project-environment"${canCreate ? ' class="create-picker"' : ""}>${entries}</select>${edit}
     </div>
   </div>`;
 }

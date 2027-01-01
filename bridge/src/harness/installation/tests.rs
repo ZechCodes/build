@@ -1,7 +1,7 @@
 use super::*;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
-pub(super) fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
+fn executable(path: PathBuf, contents: &[u8]) -> PathBuf {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     if path.ends_with(NPM_EXECUTABLE) {
         let manifest = path
@@ -246,9 +246,25 @@ fn an_unknown_pi_script_cannot_hide_a_known_native_install() {
 fn installer_precedes_fallbacks_but_respects_the_service_path() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();
-    let user = executable(home.join(".opencode/bin/opencode"), b"\x7fELF");
-    let other = executable(home.join(".local/bin/opencode"), b"\x7fELF");
+    let user = executable(home.join(".opencode/bin/opencode"), NATIVE_FIXTURE);
+    let other = executable(home.join(".local/bin/opencode"), NATIVE_FIXTURE);
     assert_eq!(find_native(home, OsStr::new(""), None, None), Some(user));
     let path = other.parent().unwrap().as_os_str();
     assert_eq!(find_native(home, path, None, None), Some(other));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn project_installer_precedes_both_homebrew_fallbacks() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("user");
+    let selected = executable(home.join(".opencode/bin/opencode"), NATIVE_FIXTURE);
+    for dir in ["opt/homebrew", "usr/local"] {
+        executable(root.path().join(dir).join("bin/opencode"), NATIVE_FIXTURE);
+    }
+    let search = Search::new(&home, OsStr::new("/usr/bin:/bin"), None, None, root.path());
+    assert_eq!(
+        search.find(DynamicHarness::OpenCode),
+        Ok(Some(Program::Native(selected)))
+    );
 }

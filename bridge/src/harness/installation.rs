@@ -86,6 +86,7 @@ struct Search {
     home: PathBuf,
     root: PathBuf,
     bins: Vec<PathBuf>,
+    path_len: usize,
     mise: PathBuf,
     node_version: std::cell::OnceCell<(PathBuf, Option<semver::Version>)>,
 }
@@ -110,6 +111,7 @@ impl Search {
             .filter(|p| p.is_absolute())
             .take(64)
             .collect();
+        let path_len = bins.len();
         bins.extend([
             home.join(".local/bin"),
             home.join(".npm-global/bin"),
@@ -123,6 +125,7 @@ impl Search {
             home: home.into(),
             root: root.into(),
             bins,
+            path_len,
             mise,
             node_version: Default::default(),
         }
@@ -188,7 +191,12 @@ impl Search {
             OpenCode => ("opencode", ".opencode/bin/opencode", NPM_EXECUTABLE),
         };
         let mut files = Vec::new();
-        for bin in &self.bins {
+        for (index, bin) in self.bins.iter().enumerate() {
+            // The user's installer takes precedence over generic fallback
+            // locations, including older system packages outside PATH.
+            if index == self.path_len {
+                files.push(self.home.join(installer));
+            }
             files.push(bin.join(name));
             if let Some(prefix) = bin.parent() {
                 if bin.ends_with("bin") {
@@ -198,7 +206,6 @@ impl Search {
                 }
             }
         }
-        files.push(self.home.join(installer));
         for release in mise_releases(&self.mise.join("installs").join(name)) {
             files.extend([
                 release.join("bin").join(name),

@@ -510,7 +510,12 @@ fn suspension_space_counts_a_hardlinked_file_as_kept_if_any_link_stays() {
     let output = checkout.join("__pycache__");
     fs::create_dir(&output).unwrap();
     let baseline = f.prepare().space();
-    let local = checkout.join(".env");
+    // Move the retained directory as a unit. Moving the hard-linked file
+    // itself would change the discarded alias's ctime and trigger the
+    // staged-inventory guard.
+    let retained = checkout.join(".env");
+    fs::create_dir(&retained).unwrap();
+    let local = retained.join("data");
     fs::write(&local, vec![42; 2 << 20]).unwrap();
     fs::hard_link(&local, output.join("alias")).unwrap();
 

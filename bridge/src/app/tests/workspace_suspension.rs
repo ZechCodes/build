@@ -129,6 +129,18 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
     let project = added_project(&mut app, &source);
     let id = workspace(&mut app, &project, "blocked");
     let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    let branch = git_answer(&checkout, &["branch", "--show-current"]);
+    git_in(&source, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git_in(
+        &source,
+        &[
+            "clone",
+            "--branch",
+            &branch,
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
     std::fs::write(checkout.join("stashed"), "local work").unwrap();
     git_in(&checkout, &["stash", "--include-untracked"]);
     std::fs::write(checkout.join("untracked"), "more work").unwrap();

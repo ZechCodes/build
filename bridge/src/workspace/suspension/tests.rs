@@ -977,9 +977,9 @@ fn rr_p1_build_output_with_empty_directory_is_reclaimed() {
         "P1 after suspend {:?}",
         row.suspension.as_ref().unwrap().space
     );
-    let area = f
-        .root
-        .join(row.suspension.as_ref().unwrap().area().unwrap());
+    let record = row.suspension.as_ref().unwrap();
+    assert!(record.space.freed_bytes >= 4 << 20, "{:?}", record.space);
+    let area = f.root.join(record.area().unwrap());
     eprintln!(
         "P1 area={:?} saved={:?}",
         sub(&area),
@@ -989,11 +989,16 @@ fn rr_p1_build_output_with_empty_directory_is_reclaimed() {
         !area.join("saved-0/__pycache__").exists(),
         "build output kept"
     );
+    back(&f, &row).unwrap();
+    assert!(!c.join("__pycache__").exists());
+    assert_eq!(fs::read_to_string(c.join(".env")).unwrap(), "protected");
 }
 #[test]
 fn rr_p2_unrelated_source_branch_moves_linked() {
     let f = Fixture::new();
     let source = f.row.directories[0].source_path.clone();
+    let checkout = &f.row.directories[0].path;
+    let head = rev(checkout, "HEAD");
     git_in(&source, &["branch", "someone-else"]);
     let s = source.clone();
     GAP.with(|g| {
@@ -1006,7 +1011,10 @@ fn rr_p2_unrelated_source_branch_moves_linked() {
     });
     let r = try_suspend(&f);
     eprintln!("P2 {:?}", r.as_ref().map(|_| ()));
-    r.expect("another checkout's commit must not stop this suspension");
+    let row = r.expect("another checkout's commit must not stop this suspension");
+    back(&f, &row).unwrap();
+    assert_eq!(rev(checkout, "HEAD"), head);
+    assert_ne!(rev(&source, "main"), head);
 }
 #[test]
 fn rr_p2b_linked_own_commit_after_inspection() {
@@ -1016,9 +1024,17 @@ fn rr_p2b_linked_own_commit_after_inspection() {
             git_in(c, &["commit", "--allow-empty", "-m", "own"]);
         }))
     });
-    let r = try_suspend(&f);
-    eprintln!("P2b {:?}", r.as_ref().map(|_| ()));
-    assert!(r.is_err());
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("different branch or commit"), "{error}");
+    let directory = &f.row.directories[0];
+    assert_eq!(
+        rev(&directory.path, "HEAD"),
+        rev(&directory.source_path, "crash")
+    );
+    assert_ne!(
+        rev(&directory.path, "HEAD"),
+        rev(&directory.source_path, "main")
+    );
 }
 #[test]
 fn rr_p3_many_reflog_entries_timing() {
@@ -1063,11 +1079,15 @@ fn rr_p4_protocol_v0() {
     let (source, checkout) = private(&f);
     git_in(&source, &["config", "protocol.version", "0"]);
     git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
+    let dropped = rev(&checkout, "HEAD");
     git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
-    let r = try_suspend(&f);
-    eprintln!("P4 {:?}", r.as_ref().map(|_| ()));
-    let row = r.unwrap();
+    assert!(!has(&source, &dropped));
+    let row = try_suspend(&f).unwrap();
+    assert!(has(&source, &dropped));
+    let config = git2::Repository::open(&source).unwrap().config().unwrap();
+    assert_eq!(config.get_i32("protocol.version").unwrap(), 0);
     back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "HEAD@{1}"), dropped);
 }
 #[test]
 fn rr_p5_stash_in_source_blocks_linked() {
@@ -1075,9 +1095,11 @@ fn rr_p5_stash_in_source_blocks_linked() {
     let source = f.row.directories[0].source_path.clone();
     fs::write(source.join(".gitignore"), ".env\n__pycache__/\nx\n").unwrap();
     git_in(&source, &["stash"]);
-    let r = try_suspend(&f);
-    eprintln!("P5 {:?}", r.as_ref().map(|_| ()));
-    r.unwrap();
+    let stash = rev(&source, "refs/stash");
+    let row = try_suspend(&f).unwrap();
+    assert_eq!(rev(&source, "refs/stash"), stash);
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&source, "refs/stash"), stash);
 }
 #[test]
 fn rr_p6_swapped_checkout_is_refused() {
@@ -1105,11 +1127,13 @@ fn rr_p7_many_source_refs_manifest() {
     }
     fs::write(source.join(".git/packed-refs"), packed).unwrap();
     let t = std::time::Instant::now();
-    let row = try_suspend(&f).unwrap();
-    eprintln!(
-        "P7 suspend {:?} manifest={}B",
-        t.elapsed(),
-        fs::metadata(f.root.join(MANIFEST_FILE)).unwrap().len()
-    );
-    back(&f, &row).unwrap();
+    try_suspend(&f).unwrap();
+    let manifest = fs::read(f.root.join(MANIFEST_FILE)).unwrap();
+    eprintln!("P7 suspend {:?} manifest={}B", t.elapsed(), manifest.len());
+    assert!(manifest.len() < 16 * 1024, "{} bytes", manifest.len());
+    let value: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let git = &value["suspension"]["checkouts"][0]["git"];
+    assert_eq!(git["head"], oid);
+    assert!(git.get("refs").is_none());
+    back(&f, &f.read_after_restart()).unwrap();
 }

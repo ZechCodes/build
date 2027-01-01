@@ -48,7 +48,7 @@ fn service_paths_find_the_native_file_without_invoking_package_wrappers() {
 }
 
 #[test]
-fn discovers_user_installs_and_rejects_pi_node_launchers() {
+fn discovers_user_installs_and_rejects_unverified_scripts() {
     for (id, file) in [
         (PiRpc, ".local/bin/pi"),
         (PiRpc, ".local/share/mise/installs/pi/latest/pi/pi"),

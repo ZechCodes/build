@@ -150,7 +150,9 @@ impl Search {
             return None;
         }
         if let Some(binary) = resolve_native(file, &self.bins) {
-            if binary.ends_with("node") || !explicit && !native_name(id, binary.file_name()?.to_str()?) {
+            if binary.ends_with("node")
+                || !explicit && !native_name(id, binary.file_name()?.to_str()?)
+            {
                 return None;
             }
             if id == OpenCode && binary.ends_with(NPM_EXECUTABLE) {

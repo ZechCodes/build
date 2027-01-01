@@ -4960,15 +4960,21 @@ and the processor fields are omitted.
   them. A guest's nominal frequency is omitted. A missing initial reading has
   no field, and a later read failure retains the timestamped last value. Replies
   carry no sensor paths, labels or device names.
-- **Drives** are read only when a client asks, so an idle bridge does not wake
-  a sleeping disk. The roots are the bridge's own directories, the folders
-  holding checkouts, and project sources
-  (`app/observation_reads/scopes/storage.rs`). They are grouped by filesystem,
+- **Drives** are read on client request and every five minutes while any agent
+  on the device is working on a turn. Work starts a reading as soon as one is
+  due. The last agent to stop leaves one final reading due on the same
+  cadence, then background reads stop. A bridge that's idle after that leaves
+  a sleeping disk alone. Each sample takes its roots from the current bridge
+  directories, checkout folders and project sources
+  (`app/observation_reads/scopes/storage.rs`). Roots are grouped by filesystem,
   so btrfs subvolumes such as `/` and `/home` are one drive even though their
   device numbers differ.
 - **A drive that hangs** holds one reader thread, and path lookup holds at most
-  one more, however many requests arrive. A reply waits about half a second at
-  most, then lists the drive as `slow` with its last sizes.
+  one more, however many requests arrive. On-demand reads wait about half a
+  second at most, then list the drive as `slow` with its last sizes. A live
+  request during a background refresh uses the drive readings already in
+  memory. The separately scheduled drive refresh does not hold up the other
+  samplers or the history writer.
 - **Sizes belong to the drive named.** A drive is read only at a mount point
   where a lookup reaches it, following mountinfo's parent IDs, because a later
   mount hides earlier ones on or below its directory. The table is read again
@@ -5010,8 +5016,9 @@ range, and `views/deviceDashboard/metricHistory.js` draws it.
   so old bridges can still read CPU, memory and drive history in the same file.
   The reply carries the new charts in optional `processor_series` so older apps
   render only the units they understand.
-- **Drives** enter history only when a client reads them, because nothing else
-  reads them.
+- **Drives** enter history from background samples during agent work, one
+  final sample after work, and client reads. Overlapping requests share the
+  same drive monitor and a reused sample counts once.
 - **Retention:** one-second buckets for 48 hours and 15-minute buckets for 31
   days. A reply widens them to 1 minute (5 for drives), 15 minutes, 2 hours or 8
   hours for `1h`, `24h`, `7d` and `30d`, weighted by sample count.

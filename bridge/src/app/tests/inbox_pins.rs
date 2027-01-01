@@ -156,3 +156,36 @@ fn a_muted_agent_and_a_closed_snoozed_task_keep_their_pins() {
     assert_eq!(row["snooze"], json!({"until": null}));
     assert_eq!(pin_time(row), pin_time(&task["task"]));
 }
+
+#[test]
+fn pinning_and_unpinning_leave_the_workspace_suspended() {
+    let (_tmp, state, _project, id, task) = super::workspace_reclaim::linked_workspace();
+    let mut app = state.lock().unwrap();
+    let params = json!({ "workspace_id": id });
+    let ensured = ok(&mut app, "workspace.ensure_conversation", params.clone());
+    let owner = ensured["run_id"].as_str().unwrap();
+    let agent = super::web_push::agent_on(&mut app, owner, false);
+    let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    ok(&mut app, "workspace.suspend", params);
+    for pinned in [true, false] {
+        ok(
+            &mut app,
+            "conversation.set_inbox_pin",
+            json!({"entity_id": owner, "agent_id": agent, "pinned": pinned}),
+        );
+        ok(
+            &mut app,
+            "tasks.set_inbox_pin",
+            json!({"task_id": task, "pinned": pinned}),
+        );
+        let roster = listed(&mut app, owner, &agent);
+        let detail = ok(&mut app, "tasks.get", json!({"task_id": task}));
+        for row in [&roster, &detail["task"]] {
+            assert_eq!(row.get("inbox_pinned_at").is_some(), pinned, "{row}");
+        }
+        let list = ok(&mut app, "workspace.list", json!({}));
+        assert_eq!(list["workspaces"][0]["status"], "suspended");
+        assert!(!checkout.exists());
+        assert!(app.take_pending_turns().is_empty());
+    }
+}

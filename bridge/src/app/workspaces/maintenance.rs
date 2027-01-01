@@ -40,6 +40,9 @@ impl WorkspaceSnapshotRefresh {
 
 impl Observation {
     fn load(source: &Arc<Workspace>, registration: Option<u64>) -> Option<Self> {
+        if source.suspension.is_some() {
+            return None;
+        }
         let capabilities = source.observe_capabilities();
         // Capability discovery can reveal a repository in a finished directory.
         let reopen = capabilities.as_ref().unwrap_or(source).needs_reopen();

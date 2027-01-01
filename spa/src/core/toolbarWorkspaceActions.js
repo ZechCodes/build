@@ -1,7 +1,7 @@
 import { App, go } from "../app.js";
 import { notifyError } from "./notify.js";
 import { reviewSupportFor } from "./taskReviewSupport.js";
-import { workspaceRecoveryBlocked } from "./workspaceModel.js";
+import { workspaceCheckoutUnavailable } from "./workspaceModel.js";
 import { positionToolbarPopup, watchToolbarPopup } from "./toolbarPopup.js";
 
 let popup = null;
@@ -14,7 +14,7 @@ function workspaceReviewAction(workspace, capability) {
     return support.pullRequests && support.get ? { label: "View review", taskId: review.task_id } : null;
   }
   // The bridge opens no review of a workspace held for manual recovery.
-  if (workspaceRecoveryBlocked(workspace)) return null;
+  if (workspaceCheckoutUnavailable(workspace)) return null;
   if (support.open) return { label: "Request review" };
   return support.pullRequests ? null : { label: "Update the bridge to request reviews", unavailable: true };
 }

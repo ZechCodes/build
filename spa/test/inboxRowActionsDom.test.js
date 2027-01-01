@@ -338,7 +338,28 @@ describe("levels", () => {
 
 describe("Inbox pins", () => {
   const pinTime = "2026-09-24T11:49:01.123456789Z";
-  const hello = { ...GREETING, api_version: "3.91.0", capabilities: [...GREETING.capabilities, "inbox.pin"] };
+  const hello = { ...GREETING, api_version: "3.92.0", capabilities: [...GREETING.capabilities, "inbox.pin"] };
+
+  it("pins and unpins a suspended workspace's agent and assigned task without resuming it", async () => {
+    const task = { ...TASK, assignee: { kind: "agent", agent_id: AGENT }, links: { ...TASK.links, workspace_ids: [WORKSPACE] } };
+    const support = { ...hello, capabilities: [...hello.capabilities, "workspace.suspend", "workspace.resume"] };
+    answers["conversation.set_inbox_pin"] = async ({ pinned }) => ({ agent_id: AGENT, ...(pinned && { inbox_pinned_at: pinTime }) });
+    answers["tasks.set_inbox_pin"] = async ({ pinned }) => ({ task: pinned ? { ...task, inbox_pinned_at: pinTime } : task });
+    await boot({ hello: support, workspace: { status: "suspended" }, task });
+    for (const [action, group, stamp] of [["pin", "pinned", pinTime], ["unpin", "unread", undefined]]) {
+      for (const [key, read] of [[AGENT_KEY, cachedAgent], [TASK_KEY, cachedTask]]) {
+        await choose(key, action);
+        await vi.waitFor(async () => {
+          expect((await read()).inbox_pinned_at).toBe(stamp);
+          expect(groupOf(key)).toBe(group);
+        }, WAIT);
+      }
+      expect(unreadTotal).toBe(5);
+    }
+    expect(sent("conversation.set_inbox_pin").map(params => params.pinned)).toEqual([true, false]);
+    expect(sent("tasks.set_inbox_pin").map(params => params.pinned)).toEqual([true, false]);
+    expect(sent("workspace.resume")).toEqual([]);
+  });
 
   it("projects a pending task pin, then caches both answers without changing activity or unread", async () => {
     const reply = Promise.withResolvers();
@@ -422,7 +443,7 @@ describe("Inbox pins", () => {
   });
 
   it("offers no pin on older devices", async () => {
-    await boot({ hello: { ...hello, api_version: "3.90.0" } });
+    await boot({ hello: { ...hello, api_version: "3.91.0" } });
     for (const key of [TASK_KEY, AGENT_KEY]) expect(shownActions(key)).not.toContain("pin");
   });
 });

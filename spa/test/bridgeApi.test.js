@@ -149,7 +149,7 @@ describe("adapter selection", () => {
       alerts: { v1: false, snooze: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
-      workspaces: { measureSizes: false, setLocked: false },
+      workspaces: { measureSizes: false, setLocked: false, suspends: false },
       webhooks: { v1: false },
       rift: { install: false },
     });
@@ -597,9 +597,9 @@ it("requires both API 3.90 or later and the named setup capability", () => {
   expect(supports([])).toBe(false);
 });
 
-it("requires both 3.91 and inbox.pin", () => {
+it("requires both 3.92 and inbox.pin", () => {
   const pins = (api_version, capabilities) => v1.capabilitiesOf({ api_version, capabilities }).inbox.pin;
-  expect(pins("3.90.0", ["inbox.pin"])).toBe(false);
-  expect(pins("3.91.0", [])).toBe(false);
-  expect(pins("3.91.0", ["inbox.pin"])).toBe(true);
+  expect(pins("3.91.0", ["inbox.pin"])).toBe(false);
+  expect(pins("3.92.0", [])).toBe(false);
+  expect(pins("3.92.0", ["inbox.pin"])).toBe(true);
 });

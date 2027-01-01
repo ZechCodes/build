@@ -1009,7 +1009,7 @@ pub struct TaskView {
     /// Since 3.50.0. When Build marked this open task stalled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
-    /// Since 3.91.0 (`inbox.pin`). Omitted when unpinned.
+    /// Since 3.92.0 (`inbox.pin`). Omitted when unpinned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_pinned_at: Option<String>,
     /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
@@ -1349,7 +1349,7 @@ pub struct TaskSummaryReviewView {
 pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
-    /// Since 3.91.0 (`inbox.pin`). Omitted when unpinned.
+    /// Since 3.92.0 (`inbox.pin`). Omitted when unpinned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_pinned_at: Option<String>,
     /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,

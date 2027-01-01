@@ -27,10 +27,14 @@ import { BRIDGE_EPOCH, CHALLENGE, voiceFrame, voicePeer } from "./voicePeerFixtu
 vi.mock("../src/core/notify.js", async (original) => ({ ...await original(), notifyUpdate: vi.fn(() => () => {}) }));
 
 const DEVICE = "dev-a";
+// These sessions stay sealed from end to end, as with every bridge that offers
+// nothing else. peerVoicePlain.test.js has the ones that do not.
+const { payload_protocols: _plain, ...sealedChannel } = offered.voice_datachannel;
 const greeting = {
-  bridge_epoch: BRIDGE_EPOCH, journal_incarnation: "journal-1", ...offered,
+  bridge_epoch: BRIDGE_EPOCH, journal_incarnation: "journal-1", ...offered, voice_datachannel: sealedChannel,
   capabilities: ["bridge.epoch", ...offered.capabilities],
 };
+const sealedPeer = { ...serviceContract.greetings.peer_only, voice_datachannel: sealedChannel };
 const silence = new Uint8Array(1920);
 const recorded = { get at() { return performance.now(); }, end: 7 };
 const silenceDelta = btoa(String.fromCharCode(...silence));
@@ -72,7 +76,7 @@ function start(session, options = {}) {
 }
 
 it.each([true, false])("includes opt-in only in a capable sealed, bound Start (capability %s)", async (capable) => {
-  const offered = serviceContract.greetings.peer_only;
+  const offered = sealedPeer;
   const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
     capabilities: ["bridge.epoch", ...offered.capabilities, ...(capable ? ["voice.debug.v1"] : [])] });
   const { binding, service_id: serviceId } = serviceContract.start.proof;
@@ -102,7 +106,7 @@ async function admit(peer, from = 0) {
 }
 
 it.each(["stop", "revoke"])("seals a deliberate debug %s before closing the peer session", async (reason) => {
-  const offered = serviceContract.greetings.peer_only;
+  const offered = sealedPeer;
   const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
     capabilities: ["bridge.epoch", ...offered.capabilities, "voice.debug.v1"] });
   const { binding, service_id: serviceId } = serviceContract.start.proof;
@@ -136,7 +140,7 @@ async function talking(options) {
 }
 
 it("puts the selected service in the sealed peer proof and reports binding refusal", async () => {
-  const offered = serviceContract.greetings.peer_only;
+  const offered = sealedPeer;
   const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
     capabilities: ["bridge.epoch", ...offered.capabilities] });
   const { binding, service_id: serviceId } = serviceContract.start.proof;

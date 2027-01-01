@@ -111,6 +111,12 @@ impl AppState {
         workspace_id: &str,
     ) -> Option<(WorkspaceBoundary, impl FnOnce() -> Budget)> {
         let workspace = self.workspaces.get(workspace_id)?;
+        // A reclaim sweep can still keep the newer result of an on-demand walk.
+        if workspace.suspension.is_some()
+            || self.workspace_claims.suspension_contains(&workspace.root)
+        {
+            return None;
+        }
         let boundary = self.workspace_boundary(workspace)?;
         let policy = self.reclaim_policy_now();
         let stop = Arc::clone(&self.reclaim_stop);

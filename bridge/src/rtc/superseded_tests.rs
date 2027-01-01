@@ -31,7 +31,7 @@ async fn offered(
 ) -> Arc<RecordingPeer> {
     let (peers, sender) = (Arc::clone(peers), sender.clone());
     let session_id = sender.session_id().to_string();
-    tokio::task::spawn_blocking(move || peers.offer_with_client("v=0", &[], sender, hint))
+    tokio::task::spawn_blocking(move || peers.offer_with_client("v=0", &[], sender, hint, None))
         .await
         .unwrap()
         .unwrap();
@@ -252,7 +252,7 @@ async fn an_offer_whose_peer_is_closed_mid_answer_answers_through_a_fresh_peer()
     let first = {
         let (peers, old_sender) = (peers.clone(), old_sender.clone());
         tokio::task::spawn_blocking(move || {
-            peers.offer_with_client("v=0", &[], old_sender, Some(client))
+            peers.offer_with_client("v=0", &[], old_sender, Some(client), None)
         })
     };
     gate.wait_until_answering().await;
@@ -264,14 +264,14 @@ async fn an_offer_whose_peer_is_closed_mid_answer_answers_through_a_fresh_peer()
     let restart = {
         let (peers, old_sender) = (peers.clone(), old_sender.clone());
         tokio::task::spawn_blocking(move || {
-            peers.offer_with_client("v=1", &[], old_sender, Some(client))
+            peers.offer_with_client("v=1", &[], old_sender, Some(client), None)
         })
     };
     gate.wait_until_answering().await;
     let newer = {
         let peers = peers.clone();
         tokio::task::spawn_blocking(move || {
-            peers.offer_with_client("v=0", &[], session("new"), Some(client))
+            peers.offer_with_client("v=0", &[], session("new"), Some(client), None)
         })
     };
     old.closed().await;
@@ -318,6 +318,7 @@ pub(super) fn webrtc_peer(session_id: &str) -> WebrtcPeer {
         voice: None,
         peer_voice: Mutex::default(),
         peer_assets: Mutex::default(),
+        payloads: OnceLock::new(),
     }
 }
 

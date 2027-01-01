@@ -282,6 +282,8 @@ const WRITE_METHODS: &[&str] = &[
     "workspace.measure_sizes",
     "project.measure_disk",
     "workspace.reclaim",
+    "workspace.resume",
+    "workspace.suspend",
     "workspace.remove_directory",
     "workspace.rename",
     "workspace.retry",

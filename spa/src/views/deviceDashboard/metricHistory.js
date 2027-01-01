@@ -28,7 +28,10 @@ const MARKUP = `
     <span><i class="mh-swatch mh-gap"></i>No readings</span>
   </p>
   <div class="mh-charts"></div>
-  <p class="mh-drives" hidden>Drives are read only while someone is looking at this device, so gaps are normal.</p>`;
+  <p class="mh-drives" hidden>
+    Build reads drives when someone views device usage and, if the bridge supports background readings, every 5 minutes while agents are working.
+    Gaps show periods without readings.
+  </p>`;
 
 /**
  * Mount the section in `host`. `range` is the one the address names;

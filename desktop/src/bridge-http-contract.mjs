@@ -212,6 +212,7 @@ export function buildRoute(manifest, operationId, params) {
 // alert or voice operations.
 const optionalOperations = new Set([
   "conversation_set_inbox_pin", "tasks_set_inbox_pin",
+  "workspace_resume", "workspace_suspend",
   "connections_setup",
   "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds", "tasks_dismiss_ask",
   "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics",

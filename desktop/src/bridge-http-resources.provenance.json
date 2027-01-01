@@ -1,12 +1,12 @@
 {
-  "sourceTask": 948,
-  "sourceCommit": "75a677d184b0d799aa9be26d9b03ee9f75ae9627",
+  "sourceTask": 2196,
+  "sourceCommit": "60f2d0303c902e091fcf03b043a7b4135335cd0d",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "1495b7af08f98ba2e895e8bf1e97c4f5053a2c85e4464058b48e0aa153fe1432",
+  "sha256": "9151571d2fc4e56ed6026285a57865d8a4ea2e0d5c71c278d85872c8b803e6bc",
   "predecessor": {
     "sourceTask": 895,
     "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
     "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17"
   },
-  "scope": "#948 adds optional Inbox pin writes for agents and tasks."
+  "scope": "#2196 adds optional workspace suspension and resume."
 }

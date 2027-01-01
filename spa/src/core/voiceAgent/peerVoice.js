@@ -94,13 +94,13 @@ function handshaken(work, signal) {
 /** Open one voice session over `line`. Being on this peer grants nothing: the
  * bridge's challenge is answered with everything the session is for, naming the
  * bridge process this page was greeted by. */
-export async function openPeerVoice({ line, deviceId, sessionId, bridgeEpoch, signal, isCurrent, tools, selection, ...session }) {
+export async function openPeerVoice({ line, deviceId, sessionId, bridgeEpoch, signal, isCurrent, tools, selection, payloadProtocol, ...session }) {
   const socket = new PeerVoiceSocket(line, randomPeerToken());
   try {
     const { challenge, bridge_epoch, peer } = await handshaken(line.opened().then(() => socket.begin()), signal);
     if (!isCurrent() || bridge_epoch !== bridgeEpoch) throw new Error("scope_ended");
     socket.prove({ role: "voice", device_id: deviceId, session_id: sessionId, bridge_epoch, challenge, peer, ...selection,
-      ...(tools && { tools }) });
+      ...(tools && { tools }), ...(payloadProtocol && { payload_protocol: payloadProtocol }) });
     return await attachVoiceSocket(socket, { signal, isCurrent, tools, selection, ...session, localDebug: selection?.local_debug === true });
   } catch (error) {
     socket.close();

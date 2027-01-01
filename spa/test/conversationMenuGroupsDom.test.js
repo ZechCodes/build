@@ -223,7 +223,7 @@ it("gives the selected agent a distinct Inbox pin beside the conversation menu",
   const pin = () => panel().querySelector(".rail-head [data-inbox-pin]");
   await mountWorkspaceRail();
   expect(pin()).toBeNull();
-  await greetBridge(async () => ({ push_events: true, api_version: "3.91.0", capabilities: ["inbox.pin"] }), { deviceId: DEVICE_ID });
+  await greetBridge(async () => ({ push_events: true, api_version: "3.92.0", capabilities: ["inbox.pin"] }), { deviceId: DEVICE_ID });
   await vi.waitFor(() => expect(pin()?.getAttribute("aria-pressed")).toBe("false"));
   expect(pin().querySelector("svg").innerHTML).not.toBe(panel().querySelector(".pinbtn svg").innerHTML);
   pin().click();

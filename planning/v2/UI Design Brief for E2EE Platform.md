@@ -310,6 +310,19 @@ centered with Ctrl+K or ⌘K (#234).
 
 ---
 
+### Workspace suspension (#2196)
+
+The Workspaces section of Project settings and Workspace settings offer
+Suspend on managed workspaces when the device supports it. Confirming shows
+the workspace name, its measured size and what will be kept. If the bridge
+finds blockers, the page lists each affected folder and how to clear it.
+
+The rail and Workspace settings retain the same conversation while the
+checkout is suspended. The management row shows Suspended, bytes freed and
+bytes kept, with a Resume button. Resume restores the checkout at its
+original paths. Direct messages and task assignments resume it before delivery;
+task notices stay queued until it is back.
+
 ## 1. The Experience in One Paragraph
 
 Build should feel like reviewing work, not watching work. The user's time goes to two surfaces — a plan they're shaping and a diff they're judging — connected by stretches where Build is silent and the user is living their life. The terminal exists everywhere and announces itself nowhere: one gesture away from any screen, never the default view, never required for the happy path. If the design is right, a user ships a feature from their phone at the playground without ever seeing a terminal — and a power user who *wants* the terminal never feels it's been hidden from them.

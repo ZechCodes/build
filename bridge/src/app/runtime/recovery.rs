@@ -586,7 +586,8 @@ impl AppState {
             isolation,
             repo_location: self.recovery_repo_location(&record.project_path),
             project_owner: self.is_project_scratch(&record.project_path, &active.worktree.path),
-            checkout_away: self.workspaces.storage_away(&active.worktree.path),
+            checkout_away: self.workspaces.storage_away(&active.worktree.path)
+                || self.suspended_workspace_at(&active.worktree.path).is_some(),
         }
     }
 
@@ -944,6 +945,7 @@ impl AppState {
                     && matches!(active.worktree.path.try_exists(), Ok(false))
                     && !self.is_project_conversation_owner(run_id)
                     && !self.workspaces.storage_away(&active.worktree.path)
+                    && self.suspended_workspace_at(&active.worktree.path).is_none()
             })
             .map(|(run_id, active)| self.vanished_query(run_id, active))
             .collect();
@@ -1007,6 +1009,7 @@ impl AppState {
             if self.runs.get(&run_id).is_none_or(|active| {
                 !matches!(active.worktree.path.try_exists(), Ok(false))
                     || self.workspaces.storage_away(&active.worktree.path)
+                    || self.suspended_workspace_at(&active.worktree.path).is_some()
             }) || self.is_project_conversation_owner(&run_id)
             {
                 continue;

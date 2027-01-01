@@ -859,27 +859,99 @@ fn this_machine_answers_for_a_real_directory() {
 }
 
 #[test]
-fn drives_enter_history_only_when_someone_asks_for_them() {
+fn background_drive_samples_follow_new_roots_and_share_history_with_live_reads() {
     let directory = tempfile::tempdir().unwrap();
     let fake = Fake::new(MOUNTINFO);
     let service = service(&fake).with_history_in(directory.path());
-    let kinds = || -> HashSet<String> {
-        let series = service.history(HistoryRange::Hour).series;
-        series.into_iter().map(|series| series.id).collect()
-    };
-    service.sample();
-    assert_eq!(kinds(), HashSet::from(["memory".to_string()]));
-    assert!(fake.state.lock().unwrap().probes.is_empty());
+    let start = Instant::now();
+    let system = [root("/srv/build", Holds::BuildData)];
+    let projects = [root("/home/dev/Projects/app", Holds::Projects)];
 
-    let read = service.read(&roots());
-    let mut expected: HashSet<_> = read
-        .disks
-        .drives
-        .into_iter()
-        .map(|drive| drive.id)
-        .collect();
-    expected.insert("memory".into());
-    assert_eq!(kinds(), expected);
+    service.sample_drives_at(&system, start);
+    let history = service.history(HistoryRange::Hour);
+    assert_eq!(history.series.len(), 1);
+    assert_eq!(history.series[0].label, "System drive");
+    assert_eq!(history.series[0].points[0].samples, 1);
+
+    let live = service.read_at(&system, start + Duration::from_secs(1));
+    let id = &history.series[0].id;
+    assert_eq!(&live.disks.drives[0].id, id);
+    assert_eq!(fake.probes("/"), 1);
+    let history = service.history(HistoryRange::Hour);
+    let drive = history
+        .series
+        .iter()
+        .find(|series| &series.id == id)
+        .unwrap();
+    assert_eq!(drive.points[0].samples, 1);
+
+    service.sample_drives_at(&projects, start + DRIVE_SAMPLE_INTERVAL);
+    let history = service.history(HistoryRange::Hour);
+    assert!(history.series.iter().any(|series| &series.id == id));
+    assert!(history
+        .series
+        .iter()
+        .any(|series| series.label == "Fast disk"));
+}
+
+#[test]
+fn a_recent_live_sample_sets_the_background_deadline() {
+    let fake = Fake::new(MOUNTINFO);
+    let monitor = monitor(&fake);
+    let start = Instant::now();
+    let system = [root("/srv/build", Holds::BuildData)];
+
+    monitor.read(&system, start);
+    let (due, reading) = monitor.sample(&system, start + Duration::from_secs(3));
+    assert_eq!(due, start + DRIVE_SAMPLE_INTERVAL);
+    assert!(reading.is_none());
+    assert_eq!(fake.probes("/"), 1);
+
+    let (_, reading) = monitor.sample(&system, due);
+    assert!(reading.is_some());
+    assert_eq!(fake.probes("/"), 2);
+}
+
+#[test]
+fn a_live_read_uses_the_snapshot_while_a_background_probe_is_hung() {
+    let fake = Fake::new(MOUNTINFO);
+    let monitor = monitor(&fake);
+    let roots = [root("/linked/project", Holds::Projects)];
+    fake.set(|state| {
+        state
+            .links
+            .insert(roots[0].path.clone(), "/home/dev/Projects/app".into());
+    });
+    let start = Instant::now();
+    assert_eq!(monitor.read(&roots, start).drives[0].used_bytes, Some(0));
+    fake.set(|state| {
+        state.hung.insert("/home/dev/Projects".into());
+    });
+    let now = start + DRIVE_SAMPLE_INTERVAL;
+    std::thread::scope(|scope| {
+        scope.spawn(|| monitor.sample(&roots, now));
+        let (guard, _) = fake
+            .changed
+            .wait_timeout_while(fake.state.lock().unwrap(), WORKER_TIMEOUT, |state| {
+                state.probes.len() < 2
+            })
+            .unwrap();
+        let started = guard.probes.len() == 2;
+        drop(guard);
+
+        let (send, receive) = std::sync::mpsc::channel();
+        let monitor = &monitor;
+        let roots = &roots;
+        scope.spawn(move || send.send(monitor.read(roots, now)).unwrap());
+        let live = receive.recv_timeout(Duration::from_secs(1));
+        fake.set(|state| state.hung.clear());
+
+        assert!(started);
+        let read = live.expect("a live read must return while the background probe is blocked");
+        assert_eq!(read.drives[0].status, DriveStatus::Slow);
+        assert_eq!(read.drives[0].used_bytes, Some(0));
+        assert_eq!(fake.probes("/home/dev/Projects"), 2);
+    });
 }
 
 #[test]

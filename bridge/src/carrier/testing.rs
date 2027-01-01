@@ -17,6 +17,46 @@ use super::{
 };
 use crate::transport::{self, Envelope, Frame, FrameFields, OuterFields, SessionInit};
 
+/// One client's end of a wire: what the device pushes, and what reads it, the
+/// session key of a sealed wire or the binding of a clear one.
+#[cfg(test)]
+pub(crate) type Wire = (
+    SessionSender,
+    mpsc::UnboundedReceiver<OutboundEnvelope>,
+    String,
+);
+
+#[cfg(test)]
+pub(crate) fn sealed_wire(session_id: &str) -> Wire {
+    SessionSender::observable(session_id)
+}
+
+/// Run each listed `fn(fn(&str) -> Wire)` as one test per kind of wire, so what
+/// is promised of a sealed channel is held of a clear one.
+#[cfg(test)]
+macro_rules! on_each_wire {
+    ([$($test:ident),* $(,)?] async [$($waits:ident),* $(,)?]) => {
+        on_each_wire!(@on sealed, $crate::carrier::testing::sealed_wire,
+            [$($test),*] [$($waits),*]);
+        on_each_wire!(@on unsealed, $crate::carrier::SessionSender::observable_clear,
+            [$($test),*] [$($waits),*]);
+    };
+    (@on $wire:ident, $open:path, [$($test:ident),*] [$($waits:ident),*]) => {
+        mod $wire {
+            $(#[test]
+            fn $test() {
+                super::$test($open);
+            })*
+            $(#[tokio::test]
+            async fn $waits() {
+                super::$waits($open).await;
+            })*
+        }
+    };
+}
+#[cfg(test)]
+pub(crate) use on_each_wire;
+
 /// The synthetic device identity shared by the browser and relay fixtures.
 pub const DEVICE_ID: &str = "dev-1";
 

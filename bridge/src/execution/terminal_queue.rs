@@ -1,4 +1,4 @@
-//! One terminal attachment's encrypted output, including the frame the
+//! One terminal attachment's output on the wire, sealed or not, including the frame the
 //! writer is sending. At EOF the pump no longer ticks, so the last frame
 //! can notify the screen once. A stalled writer holds no waiting task.
 

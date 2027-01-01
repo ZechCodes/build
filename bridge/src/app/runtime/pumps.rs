@@ -14,7 +14,7 @@ use crate::timing::{FrameTimer, LockedFor, LoggedAppLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 #[cfg(test)]
 pub(in crate::app) mod activity_probe;
@@ -216,14 +216,23 @@ impl StatusPump {
                 return false;
             }
             let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
+            let stream_open = app.session_registry.agent_stream_is_open(&self.key);
+            if stream_open {
+                // A superseded execution can still be working on its old
+                // tab, even though its reports cannot settle the new turn.
+                state.tabs().working_turns().observe_native(
+                    &self.key,
+                    &instance.id,
+                    snapshot,
+                    false,
+                );
+            }
             if !app.session_registry.accepts_status_from(instance, ended) {
                 return !ended;
             }
             // The stream can close while an observed Working snapshot waits
             // for the app mutex. The retained tab still matches the instance.
-            if matches!(snapshot.status, AgentStatus::Working)
-                && !app.session_registry.agent_stream_is_open(&self.key)
-            {
+            if matches!(snapshot.status, AgentStatus::Working) && !stream_open {
                 return true; // The final status may still carry a usage limit or refusal.
             }
             let owner = &instance.entity_id;
@@ -532,12 +541,17 @@ pub(in crate::app) fn spawn_tab_pump(
     let state = Arc::clone(state);
     runtime.spawn(async move {
         screen.restart();
+        let (mut legacy_work, mut deliveries) =
+            LegacyTerminalWork::new(&state, &key, instance.as_ref(), session.as_ref());
         let mut flush = tokio::time::interval(Duration::from_millis(TERM_FLUSH_MS));
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let still_open = tokio::select! {
                 recv = rx.recv() => match recv {
-                    Ok(chunk) => screen.feed(&chunk),
+                    Ok(chunk) => {
+                        legacy_work.painted(&state, &key);
+                        screen.feed(&chunk)
+                    }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => {
                         off_the_workers(move || {
@@ -547,6 +561,14 @@ pub(in crate::app) fn spawn_tab_pump(
                         return;
                     }
                 },
+                delivered = terminal_delivered(&mut deliveries) => {
+                    legacy_work.delivered(delivered);
+                    continue;
+                }
+                _ = legacy_work.deadline() => {
+                    legacy_work.expire(&state, &key);
+                    continue;
+                }
                 _ = flush.tick() => screen.flush(),
             };
             if !still_open {
@@ -554,6 +576,90 @@ pub(in crate::app) fn spawn_tab_pump(
             }
         }
     });
+}
+
+/// Plain PTYs use the same last-paint window as their existing work estimate.
+/// Extend it from bytes the pump already receives and wake once when it quiets.
+struct LegacyTerminalWork<'a> {
+    instance: Option<&'a SessionInstance>,
+    until: Option<tokio::time::Instant>,
+}
+
+type TerminalDeliveries = watch::Receiver<Option<tokio::time::Instant>>;
+
+impl<'a> LegacyTerminalWork<'a> {
+    fn new(
+        state: &AppMutex,
+        key: &TabKey,
+        instance: Option<&'a SessionInstance>,
+        session: &dyn AgentSession,
+    ) -> (Self, Option<TerminalDeliveries>) {
+        let instance = instance.filter(|_| !session.reports_turn_ends());
+        let mut deliveries = instance.and_then(|instance| {
+            state
+                .tabs()
+                .working_turns()
+                .terminal_deliveries(key, &instance.id)
+        });
+        let mut work = Self {
+            instance,
+            until: None,
+        };
+        if let Some(deliveries) = &mut deliveries {
+            work.delivered(*deliveries.borrow_and_update());
+        }
+        (work, deliveries)
+    }
+
+    fn delivered(&mut self, at: Option<tokio::time::Instant>) {
+        if let Some(at) = at {
+            let until = at + crate::pty::AGENT_WORKING_WINDOW;
+            self.until = Some(self.until.map_or(until, |old| old.max(until)));
+        }
+    }
+
+    fn painted(&mut self, state: &AppMutex, key: &TabKey) {
+        let Some(instance) = self.instance else {
+            return;
+        };
+        if self.until.is_some()
+            || state
+                .tabs()
+                .working_turns()
+                .terminal_painted(key, &instance.id)
+        {
+            self.delivered(Some(tokio::time::Instant::now()));
+        }
+    }
+
+    async fn deadline(&self) {
+        match self.until {
+            Some(until) => tokio::time::sleep_until(until).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn expire(&mut self, state: &AppMutex, key: &TabKey) {
+        if let Some((instance, until)) = self.instance.zip(self.until.take()) {
+            state
+                .tabs()
+                .working_turns()
+                .terminal_quiet(key, &instance.id, until);
+        }
+    }
+}
+
+async fn terminal_delivered(
+    deliveries: &mut Option<TerminalDeliveries>,
+) -> Option<tokio::time::Instant> {
+    let Some(watch) = deliveries else {
+        return std::future::pending().await;
+    };
+    if watch.changed().await.is_err() {
+        *deliveries = None;
+        return None;
+    }
+    *watch.borrow_and_update()
 }
 
 /// Whether the tab at `key` is still the one `session` was pumped for.
@@ -1020,6 +1126,12 @@ impl ActivityPump {
         // turn.
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return;
+        }
+        if let Some(snapshot) = &final_status {
+            state
+                .tabs()
+                .working_turns()
+                .observe_native(&self.key, &instance.id, snapshot, true);
         }
         let Some(unanswered_call_sequences) = s.session_registry.end_agent_stream_if_current(
             &self.key,

@@ -23,11 +23,11 @@
     "capabilities": ["agents.projectWorkerSurfaces"]
   },
   "inbox_pin": {
-    "since": "3.91.0",
+    "since": "3.92.0",
     "capabilities": ["inbox.pin"]
   },
   "result": {
-    "api_version": "3.91.0",
+    "api_version": "3.92.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -388,9 +388,11 @@
       "workspace.reclaim",
       "workspace.remove_directory",
       "workspace.rename",
+      "workspace.resume",
       "workspace.retry",
       "workspace.set_compaction",
       "workspace.set_locked",
+      "workspace.suspend",
       "workspaces.lifecycle",
       "workspaces.reclaimBranches",
       "worktree.diff",

@@ -292,8 +292,10 @@ async function mintAppSession(deviceId, rendezvous, authority) {
       rendezvous,
       transport,
       deviceId,
-      // One device's offline state pauses one device's calls.
-      isPaused: () => contextFor(deviceId)?.offline === true,
+      // Automatic needs a verified greeting before the new session can make
+      // the device available. User calls stay paused until adoption.
+      isPaused: (method) => contextFor(deviceId)?.offline === true
+        && !(method === "session.hello" && authority.provisional()),
       // The only carrier this session ever had has gone (rule 3's `lost`).
       onLost: () => {
         if (authority.current()) authority.lose();
@@ -441,6 +443,7 @@ async function connectOverChannels(deviceId, attempt, candidate, preloadIce) {
       && deviceContextIdentity(deviceId) === contextIdentity
       && dialSelectionKey(deviceId) === key
       && (lifetime?.current() ?? attempt.isCurrent()),
+    provisional: () => Boolean(candidate) && !lifetime && authority.current(),
     adopted: () => Boolean(lifetime) && authority.current(),
     lose: () => lifetime && loseEstablishedConnection(deviceId, lifetime),
   };

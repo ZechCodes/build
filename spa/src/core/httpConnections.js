@@ -133,6 +133,9 @@ export function chooseAutomaticRoute(deviceId, selection, route) {
 export async function rememberAutomaticRoute(deviceId, route) {
   const device = listedDevice(deviceId);
   if (!device || !runtime?.current() || deviceTransportFor(deviceId).key !== route.key) return;
+  // The WebRTC-only plan skips the race. Record its winner too so that
+  // receiving the first Direct address preserves the live connection.
+  if (route.automaticKey && !route.automaticRoutes) runtime.history.choose(device, route, route);
   if (route.kind === "webrtc" || route.source === "direct") await runtime.history.remember(device, route);
 }
 

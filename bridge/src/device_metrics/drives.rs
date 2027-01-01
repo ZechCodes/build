@@ -7,7 +7,7 @@
 use super::mounts::{DriveKey, Mount, MountTable};
 use super::{
     DiskReadings, DriveReading, DriveStatus, Holds, Machine, Space, StorageRoot, Unavailable,
-    REUSE_FOR,
+    DRIVE_SAMPLE_INTERVAL, REUSE_FOR,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -35,7 +35,7 @@ struct Shared {
 #[derive(Default)]
 struct State {
     started: Option<Instant>,
-    refreshing: bool,
+    refreshing: Option<Refresh>,
     resolving: bool,
     paths: HashMap<PathBuf, Resolved>,
     homes: HashMap<PathBuf, Home>,
@@ -43,6 +43,12 @@ struct State {
     listed: Vec<DriveKey>,
     partial: bool,
     unavailable: Option<Unavailable>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refresh {
+    OnDemand,
+    Background,
 }
 
 /// What a storage root's path led to.
@@ -120,18 +126,53 @@ impl DriveMonitor {
     pub fn read(&self, roots: &[StorageRoot], now: Instant) -> DiskReadings {
         let mut state = self.shared.state.lock().unwrap();
         let recent = |started| now.saturating_duration_since(started) < REUSE_FOR;
-        if state.refreshing {
-            // Another request is already doing this; its answer is as good.
-            let wait = self.paths_wait + self.drives_wait;
-            state = self.wait_while(state, wait, |state| state.refreshing);
-        } else if !state.started.is_some_and(recent) {
-            state.started = Some(now);
-            state.refreshing = true;
-            state = self.refresh(state, roots);
-            state.refreshing = false;
-            self.shared.changed.notify_all();
+        match state.refreshing {
+            // A background refresh must never make a live request wait.
+            Some(Refresh::Background) => {}
+            Some(Refresh::OnDemand) => {
+                let wait = self.paths_wait + self.drives_wait;
+                state = self.wait_while(state, wait, |state| {
+                    state.refreshing == Some(Refresh::OnDemand)
+                });
+            }
+            None if !state.started.is_some_and(recent) => {
+                state = self.refresh_from(state, roots, now, Refresh::OnDemand);
+            }
+            None => {}
         }
         state.readings()
+    }
+
+    /// Share the live reader's probe and rate limit background refreshes even
+    /// when a client has just taken a sample. Return when another is due.
+    pub fn sample(&self, roots: &[StorageRoot], now: Instant) -> (Instant, Option<DiskReadings>) {
+        let state = self.shared.state.lock().unwrap();
+        if let Some(next) = state.started.map(|start| start + DRIVE_SAMPLE_INTERVAL) {
+            if now < next {
+                return (next, None);
+            }
+        }
+        let next = now + DRIVE_SAMPLE_INTERVAL;
+        if state.refreshing.is_some() {
+            return (next, None);
+        }
+        let state = self.refresh_from(state, roots, now, Refresh::Background);
+        (next, Some(state.readings()))
+    }
+
+    fn refresh_from<'a>(
+        &'a self,
+        mut state: MutexGuard<'a, State>,
+        roots: &[StorageRoot],
+        now: Instant,
+        source: Refresh,
+    ) -> MutexGuard<'a, State> {
+        state.started = Some(now);
+        state.refreshing = Some(source);
+        state = self.refresh(state, roots);
+        state.refreshing = None;
+        self.shared.changed.notify_all();
+        state
     }
 
     fn refresh<'a>(
@@ -144,7 +185,10 @@ impl DriveMonitor {
             self.shared.resolve_paths(&mut state, roots);
             state = self.wait_while(state, self.paths_wait, |state| state.resolving);
         }
-        let Some(table) = self.shared.machine.mounts() else {
+        drop(state);
+        let table = self.shared.machine.mounts();
+        let mut state = self.shared.state.lock().unwrap();
+        let Some(table) = table else {
             state.unavailable = Some(Unavailable::ReadFailed);
             return state;
         };

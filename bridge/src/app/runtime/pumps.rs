@@ -1,6 +1,7 @@
 use super::agents::records::record_activity_in;
 use super::agents::scoped::spawn::{assert_agent, device};
 use super::sessions::SessionEndReason;
+use crate::app::device_metrics::NativeTurn;
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     off_the_workers, record_activity, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic,
@@ -98,6 +99,7 @@ pub(in crate::app) fn spawn_status_pump(
         recorded_context_reset_count: 0,
         recorded_completed_success_count: 0,
         recorded_turn_end_count: 0,
+        disk_turn: NativeTurn::default(),
         recorded_turn_open: None,
         recorded_working: false,
         carries_restart_clock: None,
@@ -132,6 +134,7 @@ struct StatusPump {
     recorded_context_reset_count: u64,
     recorded_completed_success_count: u64,
     recorded_turn_end_count: u64,
+    disk_turn: NativeTurn,
     recorded_turn_open: Option<bool>,
     recorded_working: bool,
     carries_restart_clock: Option<bool>,
@@ -283,6 +286,14 @@ impl StatusPump {
                 &instance.agent_id,
                 &mut self.recorded_turn_end_count,
                 snapshot.ended_turn_count,
+            );
+            self.disk_turn.observe(
+                state.tabs().working_turns(),
+                &self.key,
+                &instance.id,
+                snapshot,
+                working_changed || turn_open_changed,
+                turn_ended,
             );
             let retry_deferred = usage_limit_moved
                 || match snapshot.status {
@@ -532,12 +543,16 @@ pub(in crate::app) fn spawn_tab_pump(
     let state = Arc::clone(state);
     runtime.spawn(async move {
         screen.restart();
+        let mut legacy_work = LegacyTerminalWork::new(instance.as_ref(), session.as_ref());
         let mut flush = tokio::time::interval(Duration::from_millis(TERM_FLUSH_MS));
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let still_open = tokio::select! {
                 recv = rx.recv() => match recv {
-                    Ok(chunk) => screen.feed(&chunk),
+                    Ok(chunk) => {
+                        legacy_work.painted(&state, &key);
+                        screen.feed(&chunk)
+                    }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => {
                         off_the_workers(move || {
@@ -547,6 +562,10 @@ pub(in crate::app) fn spawn_tab_pump(
                         return;
                     }
                 },
+                _ = legacy_work.deadline() => {
+                    legacy_work.expire(&state, &key);
+                    continue;
+                }
                 _ = flush.tick() => screen.flush(),
             };
             if !still_open {
@@ -554,6 +573,48 @@ pub(in crate::app) fn spawn_tab_pump(
             }
         }
     });
+}
+
+/// Plain PTYs use the same last-paint window as their existing work estimate.
+/// Extend it from bytes the pump already receives and wake once when it quiets.
+struct LegacyTerminalWork<'a> {
+    instance: Option<&'a SessionInstance>,
+    until: Option<tokio::time::Instant>,
+}
+
+impl<'a> LegacyTerminalWork<'a> {
+    fn new(instance: Option<&'a SessionInstance>, session: &dyn AgentSession) -> Self {
+        Self {
+            instance: instance.filter(|_| !session.reports_turn_ends()),
+            until: None,
+        }
+    }
+
+    fn painted(&mut self, state: &AppMutex, key: &TabKey) {
+        let Some(instance) = self.instance else {
+            return;
+        };
+        if self.until.is_some() || state.tabs().terminal_work_started(key, instance) {
+            self.until = Some(tokio::time::Instant::now() + crate::pty::AGENT_WORKING_WINDOW);
+        }
+    }
+
+    async fn deadline(&self) {
+        match self.until {
+            Some(until) => tokio::time::sleep_until(until).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn expire(&mut self, state: &AppMutex, key: &TabKey) {
+        self.until = None;
+        if let Some(instance) = self.instance {
+            state
+                .tabs()
+                .working_turns()
+                .observe(key, &instance.id, false, false);
+        }
+    }
 }
 
 /// Whether the tab at `key` is still the one `session` was pumped for.

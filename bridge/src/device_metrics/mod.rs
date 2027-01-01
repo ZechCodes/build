@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
 /// Keep brief processor peaks even while no client is asking.
 pub const PROCESSOR_SAMPLE_INTERVAL: Duration = processor::SAMPLE_INTERVAL;
+/// One background sample per drive bar in the one-hour history.
+pub(crate) const DRIVE_SAMPLE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// Requests closer together than this share one sample.
 const REUSE_FOR: Duration = Duration::from_secs(2);
 
@@ -151,6 +153,11 @@ pub struct DeviceMetricsService {
     history: Option<MetricHistory>,
 }
 
+pub(crate) struct DriveSample {
+    pub next_at: Instant,
+    pub sampled: bool,
+}
+
 struct Supported {
     machine: Arc<dyn Machine>,
     load: Mutex<load::Load>,
@@ -199,8 +206,7 @@ impl DeviceMetricsService {
     }
 
     /// Keep CPU and memory fresh with no client asking, and write history when
-    /// due, which may block. Drives are left alone, so an idle bridge does not
-    /// wake a sleeping disk.
+    /// due, which may block. Processor and drive sampling run separately.
     pub fn sample(&self) {
         let now = Moment::now();
         if let Some(supported) = &self.supported {
@@ -232,6 +238,23 @@ impl DeviceMetricsService {
             history.record_processor(temperature.as_ref(), clock.as_ref());
         }
         (temperature, clock)
+    }
+
+    /// Sample drives on their own schedule and queue the readings in memory.
+    pub(crate) fn sample_drives(&self, roots: &[StorageRoot]) -> Option<DriveSample> {
+        self.sample_drives_at(roots, Instant::now())
+    }
+
+    fn sample_drives_at(&self, roots: &[StorageRoot], now: Instant) -> Option<DriveSample> {
+        let (supported, history) = self.supported.as_ref().zip(self.history.as_ref())?;
+        let (next_at, reading) = supported.drives.sample(roots, now);
+        if let Some(reading) = &reading {
+            history.record_drives(reading);
+        }
+        Some(DriveSample {
+            next_at,
+            sampled: reading.is_some(),
+        })
     }
 
     /// Past readings. May block on the disk that holds them.

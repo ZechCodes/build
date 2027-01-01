@@ -1,3 +1,7 @@
+/** Display hint only. The hostname says nothing about who terminates HTTPS. */
+export const isTailscaleHostname = (hostname) =>
+  typeof hostname === "string" && /[^.]\.ts\.net$/i.test(hostname);
+
 /** Display the host of an active endpoint without exposing any other URL parts. */
 export function httpEndpointHostname(endpoint) {
   if (!endpoint) return null;

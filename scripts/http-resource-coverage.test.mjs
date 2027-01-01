@@ -656,7 +656,8 @@ const sourceFingerprintParts = {
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   // #956 The ring reads the pinned route and retry reason from the local context.
-  "core/connectionMenuRows.js": ["a3860ea4", "5b9c3ca4", "97f39648", "65830a0c", "a24a1d33", "a5a9e470", "7ce23919", "73dd3886"],
+  // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
+  "core/connectionMenuRows.js": ["d74d52d0", "d9a82ac7", "f2430177", "a55a5129", "eb26bb26", "a5946050", "2eb03a1e", "085a53ce"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
@@ -1146,7 +1147,8 @@ const sourceFingerprintParts = {
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
   // #324: drawn in the dialog's own host; no RPC edge changed.
   // #672: the project list, and its forwarding, moved to views/deviceSettings/projects.js.
-  "views/deviceDashboard/page.js": ["bd76055a", "10342276", "59b624a5", "18b8d058", "3276f0dc", "b56ee5ac", "9dd77724", "fa633ce5"],
+  // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
+  "views/deviceDashboard/page.js": ["b8043d5f", "70ca9a3b", "e7da5de0", "2cff67e8", "69e9dcfb", "61dae176", "23a9894a", "bcaecbff"],
   // #277: names project.measure_disk only to look up support; the walk starts from the reader's press, through core/projectDetails/records.js.
   "views/deviceDashboard/projectDisk.js": ["877119aa", "b69bef74", "2d7d5ea7", "5873c1d6", "1fa3c439", "b8f3df49", "1aa922ca", "892885b8"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.

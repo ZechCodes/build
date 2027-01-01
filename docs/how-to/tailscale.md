@@ -15,7 +15,8 @@ to enter an address or change the bridge settings.
 - **WebRTC** means Build found a direct connection. It could be using Tailscale, your local network or another direct route.
 - **TURN** means a relay carries the encrypted connection. You can keep working. Check again after half a minute.
 - **Transport unknown** means Build can’t tell yet. Check again once the task opens.
-- **Tunnel** means hosted HTTPS. A hostname means personal HTTPS. Neither uses WebRTC for the task.
+- **Tailscale** means Build is using HTTPS at a hostname ending in `.ts.net`. Hover over the label to see the hostname, or open **Connection** to see the full address.
+- **Tunnel** means hosted HTTPS. Other HTTPS connections show the hostname.
 
 To try it away from Wi-Fi, switch your phone to mobile data. Check that
 Tailscale is connected and reopen the task. If it updates, you’re done.
@@ -76,7 +77,7 @@ connection to the bridge while you set this up.
    needed in the app.
 4. Allow local network access if your browser asks. Build checks the
    address from the bridge and from this browser. After registration,
-   choose the address in **Connection** to use it on this browser.
+   choose **Tailscale** in **Connection**. Check the address underneath.
    A saved Direct HTTPS address also becomes available to Automatic on
    your signed-in devices.
 
@@ -146,6 +147,22 @@ those settings and files intact while you might roll back. Versions before
 flag. Versions with only one HTTPS slot cannot read the new profile and
 multi-address settings. Back up `connections.json` privately before using
 those features if you need to restore the previous setup.
+
+## Connect from your phone or laptop
+
+With Tailscale connected, open the device’s **Connection** picker. Choose
+**Tailscale** with your bridge’s address underneath. Open a task and look
+for **Tailscale** beside the computer’s name in the ring menu.
+
+If you use an older bridge with only one address, you can also add it by URL.
+
+1. With Tailscale connected, open the ring in Build. Choose **App settings** → **Devices & keys** → **Add by URL…**.
+2. Enter your full address, including the port, such as `https://bridge.tailNNNN.ts.net:9443`. Press **Verify address**. Allow local network access if your browser asks.
+3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for **Tailscale** beside your computer in the ring menu.
+
+If verification fails, check the full name, port and certificate. If the
+bridge started before Tailscale connected, it retries when the address
+becomes available.
 
 ## Renew the certificate
 

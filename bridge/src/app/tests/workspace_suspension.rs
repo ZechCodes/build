@@ -49,6 +49,10 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
         listed["result"]["workspaces"][0]["status"], "suspended",
         "{listed}"
     );
+    assert_eq!(
+        app.handle(req("workspace.ensure_conversation", params.clone()))["result"]["run_id"],
+        owner["result"]["run_id"]
+    );
 
     let resumed = app.handle(req("workspace.resume", params.clone()));
     assert_eq!(resumed["ok"], true, "{resumed}");
@@ -545,6 +549,46 @@ fn suspension_never_moves_a_git_addition_shared_with_another_workspace() {
     let resumed = app.handle(req("workspace.resume", params));
     assert_eq!(resumed["ok"], true, "{resumed}");
     assert_eq!(git_answer(&shared.path, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn suspension_restores_clean_git_additions_and_keeps_dirty_ones_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let clean_source = init_repo_named(tmp.path(), "clean-addition");
+    let dirty_source = init_repo_named(tmp.path(), "dirty-addition");
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "added-git");
+    for path in [&clean_source, &dirty_source] {
+        let added = app.handle(req(
+            "workspace.add_directory",
+            json!({ "workspace_id": id, "path": path }),
+        ));
+        assert_eq!(added["ok"], true, "{added}");
+    }
+    let row = app.workspaces.get(&id).unwrap().clone();
+    let clean = &row.directories[1].path;
+    let dirty = row.directories[2].path.join("README.md");
+    let head = git_answer(clean, &["rev-parse", "HEAD"]);
+    std::fs::write(&dirty, "uncommitted addition contents").unwrap();
+
+    let params = json!({ "workspace_id": id });
+    let suspended = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert!(!clean.exists());
+    assert_eq!(
+        std::fs::read(&dirty).unwrap(),
+        b"uncommitted addition contents"
+    );
+
+    let resumed = app.handle(req("workspace.resume", params));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(git_answer(clean, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        std::fs::read(&dirty).unwrap(),
+        b"uncommitted addition contents"
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@ type Result<T> = std::result::Result<T, String>;
 pub(crate) struct Suspension {
     transaction: String,
     phase: Phase,
+    area_identity: Option<DiskId>,
     checkouts: Vec<Checkout>,
     pub(crate) space: Space,
 }
@@ -172,6 +173,40 @@ impl Suspension {
         Ok(PathBuf::from(format!(".build-suspension-{id}")))
     }
 
+    fn create_area(&mut self, guard: &ValidatedBoundary) -> Result<()> {
+        let area = self.area()?;
+        guard.suspension_mkdir(&area).map_err(display)?;
+        self.area_identity = Some(DiskId::read(&guard.expected_root().join(area))?);
+        Ok(())
+    }
+
+    fn check_area(&self, guard: &ValidatedBoundary) -> Result<PathBuf> {
+        let area = self.area()?;
+        let expected = self
+            .area_identity
+            .ok_or("Suspension storage identity was never published.")?;
+        require_id(&guard.expected_root().join(&area), expected)?;
+        Ok(area)
+    }
+
+    fn remove_area(&self, guard: &ValidatedBoundary, budget: &Budget) -> Result<()> {
+        let area = self.area()?;
+        if !exists(&guard.expected_root().join(&area))? {
+            return Ok(());
+        }
+        if let Some(expected) = self.area_identity {
+            self.check_area(guard)?;
+            guard
+                .suspension_remove_pinned(&area, budget, expected.device, expected.inode)
+                .map_err(display)?;
+        } else {
+            // A process can stop after mkdir, before recording the inode.
+            // In that window no checkout or saved file can have moved here.
+            guard.suspension_rmdir(&area).map_err(display)?;
+        }
+        Ok(())
+    }
+
     fn lock_reason(&self) -> String {
         format!("Build workspace suspension {}", self.transaction)
     }
@@ -253,6 +288,7 @@ pub(crate) fn inspect(
         record: Suspension {
             transaction: uuid::Uuid::new_v4().to_string(),
             phase: Phase::Suspending,
+            area_identity: None,
             checkouts,
             space,
         },
@@ -381,8 +417,7 @@ impl Prepared {
     ) -> Result<Workspace> {
         let guard = boundary.validate().map_err(display)?;
         let mut row = workspace.clone();
-        let record = self.record;
-        let area = record.area()?;
+        let mut record = self.record;
         // The older manifest reader knows this state and lock. It can still
         // load its siblings and refuses destructive operations on this row.
         row.locked = true;
@@ -399,16 +434,18 @@ impl Prepared {
         row.suspension = Some(record.clone());
         publish(&guard, &row)?;
         let budget = budget(stop);
+        record.create_area(&guard)?;
+        row.suspension = Some(record.clone());
+        publish(&guard, &row)?;
         let result = record.apply_suspend(&guard, &self.inventories, &budget);
         if let Err(error) = result {
             return recover_failure(&guard, row, error);
         }
         set_phase(&mut row, Phase::Suspended);
-        if let Err(error) = publish(&guard, &row) {
-            set_phase(&mut row, Phase::Suspending);
-            return recover_failure(&guard, row, error);
-        }
-        let freed = record.cleanup_discard(&guard, &area, &budget)?;
+        // A sync error can arrive after rename published this commit. In
+        // that case the next opener reads the actual phase and settles it.
+        publish(&guard, &row)?;
+        let freed = record.cleanup_discard(&guard, &budget)?;
         if let Some(saved) = &mut row.suspension {
             saved.space.freed_bytes = freed;
         }
@@ -424,8 +461,7 @@ impl Suspension {
         inventories: &[Inventory],
         budget: &Budget,
     ) -> Result<()> {
-        let area = self.area()?;
-        guard.suspension_mkdir(&area).map_err(display)?;
+        let area = self.check_area(guard)?;
         for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
             let original_path = guard.expected_root().join(&checkout.mount);
             require_id(&original_path, checkout.original)?;
@@ -473,29 +509,38 @@ impl Suspension {
         Ok(())
     }
 
-    fn cleanup_discard(
-        &self,
-        guard: &ValidatedBoundary,
-        area: &Path,
-        budget: &Budget,
-    ) -> Result<u64> {
+    fn cleanup_discard(&self, guard: &ValidatedBoundary, budget: &Budget) -> Result<u64> {
+        let area = self.check_area(guard)?;
         let mut freed: u64 = 0;
         for (index, checkout) in self.checkouts.iter().enumerate() {
-            let discard = slot(area, "discard", index);
+            let discard = slot(&area, "discard", index);
             let Some(id) = DiskId::directory(&guard.expected_root().join(&discard))? else {
                 continue;
             };
             if id != checkout.original {
                 return Err(format!("{} changed while removing staged files. Restore the staged directory before retrying.", discard.display()));
             }
-            freed =
-                freed.saturating_add(guard.suspension_remove(&discard, budget).map_err(display)?);
+            freed = freed.saturating_add(
+                guard
+                    .suspension_remove_pinned(&discard, budget, id.device, id.inode)
+                    .map_err(display)?,
+            );
         }
         Ok(freed)
     }
 
     fn rollback_suspend(&self, guard: &ValidatedBoundary, budget: &Budget) -> Result<()> {
         let area = self.area()?;
+        if self.area_identity.is_none() || !exists(&guard.expected_root().join(&area))? {
+            for checkout in &self.checkouts {
+                require_id(
+                    &guard.expected_root().join(&checkout.mount),
+                    checkout.original,
+                )?;
+            }
+            return self.remove_area(guard, budget);
+        }
+        self.check_area(guard)?;
         for (index, checkout) in self.checkouts.iter().enumerate().rev() {
             let discard = slot(&area, "discard", index);
             let saved = slot(&area, "saved", index);
@@ -510,12 +555,15 @@ impl Suspension {
                     .suspension_move(&discard, &checkout.mount)
                     .map_err(display)?;
             }
+            require_id(
+                &guard.expected_root().join(&checkout.mount),
+                checkout.original,
+            )?;
             checkout.git.unlock(&self.lock_reason())?;
             checkout.git.rollback_branches(&self.transaction)?;
             checkout.git.unprotect(&self.transaction)?;
         }
-        guard.suspension_remove(&area, budget).map_err(display)?;
-        Ok(())
+        self.remove_area(guard, budget)
     }
 }
 
@@ -579,7 +627,7 @@ impl Suspension {
         row: &mut Workspace,
         budget: &Budget,
     ) -> Result<()> {
-        let area = self.area()?;
+        let area = self.check_area(guard)?;
         for (index, checkout) in self.checkouts.iter().enumerate().rev() {
             let scratch = slot(&area, "restore", index);
             let saved = slot(&area, "saved", index);
@@ -609,7 +657,7 @@ impl Suspension {
 
 fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace) -> Result<()> {
     let record = row.suspension.clone().expect("resume has a record");
-    let area = record.area()?;
+    let area = record.check_area(guard)?;
     for (index, checkout) in record.checkouts.iter().enumerate() {
         let scratch = slot(&area, "restore", index);
         guard.suspension_mkdir(&scratch).map_err(display)?;
@@ -691,7 +739,7 @@ fn recover(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget) -> Re
             row = settled_ready(row);
         }
         Phase::Suspended => {
-            let removed = record.cleanup_discard(guard, &record.area()?, budget)?;
+            let removed = record.cleanup_discard(guard, budget)?;
             if removed == 0 {
                 return Ok(row);
             }
@@ -728,9 +776,7 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         checkout.git.unlock(&record.lock_reason())?;
         checkout.git.unprotect(&record.transaction)?;
     }
-    guard
-        .suspension_remove(&record.area()?, budget)
-        .map_err(display)?;
+    record.remove_area(guard, budget)?;
     let ready = settled_ready(row);
     publish(guard, &ready)?;
     Ok(ready)

@@ -65,6 +65,30 @@ impl ValidatedBoundary {
         }
     }
 
+    pub(crate) fn suspension_rmdir(&self, path: &Path) -> io::Result<()> {
+        let (parent, name) = self.suspension_parent(path)?;
+        unlink_child(parent.as_raw_fd(), name, true)?;
+        sync_directory(&parent)
+    }
+
+    pub(crate) fn suspension_remove_pinned(
+        &self,
+        path: &Path,
+        budget: &Budget,
+        device: u64,
+        inode: u64,
+    ) -> io::Result<u64> {
+        let (parent, name) = self.suspension_parent(path)?;
+        let child = open_child(parent.as_raw_fd(), name)?;
+        let id = file_id(child.as_raw_fd())?;
+        if id.device != device || id.inode != inode {
+            return Err(refused());
+        }
+        let freed = remove_directory(&parent, &child, name, budget, 0, id)?;
+        sync_directory(&parent)?;
+        Ok(freed)
+    }
+
     fn suspension_parent<'a>(&self, path: &'a Path) -> io::Result<(OwnedFd, &'a OsStr)> {
         self.ensure_current()?;
         if !normal_components(path) {
@@ -109,23 +133,37 @@ fn remove_entry(parent: &OwnedFd, name: &OsStr, budget: &Budget, depth: usize) -
     let raw = parent.as_raw_fd();
     let stat = child_stat(raw, name)?;
     let directory = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
-    let mut bytes = if directory || stat.st_nlink == 1 {
+    let bytes = if stat.st_nlink == 1 {
         (stat.st_blocks as u64).saturating_mul(512)
     } else {
         0
     };
     if directory {
         let child = open_child(raw, name)?;
-        same_volume(parent, &child)?;
-        let initial = file_id(child.as_raw_fd())?;
-        for name in directory_names(child.as_raw_fd(), budget)? {
-            bytes = bytes.saturating_add(remove_entry(&child, &name, budget, depth + 1)?);
-        }
-        let current = open_child(raw, name)?;
-        if file_id(current.as_raw_fd())? != initial {
-            return Err(refused());
-        }
+        let id = file_id(child.as_raw_fd())?;
+        return remove_directory(parent, &child, name, budget, depth, id);
     }
-    unlink_child(raw, name, directory)?;
+    unlink_child(raw, name, false)?;
+    Ok(bytes)
+}
+
+fn remove_directory(
+    parent: &OwnedFd,
+    child: &OwnedFd,
+    name: &OsStr,
+    budget: &Budget,
+    depth: usize,
+    initial: FileId,
+) -> io::Result<u64> {
+    same_volume(parent, child)?;
+    let mut bytes = fd_blocks(child.as_raw_fd())?;
+    for name in directory_names(child.as_raw_fd(), budget)? {
+        bytes = bytes.saturating_add(remove_entry(child, &name, budget, depth + 1)?);
+    }
+    let current = open_child(parent.as_raw_fd(), name)?;
+    if file_id(current.as_raw_fd())? != initial {
+        return Err(refused());
+    }
+    unlink_child(parent.as_raw_fd(), name, true)?;
     Ok(bytes)
 }

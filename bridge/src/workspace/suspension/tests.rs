@@ -95,7 +95,7 @@ fn suspension_recovers_before_and_after_discard_commit() {
         let path = fixture.root.join("source");
         let mut row = fixture.row.clone();
         let Prepared {
-            record,
+            mut record,
             inventories,
         } = fixture.prepare();
         let boundary = fixture.boundary();
@@ -103,6 +103,9 @@ fn suspension_recovers_before_and_after_discard_commit() {
         let budget = budget(stop());
         row.locked = true;
         row.status = WorkspaceStatus::RecoveryBlocked;
+        row.suspension = Some(record.clone());
+        publish(&guard, &row).unwrap();
+        record.create_area(&guard).unwrap();
         row.suspension = Some(record.clone());
         publish(&guard, &row).unwrap();
         record.apply_suspend(&guard, &inventories, &budget).unwrap();
@@ -209,7 +212,7 @@ fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
         })
         .unwrap();
 
-    let Prepared { record, .. } = fixture.prepare();
+    let Prepared { mut record, .. } = fixture.prepare();
     let boundary = fixture.boundary();
     let guard = boundary.validate().unwrap();
     let area = record.area().unwrap();
@@ -218,7 +221,9 @@ fn suspension_recovers_when_restart_lands_between_two_directory_moves() {
     row.locked = true;
     row.suspension = Some(record.clone());
     publish(&guard, &row).unwrap();
-    guard.suspension_mkdir(&area).unwrap();
+    record.create_area(&guard).unwrap();
+    row.suspension = Some(record.clone());
+    publish(&guard, &row).unwrap();
     let first = &record.checkouts[0];
     first.git.protect(&record.transaction).unwrap();
     first

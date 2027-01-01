@@ -2543,6 +2543,21 @@ describe("explicit HTTP selection with independent relay presence", () => {
     expect(wire.openSession).not.toHaveBeenCalled();
   });
 
+  it("drops a live tunnel and never races or retries it after switching to encrypted only", async () => {
+    onlyLaptop();
+    devices[0].transport = { ...hostedOption, source: "hosted", rtc_allowed: false, assignment_revision: 7 };
+    const previous = { ...fakeSession("dev-a"), transport: "http" };
+    adoptDeviceConnection(previous);
+    http.saveOption.mockImplementation(async (id, option) => http.choices.set(id, choiceForOption(option)));
+    await expect(chooseDeviceTransport("dev-a", { option: { id: "automatic", encryptedOnly: true } })).rejects.toThrow(/end-to-end encrypted/);
+    expect(previous.close).toHaveBeenCalledOnce();
+    devices[0].transport.rtc_allowed = true;
+    await connectDevice("dev-a");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(wire.openSession).toHaveBeenCalled();
+    expect(http.open).not.toHaveBeenCalled();
+  });
+
   it("retires the old lifetime and retries only the newly pinned option", async () => {
     onlyLaptop();
     const previous = (await connectDevice("dev-a")).session;

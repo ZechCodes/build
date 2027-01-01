@@ -53,23 +53,19 @@ it("carries the last hosted route through the update without treating the notice
   expect(read()).toMatchObject({ selectedId: "hosted", selection: { kind: "blocked" } });
 });
 
-it("never migrates a new assignment into Automatic, including after reload and sign-out", async () => {
+it("uses a new assignment without pinning it, including after reload and sign-out", async () => {
   await restoreHttpConnections();
   App.devices = [personal];
   expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "webrtc" } });
   App.devices = [hosted];
   await reload();
-  expect(deviceTransportFor(id).kind).toBe("blocked");
+  expect(deviceTransportFor(id).source).toBe("hosted");
   await selectConnectionOption(id, offer("hosted"));
   await selectConnectionOption(id, { id: "automatic" });
   resetHttpConnections();
   await wipeUiRecords();
   await restoreHttpConnections();
-  const request = vi.fn();
-  vi.stubGlobal("fetch", request);
-  expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "blocked" } });
-  await expect(httpEndpointFor(id, () => true)).rejects.toMatchObject({ code: "scope_ended" });
-  expect(request).not.toHaveBeenCalled();
+  expect(read()).toMatchObject({ selectedId: "automatic", selection: { source: "hosted" } });
 });
 
 it("persists explicit WebRTC, rejects stale picks and isolates the pairing and account", async () => {
@@ -83,10 +79,10 @@ it("persists explicit WebRTC, rejects stale picks and isolates the pairing and a
   await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
   await selectConnectionOption(id, offer("hosted"));
   App.devices = [{ ...hosted, transport_public_key_b64: "different" }];
-  expect(deviceTransportFor(id).kind).toBe("blocked");
+  expect(deviceTransportFor(id).source).toBe("hosted");
   App.devices = [hosted];
   await forgetHttpConnection(id);
-  expect(deviceTransportFor(id).kind).toBe("blocked");
+  expect(deviceTransportFor(id).source).toBe("hosted");
   signIn();
   App.devices = [];
   await restoreHttpConnections();
@@ -143,11 +139,34 @@ it("can reselect a saved address after leaving HTTPS on a legacy issuer", async 
   expect(offer("manual")).toBeUndefined();
 });
 
+it("excludes the last winning tunnel from restricted Automatic across restart and recovery", async () => {
+  const { chooseAutomaticRoute, rememberAutomaticRoute, canTryHttp } = await import("../src/core/httpConnections.js");
+  const paired = { ...hosted, pairing_generation: "a".repeat(64), transport: { ...hosted.transport, build_webrtc: true } };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const plan = deviceTransportFor(id);
+  const tunnel = plan.automaticRoutes.find(row => row.source === "hosted");
+  chooseAutomaticRoute(id, plan, tunnel);
+  await rememberAutomaticRoute(id, tunnel);
+  expect(deviceTransportFor(id).source).toBe("hosted");
+  await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
+  expect(deviceTransportFor(id).kind).toBe("webrtc");
+  await reload();
+  expect(read()).toMatchObject({ encryptedOnly: true, selectedId: "automatic", selection: { kind: "webrtc" } });
+  expect(canTryHttp(id)).toBe(false);
+  expect(() => chooseAutomaticRoute(id, plan, tunnel)).toThrow();
+  App.devices = [{ ...paired, transport: { ...paired.transport, build_webrtc: false, assignment_revision: 2 } }];
+  expect(deviceTransportFor(id)).toMatchObject({ kind: "blocked", reason: "no_encrypted_connection" });
+  await selectConnectionOption(id, { id: "automatic" });
+  await reload();
+  expect(deviceTransportFor(id).source).toBe("hosted");
+});
+
 it("will not retry an old selection after a switch, even through native discovery", async () => {
   App.devices = [hosted];
   await restoreHttpConnections();
   const stale = deviceTransportFor(id);
-  await selectConnectionOption(id, { id: "automatic" });
+  await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
   const discoverSaved = vi.fn();
   window.buildBridgeHttp = { discoverSaved };
   try {

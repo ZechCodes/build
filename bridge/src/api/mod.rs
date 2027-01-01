@@ -130,7 +130,8 @@ use std::collections::BTreeSet;
 /// 3.89.0 adds optional processor temperature and clock readings and history (#2190).
 /// 3.90.0 adds sealed, owner-authorized Direct HTTPS setup.
 /// 3.91.0 adds workspace suspension and resume (#2196).
-pub const API_VERSION: &str = "3.91.0";
+/// 3.95.0 adds signed HTTPS address suggestions and Tailscale provisioning (#956).
+pub const API_VERSION: &str = "3.95.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.

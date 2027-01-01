@@ -359,8 +359,12 @@ Workers receive **`McpSurface::Coding`**, including the ordinary conversation,
 task and workspace tools. They can create a workspace and delegate independent
 work, message same-project agents, report progress and use task reviews. They do
 not inherit coordinator-only source add/remove and project orchestration tools.
-Add a worker prompt that explains source writes, shared Git and explicit progress;
-do not deliver a phased-run prompt that invents a plan/build worktree lifecycle.
+The worker prompt explains source writes, shared Git and explicit progress.
+The shared agent-placement note defaults to a project agent for work that
+changes no files. Choose a project worker for edits only when the work calls
+for changes in the shared sources. Don't create a workspace just to review.
+For reviews that need the live checkout, use the workspace that holds it.
+Workers do not receive a phased-run prompt.
 
 MCP launch and daemon authorization must use persisted purpose, not merely a
 `project-` ID or a client-provided surface flag. A copied flag must not grant

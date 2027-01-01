@@ -581,7 +581,7 @@ fn conversation_prompt_exempts_a_notice_only_turn_from_the_final_report() {
 }
 
 #[test]
-fn conversation_prompt_carries_one_user_ask_note_for_a_rendered_phase() {
+fn conversation_prompt_carries_one_copy_of_each_standing_note_for_a_rendered_phase() {
     let phase = crate::templates::Templates::default().build;
     let prompt = conversation_prompt(&phase);
     assert_eq!(
@@ -591,14 +591,26 @@ fn conversation_prompt_carries_one_user_ask_note_for_a_rendered_phase() {
         1
     );
     assert_eq!(prompt.matches("**When you are blocked**").count(), 1);
+    assert_eq!(
+        prompt
+            .matches("Don't create a workspace just to review.")
+            .count(),
+        1
+    );
 }
 
 #[test]
-fn conversation_prompt_teaches_a_direct_delivery_where_blockers_go() {
+fn conversation_prompt_teaches_a_direct_delivery_standing_notes() {
     // A task assignment is a direct workspace delivery with no phase
     // template (#1571): the cold prompt is the only place its holder learns
     // the blocker rule, and it comes before the ask note it points to.
     let prompt = conversation_prompt("Work on #12.");
+    assert_eq!(
+        prompt
+            .matches("Don't create a workspace just to review.")
+            .count(),
+        1
+    );
     assert_eq!(prompt.matches("**When you are blocked**").count(), 1);
     let blocker = prompt.find("Blocked on other work").expect("blocker rule");
     let ask = prompt

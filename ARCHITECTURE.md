@@ -8415,7 +8415,23 @@ alert. For hands-on work, the agent also assigns the task or
 the relevant sub-task to the user. A thread message reported as Waiting links
 to the task that carries the ask.
 
-The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
+The coordinator, project workers, and coding agents share
+`bridge/templates/notes/agent_placement.md`. A cold workspace delivery also
+carries it. Use a new workspace for
+work that changes files and needs its own branch. Use an agent in the existing
+workspace to help with its work. Default to a project agent for work that
+changes no files. Choose a project worker for edits only when the work calls
+for changes in the shared sources.
+
+Don't create a workspace just to review. Tell a project agent assigned to
+review to leave the shared sources unchanged and use `get_review` and
+`read_review`. For PRs, the latest snapshot shows committed Git work through
+the last publish. Uncommitted changes are outside the snapshot. Use the
+existing workspace if the reviewer needs to build or run its code or inspect
+newer or uncommitted changes. The guidance is carried in prompts and tool
+descriptions.
+
+The same task-tools note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
 `comment_task`, `assign_task`, `track_task` and `open_review` descriptions say
 where a task goes (#1217): one direct ask from the user is one top-level task,
 work serving it is a sub-task, non-essential work is `later`, and a step
@@ -8445,8 +8461,9 @@ record, so the pin keeps its purpose and refusals. The same owner answers
 once the folder is back. Only `project.delete` retires the pin. The coordinator is on the `Project` surface with the
 `project_agent` prompt; a worker is on the `Coding` surface with the
 `project_worker` prompt (`bridge/templates/project_worker.md`): it starts in
-the project's folder, may write every source, and is refused a start while
-that folder is missing. The daemon authorizes every call by the persisted
+the project's folder and is refused a start while that folder is missing.
+Workers can write to the original sources. The coordinator keeps them
+read-only. The daemon authorizes every call by the persisted
 purpose (`AppState::agent_mcp_surface`). A worker's launch also declares the
 coding surface to its MCP server in `BRIDGE_MCP_SURFACE` (codex through its
 server `env` and `enabled_tools`), which `McpSurface::launched` only ever

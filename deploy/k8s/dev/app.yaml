@@ -81,6 +81,8 @@ spec:
                   key: DATABASE_URL
             - name: HOSTED_TUNNEL_ACCOUNT_ID
               value: "ea69a9a44466c7690e2637a692a178af"
+            - name: HOSTED_TUNNEL_ZONE_NAME
+              value: builduser.net
             - name: HOSTED_TUNNEL_HOST_PREFIX
               value: bd
             - name: HOSTED_TUNNEL_WRAPPING_KEY_FILE

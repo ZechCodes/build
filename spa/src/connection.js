@@ -181,10 +181,14 @@ function wakeRecovery(reason, { hint = false } = {}) {
 export function watchForWake() {
   stopWatchingForWake();
   const stopRtc = watchRtcWake((id) => {
-    const selection = deviceTransportFor(id);
-    const key = dialSelectionKey(id, selection);
-    return () => selection.kind === "webrtc" && !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id)
-      && dialSelectionKey(id) === key;
+    const key = dialSelectionKey(id);
+    return () => {
+      const selection = deviceTransportFor(id);
+      // A speculative peer replacement bypasses Automatic. Leave a live
+      // peer alone when the next fresh dial must try a tunnel first.
+      return selection.kind === "webrtc" && !selection.automaticRoutes?.some(route => route.source === "hosted")
+        && !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id) && dialSelectionKey(id, selection) === key;
+    };
   }, connectOverChannels);
   const [visible] = WAKE_SIGNALS;
   const onVisible = () => {

@@ -706,6 +706,19 @@ describe("racing a silent peer on a long wake", () => {
     window.dispatchEvent(new Event("focus"));
   };
 
+  it("leaves live WebRTC alone on wake when a tunnel is ready for the next fresh connection", async () => {
+    const old = await quietPeer();
+    const rtc = { key: "webrtc", kind: "webrtc" };
+    const tunnel = { key: "tunnel", kind: "http", source: "hosted" };
+    http.resolved.set("dev-a", { ...rtc, automaticKey: rtc.key, automaticRoutes: [tunnel, rtc] });
+    resume();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(contextFor("dev-a").session).toBe(old);
+    expect(openedFor("dev-a")).toHaveLength(1);
+    expect(http.open).not.toHaveBeenCalled();
+    expect(old.close).not.toHaveBeenCalled();
+  });
+
   it("adopts only after a fresh hello, without waiting for the old ping or a sync deadline", async () => {
     const old = await quietPeer();
     const oldLink = linksFor.get("dev-a");

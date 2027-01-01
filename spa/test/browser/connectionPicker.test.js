@@ -297,7 +297,7 @@ it("switches Automatic to encrypted only before a new tunnel arrives and never p
     await picker(page).getByText("No end-to-end encrypted connection is available for this device.", { exact: true }).waitFor();
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
     expect(tunnelRequests).toEqual([]);
-    await picker(page).locator("#device-transport").scrollIntoViewIfNeeded();
+    await picker(page).locator("[data-connection-status]").scrollIntoViewIfNeeded();
     await captureLayout(page, "connection-encrypted-only-390-light-web.png");
     await toggle.click();
     await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("false");

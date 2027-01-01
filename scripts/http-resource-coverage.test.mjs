@@ -546,7 +546,7 @@ const sourceFingerprintParts = {
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
   // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
   // #968: Automatic can defer adoption after the same checked greeting. No RPC or signaling change.
-  "connection.js": ["b727c27a", "094de30b", "b176e1c8", "647da33a", "4d1d472d", "2bb0c4da", "7e4cb740", "1d1ba4ef"],
+  "connection.js": ["1e703d01", "20c0ff55", "891d88c6", "748fb125", "ed932f10", "d0d95d9b", "442c74e7", "36e0bcbe"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],

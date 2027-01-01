@@ -2864,7 +2864,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.89.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
   and optional `processor_series` to `device.metrics_history` (#2190).
   The operation list is unchanged.

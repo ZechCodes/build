@@ -68,6 +68,7 @@ pub mod project_library;
 pub mod push;
 pub mod reviews;
 pub mod rift_install;
+pub mod connections;
 pub mod secrets;
 pub mod sync;
 pub mod tasks;
@@ -289,6 +290,7 @@ macro_rules! answered_replies {
 }
 
 answered_replies!(
+    connections::SetupResult,
     Value,
     changes::Subscribed,
     changes::Unsubscribed,
@@ -496,7 +498,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 26] {
+fn families() -> [&'static [(&'static str, Handler)]; 27] {
     [
         alerts::methods(),
         board::methods(),
@@ -510,6 +512,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 26] {
         tasks::methods(),
         reviews::methods(),
         rift_install::methods(),
+        connections::methods(),
         secrets::methods(),
         sync::methods(),
         lifecycle::methods(),

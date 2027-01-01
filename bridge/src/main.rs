@@ -326,6 +326,7 @@ async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf, channel_root
         .as_ref()
         .map(|stored| stored.name.clone())
         .unwrap_or_else(identity::default_device_name);
+    let app = app.with_connection_setup(loaded.stored.as_ref(), &runtime.config);
     run_daemon(runtime, loaded, app.with_device_name(name)).await;
 }
 

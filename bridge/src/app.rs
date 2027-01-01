@@ -412,6 +412,7 @@ pub struct AppState {
     /// enabled.
     store: Option<Store>,
     comment_reads: comment_reads::CommentReads,
+    pub(crate) connection_setup: Option<crate::http::setup::Setup>,
     secret_service: Option<crate::secrets::SecretService>,
     secret_edit: Option<Arc<crate::secrets::EditAdmission>>,
     secret_management: crate::api::v1::secrets::ManagementRollout,
@@ -960,6 +961,7 @@ impl AppState {
             user_session: Default::default(),
             store: None,
             comment_reads: Default::default(),
+            connection_setup: None,
             secret_service: None,
             secret_edit: None,
             secret_management: Default::default(),

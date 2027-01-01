@@ -44,7 +44,7 @@ it("requires a test of the exact draft, discloses readers and submits only a pro
   expect(setup).not.toHaveBeenCalled();
   await launch();
   expect(document.body.textContent).not.toMatch(/IPv6|Chromium/);
-  expect(document.body.textContent).toContain("a connection choice on all your signed-in devices");
+  expect(document.body.textContent).toContain("available to Automatic on all your signed-in devices");
   expect(document.body.textContent).toContain("straight to this computer");
   fill("host", "2001:db8::1");
   expect(document.body.textContent).toContain("Use a domain name that points to this IPv6 address.");

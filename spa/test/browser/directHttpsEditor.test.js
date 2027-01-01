@@ -5,7 +5,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
 const modules = {
-  app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
+  contexts: "src/core/deviceContexts.js", app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
   rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
 };
 const session = await useLayoutSession([{
@@ -45,7 +45,7 @@ async function openSettings(page, basePath, theme) {
     app.App.devices = [device];
     app.App.gated = false;
     window.bridgeSetup = (request) => {
-      if (request.action === "test") return { ok: true };
+      if (request.action === "test") return { ok: request.origin === "https://office.example.com" };
       return { revision: 1, profiles: [profile], addresses: device.http_endpoints.map((row) => ({
         origin: row.origin, id: row.option_id, enabled: true, profile_id: profile.id,
       })) };
@@ -75,19 +75,34 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
         await captureLayout(page, `https-${name}-${width}-${theme}.png`);
       };
       await page.getByText(addresses[1].origin, { exact: true }).waitFor();
+      expect(await page.getByText(/HTTPS ends on the bridge/).count()).toBe(1);
       await capture("picker");
       await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
       const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
+      await editor.getByLabel("Domain or IPv4").fill("home.example.com");
+      await editor.getByRole("button", { name: "Test address" }).click();
+      await editor.getByRole("button", { name: "Save anyway" }).waitFor();
+      await capture("failed");
       await editor.getByLabel("Domain or IPv4").fill("office.example.com");
       await editor.getByRole("button", { name: "Test address" }).click();
       await editor.getByText(/certificate matches/).waitFor();
       await capture("add");
       await editor.getByRole("button", { name: "Save", exact: true }).click();
       await editor.waitFor({ state: "hidden" });
+      await page.evaluate((origin) => {
+        window.__layoutModules.contexts.adoptDeviceConnection({
+          deviceId: "workstation", transport: "http", transportOrigin: origin, call: async () => ({}),
+        });
+      }, addresses[0].origin);
       await page.getByRole("button", { name: "Manage addresses" }).click();
       const manage = page.getByRole("dialog", { name: "Manage HTTPS addresses" });
       await manage.getByText(addresses[0].origin, { exact: true }).waitFor();
+      await manage.getByRole("button", {name: "Close", exact: true}).waitFor();
       await capture("manage");
+      await manage.getByRole("button", { name: "Disable" }).first().click();
+      await page.getByText(/using this address right now/).waitFor();
+      await capture("disable");
+      await page.locator("[data-confirm-cancel]").click();
       await manage.getByRole("button", { name: "Edit", exact: true }).last().click();
       expect(await page.getByLabel("Domain or IPv4").inputValue()).toBe("studio.example.com");
       await page.keyboard.press("Escape");

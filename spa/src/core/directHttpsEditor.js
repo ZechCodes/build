@@ -6,7 +6,7 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { esc } from "./text.js";
 import "../styles/directHttps.css";
 
-const ipv6Hint = "Chromium blocks IPv6 addresses under this app’s content policy. Use a domain name pointing to the IPv6 address.";
+const ipv6Hint = "Use a domain name that points to this IPv6 address.";
 const badHost = "Enter a domain name or IPv4 address without a scheme, port or path.";
 const fields = `<div class="direct-fields">
   <label>Domain or IPv4<input name="host" placeholder="desk.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
@@ -17,10 +17,9 @@ const fields = `<div class="direct-fields">
 <p class="sub" data-direct-bind></p>
 <div class="direct-disclosure">
   <strong data-direct-origin></strong>
-  <p>Save only if HTTPS ends on this bridge. Your app and bridge can read code, prompts and terminal traffic.</p>
-  <p>Build learns this address, even if it’s private. Saving makes it available to Automatic on all your signed-in devices.</p>
-</div>
-<p class="sub">${ipv6Hint}</p>`;
+  <p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. Your app and bridge can read code, prompts and terminal traffic.</p>
+  <p>Build learns this address, even if it’s private. Once saved, it appears as a connection choice on all your signed-in devices.</p>
+</div>`;
 
 const warnings = {
   list: "Connect to this device and check that its bridge supports Direct HTTPS setup. Then try again.",
@@ -55,12 +54,16 @@ function inventoryHtml(addresses) {
   </div>`).join("");
 }
 
-function removal(action, row, last, signal) {
+function removal(action, row, last, view) {
   const verb = action === "remove" ? "Remove" : "Disable";
-  const intro = last && row.enabled
-    ? "This is the last enabled HTTPS address. You could lose your connection. Recover locally with build-bridge connections."
+  const active = view.activeOrigin() === row.origin;
+  const impact = active
+    ? "You’re using this address right now. Your connection and any others using this address will close."
     : "This affects every signed-in device. Connections using this address will close.";
-  return confirmAction({ title: verb + " " + row.origin + "?", intro, danger: true, confirmLabel: verb, scrollable: true }, { signal });
+  const intro = last && row.enabled
+    ? impact + " This is the last enabled HTTPS address. You can restore access on the computer with build-bridge connections."
+    : impact;
+  return confirmAction({ title: verb + " " + row.origin + "?", intro, danger: true, confirmLabel: verb, scrollable: true }, { signal: view.signal });
 }
 
 function prepareFields(form, profiles, address) {
@@ -77,7 +80,10 @@ function prepareFields(form, profiles, address) {
     form.querySelector("[data-direct-bind]").textContent = chosen ? "Listens on " + chosen.bind : "Choose a certificate.";
     const preview = form.querySelector("[data-direct-origin]");
     try { preview.textContent = directOrigin(host.value, port.value); }
-    catch { preview.textContent = ""; }
+    catch (error) {
+      preview.textContent = "";
+      if (error.message === ipv6Hint) form.querySelector("[data-direct-result]").textContent = ipv6Hint;
+    }
   };
   update();
   return update;
@@ -165,12 +171,12 @@ function manageAddresses(view, inventory) {
     }
     const action = button.hasAttribute("data-direct-disable") ? "disable" : "remove";
     const last = !addresses.some((other) => other !== row && other.enabled);
-    if (!await removal(action, row, last, view.signal)) return;
+    if (!await removal(action, row, last, view)) return;
     await view.write({ action, revision, id: row.id, confirm_last_route: last });
   };
 }
 
-function openEditor({ trigger, title, current, request, didSave, done }) {
+function openEditor({ trigger, title, current, request, didSave, done, activeOrigin }) {
   const controller = new AbortController();
   const modal = openModal({
     dialogHtml: modalDialogHtml(`<header><h3>${title}</h3><button type="button" class="btn" data-direct-close>Cancel</button></header>
@@ -181,8 +187,9 @@ function openEditor({ trigger, title, current, request, didSave, done }) {
   const status = modal.body.querySelector("[data-direct-status]");
   modal.body.querySelector("[data-direct-close]").onclick = modal.close;
   const view = {
-    signal: controller.signal, close: modal.close, busy: false,
+    signal: controller.signal, close: modal.close, busy: false, activeOrigin,
     title(text) {
+      modal.body.querySelector("[data-direct-close]").textContent = text === "Manage HTTPS addresses" ? "Close" : "Cancel";
       modal.body.querySelector("h3").textContent = text;
       modal.body.setAttribute("aria-label", text);
     },
@@ -213,7 +220,7 @@ function openEditor({ trigger, title, current, request, didSave, done }) {
   return view;
 }
 
-export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope }) {
+export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope, activeOrigin = () => null }) {
   host.innerHTML = `<button type="button" class="btn" data-direct-add>Add Direct HTTPS</button>
     <button type="button" class="btn" data-direct-manage>Manage addresses</button>
     <span class="sub" role="status"></span>`;
@@ -232,7 +239,7 @@ export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope }
     pairing = scope();
     notice.textContent = "";
     const dialog = openEditor({
-      trigger, title, current, didSave, done: () => { view = null; },
+      trigger, title, current, didSave, activeOrigin, done: () => { view = null; },
       request: (data, options) => setup(deviceId, data, options),
     });
     view = dialog;

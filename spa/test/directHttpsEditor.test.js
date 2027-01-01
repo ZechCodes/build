@@ -43,9 +43,13 @@ it("accepts names and canonical IPv4 and rejects schemes, IPv6, aliases and inva
 it("requires a test of the exact draft, discloses readers and submits only a profile ID", async () => {
   expect(setup).not.toHaveBeenCalled();
   await launch();
-  expect(document.body.textContent).toMatch(/IPv6/);
-  expect(document.body.textContent).toMatch(/Automatic/);
+  expect(document.body.textContent).not.toMatch(/IPv6|Chromium/);
+  expect(document.body.textContent).toContain("a connection choice on all your signed-in devices");
+  expect(document.body.textContent).toContain("straight to this computer");
+  fill("host", "2001:db8::1");
+  expect(document.body.textContent).toContain("Use a domain name that points to this IPv6 address.");
   fill("host", "desk.example");
+  expect(document.body.textContent).not.toMatch(/IPv6/);
   setup.mockResolvedValueOnce({ ok: true });
   press("test");
   await vi.waitFor(() => expect(get("[data-direct-save]").disabled).toBe(false));

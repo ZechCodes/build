@@ -33,6 +33,7 @@ export async function openHttpDeviceConnection(deviceId, attempt, {
     },
   });
   session.transportSource = selection.source;
+  session.transportOrigin = endpoint.identity.origin;
   session.transportHostname = httpEndpointHostname(endpoint.identity.origin);
   session.transportSelectionKey = selection.key;
   session.onClose(() => endSubscriptionOpening(deviceId, session.call));

@@ -295,7 +295,7 @@ it("shows why IPv6 literals cannot open in Chromium, while native desktop can re
   vi.stubGlobal("navigator", { userAgent: "Chromium/124" });
   await restoreHttpConnections();
   const key = "direct-" + optionId;
-  expect(offer(key)).toMatchObject({ state: "disabled", reason: expect.stringMatching(/IPv6.*domain/) });
+  expect(offer(key)).toMatchObject({ state: "disabled", reason: expect.stringMatching(/domain.*IPv6/) });
   window.buildBridgeHttp = {};
   try { expect(offer(key).state).toBe("ready"); }
   finally { delete window.buildBridgeHttp; }

@@ -72,7 +72,7 @@ const pickerHtml = `<h3>Connection options</h3>
 
 function optionDetailHtml(option) {
   return `${option.origin ? `<span class="connection-option-address" id="connection-origin-${esc(option.id)}">${esc(option.origin)}</span>` : ""}
-    <span>${esc(option.reader)}</span>
+    ${option.source === "direct" ? "" : `<span>${esc(option.reader)}</span>`}
     ${option.reason ? `<span class="connection-option-reason">${esc(option.reason)}</span>` : ""}`;
 }
 
@@ -80,15 +80,22 @@ function addressLabel(option) {
   return option.optionId && option.origin ? " connection-origin-" + esc(option.id) : "";
 }
 
-function optionHtml(option, { selected, review, working }) {
+function directGroup(option, firstDirect) {
+  if (!firstDirect) return "";
+  return `<li class="connection-option-detail" data-patch-key="direct-reader" id="direct-reader">
+    <strong>Direct HTTPS</strong><span>${esc(option.reader)}</span>
+  </li>`;
+}
+
+function optionHtml(option, { selected, review, working, firstDirect }) {
   const id = esc(option.id);
   const unavailable = option.state !== "ready";
   const state = unavailable ? "Unavailable" : review || (selected ? "Selected" : "");
-  return `<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
+  return `${directGroup(option, firstDirect)}<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
     <button class="connection-option" type="button" data-connection-pick="${id}"
       aria-disabled="${working || unavailable || (selected && !review)}"
       aria-current="${selected}" aria-labelledby="connection-label-${id}${addressLabel(option)}"
-      aria-describedby="connection-detail-${id} connection-state-${id}">
+      aria-describedby="connection-detail-${id} connection-state-${id}${option.source === "direct" ? " direct-reader" : ""}">
       <span class="connection-option-head">
         <span class="connection-option-label" id="connection-label-${id}">${esc(option.label)}</span>
         <span class="connection-option-state" id="connection-state-${id}" ${state ? "" : "hidden"}>${esc(state)}</span>
@@ -193,6 +200,7 @@ export function mountHttpTransportControls(host, deviceId) {
       if (!current?.pairing_generation || current.approved === false) return null;
       return JSON.stringify([App.accountEpoch, current.pairing_generation, current.transport_public_key_b64]);
     },
+    activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
     setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
     refresh: () => readPresence().catch(() => {}),
   });
@@ -218,7 +226,9 @@ export function mountHttpTransportControls(host, deviceId) {
     model = connectionOptionsFor(deviceId);
     editor.paint();
     const context = contextFor(deviceId);
+    const firstDirect = model.options.find((option) => option.source === "direct");
     paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
+      firstDirect: option === firstDirect,
       selected: model.selectedId === option.id && (!model.needsConsent || option.origin === model.selectedOption?.origin),
       review: model.selectedId === option.id && model.needsConsent && option.state === "ready" ? "Review needed" : "",
       working: action?.name === option.id,

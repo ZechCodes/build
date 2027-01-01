@@ -8,6 +8,7 @@ import { environmentAction, writeEnvironmentProject, projectIsArchived } from ".
 export function projectGeneralHtml(project, { deviceId, ...options }) {
   return `<section class="ps-section" aria-labelledby="ps-general-h" data-patch-key="general"><h4 id="ps-general-h">General</h4>
     ${projectNameHtml(project, options.projectRename)}
+    <div data-settings-icon></div>
     ${projectEnvironmentHtml(project, options.environmentName, options.environmentRename)}
     ${deviceId ? `<p class="dim">Device: ${esc(deviceLabelOf(deviceId))}</p>` : ""}
     <div class="adderr" id="psrenameerr" role="alert"></div></section>`;

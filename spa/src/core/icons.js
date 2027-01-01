@@ -46,6 +46,7 @@ export { default as ICON_INBOX } from "lucide-static/icons/inbox.svg?raw";
 
 // ---- Everything else: verbs, states and file kinds, named for the glyph.
 export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";
+export { default as ICON_SMILE } from "lucide-static/icons/smile.svg?raw";
 export { default as ICON_ELLIPSIS } from "lucide-static/icons/ellipsis.svg?raw";
 export { default as ICON_PAPERCLIP } from "lucide-static/icons/paperclip.svg?raw";
 export { default as ICON_PENCIL } from "lucide-static/icons/pencil.svg?raw";

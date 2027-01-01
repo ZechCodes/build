@@ -273,7 +273,8 @@ describe("a project's own agent", () => {
 
   it("is told from the others by one helper", () => {
     const direct = srcJsFiles().filter((file) => /\bharnessIconHtml\(/.test(srcSourceOf(file)));
-    // Only the helper itself and pickers for providers can draw a logo directly.
-    expect(direct).toEqual(["core/agentRail.js", "core/harnessIcon.js", "core/projectAgentPicker.js"]);
+    // The "Harness icon" option previews the provider even when the current
+    // icon is a project badge, upload or emoji. Agent identities still use the helper.
+    expect(direct).toEqual(["core/agentRail.js", "core/harnessIcon.js", "core/iconPicker.js", "core/projectAgentPicker.js"]);
   });
 });

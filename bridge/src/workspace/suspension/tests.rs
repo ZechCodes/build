@@ -1373,3 +1373,127 @@ fn suspension_retries_committed_resume_with_a_stale_packed_refs_lock() {
     assert_eq!(rev(&checkout, "HEAD"), head);
     assert_eq!(rev(&checkout, "origin/main"), rev(&source, "origin/main"));
 }
+
+fn restarted_workspace(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
+    let (source, checkout, _) = fetched_workspace(fixture);
+    let origin = fixture._temp.path().join("origin");
+    let before = rev(&source, "crash");
+    git_in(&origin, &["checkout", "-b", "dev", "HEAD~2"]);
+    git_in(&origin, &["checkout", "main", "--", ".gitignore"]);
+    git_in(&origin, &["commit", "-m", "Fresh dev branch"]);
+    git_in(&checkout, &["fetch", "origin"]);
+    git_in(&checkout, &["reset", "--hard", "origin/dev"]);
+    let after = rev(&checkout, "HEAD");
+    let repo = git2::Repository::open(&checkout).unwrap();
+    assert!(!repo
+        .graph_descendant_of(after.parse().unwrap(), before.parse().unwrap())
+        .unwrap());
+    assert!(!has(&source, &after));
+    (source, checkout, before, after)
+}
+
+#[test]
+fn suspension_saves_a_restarted_branch_with_a_covered_source_tip() {
+    let f = Fixture::new();
+    let (source, checkout, before, after) = restarted_workspace(&f);
+
+    let row = try_suspend(&f).unwrap();
+    assert_eq!(rev(&source, "refs/heads/crash"), after);
+    assert_eq!(rev(&source, "refs/heads/main"), before);
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), after);
+}
+
+#[test]
+fn suspension_refuses_to_replace_a_source_tip_with_its_own_unmerged_commit() {
+    let f = Fixture::new();
+    let (source, checkout, _, after) = restarted_workspace(&f);
+    git_in(&source, &["checkout", "crash"]);
+    git_in(
+        &source,
+        &["commit", "--allow-empty", "-m", "Unmerged source work"],
+    );
+    git_in(&source, &["checkout", "main"]);
+    let unmerged = rev(&source, "crash");
+    // Build's temporary pins are not independent recovery refs.
+    git_in(
+        &source,
+        &["update-ref", "refs/build/suspension/fixture/pin", &unmerged],
+    );
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("diverged"), "{error}");
+    assert_eq!(rev(&source, "crash"), unmerged);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(!has(&source, &after));
+}
+
+#[test]
+fn suspension_refuses_a_restarted_branch_if_the_source_branch_moves_after_inspection() {
+    let f = Fixture::new();
+    let (source, checkout, _, after) = restarted_workspace(&f);
+    let moved = rev(&source, "main~1");
+    GAP.with(|gap| {
+        let source = source.clone();
+        let moved = moved.clone();
+        *gap.borrow_mut() = Some(Box::new(move |_| {
+            git_in(&source, &["update-ref", "refs/heads/crash", &moved]);
+        }));
+    });
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("moved during suspension"), "{error}");
+    assert_eq!(rev(&source, "crash"), moved);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_restores_a_replaced_source_tip_after_a_later_failure() {
+    let f = Fixture::new();
+    let (source, checkout, before, after) = restarted_workspace(&f);
+    let Prepared {
+        mut record,
+        inventories,
+    } = f.prepare();
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    record.create_area(&guard).unwrap();
+    let area = record.area().unwrap();
+    guard.suspension_mkdir(&slot(&area, "saved", 0)).unwrap();
+
+    // An occupied saved slot stops the operation after saving the branch.
+    let mut row = f.row.clone();
+    row.status = WorkspaceStatus::RecoveryBlocked;
+    row.locked = true;
+    row.suspension = Some(Box::new(record.clone()));
+    publish(&guard, &row).unwrap();
+    let error = record
+        .apply_suspend(&guard, &inventories, &budget(stop()))
+        .unwrap_err();
+    assert_eq!(rev(&source, "crash"), after);
+
+    let result = recover_failure(&guard, row, error.clone()).unwrap_err();
+    assert_eq!(result, error);
+    assert_eq!(rev(&source, "crash"), before);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(f.read_after_restart().suspension.is_none());
+}
+
+#[test]
+fn suspension_refuses_to_replace_a_source_tip_when_its_covering_refs_move() {
+    let f = Fixture::new();
+    let (source, checkout, before, after) = restarted_workspace(&f);
+    GAP.with(|gap| {
+        let source = source.clone();
+        *gap.borrow_mut() = Some(Box::new(move |_| {
+            git_in(&source, &["update-ref", "refs/heads/main", "main~1"]);
+            git_in(&source, &["update-ref", "refs/remotes/origin/main", "main"]);
+        }));
+    });
+
+    assert!(try_suspend(&f).is_err());
+    assert_eq!(rev(&source, "crash"), before);
+    assert_eq!(rev(&checkout, "HEAD"), after);
+    assert!(f.read_after_restart().suspension.is_none());
+}

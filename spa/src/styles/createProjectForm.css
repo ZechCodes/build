@@ -48,6 +48,8 @@
 
 /* The menu is in the top layer, outside the form's scrolling clip. */
 .create-project-form .project-agent-picker-popup {
+  /* Apply the measured width and position together, including with reduced motion. */
+  transition-property: none;
   position: fixed;
   inset: auto;
   margin: 0;

@@ -293,7 +293,7 @@
     aspect-ratio: 1290 / 780;
   }
 }
-.feedback { align-content: center; align-self: stretch; }
+.feedback { position: relative; align-content: center; align-self: stretch; }
 .dashboard { position: relative; container-type: inline-size; }
 .task-list, .task-list div { position: absolute; inset: 0; }
 .task-list {

@@ -62,7 +62,6 @@ it("keeps a project emoji draft and an unsaved name independent, with search on 
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath);
     const name = page.getByLabel("Project name");
-    await name.fill("My draft");
     await button(page, "Emoji").click();
     const search = page.getByRole("searchbox", { name: "Search emoji" });
     await search.fill("fox");
@@ -71,13 +70,16 @@ it("keeps a project emoji draft and an unsaved name independent, with search on 
     await search.press("ArrowDown");
     expect(await fox.evaluate(node => document.activeElement === node)).toBe(true);
     await fox.press("Enter");
+    await search.fill("animal");
+    await search.blur();
+    await captureLayout(page, "icon-project-emoji.png");
+    await name.fill("My draft");
     await page.evaluate(() => window.__layoutModules.cache.writeCached(window.address,
       { project_id: "p", name: "Saved elsewhere" }));
     await page.getByText("The saved name changed while you were editing.").waitFor();
     expect(await fox.getAttribute("aria-pressed")).toBe("true");
     expect(await fox.evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThanOrEqual(44);
     expect(await page.locator("#holder").evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
-    await captureLayout(page, "icon-project-emoji.png");
     await button(page, "Save icon").click();
     expect(await page.evaluate(() => window.writes)).toEqual([["machine", "p", "", { kind: "emoji", emoji: "🦊" }]]);
     expect(await name.inputValue()).toBe("My draft");
@@ -141,6 +143,8 @@ it("keeps agent changes local until the shared Save, including joined emoji", as
     const search = page.getByRole("searchbox");
     await search.fill("👩🏽‍💻");
     await page.locator('[data-emoji="👩🏽‍💻"]').click();
+    await search.fill("technologist");
+    await search.blur();
     expect(await page.evaluate(() => window.writes)).toEqual([]);
     expect(await button(page, "Save icon").count()).toBe(0);
     await captureLayout(page, "icon-agent-emoji.png");

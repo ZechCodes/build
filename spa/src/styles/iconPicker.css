@@ -1,3 +1,18 @@
+/* Leave room for both independent editors on a phone. A rename error or
+   concurrent-edit notice still stays with the name it describes. */
+.project-settings-general:has(.icon-picker) > .field:has(#psrename) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+}
+.project-settings-general:has(.icon-picker) > .field > [for=psproject] { grid-column: 1 / -1; }
+.project-settings-general:has(.icon-picker) > .warn:empty,
+.project-settings-general:has(.icon-picker) > .adderr:empty { display: none; }
+@media (max-width: 760px) {
+  .project-settings-general:has(.icon-picker) :is(#psproject, #psrename) { min-height: 44px; }
+}
+
 .icon-picker {
   container-type: inline-size;
   min-width: 0;

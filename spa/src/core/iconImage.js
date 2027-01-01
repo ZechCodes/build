@@ -67,7 +67,7 @@ export async function readIconBitmap(file) {
   const bitmap = await createImageBitmap(blob).catch(() => { throw invalidImage(); });
   if (bitmap.width * bitmap.height <= MAX_PIXELS) return bitmap;
   bitmap.close();
-  throw invalidImage();
+  throw new Error("Choose an image up to 25 megapixels.");
 }
 
 // Encode only at save time. Panning updates a local thumbnail without

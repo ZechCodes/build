@@ -101,11 +101,15 @@ function listedDevice(deviceId) {
   return App.devices.find((row) => row.id === deviceId && row.approved !== false);
 }
 
+const pendingChoice = () => writeAccountId() ? restoringChoice : { id: "webrtc" };
+
 function optionsFor(device, preference) {
   if (!device) return connectionOptions(null, null, true, automatic);
   const policyAware = App.deviceTransportPolicy?.policyAware ?? App.devices.some((row) => Object.hasOwn(row, "transport"));
   const held = runtime?.current() ? runtime : null;
-  const choice = held ? held.choices.forDevice(device) : restoringChoice;
+  // The development shell has no account settings to restore. Preserve its
+  // WebRTC recovery without granting access to an unscoped HTTP route.
+  const choice = held ? held.choices.forDevice(device) : pendingChoice();
   return connectionOptions(device, preference, policyAware, choice, held?.history);
 }
 

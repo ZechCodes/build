@@ -62,3 +62,25 @@ network namespace. For #984 use native Pi 1.10.0 and a separate npm
 Set `BUILD_TEST_PI` to the native file and `BUILD_TEST_PI_NODE_PREFIX` to the
 prefix. Production-channel cases use fresh temporary homes and the local
 fixture provider. Never supply a signed-in home.
+
+## macOS production and dev (#985)
+
+On 1 January 2027 the user accepted the Mac account as the trust boundary.
+Build does not keep programs running as the same user out. The proxy checks
+below help prevent one conversation from using another conversation's tools.
+
+| Control | Score | Evidence |
+| --- | --- | --- |
+| Recognize native thin and universal Mach-O executables. Find both Homebrew prefixes, npm and the project installer without running wrappers. Recheck the selected runtime and package. | 20/20 | `validates_the_native_slice_inside_each_universal_format`, `launchd_fallback_covers_both_homebrew_prefixes`, `bypasses_only_known_installer_layouts` and the npm identity tests. |
+| Create a distinct 0700 directory and 0600 socket per launch. Require the same effective UID via `getpeereid`. Check the socket identity, executable files and the proxy → Pi or Node → supervisor chain before attaching a scoped process. | 20/20 | `launch_socket_is_private_and_unique_to_each_session`, `authenticates_only_the_live_launch_chain_and_bound_socket` and `rejects_closed_peer_and_missing_metadata`. |
+| Keep owner, narrowed tool surface and token in the scoped server. Verify direct tool exposure and reject conflicting MCP configuration. | 20/20 | `native_pi_rpc_scopes_tools_and_reaps_the_process_tree` uses a synthetic daemon and loopback provider. |
+| End the agent group, observed descendants and scoped MCP server on lease loss. Remove the launch files and socket. Check process identity before signalling a descendant. | 20/20 | The bridge and agent SIGKILL cases, `parent_watch_stops_blocked_mcp_after_bridge_kill`, `changed_start_time_leaves_process_alone` and `closed_lease_with_unread_input_stops_child_in_another_group`. |
+| Discover and run native and npm Pi in fresh homes. Verify the model change, stop and exact session resume after bridge restart. | 20/20 | `production_discovers_pi_and_resumes_chat` and `production_npm_pi_uses_node_and_resumes_chat` with Pi 1.10.0. |
+
+**Total 100/100 for the agreed Mac controls.** As with Claude Code and Codex,
+a detached child that lost its parent before the supervisor saw it can
+survive. Linux retains its stronger child subreaper.
+
+Use a short private `TMPDIR` under `/private/tmp` for the ignored tests.
+Set `BUILD_TEST_PI`, `BUILD_TEST_PI_NODE_PREFIX` and `BUILD_TEST_BRIDGE_BIN`
+to disposable test copies. Run the live fixtures serially.

@@ -93,3 +93,26 @@ mode, `BUILD_TEST_ENABLE_OPENCODE_PICKER=1`.
 | The native OpenCode coordinator can create both kinds of worker and each worker replies in its own Build conversation. The fixture uses a temporary home and loopback providers. | 20/20 | `project_coordinator_creates_open_code_workers_and_the_workers_reply_in_scope`. |
 
 **Total 100/100 for MCP agent creation.**
+
+## macOS production and dev (#985)
+
+On 1 January 2027 the user accepted the Mac account as the trust boundary.
+Build does not keep programs running as the same user out. OpenCode uses
+an authenticated loopback connection. The separate Pi socket uses a private
+0700 directory, mode 0600 and a matching UID from `getpeereid`.
+
+| Control | Score | Evidence |
+| --- | --- | --- |
+| Accept only a native Mach-O executable for this architecture. Check version and installation files without evaluating a launcher. | 20/20 | `requires_a_native_executable`, `validates_the_native_slice_inside_each_universal_format`, `launchd_fallback_covers_both_homebrew_prefixes` and `opencode_npm_requires_its_own_manifest_and_declared_bin`. |
+| Require the private loopback server, fresh password and verified API. Keep the scoped token in Build. Authenticate and forward only an owned session's tools. | 20/20 | `live_permission_and_scoped_mcp_round_trip` and `live_refuses_a_disabled_configured_build_mcp`. |
+| Stop the server, supervisor, listener and MCP process after either bridge or server SIGKILL. | 20/20 | `live_abrupt_owner_death_closes_server_and_mcp` and `live_abrupt_server_death_closes_listener_and_mcp`. |
+| End the group while the leader PID is reserved. Recheck the identity and start time of each observed descendant before signalling it. | 20/20 | `changed_start_time_leaves_process_alone`, `killed_agent_stops_its_group_with_bridge_still_alive` and `closed_lease_with_unread_input_stops_child_in_another_group`. |
+| Discover the installation from a short service PATH. Confirm scoped worker creation and replies, model change, stop and resume of the same chat with history. | 20/20 | `production_discovers_opencode_and_resumes_chat` with OpenCode 2.6.7 and a loopback provider. |
+
+**Total 100/100 for the agreed Mac controls.** As with Claude Code and Codex,
+a detached child that lost its parent before the supervisor saw it can
+survive. Linux retains its stronger child subreaper.
+
+Use a short private `TMPDIR` under `/private/tmp` for the ignored tests.
+Set `BUILD_TEST_OPENCODE` and `BUILD_TEST_BRIDGE_BIN` to disposable
+test copies and run the live fixtures serially.

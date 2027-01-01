@@ -249,7 +249,10 @@ fn dev_setting(root: &Path, exe: &Path, native: &Path) {
     let provider = Provider::start();
     let repo = init_repo(root);
     configure(root, &repo, &provider.address);
-    let outside = tempfile::tempdir_in(native_fixture::scratch()).unwrap();
+    // TMPDIR points inside this child’s synthetic home. Use a sibling so
+    // the rejected agent directory is genuinely outside that home.
+    let outside = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
+    assert!(!outside.path().starts_with(root));
     assert_fixture_rejects_external_home(root, exe, outside.path());
     assert_invalid_dev_executable_is_unavailable(root, exe);
 

@@ -126,7 +126,7 @@ impl AppState {
                 .projects
                 .project_id_of(owner)
                 .and_then(|id| self.projects.get(id))
-                .map(|project| format!("the {} project's agent", project.name));
+                .map(|project| format!("an agent on the {} project", project.name));
         }
         self.observed_actor_workspace(owner, identity)
             .map(|workspace| format!("the {} agent", workspace.name))

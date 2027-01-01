@@ -148,10 +148,7 @@ fn creator_or_coordinator_can_cancel_an_unpublished_workspace_claim() {
             )
         };
         let refused = call(&mut state, &other_owner, &other).unwrap_err();
-        assert!(
-            refused.contains("creator or project coordinator"),
-            "{refused}"
-        );
+        assert!(refused.contains("creator or Project Builder"), "{refused}");
         assert_eq!(store.load_unfinished_review_openings().unwrap().len(), 1);
         let (owner, agent) = if cancel_as_coordinator {
             (&coordinator_owner, &coordinator)

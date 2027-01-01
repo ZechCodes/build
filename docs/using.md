@@ -303,7 +303,7 @@ numbers and terminal ids identify what needs attention:
 
 - Unfinished or provisioning workspaces: **finish or delete workspace W**.
   A pending workspace creation says **wait for workspace W creation to finish**.
-- Running, starting or queued agents: **stop worker X** or **stop coordinator X**.
+- Running, starting or queued agents: **stop worker X** or **stop Project Builder X**.
   Queued, in-flight or settling wakes say **wait for pending wake for O**,
   where O is the owning conversation's id.
 - Terminals: **wait for terminal creation to finish**, or **close the open

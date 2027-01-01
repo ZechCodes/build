@@ -245,7 +245,7 @@ fn assert_idle_project_agent(f: &Fixture, owner: &str, pin: &str) {
     assert!(agent.name.is_none());
     assert_eq!(
         app.agent_name(owner, pin).as_deref(),
-        Some("Project and agent Bot")
+        Some("Project and agent Builder")
     );
     assert_eq!(agent.choice.model.as_deref(), Some("gpt-5"));
     assert_eq!(agent.choice.effort.as_deref(), Some("high"));

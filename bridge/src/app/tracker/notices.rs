@@ -389,7 +389,7 @@ impl AppState {
         };
         match self.agent_identity(&entity_id, agent_id).owner {
             Some(owner) if owner.kind == crate::thread::AgentOwnerKind::Project => {
-                format!("the {} project's agent", owner.name)
+                format!("an agent on the {} project", owner.name)
             }
             Some(owner) => format!("the {} agent", owner.name),
             None => format!("agent {agent_id}"),
@@ -1001,7 +1001,7 @@ fn assignee_name<'a>(notice: &'a TaskNotice, user: &'a str) -> Option<&'a str> {
             .assignee_identity
             .as_ref()
             .and_then(|pin| pin.name.as_deref())
-            .unwrap_or("the project's agent"),
+            .unwrap_or("the Project Builder"),
         crate::tracker::Assignee::Agent { agent_id } => agent_id,
     })
 }
@@ -1260,7 +1260,7 @@ mod tests {
     fn an_assignment_names_whoever_got_it_and_says_when_it_is_you() {
         for (assignee, expected) in [
             (json!({ "kind": "user" }), "the user"),
-            (json!({ "kind": "project_agent" }), "the project's agent"),
+            (json!({ "kind": "project_agent" }), "the Project Builder"),
             (json!({ "kind": "agent", "agent_id": "agent-9" }), "agent-9"),
         ] {
             let mut write = write_by(Actor::User);

@@ -147,5 +147,6 @@ fn reader_name<'a>(task: &'a Task, id: &'a str) -> &'a str {
         id,
         identity.and_then(|agent| agent.name.as_deref()),
         identity.and_then(|agent| agent.workspace_name.as_deref()),
+        identity.and_then(|agent| agent.project_role),
     )
 }

@@ -51,7 +51,7 @@ fn archive_refused_names_each_blocker() {
     for blocker in [
         "finish or delete workspace Unfinished checkout".to_string(),
         "stop worker Editor".into(),
-        "stop coordinator".into(),
+        "stop Project Builder".into(),
         format!("pending delivery for #{}", waiting["task"]["number"]),
         format!("answer #{}", attention["task"]["number"]),
         format!("give a verdict on #{}", review["task"]["number"]),

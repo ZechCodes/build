@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::BytesMut;
@@ -343,6 +344,18 @@ impl BrowserChannel {
         transport::decrypt_envelope(&self.session_key, &envelope)
             .expect("the session key opens what the channel carried")
             .payload
+    }
+
+    /// Whether anything comes back for a message on a channel that may be gone.
+    pub async fn is_answered(&mut self, message: &str) -> bool {
+        const GRACE: Duration = Duration::from_secs(2);
+        self.early.clear();
+        while self.events.try_recv().is_ok() {}
+        let _ = self.channel.send_text(message).await;
+        matches!(
+            tokio::time::timeout(GRACE, self.next_text()).await,
+            Ok(Some(_))
+        )
     }
 
     /// Put one message on the wire as it stands — what a test that is about the

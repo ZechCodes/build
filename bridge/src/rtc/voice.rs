@@ -31,7 +31,7 @@ use super::binding::CLEAR_PROTOCOL;
 use super::chunk;
 use crate::carrier::voice_codec::VoiceCodec;
 use crate::carrier::{CarrierHandle, FrameIntake, SessionSender};
-use crate::voice::{VoiceSelection, VoiceService};
+use crate::voice::{VoiceDestination, VoicePermit, VoiceSelection, VoiceService};
 use admission::{Admission, Admitted, ClientMessage, ServerMessage, Step};
 use wire::{ClearPayloads, VoiceWire};
 
@@ -217,6 +217,23 @@ async fn next_text(voice: &PeerVoice, texts: &mut Texts) -> Option<String> {
     }
 }
 
+/// The voice service this session asked for and its one place there, or the
+/// code that refuses it.
+fn reserved(
+    voice: &VoiceService,
+    destination: Option<&VoiceDestination>,
+    legacy: Option<&VoiceSelection>,
+) -> Result<(VoiceSelection, VoicePermit), &'static str> {
+    let selection = voice
+        .select(destination, legacy)
+        .map_err(|error| error.code())?;
+    match selection.while_current(|| voice.reserve()) {
+        Ok(Some(permit)) => Ok((selection, permit)),
+        Ok(None) => Err("busy"),
+        Err(error) => Err(error.code()),
+    }
+}
+
 /// One voice session, from its admitted proof to its end. False when the
 /// channel is no longer fit for another.
 async fn converse(
@@ -242,14 +259,9 @@ async fn converse(
     if !line.is_live() {
         return false;
     }
-    let selection = match voice.select(destination.as_ref(), legacy.as_ref()) {
-        Ok(selection) => selection,
-        Err(error) => return line.end(&attempt, Some(error.code())).await,
-    };
-    let permit = match selection.while_current(|| voice.reserve()) {
-        Ok(Some(permit)) => permit,
-        Ok(None) => return line.end(&attempt, Some("busy")).await,
-        Err(error) => return line.end(&attempt, Some(error.code())).await,
+    let (selection, permit) = match reserved(voice, destination.as_ref(), legacy.as_ref()) {
+        Ok(reserved) => reserved,
+        Err(code) => return line.end(&attempt, Some(code)).await,
     };
     let mut link = VoiceLink::new(line, texts, &attempt, &selection);
     tokio::select! {

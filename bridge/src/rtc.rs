@@ -1349,6 +1349,26 @@ impl WebrtcPeer {
         Ok(Some((peer, offer)))
     }
 
+    /// The connection this session negotiates, opened by its first offer and
+    /// given the latest configuration by every later one.
+    async fn connection_for(
+        &self,
+        negotiation: &mut Option<Negotiation>,
+        configuration: &RTCConfiguration,
+        renewable_turn: bool,
+    ) -> Result<Arc<dyn PeerConnection>, RtcError> {
+        if let Some(open) = negotiation {
+            open.connection
+                .set_configuration(configuration.clone())
+                .await?;
+            return Ok(open.connection.clone());
+        }
+        let opened = self.connect(configuration.clone(), renewable_turn).await?;
+        let connection = opened.connection.clone();
+        *negotiation = Some(opened);
+        Ok(connection)
+    }
+
     /// Answer one offer, first or restart, under the lock that orders them.
     async fn negotiate(
         &self,
@@ -1383,20 +1403,9 @@ impl WebrtcPeer {
         let renewable_turn = signaling.opening().renewable_turn();
         self.signaling
             .hold(signaling, clear.as_ref().map(|(peer, _)| peer.tag()));
-        let connection = match negotiation.as_ref() {
-            Some(open) => {
-                open.connection
-                    .set_configuration(configuration.clone())
-                    .await?;
-                open.connection.clone()
-            }
-            None => {
-                let opened = self.connect(configuration.clone(), renewable_turn).await?;
-                let connection = opened.connection.clone();
-                *negotiation = Some(opened);
-                connection
-            }
-        };
+        let connection = self
+            .connection_for(&mut negotiation, &configuration, renewable_turn)
+            .await?;
         let offer = RTCSessionDescription::offer(offer)?;
         let previous_stats = connection
             .get_stats(std::time::Instant::now(), StatsSelector::None)
@@ -1416,24 +1425,7 @@ impl WebrtcPeer {
                 self.signaling.opening_id.get().unwrap()
             ),
         );
-        let stable = connection.pending_remote_description().await.is_none();
-        let applied = connection.set_remote_description(offer).await;
-        if stable && connection.pending_remote_description().await.is_some() {
-            // The core left stable, so it queued a have-remote-offer event,
-            // whether or not the rest of the offer applied.
-            if let Some(open) = negotiation.as_mut() {
-                open.offers_queued += 1;
-            }
-            if applied.is_err() {
-                // A refused description does not wake the driver, and a failed
-                // core has no timer that would, so the close waiting on this
-                // event would wait for unrelated activity or the driver's
-                // day-long fallback. Any driver event makes it drain; the
-                // configuration is the one just applied.
-                let _ = connection.set_configuration(configuration).await;
-            }
-        }
-        applied?;
+        apply_offer(&mut negotiation, &connection, offer, configuration).await?;
         self.remote.accept_offer(&allowed_offer).await;
         if restarting {
             self.intake
@@ -2532,6 +2524,34 @@ trait ChannelReader: Send + Sync {
 
     /// When the channel has waited too long for its client to prove itself.
     fn deadline(&self) -> Option<tokio::time::Instant>;
+}
+
+/// Take a remote offer, counting the event the core queues for it.
+async fn apply_offer(
+    negotiation: &mut Option<Negotiation>,
+    connection: &Arc<dyn PeerConnection>,
+    offer: RTCSessionDescription,
+    configuration: RTCConfiguration,
+) -> Result<(), RtcError> {
+    let stable = connection.pending_remote_description().await.is_none();
+    let applied = connection.set_remote_description(offer).await;
+    if stable && connection.pending_remote_description().await.is_some() {
+        // The core left stable, so it queued a have-remote-offer event,
+        // whether or not the rest of the offer applied.
+        if let Some(open) = negotiation.as_mut() {
+            open.offers_queued += 1;
+        }
+        if applied.is_err() {
+            // A refused description does not wake the driver, and a failed
+            // core has no timer that would, so the close waiting on this
+            // event would wait for unrelated activity or the driver's
+            // day-long fallback. Any driver event makes it drain; the
+            // configuration is the one just applied.
+            let _ = connection.set_configuration(configuration).await;
+        }
+    }
+    applied?;
+    Ok(())
 }
 
 /// The channel's inbound half: what the wire says happened, in the wire's own

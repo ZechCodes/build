@@ -129,13 +129,16 @@ async fn nothing_plain_is_read_before_a_proof_asks_for_it() {
     }
 }
 
+/// What a client says to one end, given what that end knows.
+type Spoken<'a> = &'a dyn Fn(&Ends) -> String;
+
 #[tokio::test]
 async fn a_plain_session_takes_only_its_own_next_frame() {
     let other = fresh_token();
     let begin = json!({"domain": "voice_begin_v1", "attempt": ATTEMPT});
     let elsewhere = json!({"domain": "voice_end_v1", "attempt": other});
     let challenge = |ends: &Ends| ends.challenge.clone();
-    let refused: [(&str, &dyn Fn(&Ends) -> String); 7] = [
+    let refused: [(&str, Spoken); 7] = [
         ("a gap", &|ends| plain(&challenge(ends), 2, pong())),
         ("no sequence", &|ends| plain(&challenge(ends), 0, pong())),
         ("another binding", &|_| plain(&other, 1, pong())),

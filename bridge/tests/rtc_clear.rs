@@ -665,6 +665,13 @@ async fn signing_out_closes_channels_already_proven() {
         decision.len()
     );
     socket.write_all(response.as_bytes()).await.unwrap();
-    assert!(peer.app.closed_after_draining().await);
-    assert!(peer.term.closed_after_draining().await);
+    // The connection can go before the page hears its channels close, so what
+    // counts is that neither answers a request any more.
+    let _ = tokio::time::timeout(Duration::from_secs(2), peer.app.closed_after_draining()).await;
+    let late = json!({ "id": 8, "method": "project.list", "params": {} });
+    for (proven, channel) in [(&mut app, &mut peer.app), (&mut term, &mut peer.term)] {
+        let late = proven.codec.encode_text("data", late.clone()).unwrap();
+        assert!(!channel.is_answered(&late).await);
+    }
+    assert!(!authority.holds_a_peer());
 }

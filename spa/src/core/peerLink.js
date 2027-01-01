@@ -1,5 +1,6 @@
 import { openCarrier, peerFrames } from "./carrier.js";
-import { classifyTransportPath, TURN } from "./transportPath.js";
+import { accessRefused, createTurnRenewal, readIceLogin, requireTurnLogin } from "./turnRenewal.js";
+import { selectedTransportPair, TURN } from "./transportPath.js";
 import { candidateTypeOf, createRelayHold, directPairStatus, hasLocalHostCandidate, offerHasHostCandidate } from "./iceCandidates.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { createDirectPairMonitor } from "./directPairMonitor.js";
@@ -67,7 +68,10 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
   confirmCarried, clientId, binding, openingSignal,
   RTCPeerConnectionImpl = globalThis.RTCPeerConnection, openTimeoutMs = OPEN_TIMEOUT_MS, diagnosticId = "peer" }) {
   const diagnostic = (event, detail = {}) => recordConnectionDiagnostic(diagnosticId, event, detail);
-  const iceServers = await withinDeadline(openTimeoutMs, () => fetchIceServers());
+  const initialLogin = await withinDeadline(openTimeoutMs, () => readIceLogin(fetchIceServers));
+  const { iceServers } = initialLogin;
+  const sessionHandle = initialLogin.id;
+  const renewal = createTurnRenewal((expiresAt, current) => renewTurn(expiresAt, current));
   const stopOnAbort = watchOpening(openingSignal);
   const selection = createPeerSelection(binding);
   const peer = new RTCPeerConnectionImpl({ iceServers });
@@ -107,11 +111,12 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
       return null;
     }
   };
-  const sampleTransportPath = async (recordUnchanged = true) => {
+  const sampleTransportPath = async (recordUnchanged = true, strict) => {
     try {
       const generation = negotiationGeneration;
-      const path = classifyTransportPath(await peerStats());
-      if (torn || !path || generation !== negotiationGeneration) return;
+      const pair = selectedTransportPair(await peerStats(), strict);
+      if (torn || !pair || generation !== negotiationGeneration) return;
+      const { path } = pair;
       const moved = path !== transportPath;
       transportPath = path;
       // Recorded on every landing, changed or not: "the restart came back on
@@ -119,11 +124,13 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
       // change, because that is what a surface has to redraw for.
       if (recordUnchanged || moved) diagnostic("carrying", { path });
       if (moved) for (const listener of [...pathListeners]) listener(path);
+      return pair;
     } catch {
       /* a peer that cannot be asked says nothing, and the reader is told
          nothing rather than told wrong */
     }
   };
+  const renewalPair = () => sampleTransportPath(false, true);
   let torn = false;
   let tornBecause = "closed by the client";
   let fatalError = null;
@@ -236,7 +243,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
       const { lease, round, value: gathered } = unpackIceLease(held, localCandidates);
       if (torn || !round.active) { lease?.release(); return; }
       if (lease && gathered === null && !selection.isClear()) { lease.release(); return; }
-      const candidate = gathered?.toJSON ? gathered.toJSON() : gathered;
+      const candidate = wireCandidate(gathered, round.ufrags, sessionHandle);
       const type = countedCandidateType(gathered);
       const delivery = iceWork(() => signal("rtc.ice", { candidate, ...roundControls(round) }, { signal: round.controller.signal }), round.controller.signal).then(() => {
         if (round.active) round.delivered[type] += 1;
@@ -371,6 +378,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     cancelWait();
     stopWatching();
     directPairMonitor.close();
+    renewal.clear();
     recovery.clear();
     pathListeners.clear();
     restoredListeners.clear();
@@ -458,6 +466,12 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     await onConnected();
   };
 
+  const handleDirectFailure = async (error) => {
+    if (sessionHandle && accessRefused(error)) tearDown("RTC access ended");
+    else if (error?.turnWithheld) await renewalFailed(error, Infinity);
+    else directPairFailed(error);
+  };
+
   const attemptDirectPair = async () => {
     const reason = await directPairIsWorthTrying();
     if (!reason || !mayTryDirectPair()) return;
@@ -466,12 +480,14 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     diagnostic("direct-pair", { state: "trying", reason });
     recovery.begin();
     try {
-      await renegotiate("direct-pair");
+      const previous = sessionHandle ? await renewalPair() : null;
+      if (sessionHandle && previous?.path !== TURN) return;
+      await renegotiate("direct-pair", previous);
       readIceState();
       await sampleTransportPath();
       reportDirectPair();
     } catch (error) {
-      directPairFailed(error);
+      await handleDirectFailure(error);
     } finally {
       await directPairFinished();
     }
@@ -500,7 +516,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     holdInbound.reset();
     holdOutbound.reset();
     round.pending.clear();
-    if (pending) {
+    if (pending && !round.renewing) {
       fatalError = blockedBy("timeout", "pending ICE setup expired");
       tearDown("pending ICE setup expired");
     }
@@ -536,7 +552,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     const initialDeadline = Date.now() + openTimeoutMs;
     armCandidateDeadline(localCandidates, initialDeadline);
     await withinDeadline(openTimeoutMs, async (remaining) => {
-      await offer(peer, signal, iceServers, {}, ensureActive, clientId, rememberLocalOffer, answerDiagnostic(), selection, { signal: localCandidates.controller.signal });
+      await offer(peer, signal, initialLogin, {}, ensureActive, clientId, rememberLocalOffer, answerDiagnostic(), selection, { signal: localCandidates.controller.signal });
       ensureActive();
       releaseIce();
       appBinder.select(selection.current());
@@ -564,16 +580,32 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     stopOpeningWatch();
   }
 
+  const refreshLogin = async (phase, previousPair, check) => {
+    await onFailed(); // reattach the sealed signaling carrier
+    check();
+    diagnostic("restarting", { phase });
+    const login = await readIceLogin(fetchIceServers, sessionHandle, localCandidates.controller.signal);
+    check();
+    if (sessionHandle !== login.id) throw new Error("Changing the RTC session requires a new opening");
+    if (sessionHandle && phase !== "restart") requireTurnLogin(login);
+    if (previousPair) {
+      // An optional upgrade may have landed while the mint was in flight.
+      const latest = await renewalPair();
+      check();
+      if (latest?.path !== TURN || latest.id !== previousPair.id) return null;
+      localCandidates.rotating = true;
+    }
+    return login;
+  };
+
   /**
    * Put this connection through an ICE restart: a fresh set of servers, a fresh
    * gather, a fresh set of checks, over a rendezvous the caller reopens for it.
    *
-   * Shared by the two things that ask for one, which differ only in what a
-   * failure costs: a connection that already failed has nothing to keep, and an
-   * optional attempt at a better path has a working connection to keep. So this
-   * negotiates and reports, and the caller decides.
+   * Shared by network recovery, the optional attempt at a direct path and
+   * scheduled TURN renewal. The caller decides what a failure costs.
    */
-  const renegotiate = async (phase) => {
+  const renegotiate = async (phase, previousPair = null, expiresAt = Infinity) => {
     cancelSignaling();
     negotiationGeneration += 1;
     selection.begin();
@@ -581,8 +613,9 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     outboundIce?.reset();
     inboundIce?.reset();
     localCandidates = newLocalCandidates();
+    localCandidates.renewing = phase === "renewal";
     watchNewCandidateRound();
-    renegotiationDeadline = Date.now() + openTimeoutMs;
+    renegotiationDeadline = Math.min(Date.now() + openTimeoutMs, expiresAt);
     armCandidateDeadline(localCandidates, renegotiationDeadline);
     let cancelActivity = () => {};
     let negotiationActive = true;
@@ -598,14 +631,12 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     }
     clearBridgeGenerationEvidence();
     try {
-      await withinDeadline(openTimeoutMs, async (remaining) => {
-        await onFailed();
+      await withinDeadline(Math.max(1, renegotiationDeadline - Date.now()), async (remaining) => {
+        const login = await refreshLogin(phase, previousPair, ensureNegotiationActive);
         ensureNegotiationActive();
-        diagnostic("restarting", { phase });
-        const freshServers = await fetchIceServers();
-        ensureNegotiationActive();
-        peer.setConfiguration?.({ iceServers: freshServers });
-        await offer(peer, signal, freshServers, { iceRestart: true }, ensureNegotiationActive, clientId, rememberLocalOffer, answerDiagnostic(), selection, { signal: localCandidates.controller.signal });
+        if (!login) return;
+        peer.setConfiguration?.({ ...peer.getConfiguration?.(), iceServers: login.iceServers });
+        await offer(peer, signal, login, { iceRestart: true }, ensureNegotiationActive, clientId, rememberLocalOffer, answerDiagnostic(), selection, { signal: localCandidates.controller.signal });
         ensureNegotiationActive();
         releaseIce();
         if (phase === "direct-pair") {
@@ -619,6 +650,13 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
           currentSignalingComplete = finishSignaling(renegotiationDeadline);
         }
         await usable(peer, channels, remaining(), diagnostic, (cancel) => (cancelActivity = cancel), ensureNegotiationActive);
+        ensureNegotiationActive();
+        if (previousPair) {
+          await confirmRotation(previousPair, ensureNegotiationActive, (cancel) => (cancelActivity = cancel));
+          ensureNegotiationActive();
+          diagnostic("connected", { phase });
+        }
+        renewal.install(login);
       }, (cancel) => (cancelWait = () => { cancelActivity(); cancel(); }));
     } catch (error) {
       expirePendingIce(localCandidates);
@@ -629,7 +667,57 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     }
   };
 
-  stopWatching = watchForFailure(peer, diagnostic, async () => {
+  // During an ICE restart the browser can stay connected on the old pair.
+  // Wait for a new nomination before asking whether the channels carry.
+  const confirmRotation = async (previous, check, registerCancel) => {
+    for (;;) {
+      const selected = await renewalPair();
+      check();
+      if (selected && replacedRelayPair(previous, selected)) break;
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 200);
+        registerCancel(() => { clearTimeout(timer); resolve(); });
+      });
+      check();
+    }
+    if (!(await carried())) throw blockedBy("not-carried", "the renewed route did not carry");
+  };
+
+  const renewalFailed = async (error, expiresAt) => {
+    if (torn) return;
+    if (accessRefused(error)) return tearDown("RTC access ended");
+    const latest = await renewalPair();
+    if (latest?.path === TURN && (localCandidates.rotating || error?.turnWithheld || Date.now() >= expiresAt)) {
+      return tearDown("TURN renewal did not land");
+    }
+    diagnostic("turn-renewal", { state: "deferred" });
+    return error?.retryAt;
+  };
+
+  // This is maintenance of a working session, not a recovery. Publishing
+  // recovery or greeting again would retire voice and reset subscriptions.
+  const renewTurn = async (expiresAt, current) => {
+    if (renegotiating) return;
+    const previous = await renewalPair();
+    if (!current() || renegotiating || !previous) return;
+    // ICE can move a direct path onto a gathered relay without a restart.
+    // Keep sampling locally, with no mint or signaling on the direct path.
+    if (previous.path !== TURN) return Date.now() + 60000;
+    if (Date.now() >= expiresAt) return tearDown("TURN login expired");
+    renegotiating = true;
+    try {
+      await renegotiate("renewal", previous, expiresAt);
+    } catch (error) {
+      return await renewalFailed(error, expiresAt);
+    } finally {
+      await onConnected(currentSignalingComplete);
+      renegotiating = false;
+      directPairMonitor.start();
+      if (!torn && ["failed", "disconnected"].includes(peer.connectionState)) void restorePath();
+    }
+  };
+
+  const restorePath = async () => {
     if (renegotiating) return; // one negotiation at a time; see `attemptDirectPair`
     renegotiating = true;
     restoring = true;
@@ -668,7 +756,9 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
       renegotiating = false;
       directPairMonitor.start();
     }
-  });
+  };
+  stopWatching = watchForFailure(peer, diagnostic, restorePath);
+  renewal.install(initialLogin);
   directPairMonitor.start();
   const [rawApp, rawTerm] = carriers;
   const applicationCarrier = () => selection.isClear() ? appBinder.bound() : rawApp;
@@ -715,9 +805,16 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
   };
 }
 
+function replacedRelayPair(previous, next) {
+  if (previous.id === next.id) return false;
+  if (next.localRelay && next.localRelay === previous.localRelay) return false;
+  if (next.remoteRelay && next.remoteRelay === previous.remoteRelay) return false;
+  return true;
+}
+
 const reportLocalOffer = (peer, local, remember) => remember?.(peer.localDescription?.sdp || local.sdp);
 
-async function offer(peer, signal, iceServers, options, ensureActive, clientId, rememberLocalOffer, diagnostic, selection, signalOptions) {
+async function offer(peer, signal, login, options, ensureActive, clientId, rememberLocalOffer, diagnostic, selection, signalOptions) {
   const local = await peer.createOffer(options);
   ensureActive();
   rememberLocalOffer?.(local.sdp);
@@ -726,7 +823,10 @@ async function offer(peer, signal, iceServers, options, ensureActive, clientId, 
   ensureActive();
   reportLocalOffer(peer, local, rememberLocalOffer);
   const hint = clientId?.();
-  const answer = await signal("rtc.offer", { sdp: local.sdp, ice_servers: iceServers, ...advertised, ...(hint ? { client_id: hint } : {}) }, signalOptions);
+  const session = login.id ? { rtc_session_id: login.id } : {};
+  const answer = await signal("rtc.offer", {
+    sdp: local.sdp, ice_servers: login.iceServers, ...session, ...advertised, ...(hint ? { client_id: hint } : {}),
+  }, signalOptions);
   ensureActive();
   diagnostic("received");
   await selection.accept(local.sdp, advertised, answer, ensureActive);
@@ -818,6 +918,7 @@ async function withinDeadline(timeoutMs, work, registerCancel = () => {}) {
  * authenticated transcript and can never switch codecs or certificates. */
 function createPeerSelection(binding) {
   let selected = null;
+  let remoteUfrags = new Set();
   let generation = allocatePeerNegotiation(binding, 0);
   let nonce;
   let ready = false;
@@ -833,6 +934,7 @@ function createPeerSelection(binding) {
       const next = binding ? await acceptPeerAnswer({ offerSdp, offer: advertised, answer, previous: selected }) : null;
       ensureActive();
       selected = next;
+      remoteUfrags = iceUfrags(answer.sdp || "");
       ready = true;
     },
     current: () => selected,
@@ -842,7 +944,8 @@ function createPeerSelection(binding) {
     mayAcceptIce: (push) => selected?.transcript
       ? push.peer_token === selected.transcript.peer_token && push.negotiation === generation
       : push.negotiation === undefined || push.negotiation === generation,
-    acceptsIce: (push) => !selected?.transcript || (push.peer_token === selected.transcript.peer_token && push.negotiation === generation),
+    acceptsIce: (push) => (!selected?.transcript || (push.peer_token === selected.transcript.peer_token && push.negotiation === generation))
+      && (!remoteUfrags.size || candidateMatchesRound(push.candidate, remoteUfrags)),
   };
 }
 
@@ -856,6 +959,12 @@ function boundedIce(binding, deliver, accept) {
 
 function iceUfrags(sdp) {
   return new Set([...sdp.matchAll(/^a=ice-ufrag:(\S+)/gm)].map((match) => match[1]));
+}
+
+function wireCandidate(gathered, ufrags, sessionHandle) {
+  const candidate = gathered?.toJSON ? gathered.toJSON() : gathered;
+  if (!sessionHandle || !candidate || candidate.usernameFragment || ufrags.size !== 1) return candidate;
+  return { ...candidate, usernameFragment: [...ufrags][0] };
 }
 
 function candidateMatchesRound(candidate, ufrags) {

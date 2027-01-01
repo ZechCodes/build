@@ -177,7 +177,16 @@ impl Uplink {
         self.next_sample = start
             .checked_add(BLOCK_SAMPLES as u64)
             .ok_or(Failure::Protocol)?;
-        let passes = self.is_in_time(arrival) && self.forwarding.take(arrival.now);
+        let in_time = self.is_in_time(arrival);
+        let passes = in_time && self.forwarding.take(arrival.now);
+        #[cfg(test)]
+        super::soak_trace::checked(
+            start,
+            (!passes).then_some(if in_time { "rate" } else { "late" }),
+            self.timed
+                .as_ref()
+                .and_then(|t| t.clock.timing(arrival.at?, arrival.now_ms)),
+        );
         let (Some(timed), Some(at)) = (&mut self.timed, arrival.at) else {
             return Ok(Taken {
                 passes,

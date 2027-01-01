@@ -75,6 +75,14 @@ describe("negotiated TURN renewal", () => {
     await expect(fetchIceServers("device", { turnRenewal: true })).resolves.toEqual(SERVERS);
   });
 
+  it.each([401, 403])("accepts only an explicit Build refusal for %i", async status => {
+    for (const [marker, redirected, refused] of [["refused", false, true], ["refused", true, false], ["other", false, false], ["", false, false]]) {
+      const headers = new Headers({ "X-Build-RTC-Access": marker });
+      globalThis.fetch = async () => ({ ok: false, status, headers, redirected });
+      await expect(fetchIceServers("device", { turnRenewal: true })).rejects.toMatchObject({ status, rtcAccessRefused: refused });
+    }
+  });
+
   it.each([401, 403])("retains sign-out status %i", async status => {
     globalThis.fetch = async () => ({ ok: false, status });
     await expect(fetchIceServers("device", { turnRenewal: true })).rejects.toMatchObject({ status });

@@ -287,7 +287,7 @@ export async function openSessionAccept({ sessionKeyB64, envelope }) {
     throw new Error("session_accept session_id did not match outer envelope");
   }
 
-  return { sessionId };
+  return payload.turn_renewal === true ? { sessionId, turnRenewal: true } : { sessionId };
 }
 
 export async function encryptFrame({ sessionKeyB64, outerFields, frameFields, nonceB64 }) {

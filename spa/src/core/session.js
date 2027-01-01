@@ -290,6 +290,7 @@ export async function openSession({
   return {
     deviceId,
     sessionId: minted.sessionId,
+    turnRenewal: minted.turnRenewal === true,
     peerBinding: createSessionPeerBinding({ minted, transport, deviceId }),
     bridgeEpoch,
     acceptGreeting: (greeting, options) => {
@@ -412,7 +413,8 @@ export async function openSession({
      * while there was no rendezvous is answered with the new wire.
      */
     reattachSignaling: async () => {
-      await rendezvous.mint({ sessionId: minted.sessionId, sessionKeyB64: minted.sessionKeyB64 });
+      const resumed = await rendezvous.mint({ sessionId: minted.sessionId, sessionKeyB64: minted.sessionKeyB64 });
+      if (resumed.turnRenewal !== minted.turnRenewal) throw new Error("TURN renewal capability changed");
       takeSignalingWire(minted);
     },
 

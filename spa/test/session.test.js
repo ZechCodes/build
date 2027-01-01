@@ -127,6 +127,16 @@ async function carrying(overrides = {}) {
 // ---- minting -----------------------------------------------------------------
 
 describe("openSession", () => {
+  it("carries sealed renewal support through the session and refuses a downgrade on reattachment", async () => {
+    const rendezvous = fakeRendezvous();
+    rendezvous.mint.mockResolvedValueOnce({ sessionId: "session", sessionKeyB64: "key", turnRenewal: true });
+    const { session } = await opened({ rendezvous });
+    expect(session.turnRenewal).toBe(true);
+    await expect(session.reattachSignaling()).rejects.toThrow(/renewal/);
+    expect(rendezvous.wires).toHaveLength(1);
+    session.close();
+  });
+
   it("uses the newest whole or partial peer frame as wake evidence", async () => {
     const { session, peer } = await carrying();
     peer.frames.at = Date.now();

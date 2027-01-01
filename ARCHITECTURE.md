@@ -107,7 +107,10 @@ result and rechecks authority in a second transaction. Each successful
 renewable mint carries `turn_ttl_s: 600` and the account's usage tag goes to
 the provider. Missing tags, tracking failures and temporary provider failures
 return STUN, a checked session ID and a `retry` notice without a TURN lifetime.
-Unconfigured TURN also returns STUN. Sign-in loss is an authorization error.
+Unconfigured TURN also returns STUN. A 401 or 403 from this negotiated
+endpoint marks a sign-in refusal with `X-Build-RTC-Access: refused`. The
+app retries unmarked and redirected errors within the current login's
+lifetime. The bridge independently checks sign-in even with an older issuer.
 
 For each configured TURN mint, `turn_logins.py` commits a reservation under
 the account and pairing locks, releases the locks for the provider call,
@@ -137,9 +140,15 @@ stopped 136 and 143 seconds after revocation. The same login still opened
 new connections ten minutes after revocation, the latest attempt observed.
 Those connections lasted 139–249 seconds. A reconnecting client could
 therefore keep sending bursts until credential expiry. These observations
-are specific to those runs. Shorter lifetimes with renewal and explicit
-live-session refusal are separate work. An issuer or relay outage alone
-must preserve working direct connections.
+are specific to those runs. Negotiated peers now use ten-minute logins
+and the bridge checks the sign-in independently. An issuer or relay
+outage alone must preserve working direct connections.
+
+Keep the 24-hour path while any supported app or bridge, including a
+rollback version, needs it. Before retiring it, verify that active clients
+have upgraded and legacy mints have stopped. Once the issuer stops
+issuing legacy credentials, allow the last 24-hour login to expire and
+check for remaining legacy peers before removing compatibility code.
 
 With [analytics configured](deploy/k8s/dev/README.md#turn-usage),
 `turn_poll.py` runs at startup and every five minutes. It fetches the last
@@ -11421,12 +11430,29 @@ estimate and cannot confirm display or arrival from the bridge.
 
 ### Connection state machine
 
-On the first WebRTC dial for a transport selection, the app can request
-the device's ICE servers from the authenticated account alongside the
-relay mint. The pinned session must still succeed before peer creation,
-signaling or application traffic. Only that first opening can consume
-the response. Speculative wake attempts and retries fetch servers after
-minting, and an ICE restart always fetches fresh credentials.
+On the first WebRTC dial, a cached capability prediction lets the app
+request ICE servers alongside the relay handshake. The prediction is a
+boolean scoped to the account, device and paired keys. Only the current
+sealed session acceptance chooses the protocol. A mismatch discards the
+prediction's mint and fetches again. Without a prediction the app waits
+for acceptance. A peer cannot change sign-in handles or switch between
+legacy and renewable credentials across restarts. A fresh dial can.
+Speculative wake attempts and retries fetch after acceptance.
+
+On a ten-minute login the app checks the selected candidate pair at
+6½–7½ minutes from the request, and rechecks overdue timers on wake.
+Only evidence of TURN prompts a renewal. A direct path keeps carrying.
+The app reattaches sealed signaling, requests a fresh login and checks
+the path again before restarting ICE. A new nomination with a fresh
+relay allocation and a successful channel probe must confirm the switch.
+The same peer keeps the app, terminal and voice channels. Renewal does
+not send another greeting or replay work.
+
+A transient failure before switching can retry within the current
+login's lifetime. A refused TURN grant, expired login or failed switch
+on a relay path goes through normal reconnect, which can dial with STUN
+alone. Losing account access closes the peer. The independent bridge
+check covers an app that has gone offline.
 
 After both a minute away and a minute without peer traffic, a visible
 WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh

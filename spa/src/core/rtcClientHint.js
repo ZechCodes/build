@@ -1,6 +1,7 @@
 // A browser's LAN discovery hint belongs to one pairing, never to an account.
 // Only the opaque UUID goes inside encrypted rtc.offer and signed upload
 // begins for quota grouping. Never include it in diagnostics.
+import { authenticatedAccountId } from "./accountIdentity.js";
 import { capabilitiesOf } from "./bridgeApi/v1/index.js";
 
 const PREFIX = "build.rtc-client:";
@@ -49,4 +50,29 @@ export function forgetRtcClientHints(deviceId = null) {
     const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
     for (const key of keys) if (key?.startsWith(prefix)) storage.removeItem(key);
   } catch { /* disabled storage has no usable hint to forget */ }
+}
+
+/** Cache only a prediction for the parallel ICE request, never an authority
+ * or a login. A pinned session must confirm it before the result is used.
+ * Share the device prefix so unpair and sign-out retire both hints. */
+export function turnRenewalHint(device) {
+  const pairing = pairingKey(device?.id, device?.transport_public_key_b64);
+  const account = authenticatedAccountId();
+  const key = pairing && account && device.fingerprint
+    ? `${pairing}:turn:${account}:${encodeURIComponent(device.fingerprint)}` : null;
+  let known = null;
+  if (key) {
+    try {
+      const value = readPairing(globalThis.localStorage, key);
+      if (typeof value === "boolean") known = value;
+    } catch { /* no hint */ }
+  }
+  return {
+    known,
+    remember(supported) {
+      if (!key || authenticatedAccountId() !== account) return;
+      try { globalThis.localStorage.setItem(key, JSON.stringify(supported)); }
+      catch { /* next time, wait for the handshake */ }
+    },
+  };
 }

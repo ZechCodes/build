@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetRtcClientHints, rememberRtcClientSupport, rtcClientId } from "../src/core/rtcClientHint.js";
+import { forgetRtcClientHints, rememberRtcClientSupport, rtcClientId, turnRenewalHint } from "../src/core/rtcClientHint.js";
 
 const greeting = (capabilities = ["rtc.clientLanCache"]) => ({ api_version: "3.24.0", capabilities });
 const ids = ["773d4f16-a915-43cb-a067-c31bf8dfe1aa", "4c14a372-9db5-4faa-bbf1-d93583114e89", "22833293-45ee-4c96-89a3-ff8722be388f"];
@@ -79,5 +79,32 @@ describe("paired bridge LAN cache hint", () => {
     forgetRtcClientHints();
     expect(rtcClientId("dev-a", "key-a")).toBeNull();
     expect(localStorage.getItem("unrelated")).toBe("keep");
+  });
+});
+
+describe("sealed TURN renewal support hint", () => {
+  it("stores only a boolean by authenticated account, pairing and device, and forgets it on unpairing", () => {
+    const meta = document.createElement("meta");
+    meta.name = "build-account-id";
+    const device = { id: "a", fingerprint: "fp", transport_public_key_b64: "key" };
+    expect(turnRenewalHint(device).known).toBeNull();
+    document.head.append(meta);
+    try {
+      meta.content = ids[0];
+      turnRenewalHint(device).remember(false);
+      expect(turnRenewalHint(device).known).toBe(false);
+      expect(turnRenewalHint({ ...device, id: "b" }).known).toBeNull();
+      expect(turnRenewalHint({ ...device, transport_public_key_b64: "other" }).known).toBeNull();
+      expect(turnRenewalHint({ ...device, fingerprint: "other" }).known).toBeNull();
+      meta.content = ids[1];
+      expect(turnRenewalHint(device).known).toBeNull();
+      turnRenewalHint(device).remember(true);
+      meta.content = ids[0];
+      expect(turnRenewalHint(device).known).toBe(false);
+      forgetRtcClientHints("a");
+      expect(turnRenewalHint(device).known).toBeNull();
+      meta.content = ids[1];
+      expect(turnRenewalHint(device).known).toBeNull();
+    } finally { meta.remove(); }
   });
 });

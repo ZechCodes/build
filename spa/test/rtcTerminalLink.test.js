@@ -63,6 +63,16 @@ describe("independent RTC terminal owner", () => {
     expect(http.bridgeEpoch.current()).toBe(null);
   });
 
+  it("negotiates renewal with the independently minted parent, even for a terminal-only link", async () => {
+    const f = fixture();
+    f.session.turnRenewal = true;
+    const rtc = await openRtcTerminalLink(f.options);
+    const signal = new AbortController().signal;
+    await f.peerOptions.fetchIceServers(signal);
+    expect(f.options.fetchIceServers).toHaveBeenCalledExactlyOnceWith(true, signal);
+    rtc.close();
+  });
+
   it("keeps the mint lease until the separately minted terminal binds", async () => {
     const f = fixture();
     const rtc = await openRtcTerminalLink(f.options);

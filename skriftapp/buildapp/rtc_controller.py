@@ -11,6 +11,7 @@ import os
 
 from litestar import Controller, Request, post
 from litestar.exceptions import HTTPException
+from litestar.exceptions.responses import create_exception_response
 from litestar.response import Response
 from litestar.status_codes import HTTP_502_BAD_GATEWAY
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +32,15 @@ PRIVATE = {"Cache-Control": "private, no-store"}
 TRACKING_TIMEOUT_SECONDS = 1.75
 
 
+def _access_denied(request: Request, exc: Exception) -> Response:
+    """Mark an issuer decision, including one made by the route's auth guard."""
+    response = create_exception_response(request, exc)
+    if request.query_params.get("turn_renewal") == "1":
+        response.headers.update(PRIVATE)
+        response.headers["X-Build-RTC-Access"] = "refused"
+    return response
+
+
 class RtcController(Controller):
     path = ""
 
@@ -40,7 +50,10 @@ class RtcController(Controller):
         active = await rtc_sessions.check(db_session, body)
         return Response({"active": active}, headers=PRIVATE)
 
-    @post(ICE_SERVERS_ROUTE_PATH, guards=[build_auth_guard])
+    @post(
+        ICE_SERVERS_ROUTE_PATH, guards=[build_auth_guard],
+        exception_handlers={401: _access_denied, 403: _access_denied},
+    )
     async def mint_ice_servers(self, request: Request, db_session: AsyncSession) -> Response:
         user_id = require_user(request)
         target = request.query_params.get("device_id")

@@ -7827,8 +7827,13 @@ An explicit saved ID stays visible through discovery changes. Only a
 complete, ready, fresh list confirms a missing model. Optional
 `dropped_models` (zero when omitted) leaves a missing choice unconfirmed.
 Matched models still offer their own effort levels. Known sign-out,
-unavailability and catalog overflow have their own messages. The app displays
-`pi_rpc` as Pi and `pi` as Pi TUI.
+unavailability and catalog overflow have their own messages. The app calls both Pi carriers Pi. New work uses
+`claude_adk` for Claude Code and `codex_app_server` for Codex. Pi (`pi_rpc`)
+and OpenCode (`opencode`) follow the device's dynamic offer. The app resolves
+old choices when it reads them, keeping the stored settings intact. A saved
+Pi choice without a native offer and a Codex installation without a supported
+app server show as unavailable. Existing conversations keep their original
+carrier and open in chat, including panels once saved in terminal mode.
 
 | Client and bridge combination | Catalog and saved selections |
 | --- | --- |
@@ -7995,7 +8000,7 @@ native result. The RPC setters keep global defaults intact.
 
 #### Pi RPC sessions on the dev bridge (#2067, #2141, #2070)
 
-Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. On Linux dev,
+Build registers `pi_rpc` as Pi and retains `pi` for existing sessions. On Linux dev,
 `buildctl` reads the absolute `binary` path in `pi.toml` under the dev state
 root and passes it as `BRIDGE_PI_BIN` to the installed service (#2141). The
 bridge checks the native ELF and requires stable Pi 1.x starting at 1.4.0.
@@ -8500,7 +8505,9 @@ schemas cannot authorize a disabled harness or an effort for the wrong
 model or harness. Listed available models in a partial catalog are usable.
 An absent model stays unconfirmed until a complete catalog can settle it.
 The saved worker uses the admitted choice, and a newly created coordinator
-uses its own project setting. Pi TUI retains the static `pi` entry.
+uses its own project setting. The legacy catalog retains `pi`, `claude` and
+`codex` for compatibility. Creation tools and `list_harnesses` offer the
+native providers.
 
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the

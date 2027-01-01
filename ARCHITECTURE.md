@@ -1996,11 +1996,25 @@ device bearer over HTTPS. The bridge verifies it with its approving issuer
 and uses the verified family and endpoint epochs to fence admission and
 output (`http/discovery.rs`, `http/auth.rs` under `bridge/src/`).
 
-`POST /v1/sessions` negotiates the wire version and returns an Opening,
-greeting and mounted operation IDs. `PATCH /v1/sessions/{session_id}`
-forces fresh verification of the bearer for the same binding, extends the
-live Opening when authorized and leaves its generation in place. An expired
-Opening stays ended. `DELETE` retires it. Explicit REST resources use
+`POST /v1/sessions` requires a successful issuer check, negotiates the wire
+version and returns an Opening, greeting and mounted operation IDs. Browser
+and desktop clients send `PATCH /v1/sessions/{session_id}` roughly every
+20 seconds with jitter. Each PATCH checks with the issuer, keeping the same
+Opening and generation. A new bearer replaces the previous one only after
+verification. An expired Opening stays ended. `DELETE` retires it.
+
+During an issuer outage (#963), a timely PATCH with the exact credential
+already verified for this live Opening can continue it for another 30 seconds.
+Both tunnel and Direct HTTPS keep serving requests and streams, even across
+bearer expiry. Only that Opening can use this authority. The client keeps
+trying to rotate the bearer, and every renewal still contacts the issuer.
+This trades prompt revocation during an outage for availability. A signed-out
+client, removed device or blocked account can retain an existing session
+until the issuer answers. An explicit refusal fences access immediately.
+Local shutdown, endpoint replacement and missed renewal deadlines still end
+access. Neither an outage nor a saved address authorizes a new session.
+
+Explicit REST resources use
 `X-Build-Session` and the shared reply frame, including for journaled writes.
 The catalogue and generated resource contract live under
 [`http/routes/`](bridge/src/http/routes/README.md).
@@ -2045,10 +2059,10 @@ The HTTP verifier caches bearer digests and short-lived hosted evidence. It
 reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
 issuer lookups for established credentials and live-Opening renewals. A
 previously verified digest can qualify while its exact verified binding has a
-live Opening. Expired evidence still requires fresh issuer verification.
-An Opening can have two renewal attempts in flight, including issuer work
-that outlives its request. Renewal requires fresh issuer evidence, read scope
-and the exact Opening binding before it extends authority.
+live Opening. An Opening can have two renewal attempts in flight, including
+issuer work that outlives its request. The outage exception above keeps
+the same binding, scopes and local revocation checks. It never extends the
+verifier's reusable cached evidence or authorizes a rotated bearer.
 
 A resource call refused with 429 `overloaded`, by its buffer admission or by
 the verifier's, writes one bridge log line
@@ -11644,6 +11658,10 @@ on a relay path goes through normal reconnect, which can dial with STUN
 alone. Losing account access closes the peer. The independent bridge
 check covers an app that has gone offline.
 
+A relay restart leaves established HTTPS and WebRTC traffic alone. Presence
+can still say offline until a heartbeat reaches the recovered issuer. That
+hint does not retire a working peer. Removal from the account still does.
+
 After both a minute away and a minute without peer traffic, a visible
 WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh
 dial alongside it. An iframe taking focus inside the document counts as
@@ -11887,7 +11905,10 @@ and clears its renderer storage on sign-out. An issuer-verified fingerprint
 fills an unpinned desktop setting only if its address and selection still
 match. Retiring a device frees its saved address slot.
 
-An expired bearer, closed stream, or old-opening 401 retires the exact opening.
+A missed Opening deadline, closed stream or old-opening 401 retires the
+exact opening. A temporary issuer failure during credential rotation leaves
+the last verified bearer available only to the live endpoint. The bridge's
+renewal response sets the next deadline.
 Recovery first resumes the saved grant family. If hosted refuses the family, or
 the bridge refuses a freshly minted bearer at opening, recovery uses Add by
 URL's one-use challenge, bound to the saved device before hosted can mint a

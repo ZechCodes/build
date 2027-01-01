@@ -118,7 +118,9 @@ grants and uses a 2 s network deadline. It reserves 16 of 64 waiter slots,
 established credentials and live-Opening renewals. Unknown bearers also
 draw on the [source budget](../../../ARCHITECTURE.md#http-ingress-admission).
 Grant expiry and locally observed revocation fence output. Issuer revocation
-can take up to the remaining freshness window to be observed locally.
+can take up to the remaining freshness window to be observed locally
+while the issuer is available. During an outage, revocation can be delayed
+until the next explicit response on an existing Opening (see PATCH below).
 [Verifier](../../../bridge/src/http/auth.rs)
 · [issuer authority tests](../../../skriftapp/buildapp/test_bridge_http_auth.py)
 · [browser renewal](../../../spa/src/core/httpBrowserEndpoint.js)
@@ -136,7 +138,12 @@ can take up to the remaining freshness window to be observed locally.
 | `DELETE /v1/subscriptions/{subscription_id}` | `204` after deleting the current handle, using `X-Build-Session`. |
 | `POST /v1/terminal-tickets`, `GET /v1/terminal` | `201` for the ticket and `101` for the authenticated WSS upgrade. See [Terminal WebSocket](../../../bridge/src/http/routes/README.md#terminal-websocket). |
 
-PATCH forces fresh hosted verification. The bearer needs `bridge:read`.
+POST requires successful hosted verification. PATCH always asks hosted.
+If the issuer is unreachable, the exact current bearer can carry only its
+already-live Opening for another 30 seconds, even past token expiry.
+The client retries with jitter around every 20 seconds. This authority
+cannot open a session, replace a credential or revive a closed Opening.
+The bearer needs `bridge:read`.
 Its issuer, account, device, family, origin, endpoint epoch and authorization
 epoch must match the existing Opening. The path ID qualifies a live Opening
 for reserved admission capacity. Each Opening allows two concurrent renewals,

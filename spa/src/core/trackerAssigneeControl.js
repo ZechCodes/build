@@ -1,16 +1,7 @@
-// The assignee control: one select over all five kinds, the sentence saying
-// what the chosen one is about to do, and the extra fields the two creating
-// kinds need.
-//
-// Two surfaces ask the same question and mean exactly the same thing by it —
-// the picker a row, a card or the rail opens, and the new-task form — so both
-// ask it with this. The control renders and reads; whoever mounts it owns the
-// repaint, because a change here changes which fields exist.
-//
-// The sentence under the select is not decoration. Assigning IS dispatching:
-// choosing "New workspace and agent" cuts a workspace and starts an agent on
-// it, and the reader must be told that before they press, not after.
+// Shared by the task composer, assignment picker and reviewer field.
+// The host owns the repaint when a selection changes the fields in view.
 
+import { createPickerOptions, workspacePickerOptions } from "./createPicker.js";
 import { esc } from "./text.js";
 import { NO_AGENT_CHOICE, agentChoicePanelHtml, agentChoiceParams, readAgentChoice, reconcileAgentChoice } from "./agentChoice.js";
 import { isolationOptionsHtml } from "./isolation.js";
@@ -30,23 +21,30 @@ export const emptyAssigneeDraft = (optionId = "none") => ({
 
 const optionOf = (options, optionId) => options.find((option) => option.id === optionId) || null;
 
-/** The select, with each workspace's agents under a heading of its own. Built
- *  from the flat option list rather than from a nested one, so the picker, the
- *  form and a future menu all group the same way without re-deriving it. */
-function optionsHtml(options, chosen) {
-  let openGroup = "";
-  const parts = options.some((option) => option.id === chosen) ? []
-    : [`<option value="${esc(chosen)}" selected disabled>Selected assignee is unavailable</option>`];
-  for (const option of options) {
-    if (option.group !== openGroup) {
-      if (openGroup) parts.push("</optgroup>");
-      openGroup = option.group;
-      if (openGroup) parts.push(`<optgroup label="${esc(openGroup)}">`);
-    }
-    parts.push(`<option value="${esc(option.id)}"${option.id === chosen ? " selected" : ""}>${esc(option.label)}</option>`);
-  }
-  if (openGroup) parts.push("</optgroup>");
-  return parts.join("");
+const pickerChoice = ({ id, label, group }) => ({ value: id, label, group });
+
+/** Keep the same concrete option id in the draft and both selects. Before
+ *  creation is selected, the action points to the first allowed placement. */
+function assigneeSelect(options, current, chosen, prefix) {
+  const creation = current?.form ? current : options.find(option => option.form);
+  const choices = options.filter(option => !option.form).map(pickerChoice);
+  if (!current) choices.unshift({ value: chosen, label: "Selected assignee is unavailable", disabled: true });
+  const html = createPickerOptions({
+    first: choices.shift(), choices, selected: chosen,
+    create: creation && { value: creation.id, label: "New agent…" },
+  });
+  return `<select id="${esc(prefix)}-assignee" data-assignee-select${creation ? ' class="create-picker"' : ""}>${html}</select>`;
+}
+
+function workspaceSelect(options, selected, prefix) {
+  const html = workspacePickerOptions({
+    project: options.find(namesAWorker)?.id,
+    choices: options.filter(option => option.kind === "new_agent").map(pickerChoice),
+    newWorkspace: "new_workspace",
+    selected,
+  });
+  return `<label class="create-label" for="${esc(prefix)}-placement">Workspace</label>
+    <select id="${esc(prefix)}-placement" data-assignee-workspace class="create-picker">${html}</select>`;
 }
 
 /** The new-workspace form's own two fields. A blank name means the task's
@@ -77,7 +75,8 @@ export function assigneeControlHtml(options, draft, { prefix, catalog, label = "
   const option = optionOf(options, draft.optionId);
   return `<div class="task-assignee-control" data-assignee-control="${esc(prefix)}">
     <label class="create-label" for="${esc(prefix)}-assignee">${esc(label)}</label>
-    <select id="${esc(prefix)}-assignee" data-assignee-select>${optionsHtml(options, draft.optionId)}</select>
+    ${assigneeSelect(options, option, draft.optionId, prefix)}
+    ${option?.form ? workspaceSelect(options, draft.optionId, prefix) : ""}
     <p class="sub task-assignee-hint">${esc(assigneeHint(hint, option))}</p>
     ${option?.form === WORKSPACE_FORM ? workspaceFieldsHtml(draft, prefix) : ""}
     ${namesAWorker(option) ? workerFieldsHtml(draft, prefix) : ""}
@@ -125,8 +124,11 @@ export function refusesWorkerName(root, options, draft, prefix) {
 export function wireAssigneeControl(root, draft, { prefix, onDraft }) {
   const control = root.querySelector(`[data-assignee-control="${prefix}"]`);
   if (!control) return;
-  control.querySelector("[data-assignee-select]").onchange = () =>
-    onDraft({ ...readAssigneeDraft(root, draft, prefix), choiceOpen: draft.choiceOpen });
+  // A worker name must never become a workspace label (or vice versa).
+  const choose = (event) => onDraft({ ...draft, optionId: event.target.value, name: "", isolation: "" });
+  control.querySelector("[data-assignee-select]").onchange = choose;
+  const placement = control.querySelector("[data-assignee-workspace]");
+  if (placement) placement.onchange = choose;
   const worker = root.querySelector(`#${prefix}-worker`);
   if (worker) wireAgentNameField(worker);
   const name = root.querySelector(`#${prefix}-workspace`) || worker;

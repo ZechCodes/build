@@ -55,8 +55,8 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     );
     assert!(!checkout.join("node_modules").exists());
     assert_eq!(
-        app.handle(req("workspace.ensure_conversation", params))["result"]["entity_id"],
-        owner["result"]["entity_id"]
+        app.handle(req("workspace.ensure_conversation", params))["result"]["run_id"],
+        owner["result"]["run_id"]
     );
 }
 
@@ -83,4 +83,132 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
         b"more work"
     );
     assert!(git_answer(&checkout, &["stash", "list"]).contains("WIP"));
+}
+
+#[test]
+fn suspension_holds_notice_until_direct_post_resumes_the_same_agent_after_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let reopen = || {
+        rooted(tmp.path())
+            .with_config(tmp.path().join("config.json"))
+            .unwrap()
+            .with_task_store(tmp.path().join("store"))
+            .unwrap()
+    };
+    let mut app = reopen();
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "restart");
+    let ws = app.workspaces.get(&id).unwrap().clone();
+    let params = json!({ "workspace_id": id });
+    let ensured = app.handle(req("workspace.ensure_conversation", params.clone()));
+    let owner = ensured["result"]["run_id"].as_str().unwrap();
+    let agent = primary_agent_id(&app, owner);
+    let address = app
+        .resolve_conversation_address(owner, Some(&agent))
+        .unwrap();
+    let conversation = address.conversation_id;
+    assert!(!conversation.is_empty());
+    let root = app.runs[owner].worktree.path.clone();
+
+    let suspended = app.handle(req("workspace.suspend", params));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    app.post_from_build_and_wake(owner, &agent, "task_notice", |thread, now| {
+        thread.post_user_from_build("Queued suspension notice", now);
+    })
+    .unwrap();
+    assert!(app.take_pending_turns().is_empty());
+    drop(app);
+
+    let mut app = reopen();
+    assert!(!ws.directories[0].path.exists());
+    assert!(app.take_pending_turns().is_empty());
+    assert_eq!(
+        app.resolve_conversation_address(owner, Some(&agent))
+            .unwrap()
+            .conversation_id,
+        conversation
+    );
+    assert_eq!(app.runs[owner].worktree.path, root);
+    let direct = json!({
+        "entity_id": owner, "agent_id": agent, "operation_id": "suspension-direct",
+        "body": "Resume for this instruction"
+    });
+    let posted = app.handle(req("thread.post", direct.clone()));
+    assert_eq!(posted["ok"], true, "{posted}");
+    assert!(ws.directories[0].path.is_dir());
+
+    let mut delivery = app.take_pending_turns();
+    let (turn, marker) = delivery.next_turn().expect("admitted direct delivery");
+    assert_eq!(turn.owner, owner);
+    assert_eq!(turn.agent_id, agent);
+    assert_eq!(turn.conversation_id, conversation);
+    assert_eq!(turn.root, root);
+    assert!(
+        turn.said().cold.contains("Queued suspension notice"),
+        "{:?}",
+        turn.said().cold
+    );
+    assert!(
+        turn.said().cold.contains("Resume for this instruction"),
+        "{:?}",
+        turn.said().cold
+    );
+    marker.settle(&mut app);
+    assert!(delivery.next_turn().is_none());
+    let replay = app.handle(req("thread.post", direct));
+    assert_eq!(
+        replay["result"]["posted_sequence"],
+        posted["result"]["posted_sequence"]
+    );
+    assert!(app.take_pending_turns().is_empty());
+    let items = super::project_agent::items(&mut app, owner, &agent);
+    for body in ["Queued suspension notice", "Resume for this instruction"] {
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item["data"]["body"] == body)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn suspension_keeps_added_plain_directory_and_resume_refuses_path_collision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let added = tmp.path().join("local-assets");
+    std::fs::create_dir(&added).unwrap();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "added");
+    let add = app.handle(req(
+        "workspace.add_directory",
+        json!({ "workspace_id": id, "path": added }),
+    ));
+    assert_eq!(add["ok"], true, "{add}");
+    let ws = app.workspaces.get(&id).unwrap().clone();
+    let checkout = &ws.directories[0].path;
+    let retained = &ws.directories[1].path;
+    std::fs::write(retained.join("local-data"), "keep").unwrap();
+    let params = json!({ "workspace_id": id });
+    let suspended = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert_eq!(std::fs::read(retained.join("local-data")).unwrap(), b"keep");
+
+    std::fs::create_dir(checkout).unwrap();
+    std::fs::write(checkout.join("collision"), "another process owns this").unwrap();
+    let refused = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused.to_string().contains("already exists"), "{refused}");
+    assert_eq!(
+        std::fs::read(checkout.join("collision")).unwrap(),
+        b"another process owns this"
+    );
+    std::fs::remove_file(checkout.join("collision")).unwrap();
+    std::fs::remove_dir(checkout).unwrap();
+    let resumed = app.handle(req("workspace.resume", params));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(std::fs::read(retained.join("local-data")).unwrap(), b"keep");
 }

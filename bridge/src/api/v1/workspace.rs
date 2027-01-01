@@ -863,6 +863,12 @@ mod tests {
     }
 
     #[test]
+    fn workspace_suspension_wire_fixtures_round_trip() {
+        round_trips("workspace.suspend");
+        round_trips("workspace.resume");
+    }
+
+    #[test]
     fn the_workspace_measure_sizes_fixture_round_trips() {
         round_trips("workspace.measure_sizes");
     }

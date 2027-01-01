@@ -2848,7 +2848,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.88.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
   3.88.0 adds `voice.approvals.v1` to authorized Voice Openings and a verified
   peer's greeting, wherever `voice.clock.v1` is offered (#2129).
   3.87.0 adds `agents.projectWorkerSurfaces` for opt-in project roster detail (#2131).

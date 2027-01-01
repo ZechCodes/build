@@ -231,9 +231,11 @@
       "workspace_reclaim",
       "workspace_remove_directory",
       "workspace_rename",
+      "workspace_resume",
       "workspace_retry",
       "workspace_set_compaction",
       "workspace_set_locked",
+      "workspace_suspend",
       "worktree_diff",
       "writes_status",
       "writes_subscribe"
@@ -4462,6 +4464,26 @@
       }
     },
     {
+      "method": "workspace.resume",
+      "operationId": "workspace_resume",
+      "verb": "POST",
+      "path": "/v1/workspaces/{workspace_id}/resumptions",
+      "pathParams": [
+        "workspace_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/workspace.rs",
+        "params": "WorkspaceIdParams",
+        "result": "WorkspaceSuspensionResult"
+      }
+    },
+    {
       "method": "workspace.retry",
       "operationId": "workspace_retry",
       "verb": "POST",
@@ -4519,6 +4541,26 @@
         "source": "bridge/src/api/v1/workspace.rs",
         "params": "WorkspaceSetLockedParams",
         "result": "WorkspaceRow"
+      }
+    },
+    {
+      "method": "workspace.suspend",
+      "operationId": "workspace_suspend",
+      "verb": "POST",
+      "path": "/v1/workspaces/{workspace_id}/suspensions",
+      "pathParams": [
+        "workspace_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/workspace.rs",
+        "params": "WorkspaceSuspendParams",
+        "result": "WorkspaceSuspensionResult"
       }
     },
     {

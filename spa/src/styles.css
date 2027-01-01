@@ -467,6 +467,19 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   select option::checkmark { position:absolute; inset-inline-end:10px; color:var(--accent); }
   select option:disabled { color:var(--dim); cursor:not-allowed; }
   select optgroup { font:inherit; color:var(--dim); }
+  /* The Inbox creation menus keep their last option against the menu edge.
+     Reserve its line, padding, divider and a pixel for scroll rounding. */
+  select.inbox-create-picker::picker(select) {
+    padding-bottom:0;
+  }
+  select.inbox-create-picker hr { margin:0; border:0; border-top:1px solid var(--line); }
+  select.inbox-create-picker option:not(:last-child) {
+    scroll-margin-bottom:calc(1lh + 20px);
+  }
+  select.inbox-create-picker option:last-child {
+    position:sticky; bottom:0; z-index:1; margin-inline:-4px; padding-inline-start:14px;
+    border-top:1px solid var(--line); border-radius:0;
+  }
 }
 @media (max-width:720px) {
   select, select.mini, select.snug, button.select-face.snug { font-size:16px; }

@@ -719,7 +719,8 @@ const sourceFingerprintParts = {
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
-  "core/inboxCreate.js": ["f58da11a", "355e59aa", "2d9e700d", "e35d04b4", "eca9d533", "3b9f1fcd", "199778a5", "a265dbdd"],
+  // #952: Picker rendering only. Creation still uses the selected device.
+  "core/inboxCreate.js": ["1fde9314", "64e119c0", "bc0377c8", "2ce06edd", "e951800c", "2d243b70", "c19dfbb9", "988b5bcc"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
@@ -727,7 +728,8 @@ const sourceFingerprintParts = {
   // #410: hands the composer the words a page's request opens on; tasks.create is unchanged.
   "core/inboxCreateTaskPanel.js": ["072a59ce", "c45c75f4", "ab8b7324", "093b6467", "4cca0942", "145c09d7", "b1ced60d", "92ef52ef"],
   // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
-  "core/inboxCreateWorkspace.js": ["485295b1", "f83cb24a", "3083c57d", "68ce95c2", "72cbaf60", "debeac06", "d9223f3d", "d853d385"],
+  // #952: Recovery now names the Workspace menu. The workspace request is unchanged.
+  "core/inboxCreateWorkspace.js": ["b8b963bd", "3d82a790", "5cdbd6c2", "12976833", "3b430bc1", "2253a354", "34bff41f", "aca5377a"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
   // #220: an opened model picker reaches its machine's catalog; no new RPC method.
   "core/inboxDevices.js": ["bc76d4f5", "c78f619a", "14e21776", "1a4b1ec8", "4b1b7d8c", "3f7d77f1", "40465954", "2720731c"],

@@ -12,7 +12,7 @@ import { deviceWriteOperations } from "./writeOperationRuntime.js";
 import { operationFailure, provenExpiredFailure, expiredOperationFailure, terminalWrite } from "./writeOperationIntent.js";
 
 export const UNRESOLVED_WORKSPACE = "The new workspace may already exist, so Build won’t create it again. "
-  + "If it is listed under “In a workspace”, choose it there, or start over.";
+  + "Choose it from the Workspace menu if it’s listed, or start over.";
 
 const unresolvedWorkspace = (cause) => Object.assign(new Error(UNRESOLVED_WORKSPACE, { cause }), { uncertain: true });
 

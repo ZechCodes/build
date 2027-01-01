@@ -61,6 +61,8 @@ const holdWrites = (page) => page.evaluate(() => new Promise((held) => {
 it.each(SIZES)("keeps both tabs' edits through a reload on $form", async ({ form, ...size }) => {
   await session.withPage(async ({ page: stale, basePath }) => {
     const newer = await twoTabs(stale, basePath);
+    await stale.locator("[name=workspace]").selectOption("new_workspace");
+    await stale.locator("[name=workspace-label]").fill("Branch");
     await name(stale).fill("Stale edit");
     await expect.poll(() => others(stale)).toEqual(["Newer"]);
     expect(await name(stale).inputValue()).toBe("Stale edit");
@@ -74,6 +76,9 @@ it.each(SIZES)("keeps both tabs' edits through a reload on $form", async ({ form
     await expect.poll(() => others(stale)).toEqual(["Stale edit"]);
     await stale.locator("[data-other-show]").click();
     await expect.poll(() => name(stale).inputValue()).toBe("Stale edit");
+    expect(await stale.locator("[name=workspace]").inputValue()).toBe("new_workspace");
+    expect(await stale.locator("[name=workspace-label]").inputValue()).toBe("Branch");
+    expect(await newer.locator("[name=workspace]").inputValue()).toBe("project");
     await expect.poll(() => others(stale)).toEqual(["Newer"]);
     expect(await name(newer).inputValue()).toBe("Newer");
   }, size);

@@ -112,6 +112,17 @@ def test_server_guide_is_public_and_covers_headless_service_setup():
         assert "uninstall-service" in html
 
 
+@pytest.mark.parametrize("guide", ["voice-agent", "transcription"])
+def test_voice_guides_explain_where_hosted_https_terminates(guide):
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        response = client.get(f"/docs/{guide}")
+        assert response.status_code == 200
+        assert (
+            "On hosted HTTPS, audio is encrypted in transit, but TLS terminates at "
+            "Cloudflare’s edge, not at your Build bridge."
+        ) in " ".join(response.text.split())
+
+
 def test_transcription_guide_is_public_and_links_back():
     with TestClient(app=Litestar(route_handlers=[RootController])) as client:
         response = client.get("/docs/transcription")
@@ -125,10 +136,6 @@ def test_transcription_guide_is_public_and_links_back():
         assert html.index("<strong>Built in</strong>") < html.index("<strong>Command</strong>")
         assert "<code>{audio}</code>" in html
         assert "<ol>" in html
-        assert (
-            "On hosted HTTPS, audio is encrypted in transit, but TLS terminates at "
-            "Cloudflare’s edge, not at your Build bridge."
-        ) in " ".join(html.split())
         for path in ("/docs/using", "/docs/transcription.md", "/docs/how-to/transcription"):
             assert client.get(path).status_code == 404
 

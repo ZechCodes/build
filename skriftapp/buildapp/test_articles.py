@@ -15,6 +15,10 @@ def test_voice_article_links_to_the_kit_and_its_setup_guide():
         assert 'class="doc-back" href="/"' in html
         assert 'href="https://github.com/ZechCodes/build-voice-kit"' in html
         assert 'href="/docs/voice-agent"' in html
+        assert (
+            "Build’s hosted HTTPS uses a Cloudflare tunnel. Cloudflare tunnels encrypt "
+            "traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge."
+        ) in " ".join(html.split())
         assert client.get("/docs/voice-agent").status_code == 200
 
 

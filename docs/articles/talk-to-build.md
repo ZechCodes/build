@@ -39,7 +39,7 @@ One thing stands between the model and your work, and you control it. Each kind 
 
 The models run on your computer, with no speech service in the cloud. Audio travels from your browser to the computer running Build’s bridge, and the sound is never saved.
 
-How private that trip is depends on your connection. WebRTC encrypts it from end to end. Build’s hosted HTTPS passes through Cloudflare, which could read it.
+How private that trip is depends on your connection. WebRTC encrypts it from end to end. Build’s hosted HTTPS uses a Cloudflare tunnel. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 
 Muting stops your microphone, and work you’ve already asked for carries on. Some slow microphones, such as Bluetooth headsets, can still send the last moment before a mute.
 

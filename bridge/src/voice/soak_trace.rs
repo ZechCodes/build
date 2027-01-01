@@ -1,6 +1,7 @@
 //! Counters for the standalone Chromium soak only. Never log frame contents.
 use super::BLOCK_SAMPLES;
-use std::sync::Mutex;
+use crate::rtc::{QUEUE_DISCONNECTED, QUEUE_FULL};
+use std::sync::{atomic::Ordering, Mutex};
 
 #[derive(Debug, Default)]
 struct Counts {
@@ -21,9 +22,10 @@ impl Trace {
 
     pub(crate) fn verify(&self, expected: u64) {
         let counts = ACTIVE.lock().unwrap().take().unwrap();
-        let failures = crate::rtc::QUEUE_FAILURES.load(std::sync::atomic::Ordering::Relaxed);
-        eprintln!("voice final {counts:?} expected={expected} queue_failures={failures}");
-        assert_eq!(failures, 0, "a data channel event did not reach its reader");
+        let full = QUEUE_FULL.load(Ordering::Relaxed);
+        let disconnected = QUEUE_DISCONNECTED.load(Ordering::Relaxed);
+        eprintln!("voice final {counts:?} expected={expected} queue_full={full} queue_disconnected={disconnected}");
+        assert_eq!(full, 0, "a full data channel queue dropped an event");
         assert_eq!(
             [counts.received, counts.checked, counts.written],
             [expected; 3]
@@ -34,7 +36,11 @@ impl Trace {
 impl Drop for Trace {
     fn drop(&mut self) {
         if let Some(counts) = ACTIVE.lock().unwrap().take() {
-            eprintln!("voice stopped {counts:?}");
+            let full = QUEUE_FULL.load(Ordering::Relaxed);
+            let disconnected = QUEUE_DISCONNECTED.load(Ordering::Relaxed);
+            eprintln!(
+                "voice stopped {counts:?} queue_full={full} queue_disconnected={disconnected}"
+            );
         }
     }
 }

@@ -17,6 +17,31 @@ impl HostedOpening {
         assert_eq!(body["session_id"], self.session_id);
     }
 
+    async fn check_during_outage(&mut self, answer: ResponseTemplate) {
+        self.issuer(OPENING_BEARER, answer).await;
+        self.renew_current().await;
+        assert_eq!(self.introspections().await, 1);
+        advance(Duration::from_secs(12)).await;
+        self.assert_delivers("same REST and SSE after the previous deadline")
+            .await;
+        assert_eq!(self.introspections().await, 1, "no issuer per RPC");
+        assert_eq!(
+            self.new_session_status().await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    async fn check_recovery(&mut self, bearer: &str) {
+        self.issuer(bearer, active("family-a")).await;
+        let (status, body) = self.renew_as(bearer).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["session_id"], self.session_id);
+        assert_eq!(self.introspections().await, 1);
+        advance(Duration::from_secs(12)).await;
+        self.assert_delivers_as(bearer, "recovered without reopening")
+            .await;
+    }
+
     async fn new_session_status(&self) -> StatusCode {
         self.mounted
             .request(reqwest::Method::POST, "/v1/sessions")
@@ -37,19 +62,8 @@ async fn restart(ingress: MountedIngress, seconds: u64) {
             .await;
         let code = if elapsed + 20 >= seconds { 404 } else { 503 };
         opening
-            .issuer(OPENING_BEARER, ResponseTemplate::new(code))
+            .check_during_outage(ResponseTemplate::new(code))
             .await;
-        opening.renew_current().await;
-        assert_eq!(opening.introspections().await, 1);
-        advance(Duration::from_secs(12)).await;
-        opening
-            .assert_delivers("same REST and SSE after the previous deadline")
-            .await;
-        assert_eq!(opening.introspections().await, 1, "no issuer per RPC");
-        assert_eq!(
-            opening.new_session_status().await,
-            StatusCode::SERVICE_UNAVAILABLE
-        );
     }
     let next_check = 20 + seconds.div_ceil(20) * 20;
     opening
@@ -60,15 +74,7 @@ async fn restart(ingress: MountedIngress, seconds: u64) {
     } else {
         OPENING_BEARER
     };
-    opening.issuer(bearer, active("family-a")).await;
-    let (status, body) = opening.renew_as(bearer).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["session_id"], opening.session_id);
-    assert_eq!(opening.introspections().await, 1);
-    advance(Duration::from_secs(12)).await;
-    opening
-        .assert_delivers_as(bearer, "recovered without reopening")
-        .await;
+    opening.check_recovery(bearer).await;
     opening.mounted.shutdown().await;
 }
 

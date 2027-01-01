@@ -1,12 +1,12 @@
 {
-  "sourceTask": 748,
-  "sourceCommit": "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
+  "sourceTask": 895,
+  "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436",
+  "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17",
   "predecessor": {
-    "sourceTask": 2059,
-    "sourceCommit": "2723d9b6a35b27d84f97dd5ba078120da6ebd8bf",
-    "sha256": "15cb92944b44adb6785c91a5d76677933ff4bd843df52ed4bf7c87c031fec6ae"
+    "sourceTask": 748,
+    "sourceCommit": "e5f6d35e98fb7a353adde2d56b7d1aefbe4f19b7",
+    "sha256": "7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436"
   },
-  "scope": "#748 adds optional operations for snoozing and unsnoozing a single alert."
+  "scope": "#895 adds optional owner-authorized Direct HTTPS setup."
 }

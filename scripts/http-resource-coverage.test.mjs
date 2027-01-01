@@ -700,7 +700,8 @@ const sourceFingerprintParts = {
   // #689: Earlier openings can omit the four live transcription methods.
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
-  "core/httpSession.js": ["1d7809a6", "e6b7989c", "0302f051", "f287ad09", "183aa271", "281c8d21", "edfd8140", "e8d2daf5"],
+  // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
+  "core/httpSession.js": ["894054dc", "1c3be431", "62a51fcc", "10fd3918", "c00cc0d8", "d3c33059", "99380784", "c2c77738"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -2148,7 +2149,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /222 explicit resource routes; generated artifacts current/);
+  assert.match(output, /223 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2175,7 +2176,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 222);
+  assert.equal(manifest.operations.length, 223);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

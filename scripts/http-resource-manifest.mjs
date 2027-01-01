@@ -10,6 +10,7 @@ const read = (path) => readFileSync(resolve(root, path), "utf8");
 const json = (path) => JSON.parse(read(path));
 const bytes = (n) => 4 * Math.ceil(n / 3) + 65536;
 const requestOverrides = new Map([
+  ["connections.setup", 16384],
   ["secrets.create", 65536], ["secrets.edit", 65536], ["secrets.inventory", 8192], ["tasks.secretDetail", 8192],
   ["tasks.attach", bytes(5 * 1048576)], ["thread.attach", bytes(5 * 1048576)], ["transcription.start", bytes(5 * 1048576)],
   ["transcription.live_append", 65536],

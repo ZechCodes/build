@@ -15,6 +15,10 @@ pub struct EndpointPolicy {
     pub certificate_fingerprint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_termination: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,7 +74,9 @@ impl EndpointRecord {
             }
         }
         let same_authority = old.as_ref().is_some_and(|value| {
-            value.policy.device_id == policy.device_id && value.policy.issuer == policy.issuer
+            value.policy.device_id == policy.device_id
+                && value.policy.issuer == policy.issuer
+                && value.policy.option_id == policy.option_id
         });
         let registered_epoch = old
             .as_ref()

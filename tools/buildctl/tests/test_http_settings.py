@@ -9,6 +9,7 @@ import pytest
 
 from buildctl.bridge import Bridge
 from buildctl.cli import main
+from buildctl.http_settings import saved_http_status
 from buildctl.registry import load_registry
 from buildctl.runtime import BuildctlError
 
@@ -486,3 +487,38 @@ def test_nonascii_rejected_before_urlsplit(monkeypatch):
     with pytest.raises(BuildctlError, match="ASCII DNS name"):
         validate_origin("https://a\u200db.com")
     parser.assert_not_called()
+
+
+def test_status_with_multiple_named_routes_hides_certificate_profiles(configured):
+    env, legacy = configured
+    routes = [
+        {
+            "id": f"557463ea-2769-4eca-bc4c-586c9e35c75{i}",
+            "named": True,
+            "direct_termination": True,
+            "settings": {
+                **legacy,
+                "origin": f"https://saved.example:844{i}",
+                "bind": f"127.0.0.1:844{i}",
+            },
+            "enabled": i > 0,
+        }
+        for i in range(3)
+    ]
+    saved = env.state_root / "connections.json"
+    document = {
+        "version": 1,
+        "revision": 2,
+        "mode": "hosted",
+        "direct": routes,
+        "profiles": [],
+    }
+    saved.write_text(json.dumps(document))
+    saved.chmod(0o600)
+
+    result = saved_http_status(env)
+    assert result["configured"]
+    assert [r["origin"] for r in result["addresses"]] == [
+        route["settings"]["origin"] for route in routes[1:]
+    ]
+    assert "pem" not in json.dumps(result)

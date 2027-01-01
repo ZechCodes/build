@@ -68,9 +68,11 @@ tls="$HOME/.config/build-tls"
 
 The CLI calls this listener Direct HTTPS. With this tunnel, Cloudflare
 also terminates TLS and **can read your traffic**. The paired issuer
-receives the address. Clients that support Automatic may select it.
-This uses the bridge’s only HTTPS slot and can disconnect a hosted tunnel.
-If you accept those changes and have no saved personal address, run
+receives the address. Automatic skips tunnels. Choose this address
+explicitly, and never pass `--direct-termination` for a Cloudflare tunnel.
+If `connections help` lists that flag, each listener can use a separate
+bind alongside a hosted tunnel. Older versions have one slot and can
+disconnect a hosted tunnel. If you agree, run
 
 ```bash
 "$bridge" connections add \
@@ -94,6 +96,10 @@ bridge picks up saved changes automatically.
 4. Press **Add route**. Wait for the public certificate to be active for your hostname.
 
 ## Check the connection in Build
+
+Choose your tunnel explicitly in the device’s **Connection** picker and
+confirm who can read its traffic. If you use an older bridge with only
+one address, you can also add it by URL.
 
 1. Press the ring at the bottom right. Open **App settings** → **Devices & keys** → **Add by URL…**.
 2. Enter `https://bridge.example.com` and press **Verify address**. The page may reload. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**.

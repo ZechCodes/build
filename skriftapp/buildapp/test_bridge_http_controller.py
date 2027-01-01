@@ -280,3 +280,45 @@ def test_named_listener_discovery_and_renewal_require_the_selected_option(monkey
         assert client.post(f"{base}/http-credentials", json={**renewal, "option_id": str(uuid4())}).status_code == 401
         result = client.post(f"{base}/http-credentials", json={**renewal, "option_id": option})
         assert result.json()["option_id"] == option
+
+
+def test_setup_is_owner_only_and_device_spends_the_ticket_once(monkeypatch):
+    from buildapp.device_transport import pairing_generation
+
+    monkeypatch.setattr(
+        BridgeHttpController, "dependencies",
+        {"public_base_url": Provide(lambda: ISSUER, sync_to_thread=False)},
+    )
+    app = asgi_app(
+        [BridgeHttpController], session_maker=in_memory_session_maker(),
+        session_config=session_backend_config(),
+    )
+    with TestClient(app=app, session_config=session_backend_config()) as client:
+        user = authenticated_adapter_context(client)
+
+        async def seed():
+            async with app.state.make_session() as db:
+                _, device, key = await paired(db)
+                device.owner_user_id = user
+                await db.commit()
+                return device, key
+
+        with client.portal() as portal:
+            device, key = portal.call(seed)
+        path = f"/api/devices/{device.id}/connection-setup"
+        data = {"pairing_generation": pairing_generation(device), "digest": "01" * 32}
+        approval = client.post(path, json=data)
+        assert approval.status_code == 201
+        assert approval.headers["cache-control"] == "no-store"
+        assert set(approval.json()) == {"challenge_id", "token"}
+        assert client.post(path, json=dict(data, origin=ORIGIN)).status_code == 400
+        proof = signed(
+            key, device, "connection-setup", **approval.json(),
+            generation=data["pairing_generation"], digest=data["digest"],
+        )
+        client.cookies.clear()
+        assert client.post(path, json=data).status_code in (401, 403)
+        assert client.post(path + "/consume", json={"proof": "invalid"}).status_code == 401
+        result = client.post(path + "/consume", json={"proof": proof})
+        assert result.status_code == 200 and result.json() == {"approved": True}
+        assert client.post(path + "/consume", json={"proof": proof}).status_code == 401

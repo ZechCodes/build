@@ -1148,7 +1148,7 @@ can choose its own name until the user chooses one.
 project coordinator and ended agents. The reply gives `{agent_id, name}`
 with the effective name or `null` for an unnamed agent. A blank name
 releases the user's choice and restores the previous automatic name if
-available. The coordinator defaults to its project’s bot name. An agent
+available. The coordinator defaults to its Project Builder name. An agent
 cannot change a user choice through MCP. The choice belongs to the agent
 across conversation resets and provider changes.
 

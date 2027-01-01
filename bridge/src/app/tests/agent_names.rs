@@ -672,7 +672,7 @@ fn user_rename_on_project_agents_checks_both_chosen_and_derived_names() {
     ));
     assert_eq!(saved["ok"], true, "{saved}");
     for (name, message) in [
-        ("Example  BOT", "already called"),
+        ("Example  BUILDER", "already called"),
         (" x ", "at least 2"),
         ("abcdefghijklmnopqrstuvwxyz", "at most 24"),
     ] {

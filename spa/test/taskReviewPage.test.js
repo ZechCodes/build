@@ -308,7 +308,7 @@ describe("when device support arrives after the page opens", () => {
 
 it("updates reviewer and author names from the feed while preserving saved identities", async () => {
   const task = { id: scope.taskId, assignee: { kind: "agent", agent_id: "agent-1" },
-    identities: { "agent-1": { name: "Old" }, "project-pin": { name: "Old bot", project_role: "coordinator" } } };
+    identities: { "agent-1": { name: "Old" }, "project-pin": { name: "Old Builder", project_role: "coordinator" } } };
   const projectKey = "review-page/proj-1";
   const pin = { id: "project-pin", project_role: "coordinator" };
   const agent = { id: "agent-1", name: "Scout", ordinal: 2 };

@@ -260,7 +260,7 @@ impl PiBinary {
     }
 
     fn supervised(&self, bridge: &Path, cwd: &Path) -> Result<Command, Error> {
-        super::child_process::check_native_elf(&self.path).map_err(|_| Error::Unavailable)?;
+        super::child_process::check_native_binary(&self.path).map_err(|_| Error::Unavailable)?;
         if !bridge.is_absolute() || !cwd.is_absolute() {
             return Err(Error::Startup);
         }
@@ -282,7 +282,7 @@ fn spawn_placed(
 ) -> Result<PiRpc, Error> {
     use crate::priority::{ChildKind, ChildPlacement, Launch};
 
-    super::child_process::check_native_elf(binary).map_err(|_| Error::Unavailable)?;
+    super::child_process::check_native_binary(binary).map_err(|_| Error::Unavailable)?;
     let command_path = |path: &Path| path.to_str().map(str::to_owned).ok_or(Error::Startup);
     let mut arguments = vec![
         supervisor::COMMAND.to_owned(),
@@ -350,11 +350,11 @@ pub(super) fn native_executable(path: &Path) -> Result<PathBuf, Error> {
         return Err(Error::Unavailable);
     }
     let path = path.canonicalize().map_err(|_| Error::Unavailable)?;
-    super::child_process::check_native_elf(&path).map_err(|_| Error::Unavailable)?;
+    super::child_process::check_native_binary(&path).map_err(|_| Error::Unavailable)?;
     Ok(path)
 }
 
-fn supports_version(version: &semver::Version) -> bool {
+pub(super) fn supports_version(version: &semver::Version) -> bool {
     version.major == 1 && version.minor >= 4 && version.pre.is_empty()
 }
 

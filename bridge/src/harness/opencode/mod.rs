@@ -336,9 +336,9 @@ fn spawn_supervisor(
 }
 
 fn native_executable(binary: &Path) -> Result<String, Error> {
-    super::child_process::check_native_elf(binary).map_err(|error| match error {
+    super::child_process::check_native_binary(binary).map_err(|error| match error {
         super::child_process::NativeBinaryError::Unavailable => Error::Unavailable,
-        super::child_process::NativeBinaryError::NotElf => Error::Unsupported,
+        super::child_process::NativeBinaryError::NotNative => Error::Unsupported,
     })?;
     binary.to_str().map(str::to_owned).ok_or(Error::Unavailable)
 }

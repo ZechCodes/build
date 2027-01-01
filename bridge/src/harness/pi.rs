@@ -88,6 +88,8 @@ impl Harness for PiHarness {
         ToolLoading::Loaded
     }
 
+    // On Linux the native RPC discovery owns Pi verification. Never ask a PATH wrapper.
+    #[cfg(not(target_os = "linux"))]
     fn cli_probe(&self) -> &'static dyn crate::harness::installed::CliProbe {
         &crate::harness::installed::VERSION_FLAG
     }

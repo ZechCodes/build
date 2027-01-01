@@ -1,5 +1,5 @@
 diff --git a/webrtc/src/peer_connection/driver.rs b/webrtc/src/peer_connection/driver.rs
-index 5b678c194..408b9c7df 100644
+index 5b678c194..ffcef8d04 100644
 --- a/webrtc/src/peer_connection/driver.rs
 +++ b/webrtc/src/peer_connection/driver.rs
 @@ -6,7 +6,9 @@ use super::host_sweep::{HostSweep, SweepCredentials, SweepSubnet, binding_indica
@@ -781,7 +781,7 @@ index 5b678c194..408b9c7df 100644
          fn sent_to_peer(msgs: &[StunMessage]) -> Vec<Vec<u8>> {
              msgs.iter()
                  .filter(|msg| is(msg, METHOD_SEND, CLASS_INDICATION))
-@@ -3493,6 +3730,93 @@ mod tests {
+@@ -3493,6 +3730,103 @@ mod tests {
              texts
          }
  
@@ -861,6 +861,16 @@ index 5b678c194..408b9c7df 100644
 +                    deliver(&mut bridge, written(&mut browser), local, far);
 +                    opened(&mut browser);
 +                    ready |= opened(&mut bridge);
++                    // The peer can go silent after the SCTP handshake. The
++                    // same event pump must announce the newly open channel.
++                    if round == 0 {
++                        assert_eq!(
++                            ready,
++                            bridge.data_channel(app).unwrap().ready_state()
++                                == rtc::data_channel::RTCDataChannelState::Open,
++                            "OnOpen must not depend on another datagram"
++                        );
++                    }
 +                    if ready
 +                        && bridge.selected_ice_candidates().is_some()
 +                        && browser.selected_ice_candidates().is_some()
@@ -1173,10 +1183,10 @@ index dc8ec545f..124719450 100644
                  };
 diff --git a/webrtc/src/peer_connection/turn_renewal_tests.rs b/webrtc/src/peer_connection/turn_renewal_tests.rs
 new file mode 100644
-index 000000000..cfc727d70
+index 000000000..ee8763e79
 --- /dev/null
 +++ b/webrtc/src/peer_connection/turn_renewal_tests.rs
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,549 @@
 +//! Driver handoffs over direct sockets and, optionally, loopback coturn.
 +use super::*;
 +use crate::runtime::{Receiver, timeout};
@@ -1347,6 +1357,9 @@ index 000000000..cfc727d70
 +            let open = || {
 +                let mut settings = SettingEngine::default();
 +                if disconnect {
++                    // Only the loopback peers should drive this test. Unrelated
++                    // multicast traffic can mask a missing channel-open event.
++                    settings.set_multicast_dns_mode(MulticastDnsMode::Disabled);
 +                    // Keep the normal five-second ICE grace period for DTLS
 +                    // and SCTP setup. Without keepalives both peers then idle
 +                    // into a real disconnect before the restart.

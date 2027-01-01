@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountProjectAgentPicker, projectAgentParams } from "../src/core/projectAgentPicker.js";
 
 const catalog = {
@@ -16,6 +16,8 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="picker" data-project-agent-picker></div>';
   host = document.querySelector("#picker");
 });
+
+afterEach(() => { host.remove(); });
 
 const trigger = () => host.querySelector("[aria-expanded]");
 const harnesses = () => [...host.querySelectorAll("[data-agent-picker-provider]")];

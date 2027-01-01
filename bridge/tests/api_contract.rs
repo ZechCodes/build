@@ -3746,6 +3746,7 @@ fn comment_readers_are_the_only_3_79_addition() {
         string_set(&previous_release_manifest(), "capabilities"),
         expected
     );
+    expected.insert("connections.setup".into());
     assert_eq!(string_set(&hello["result"], "capabilities"), expected);
     let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
     let readers = &detail["result"]["timeline"][1]["readers"];

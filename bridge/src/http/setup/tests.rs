@@ -40,3 +40,16 @@ fn proof_covers_the_exact_request_and_reply_key() {
         assert!(verify(&changed, "nonce").is_err());
     }
 }
+
+#[test]
+fn an_expired_or_abandoned_challenge_cannot_authorize_a_new_opening() {
+    let mut approvals = Approvals::default();
+    let opening = Opening::testing();
+    let nonce = approvals.issue(&opening).unwrap();
+    approvals.0.get_mut(&nonce).unwrap().1 -= Duration::from_secs(31);
+    assert!(approvals.spend(&opening, &nonce).is_err());
+    for _ in 1..16 {
+        approvals.issue(&opening).unwrap();
+    }
+    assert!(approvals.issue(&opening).is_err());
+}

@@ -2,15 +2,12 @@
 //! Network and filesystem work never hold the app lock. Jobs die on restart.
 use super::{
     connections::{owner, probe},
-    discovery::PairedDeviceProof,
+    discovery::{bounded_json, unix_now, PairedDeviceProof},
 };
 use crate::api::v1::connections::{SetupRequest, SetupResult};
 use crate::execution::{session::Opening, CallContext};
 use crate::identity::StoredIdentity;
-use aws_lc_rs::{
-    rand::{SecureRandom, SystemRandom},
-    signature,
-};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::{engine::general_purpose::STANDARD_NO_PAD as B64, Engine};
 use dryoc::classic::crypto_box::{crypto_box_easy, crypto_box_seal_open};
 use serde::Deserialize;
@@ -20,7 +17,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
@@ -167,11 +164,7 @@ fn verified(raw: &[u8], sig: &str, device: &str, nonce: &str) -> Result<Signed> 
     if signed.0 != "build.connection-setup.v1" || signed.1 != device || signed.3 != nonce {
         return Err(());
     }
-    let public = B64.decode(&signed.4).map_err(|_| ())?;
-    let signature = B64.decode(sig).map_err(|_| ())?;
-    signature::UnparsedPublicKey::new(&signature::ED25519, public)
-        .verify(raw, &signature)
-        .map_err(|_| ())?;
+    crate::transport::verify_message_b64(&signed.4, raw, sig).map_err(|_| ())?;
     Ok(signed)
 }
 
@@ -216,14 +209,20 @@ impl Authority {
             self.signer.issuer(),
             self.signer.device_id()
         );
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| ())?
-            .as_secs();
-        let proof=self.signer.sign("build-http-connection-setup+jwt",url.clone(),now,json!({
-            "digest":digest, "generation":generation, "challenge_id":envelope.challenge_id, "token":envelope.token
-        })).map_err(|_|())?;
-        let mut response = self
+        let fields = json!({
+            "digest": digest, "generation": generation,
+            "challenge_id": envelope.challenge_id, "token": envelope.token,
+        });
+        let proof = self
+            .signer
+            .sign(
+                "build-http-connection-setup+jwt",
+                url.clone(),
+                unix_now().map_err(|_| ())?,
+                fields,
+            )
+            .map_err(|_| ())?;
+        let response = self
             .client
             .post(url)
             .json(&json!({"proof":proof}))
@@ -233,14 +232,7 @@ impl Authority {
         if response.status() != reqwest::StatusCode::OK {
             return Err(());
         }
-        let mut bytes = vec![];
-        while let Some(part) = response.chunk().await.map_err(|_| ())? {
-            if bytes.len() + part.len() > 256 {
-                return Err(());
-            }
-            bytes.extend_from_slice(&part);
-        }
-        if serde_json::from_slice::<Value>(&bytes).map_err(|_| ())? != json!({"approved":true}) {
+        if bounded_json::<Value>(response).await.map_err(|_| ())? != json!({"approved":true}) {
             return Err(());
         }
         let result = apply(self.root.clone(), opening.clone(), request).await?;

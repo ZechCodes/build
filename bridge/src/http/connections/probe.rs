@@ -221,13 +221,21 @@ mod tests {
                 allowed_origins: None,
             },
         };
-        let trial = diagnose(
-            route.clone(),
-            Listener::Staged,
-            crate::execution::session::Opening::testing(),
-            "https://app.example",
-        )
-        .await;
+        let opening = Opening::testing();
+        let check = || {
+            diagnose(
+                route.clone(),
+                Listener::Staged,
+                opening.clone(),
+                "https://app.example",
+            )
+        };
+        // The first browser may fail before it sends a GET. An immediate
+        // owner retry must reclaim the draft socket and retire the old URL.
+        let previous = check().await;
+        assert_eq!(previous["ok"], true);
+        let trial = check().await;
+        assert_ne!(previous["probe"], trial["probe"]);
         assert_eq!(trial["ok"], true);
         let path = format!(
             "https://{addr}/.well-known/build-bridge/check/{}",
@@ -239,6 +247,20 @@ mod tests {
             .build()
             .unwrap();
         let image = |origin: &'static str| client.get(&path).header("Origin", origin).send();
+        let retired = path.replace(
+            trial["probe"].as_str().unwrap(),
+            previous["probe"].as_str().unwrap(),
+        );
+        assert_eq!(
+            client
+                .get(retired)
+                .header("Origin", "https://app.example")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
         assert_eq!(image("https://other.example").await.unwrap().status(), 404);
         let response = image("https://app.example").await.unwrap();
         assert_eq!(response.status(), 200);

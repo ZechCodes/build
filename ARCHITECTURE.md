@@ -9272,12 +9272,18 @@ relay contract.
    bridge's heartbeat landed within 90 s (`ONLINE_WINDOW` in
    `skriftapp/buildapp/presence.py`).
 3. The browser opens `/ws/client` and sends `{"type":"authenticate","token":…}`
-   first; the relay validates the token with the app and replies
-   `{"type":"authenticated"}` or closes.
+   first. The app rechecks membership and WebRTC access when the relay
+   validates the token. The relay replies `{"type":"authenticated"}` or closes.
 4. The client seals a fresh session key to the app-pinned device transport key
-   and sends `session_init` with `route_to: "device:<id>"`; the device answers
-   `session_accept`. One socket per device mints every session that device
-   needs.
+   and sends `session_init` with `route_to: "device:<id>"`. For an owned,
+   connected target the relay checks approval, owner and WebRTC access.
+   Concurrent openings on that device connection share one lookup. After
+   30 ms the route can open under that socket's existing authorization.
+   The lookup continues for up to five seconds in total. A refusal removes
+   that connection and its routes, even after `session_accept`. A replacement
+   connection must authenticate and get its own check. The normal 60-second
+   recheck continues. An issuer outage alone leaves established sockets
+   intact. New sockets still require successful authentication.
 5. That socket then carries only E2EE envelopes whose inner method is `rtc.*`
    (offer, answer, trickled candidates). A bridge answers anything else with
    `error_code: "unavailable"`, `details: {reason: "relay_is_not_a_data_plane"}`

@@ -191,17 +191,23 @@ automatic provisioning only for eligible legacy pairings.
    a newer head. The downgrade refuses unrepresentable policy, migrated
    pairings and assignments that would be lost.
 2. Upgrade and drain old tunnel workers, then roll the issuer and SPA.
-   Keep `BUILD_INVITE_TUNNELS` unset. The relay already uses the existing
-   internal permission, so either relay version can run at each step.
-   Existing bridges retain bootstrap and their current tunnel behavior.
-3. Before upgrading bridges, drain old issuers and verify the issuer's
+   Keep `BUILD_INVITE_TUNNELS` unset. Existing bridges retain bootstrap
+   and their current tunnel behavior.
+3. Roll the relay before using independent withdrawals. Both versions check
+   the same permission at device admission and every minute. The previous
+   version allows two existing sockets to open sessions until that check.
+   The upgraded relay shares a check across concurrent openings to one
+   device connection. After 30 ms it uses the socket's last authorization.
+   A denial within the five-second lookup closes that connection and its
+   sessions. An outage leaves established sockets intact.
+4. Before upgrading bridges, drain old issuers and verify the issuer's
    `HOSTED_TUNNEL_ZONE_NAME`, host prefix, account ID and wrapping key
    match the worker. Only the worker needs the provider write token.
    Upgrade a bridge to activate that pairing on its next signed claim.
    Existing tunnels continue. For new ones, open **Devices & keys →
    device → Connection → Set up Build HTTPS tunnel** and separately
    choose the tunnel after reviewing its reader.
-4. Only after capacity and release approval, `BUILD_INVITE_TUNNELS=1`
+5. Only after capacity and release approval, `BUILD_INVITE_TUNNELS=1`
    on the issuer offers new reservations to active redeemed invites
    without an override or prior withdrawal. Every other value leaves this
    default off. Explicit grants and existing access continue. The worker

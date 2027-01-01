@@ -58,6 +58,8 @@ const CLIENT_AUTH_DEADLINE: Duration = Duration::from_secs(10);
 const DEVICE_REVALIDATION_INTERVAL: Duration = Duration::from_secs(60);
 /// Bound the issuer lookup so a stalled API cannot starve device liveness.
 const DEVICE_LOOKUP_DEADLINE: Duration = Duration::from_secs(5);
+/// Bound only the opening's wait. A late refusal must still retire the socket.
+const SESSION_CHECK_WAIT: Duration = Duration::from_millis(30);
 
 struct Shared {
     state: Mutex<RelayState>,
@@ -510,6 +512,9 @@ async fn serve_device(
     let _ = out_tx.send(
         json!({"type":"authenticated","device_id":device_id,"heartbeat_interval_s":HEARTBEAT_INTERVAL_S}).to_string(),
     );
+    // The registry now owns the sender. A late policy denial removes it,
+    // which closes the writer and ends the device read loop.
+    drop(out_tx);
     eprintln!("device {device_id}: authenticated (owner {owner})");
 
     let mut watch = DeviceWatch::new(shutdown, writer_gone, shared.config.device_liveness_timeout);
@@ -572,6 +577,42 @@ async fn authenticate_client(
     user_id
 }
 
+/// Reuse the socket's current authorization on delay or outage, just as
+/// periodic revalidation does. Never hold the registry lock across HTTP.
+async fn checked_route(
+    shared: &Arc<Shared>,
+    session_id: &str,
+    client_id: u64,
+    user_id: &str,
+    device_id: &str,
+) -> Option<Outbound> {
+    let mut check = shared
+        .state
+        .lock()
+        .await
+        .session_check(client_id, device_id)?;
+    let conn_id = check.conn_id;
+    if check.start {
+        let relay = Arc::clone(shared);
+        let device = device_id.to_owned();
+        let owner = user_id.to_owned();
+        tokio::spawn(async move {
+            let answer = device_authorization(&relay, &device, &owner).await;
+            relay
+                .state
+                .lock()
+                .await
+                .finish_session_check(&device, conn_id, answer);
+        });
+    }
+    let _ = tokio::time::timeout(SESSION_CHECK_WAIT, check.done.changed()).await;
+    shared
+        .state
+        .lock()
+        .await
+        .open_checked_session(session_id, client_id, device_id, conn_id)
+}
+
 /// One frame from an authenticated browser. `session_init` mints a session against
 /// a device the same user owns; `e2ee_envelope` rides a session that client already
 /// holds. Both are forwarded verbatim — the relay reads no further into either.
@@ -593,11 +634,7 @@ async fn client_frame(
                 eprintln!("client {client_id}: session_init without a valid device target");
                 return;
             };
-            let target = {
-                let mut state = shared.state.lock().await;
-                state.open_session(session_id, client_id, &device_id)
-            };
-            match target {
+            match checked_route(shared, session_id, client_id, user_id, &device_id).await {
                 Some(device) => {
                     let _ = device.send(text);
                 }
@@ -869,6 +906,142 @@ mod tests {
             api.verify().await;
             api.reset().await;
         }
+    }
+
+    fn sockets(relay: &mut RelayState) -> (u64, relay_server::OutboundReceiver) {
+        let (out, received) = relay_server::outbound_channel();
+        let (client, _reads) = relay_server::outbound_channel();
+        relay.add_device("device", "owner", out);
+        (relay.add_client("owner", client), received)
+    }
+
+    async fn open(relay: &Arc<Shared>, id: u64, session: &str) {
+        let init = json!({
+            "type": "session_init", "route_to": "device:device", "session_id": session,
+        });
+        client_frame(relay, id, "owner", &init, init.to_string()).await;
+    }
+
+    #[tokio::test]
+    async fn existing_sockets_need_current_approval_for_a_new_session() {
+        let api = MockServer::start().await;
+        let relay = test_relay(&api);
+        let (id, mut received) = sockets(&mut *relay.state.lock().await);
+        let denial = json!({"approved": true, "owner_user_id": "owner", "rtc_allowed": false});
+        answer_device(
+            &api,
+            "device",
+            ResponseTemplate::new(200).set_body_json(denial),
+        )
+        .await;
+        open(&relay, id, "fresh").await;
+        assert!(received.try_recv().is_err());
+        api.verify().await;
+        api.reset().await;
+        // The old positive decision cannot come back during a subsequent outage.
+        open(&relay, id, "fresh").await;
+        assert!(relay
+            .state
+            .lock()
+            .await
+            .device_out_for_client_frame("fresh", id)
+            .is_none());
+        assert!(api.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn concurrent_openings_share_a_bounded_check_and_survive_issuer_outage() {
+        let api = MockServer::start().await;
+        let relay = test_relay(&api);
+        let (id, mut received) = sockets(&mut *relay.state.lock().await);
+        let (other, _reader) = relay_server::outbound_channel();
+        let other = relay.state.lock().await.add_client("owner", other);
+        for response in [
+            ResponseTemplate::new(503),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"approved": true, "owner_user_id": "owner"})),
+            ResponseTemplate::new(200).set_delay(Duration::from_secs(2)),
+        ] {
+            answer_device(&api, "device", response).await;
+            let start = Instant::now();
+            tokio::join!(open(&relay, id, "first"), open(&relay, other, "second"));
+            assert!(start.elapsed() < Duration::from_millis(500));
+            assert!(received.try_recv().is_ok());
+            assert!(received.try_recv().is_ok());
+            api.verify().await;
+            api.reset().await;
+        }
+        let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut down = test_relay(&api);
+        Arc::get_mut(&mut down).unwrap().config.api_url =
+            format!("http://{}", unused.local_addr().unwrap());
+        drop(unused);
+        let (id, mut received) = sockets(&mut *down.state.lock().await);
+        open(&down, id, "down").await;
+        assert!(received.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn stalled_lookup_expires_and_leaves_the_socket_eligible_for_a_fresh_check() {
+        let api = MockServer::start().await;
+        let stalled = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut relay = test_relay(&api);
+        Arc::get_mut(&mut relay).unwrap().config.api_url =
+            format!("http://{}", stalled.local_addr().unwrap());
+        let (id, mut received) = sockets(&mut *relay.state.lock().await);
+        open(&relay, id, "provisional").await;
+        assert!(received.try_recv().is_ok());
+        let mut pending = relay
+            .state
+            .lock()
+            .await
+            .session_check(id, "device")
+            .unwrap();
+        assert!(!pending.start);
+        tokio::time::pause();
+        tokio::time::advance(DEVICE_LOOKUP_DEADLINE + Duration::from_millis(1)).await;
+        tokio::time::timeout(Duration::from_secs(1), pending.done.changed())
+            .await
+            .unwrap()
+            .unwrap_err();
+        let mut state = relay.state.lock().await;
+        assert!(state
+            .device_out_for_client_frame("provisional", id)
+            .is_some());
+        assert!(state.session_check(id, "device").unwrap().start);
+    }
+
+    #[tokio::test]
+    async fn late_refusal_retires_the_route_and_its_cached_authorization() {
+        let api = MockServer::start().await;
+        let relay = test_relay(&api);
+        let (id, mut received) = sockets(&mut *relay.state.lock().await);
+        let refused = ResponseTemplate::new(200)
+            .set_body_json(
+                json!({"approved": true, "owner_user_id": "owner", "rtc_allowed": false}),
+            )
+            .set_delay(Duration::from_millis(250));
+        answer_device(&api, "device", refused).await;
+        open(&relay, id, "provisional").await;
+        assert!(received.try_recv().is_ok());
+        assert!(relay
+            .state
+            .lock()
+            .await
+            .device_out_for_client_frame("provisional", id)
+            .is_some());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), received.recv())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut state = relay.state.lock().await;
+        assert!(state
+            .device_out_for_client_frame("provisional", id)
+            .is_none());
+        assert!(state.open_session("later", id, "device").is_none());
+        api.verify().await;
     }
 
     #[tokio::test]

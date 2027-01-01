@@ -117,7 +117,8 @@ rollback boundary](../../skriftapp/README.md#independent-grants-rollout).
 | Current issuer, older bridge | Missing or malformed support restores the old WebRTC rule on the next valid claim. Preserve any existing assignment. A pairing that once required explicit setup keeps that restriction. |
 | Current issuer and bridge, older app | Stable legacy `transport.rtc_allowed`, origin, source and promotion disclosure. An older app does not see a reason to leave its tunnel. |
 | Current issuer, bridge and picker | A signed `independent_rtc: true` final claim enables the pairing's additive `transport.build_webrtc`. Automatic can use Direct HTTPS and WebRTC. A saved pin stays pinned. Each tunnel requires a separate choice. |
-| Either supported relay | The issuer supplies its live decision under `rtc_allowed` for device admission and owner routing checks. No new relay or application wire format. |
+| Released relay | Admission and 60-second rechecks use the internal `rtc_allowed` decision. Upgrade the relay before using independent withdrawals. |
+| Upgraded relay | Also recheck each new session between owned sockets. Share concurrent checks, keep the last approval on delay or outage, and retire that connection even on late refusal. Accept legacy device replies. No change to the relay wire format. |
 
 The new decision is advisory in the app. Gateway and ICE issuance, renewable
 sessions, TURN release and revocation recheck authority on the issuer. Only

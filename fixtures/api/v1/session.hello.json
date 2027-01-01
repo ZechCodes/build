@@ -23,7 +23,7 @@
     "capabilities": ["agents.projectWorkerSurfaces"]
   },
   "result": {
-    "api_version": "3.90.0",
+    "api_version": "3.92.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -36,6 +36,7 @@
       "agent.interrupt",
       "agent.list",
       "agent.remove",
+      "agent.rename",
       "agent.start",
       "agents.createdBy",
       "agents.names",

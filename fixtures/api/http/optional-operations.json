@@ -1,5 +1,6 @@
 {
   "legacy_client_optional": [
+    "agent_rename",
     "connections_setup",
     "tasks_secretDetail",
     "secrets_inventory",

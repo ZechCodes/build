@@ -335,23 +335,28 @@ impl Client {
                     self.handle_allocate_response(msg, tr.transaction_type)?;
                 }
                 METHOD_CREATE_PERMISSION => {
-                    if let TransactionType::CreatePermissionRequest(relayed_addr, peer_addr) =
+                    if let TransactionType::CreatePermissionRequest(
+                        relayed_addr,
+                        peer_addr,
+                        attempt,
+                    ) = tr.transaction_type
+                    {
+                        let mut relay = Relay {
+                            relayed_addr,
+                            client: self,
+                        };
+                        relay.handle_create_permission_response(msg, peer_addr, attempt)?;
+                    }
+                }
+                METHOD_REFRESH => {
+                    if let TransactionType::RefreshRequest(relayed_addr, lifetime, attempt) =
                         tr.transaction_type
                     {
                         let mut relay = Relay {
                             relayed_addr,
                             client: self,
                         };
-                        relay.handle_create_permission_response(msg, peer_addr)?;
-                    }
-                }
-                METHOD_REFRESH => {
-                    if let TransactionType::RefreshRequest(relayed_addr) = tr.transaction_type {
-                        let mut relay = Relay {
-                            relayed_addr,
-                            client: self,
-                        };
-                        relay.handle_refresh_allocation_response(msg)?;
+                        relay.handle_refresh_allocation_response(msg, lifetime, attempt)?;
                     }
                 }
                 METHOD_CHANNEL_BIND => {
@@ -548,7 +553,8 @@ impl Client {
             .collect();
 
         for (relayed_addr, lifetime) in relays {
-            self.relay(relayed_addr)?.refresh_allocation(lifetime)?;
+            self.relay(relayed_addr)?
+                .refresh_allocation(lifetime, NonceAttempt::First)?;
         }
 
         Ok(())

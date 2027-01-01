@@ -67,14 +67,16 @@ impl RelayState {
         }
     }
 
-    pub(super) fn set_nonce_from_msg(&mut self, msg: &Message) {
-        // Update nonce
+    fn set_nonce_from_msg(&mut self, msg: &Message) -> bool {
         match Nonce::get_from_as(msg, ATTR_NONCE) {
-            Ok(nonce) => {
+            Ok(nonce) if !nonce.text.is_empty() => {
                 self.nonce = nonce;
-                debug!("refresh allocation: 438, got new nonce.");
+                true
             }
-            Err(_) => warn!("refresh allocation: 438 but no nonce."),
+            _ => {
+                warn!("TURN 438 without a nonce");
+                false
+            }
         }
     }
 }
@@ -107,9 +109,11 @@ impl Relay<'_> {
             if let Some(perm) = relay.perm_map.get(&peer_addr)
                 && perm.state() == PermState::Idle
             {
-                return Ok(Some(
-                    self.create_permissions(&[peer_addr], Some(peer_addr))?,
-                ));
+                return Ok(Some(self.create_permissions(
+                    &[peer_addr],
+                    Some(peer_addr),
+                    NonceAttempt::First,
+                )?));
             }
             Ok(None)
         } else {
@@ -155,10 +159,10 @@ impl Relay<'_> {
             };
 
         if let Some(lifetime) = refresh_alloc_timer {
-            let _ = self.refresh_allocation(lifetime);
+            let _ = self.refresh_allocation(lifetime, NonceAttempt::First);
         }
         if refresh_perms_timer {
-            let _ = self.refresh_permissions();
+            let _ = self.refresh_permissions(NonceAttempt::First);
         }
     }
 
@@ -280,13 +284,14 @@ impl Relay<'_> {
     ///
     /// Fails if the refresh request cannot be sent.
     pub fn close(&mut self) -> Result<()> {
-        self.refresh_allocation(Duration::from_secs(0))
+        self.refresh_allocation(Duration::ZERO, NonceAttempt::First)
     }
 
     fn create_permissions(
         &mut self,
         peer_addrs: &[SocketAddr],
         peer_addr_opt: Option<SocketAddr>,
+        attempt: NonceAttempt,
     ) -> Result<TransactionId> {
         let (username, realm) = (self.client.username(), self.client.realm());
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
@@ -317,7 +322,7 @@ impl Relay<'_> {
             Ok(self.client.perform_transaction(
                 &msg,
                 self.client.turn_server_addr()?,
-                TransactionType::CreatePermissionRequest(self.relayed_addr, peer_addr_opt),
+                TransactionType::CreatePermissionRequest(self.relayed_addr, peer_addr_opt, attempt),
             ))
         } else {
             Err(Error::ErrConnClosed)
@@ -328,6 +333,7 @@ impl Relay<'_> {
         &mut self,
         res: Message,
         peer_addr_opt: Option<SocketAddr>,
+        attempt: NonceAttempt,
     ) -> Result<()> {
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
             if res.typ.class == CLASS_ERROR_RESPONSE {
@@ -336,7 +342,14 @@ impl Relay<'_> {
                 let err = if result.is_err() {
                     Error::Other(format!("{}", res.typ))
                 } else if code.code == CODE_STALE_NONCE {
-                    relay.set_nonce_from_msg(&res);
+                    // Only the periodic batch is internal. Initial requests have
+                    // a caller waiting for an event with the original ID.
+                    if relay.set_nonce_from_msg(&res)
+                        && peer_addr_opt.is_none()
+                        && attempt == NonceAttempt::First
+                    {
+                        return self.refresh_permissions(NonceAttempt::Retry);
+                    }
                     Error::ErrTryAgain
                 } else {
                     Error::Other(format!("{} (error {})", res.typ, code))
@@ -365,7 +378,11 @@ impl Relay<'_> {
         }
     }
 
-    pub(super) fn refresh_allocation(&mut self, lifetime: Duration) -> Result<()> {
+    pub(super) fn refresh_allocation(
+        &mut self,
+        lifetime: Duration,
+        attempt: NonceAttempt,
+    ) -> Result<()> {
         let (username, realm) = (self.client.username(), self.client.realm());
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
             let mut msg = Message::new();
@@ -383,7 +400,7 @@ impl Relay<'_> {
             let _ = self.client.perform_transaction(
                 &msg,
                 self.client.turn_server_addr()?,
-                TransactionType::RefreshRequest(self.relayed_addr),
+                TransactionType::RefreshRequest(self.relayed_addr, lifetime, attempt),
             );
 
             Ok(())
@@ -392,7 +409,12 @@ impl Relay<'_> {
         }
     }
 
-    pub(super) fn handle_refresh_allocation_response(&mut self, res: Message) -> Result<()> {
+    pub(super) fn handle_refresh_allocation_response(
+        &mut self,
+        res: Message,
+        requested: Duration,
+        attempt: NonceAttempt,
+    ) -> Result<()> {
         let mut released = false;
         let result = if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
             if res.typ.class == CLASS_ERROR_RESPONSE {
@@ -401,8 +423,12 @@ impl Relay<'_> {
                 if result.is_err() {
                     Err(Error::Other(format!("{}", res.typ)))
                 } else if code.code == CODE_STALE_NONCE {
-                    relay.set_nonce_from_msg(&res);
-                    //Error::ErrTryAgain
+                    // The timer has already advanced. Waiting for it can let the
+                    // allocation expire. A close requested zero, even though the
+                    // relay still holds its last positive lifetime.
+                    if relay.set_nonce_from_msg(&res) && attempt == NonceAttempt::First {
+                        return self.refresh_allocation(requested, NonceAttempt::Retry);
+                    }
                     Ok(())
                 } else {
                     Err(Error::Other(format!("{} (error {})", res.typ, code)))
@@ -435,7 +461,7 @@ impl Relay<'_> {
         result
     }
 
-    pub(super) fn refresh_permissions(&mut self) -> Result<()> {
+    fn refresh_permissions(&mut self, attempt: NonceAttempt) -> Result<()> {
         if let Some(relay) = self.client.relays.get_mut(&self.relayed_addr) {
             #[allow(clippy::map_clone)]
             let addrs: Vec<SocketAddr> = relay.perm_map.keys().map(|addr| *addr).collect();
@@ -443,7 +469,7 @@ impl Relay<'_> {
                 debug!("no permission to refresh");
                 return Ok(());
             }
-            let _ = self.create_permissions(&addrs, None)?;
+            let _ = self.create_permissions(&addrs, None, attempt)?;
             Ok(())
         } else {
             Err(Error::ErrConnClosed)
@@ -503,8 +529,13 @@ impl Relay<'_> {
                 if result.is_err() {
                     Err(Error::Other(format!("{}", res.typ)))
                 } else if code.code == CODE_STALE_NONCE {
+                    // A live server binding can still deliver ChannelData on this
+                    // number. Keep both lookups and rebind on the next send.
                     relay.set_nonce_from_msg(&res);
-                    Err(Error::ErrTryAgain)
+                    if let Some(binding) = self.client.binding_mgr.get_by_addr(&bind_addr) {
+                        binding.set_state(BindingState::Idle);
+                    }
+                    return Ok(());
                 } else {
                     refused = code.code == CODE_BAD_REQUEST;
                     Err(Error::Other(format!("{} (error {})", res.typ, code)))

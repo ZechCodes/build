@@ -14,12 +14,20 @@ use stun::textattrs::TextAttribute;
 const MAX_RTX_INTERVAL_IN_MS: u64 = 1600;
 const MAX_RTX_COUNT: u16 = 7; // total 7 requests (Rc)
 
+// A nonce challenge starts a new STUN transaction. Keep its budget separate
+// from packet retransmits and from any other refresh on the same allocation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NonceAttempt {
+    First,
+    Retry,
+}
+
 pub(crate) enum TransactionType {
     BindingRequest,
     AllocateAttempt,
     AllocateRequest(TextAttribute),
-    CreatePermissionRequest(RelayedAddr, Option<SocketAddr>),
-    RefreshRequest(RelayedAddr),
+    CreatePermissionRequest(RelayedAddr, Option<SocketAddr>, NonceAttempt),
+    RefreshRequest(RelayedAddr, Duration, NonceAttempt),
     ChannelBindRequest(RelayedAddr, SocketAddr),
 }
 

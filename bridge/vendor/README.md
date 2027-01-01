@@ -1,4 +1,4 @@
-# Vendored crates: webrtc, rtc, rtc-ice and rtc-turn 0.20.4 (#166, #179, #298, #372, #374, #375, #376, #674, #794, #803, #897) and libgit2-sys 0.18.8 (#901), patched
+# Vendored crates: webrtc, rtc, rtc-ice and rtc-turn 0.20.4 (#166, #179, #298, #372, #374, #375, #376, #674, #794, #803, #897, #933) and libgit2-sys 0.18.8 (#901), patched
 
 The bridge builds `webrtc`, `rtc`, `rtc-ice`, `rtc-turn` and `libgit2-sys` from here instead of crates.io, through
 the `[patch.crates-io]` entries at the end of `bridge/Cargo.toml`:
@@ -7,7 +7,7 @@ the `[patch.crates-io]` entries at the end of `bridge/Cargo.toml`:
 | --- | --- | --- | --- |
 | `webrtc/` | [webrtc 0.20.4](https://crates.io/crates/webrtc/0.20.4) (github.com/webrtc-rs/webrtc) | `3daa8f2f6366331ae3275a6c02a855c6fb3faa1d16960498d7daaf61c96e76bd` | `webrtc-driver-drain.patch`, then `webrtc-negotiated-first-message-test.patch`, `webrtc-late-direct-tests.patch`, `webrtc-host-candidate-sweep.patch`, `webrtc-gso-batch-cap.patch`, `webrtc-turn-renewal.patch` |
 | `rtc/` | [rtc 0.20.4](https://crates.io/crates/rtc/0.20.4) (github.com/webrtc-rs/rtc) | `c9005c36795ad076abd36db3ea9ae0275a60395944647d58c1f2bc3e118dddba` | `rtc-dtls-client-hello.patch`, `rtc-negotiated-first-message.patch`, `rtc-late-direct-stats.patch`, `rtc-host-candidate-sweep.patch`, `rtc-turn-renewal.patch` |
-| `rtc-turn/` | [rtc-turn 0.20.4](https://crates.io/crates/rtc-turn/0.20.4) | `ebf0b5fbb94085c86be7277c38ae8f1c21ec75ab47ba975be0984409732020dd` | `rtc-turn-diagnostics.patch` (#794), then `rtc-turn-refused-bind.patch` (#803) |
+| `rtc-turn/` | [rtc-turn 0.20.4](https://crates.io/crates/rtc-turn/0.20.4) | `ebf0b5fbb94085c86be7277c38ae8f1c21ec75ab47ba975be0984409732020dd` | `rtc-turn-diagnostics.patch` (#794), then `rtc-turn-refused-bind.patch` (#803), then `rtc-turn-stale-nonce.patch` (#933) |
 | `rtc-ice/` | [rtc-ice 0.20.4](https://crates.io/crates/rtc-ice/0.20.4) (github.com/webrtc-rs/rtc) | `2c06eeabd250a7693e1e8b28222b78c4a81a7c6ca7fe3cb99bbdff2f6c0ff0ab` | `rtc-ice-late-direct-checks.patch`, then `rtc-ice-host-candidate-sweep.patch` |
 | `libgit2-sys/` | [libgit2-sys 0.18.8+1.9.7](https://crates.io/crates/libgit2-sys/0.18.8+1.9.7) (github.com/rust-lang/git2-rs), holding libgit2 1.9.7 | `7f7c568b25d7489bc3fb2988ed69ab111d2944d2f5fec3d5c987fe545ea97b50` | `libgit2-sys-no-mmap.patch` |
 
@@ -669,8 +669,8 @@ tree after `webrtc-host-candidate-sweep.patch`. It touches
 `rtc-turn-diagnostics.patch` SHA-256: `a71b7e49314c8356bd863594f7b0113b80c43989c6131b915e9f0ba4031bf009`.
 
 `rtc-turn` 0.20.4 is vendored from the registry with
-`rtc-turn-diagnostics.patch` applied, followed by the #803 refused-bind patch
-below. `rtc-turn` is patched in both manifests
+`rtc-turn-diagnostics.patch` applied, followed by the #803 refused-bind and
+#933 stale-nonce patches below. `rtc-turn` is patched in both manifests
 and is a workspace member for explicit diagnostic unit tests. It is deliberately
 **not a default member**: upstream client tests contact public STUN services.
 Never run its unfiltered tests for this task. Run only the local diagnostic
@@ -731,7 +731,7 @@ The plumbing is layered after the existing patches, in
 all earlier patches as above, copy pristine `rtc-turn-0.20.4` from the registry
 using `pristine rtc-turn $V/rtc-turn`, then apply:
 
-    for p in rtc-turn-diagnostics rtc-turn-diagnostic-context webrtc-turn-diagnostics rtc-turn-refused-bind; do
+    for p in rtc-turn-diagnostics rtc-turn-diagnostic-context webrtc-turn-diagnostics rtc-turn-refused-bind rtc-turn-stale-nonce; do
       (cd $V && patch -p1 < "$OLDPWD/bridge/vendor/$p.patch")
     done
     diff -r -x target $V/rtc-turn bridge/vendor/rtc-turn
@@ -748,22 +748,14 @@ using the `a/<crate>/` and `b/<crate>/` paths described above.
 
 `rtc-turn-refused-bind.patch` SHA-256: `4679974a22c7ef3a90dace6c6653b689537b47d05d762be05f1701ec6986037c`.
 
-After reconstructing the #794 trees with the loop above, apply the additional
-patch and compare the final tree:
-
-```sh
-(cd $V && patch -p1 < "$OLDPWD/bridge/vendor/rtc-turn-refused-bind.patch")
-diff -r -x target $V/rtc-turn bridge/vendor/rtc-turn
-```
-
-The reconstructed `rtc-turn` tree must match `bridge/vendor/rtc-turn` exactly.
-The additional patch paths are `rtc-turn/src/client/{relay.rs,diagnostics.rs}`.
+The #803 patch changes `rtc-turn/src/client/{relay.rs,diagnostics.rs}`.
+The loop above applies it once, after #794 and before #933.
 
 `rtc-turn-refused-bind.patch` keeps a channel binding in `Failed` after a
 400 Bad Request response. Subsequent packets use Send indications through the
 existing permission instead of recreating the binding and retrying a refused
-request on every ICE check. This fallback lasts for the allocation. Other error
-handling, including authentication and stale-nonce retries, is unchanged.
+request on every ICE check. This fallback lasts for the allocation. The #933 patch
+below handles stale nonces separately.
 
 The local sans-I/O mock regression grants ten bindings, refuses the eleventh,
 then advances five 200 ms ICE ticks through the client's timeout handler and
@@ -775,6 +767,32 @@ public STUN servers using:
 ```sh
 nice -n 10 cargo test --locked --manifest-path vendor/Cargo.toml -p rtc-turn --lib diagnostics
 ```
+
+## Retry TURN refreshes after a stale nonce (#933)
+
+`rtc-turn-stale-nonce.patch` has SHA-256
+`f75aceac3f39c7989e5b81c5ad943489ab2e6b67467fe7439c8688d473429422`.
+Regenerate it against the tree after #803. It covers
+`rtc-turn/src/client/{diagnostics.rs,mod.rs,relay.rs,transaction.rs}`.
+
+The client advances its timer before sending a Refresh. If the server
+returns 438, waiting another half lifetime can let the allocation expire.
+With a replacement nonce the client immediately signs a new request with a
+fresh transaction ID and the original requested lifetime. This includes
+zero for deallocation if the client is still reading replies. Final socket
+teardown remains best effort. A second 438 updates the nonce for future
+requests without triggering another retry.
+
+Periodic permission batches get the same single retry. Two missed
+120-second intervals can leave a 300-second permission to expire before
+the next successful refresh. Initial permission requests still report
+the original transaction ID to their caller. On a ChannelBind 438, the
+client keeps the inbound channel mapping and retries with the same number
+on the next send. Send indications carry data while that bind is pending.
+
+From `bridge/`, run the seven local cases with
+`../scripts/heavy-build.sh cargo test --locked --manifest-path vendor/Cargo.toml -p rtc-turn --lib stale_nonce`.
+They also run under the `diagnostics` filter above.
 
 ## libgit2 without mmap (#901)
 

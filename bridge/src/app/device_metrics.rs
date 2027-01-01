@@ -4,7 +4,7 @@
 mod schedule;
 mod working_turns;
 
-pub(in crate::app) use working_turns::{NativeTurn, WorkingTurns};
+pub(in crate::app) use working_turns::WorkingTurns;
 
 use std::sync::{Arc, Weak};
 use std::time::Duration;

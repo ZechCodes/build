@@ -1,7 +1,6 @@
 use super::agents::records::record_activity_in;
 use super::agents::scoped::spawn::{assert_agent, device};
 use super::sessions::SessionEndReason;
-use crate::app::device_metrics::NativeTurn;
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     off_the_workers, record_activity, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic,
@@ -15,7 +14,7 @@ use crate::timing::{FrameTimer, LockedFor, LoggedAppLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 #[cfg(test)]
 pub(in crate::app) mod activity_probe;
@@ -99,7 +98,6 @@ pub(in crate::app) fn spawn_status_pump(
         recorded_context_reset_count: 0,
         recorded_completed_success_count: 0,
         recorded_turn_end_count: 0,
-        disk_turn: NativeTurn::default(),
         recorded_turn_open: None,
         recorded_working: false,
         carries_restart_clock: None,
@@ -134,7 +132,6 @@ struct StatusPump {
     recorded_context_reset_count: u64,
     recorded_completed_success_count: u64,
     recorded_turn_end_count: u64,
-    disk_turn: NativeTurn,
     recorded_turn_open: Option<bool>,
     recorded_working: bool,
     carries_restart_clock: Option<bool>,
@@ -219,14 +216,23 @@ impl StatusPump {
                 return false;
             }
             let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
+            let stream_open = app.session_registry.agent_stream_is_open(&self.key);
+            if stream_open {
+                // A superseded execution can still be working on its old
+                // tab, even though its reports cannot settle the new turn.
+                state.tabs().working_turns().observe_native(
+                    &self.key,
+                    &instance.id,
+                    snapshot,
+                    false,
+                );
+            }
             if !app.session_registry.accepts_status_from(instance, ended) {
                 return !ended;
             }
             // The stream can close while an observed Working snapshot waits
             // for the app mutex. The retained tab still matches the instance.
-            if matches!(snapshot.status, AgentStatus::Working)
-                && !app.session_registry.agent_stream_is_open(&self.key)
-            {
+            if matches!(snapshot.status, AgentStatus::Working) && !stream_open {
                 return true; // The final status may still carry a usage limit or refusal.
             }
             let owner = &instance.entity_id;
@@ -286,14 +292,6 @@ impl StatusPump {
                 &instance.agent_id,
                 &mut self.recorded_turn_end_count,
                 snapshot.ended_turn_count,
-            );
-            self.disk_turn.observe(
-                state.tabs().working_turns(),
-                &self.key,
-                &instance.id,
-                snapshot,
-                working_changed || turn_open_changed,
-                turn_ended,
             );
             let retry_deferred = usage_limit_moved
                 || match snapshot.status {
@@ -543,7 +541,8 @@ pub(in crate::app) fn spawn_tab_pump(
     let state = Arc::clone(state);
     runtime.spawn(async move {
         screen.restart();
-        let mut legacy_work = LegacyTerminalWork::new(instance.as_ref(), session.as_ref());
+        let (mut legacy_work, mut deliveries) =
+            LegacyTerminalWork::new(&state, &key, instance.as_ref(), session.as_ref());
         let mut flush = tokio::time::interval(Duration::from_millis(TERM_FLUSH_MS));
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -562,6 +561,10 @@ pub(in crate::app) fn spawn_tab_pump(
                         return;
                     }
                 },
+                delivered = terminal_delivered(&mut deliveries) => {
+                    legacy_work.delivered(delivered);
+                    continue;
+                }
                 _ = legacy_work.deadline() => {
                     legacy_work.expire(&state, &key);
                     continue;
@@ -582,11 +585,36 @@ struct LegacyTerminalWork<'a> {
     until: Option<tokio::time::Instant>,
 }
 
+type TerminalDeliveries = watch::Receiver<Option<tokio::time::Instant>>;
+
 impl<'a> LegacyTerminalWork<'a> {
-    fn new(instance: Option<&'a SessionInstance>, session: &dyn AgentSession) -> Self {
-        Self {
-            instance: instance.filter(|_| !session.reports_turn_ends()),
+    fn new(
+        state: &AppMutex,
+        key: &TabKey,
+        instance: Option<&'a SessionInstance>,
+        session: &dyn AgentSession,
+    ) -> (Self, Option<TerminalDeliveries>) {
+        let instance = instance.filter(|_| !session.reports_turn_ends());
+        let mut deliveries = instance.and_then(|instance| {
+            state
+                .tabs()
+                .working_turns()
+                .terminal_deliveries(key, &instance.id)
+        });
+        let mut work = Self {
+            instance,
             until: None,
+        };
+        if let Some(deliveries) = &mut deliveries {
+            work.delivered(*deliveries.borrow_and_update());
+        }
+        (work, deliveries)
+    }
+
+    fn delivered(&mut self, at: Option<tokio::time::Instant>) {
+        if let Some(at) = at {
+            let until = at + crate::pty::AGENT_WORKING_WINDOW;
+            self.until = Some(self.until.map_or(until, |old| old.max(until)));
         }
     }
 
@@ -594,8 +622,13 @@ impl<'a> LegacyTerminalWork<'a> {
         let Some(instance) = self.instance else {
             return;
         };
-        if self.until.is_some() || state.tabs().terminal_work_started(key, instance) {
-            self.until = Some(tokio::time::Instant::now() + crate::pty::AGENT_WORKING_WINDOW);
+        if self.until.is_some()
+            || state
+                .tabs()
+                .working_turns()
+                .terminal_painted(key, &instance.id)
+        {
+            self.delivered(Some(tokio::time::Instant::now()));
         }
     }
 
@@ -607,14 +640,26 @@ impl<'a> LegacyTerminalWork<'a> {
     }
 
     fn expire(&mut self, state: &AppMutex, key: &TabKey) {
-        self.until = None;
-        if let Some(instance) = self.instance {
+        if let Some((instance, until)) = self.instance.zip(self.until.take()) {
             state
                 .tabs()
                 .working_turns()
-                .observe(key, &instance.id, false, false);
+                .terminal_quiet(key, &instance.id, until);
         }
     }
+}
+
+async fn terminal_delivered(
+    deliveries: &mut Option<TerminalDeliveries>,
+) -> Option<tokio::time::Instant> {
+    let Some(watch) = deliveries else {
+        return std::future::pending().await;
+    };
+    if watch.changed().await.is_err() {
+        *deliveries = None;
+        return None;
+    }
+    *watch.borrow_and_update()
 }
 
 /// Whether the tab at `key` is still the one `session` was pumped for.
@@ -1081,6 +1126,12 @@ impl ActivityPump {
         // turn.
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return;
+        }
+        if let Some(snapshot) = &final_status {
+            state
+                .tabs()
+                .working_turns()
+                .observe_native(&self.key, &instance.id, snapshot, true);
         }
         let Some(unanswered_call_sequences) = s.session_registry.end_agent_stream_if_current(
             &self.key,

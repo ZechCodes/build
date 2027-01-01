@@ -36,7 +36,6 @@ pub(in crate::app) struct PublishedTab {
     pub(in crate::app) session_instance: Option<SessionInstance>,
     pub(in crate::app) screen: Option<ScreenHandle>,
     pub(in crate::app) live: bool,
-    delivered: bool,
 }
 
 impl PublishedTab {
@@ -48,7 +47,6 @@ impl PublishedTab {
             session_instance: tab.session_instance.clone(),
             screen: tab.screen.clone(),
             live: tab.live,
-            delivered: tab.last_delivered_at.is_some(),
         }
     }
 
@@ -188,18 +186,6 @@ impl TabIndex {
 
     pub(in crate::app) fn working_turns(&self) -> &WorkingTurns {
         &self.working
-    }
-
-    /// Terminal paint is the legacy carrier's work estimate, after the
-    /// current session has actually received a prompt.
-    pub(in crate::app) fn terminal_work_started(
-        &self,
-        key: &TabKey,
-        instance: &SessionInstance,
-    ) -> bool {
-        self.root.load().tabs.get(key).is_some_and(|tab| {
-            tab.delivered && self.working.observe(key, &instance.id, true, false)
-        })
     }
 
     fn update<R>(&self, change: impl FnOnce(&mut TabSnapshot) -> R) -> R {

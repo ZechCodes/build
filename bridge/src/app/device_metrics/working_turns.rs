@@ -5,6 +5,7 @@ use crate::harness::{AgentStatus, SessionStatusSnapshot};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct TurnActivity {
@@ -21,8 +22,24 @@ pub(in crate::app) struct WorkingTurns {
 
 #[derive(Default)]
 struct Sessions {
-    registered: HashMap<TabKey, String>,
+    registered: HashMap<TabKey, Registration>,
     working: HashSet<TabKey>,
+}
+
+#[derive(Default)]
+struct Registration {
+    instance: String,
+    native: NativeTurn,
+    delivered: Option<Instant>,
+    deliveries: Option<watch::Sender<Option<Instant>>>,
+}
+
+impl Sessions {
+    fn current(&mut self, key: &TabKey, instance: &str) -> Option<&mut Registration> {
+        self.registered
+            .get_mut(key)
+            .filter(|registered| registered.instance == instance)
+    }
 }
 
 impl Default for WorkingTurns {
@@ -41,87 +58,147 @@ impl WorkingTurns {
 
     pub(in crate::app) fn register(&self, key: &TabKey, instance: Option<&str>) {
         let mut state = self.state.lock().unwrap();
-        if state.registered.get(key).map(String::as_str) == instance {
+        if state.registered.get(key).map(|tab| tab.instance.as_str()) == instance {
             return;
         }
-        let was_working = !state.working.is_empty();
-        state.working.remove(key);
+        self.set_working(&mut state, key, false, false);
         match instance {
             Some(instance) => {
-                state.registered.insert(key.clone(), instance.to_owned());
+                state.registered.insert(
+                    key.clone(),
+                    Registration {
+                        instance: instance.to_owned(),
+                        ..Registration::default()
+                    },
+                );
             }
             None => {
                 state.registered.remove(key);
             }
         }
-        self.publish(was_working, !state.working.is_empty(), false);
     }
 
-    pub(in crate::app) fn observe(
+    pub(in crate::app) fn observe_native(
         &self,
         key: &TabKey,
         instance: &str,
-        working: bool,
-        finished: bool,
-    ) -> bool {
+        snapshot: &SessionStatusSnapshot,
+        exiting: bool,
+    ) {
         let mut state = self.state.lock().unwrap();
-        if state.registered.get(key).map(String::as_str) != Some(instance) {
+        let Some(tab) = state.current(key, instance) else {
+            return;
+        };
+        let finished = tab.native.finished(snapshot);
+        let working = !exiting
+            && snapshot.status == AgentStatus::Working
+            && snapshot.turn_open.unwrap_or(true);
+        self.set_working(&mut state, key, working, finished);
+    }
+
+    /// Start a PTY turn at the fenced handoff even if its first bytes have
+    /// already been consumed. The pump owns the ensuing paint deadline.
+    pub(in crate::app) fn delivered_to_terminal(&self, key: &TabKey, instance: &str) {
+        let mut state = self.state.lock().unwrap();
+        let Some(tab) = state.current(key, instance) else {
+            return;
+        };
+        tab.delivered = Some(Instant::now());
+        if let Some(deliveries) = &tab.deliveries {
+            deliveries.send_replace(tab.delivered);
+        }
+        self.set_working(&mut state, key, true, false);
+    }
+
+    pub(in crate::app) fn terminal_deliveries(
+        &self,
+        key: &TabKey,
+        instance: &str,
+    ) -> Option<watch::Receiver<Option<Instant>>> {
+        let mut state = self.state.lock().unwrap();
+        let tab = state.current(key, instance)?;
+        let delivered = tab.delivered;
+        Some(
+            tab.deliveries
+                .get_or_insert_with(|| watch::channel(delivered).0)
+                .subscribe(),
+        )
+    }
+
+    pub(in crate::app) fn terminal_painted(&self, key: &TabKey, instance: &str) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state
+            .current(key, instance)
+            .is_some_and(|tab| tab.delivered.is_some())
+        {
             return false;
         }
-        let was_working = !state.working.is_empty();
-        if working {
-            state.working.insert(key.clone());
-        } else {
-            state.working.remove(key);
-        }
-        self.publish(was_working, !state.working.is_empty(), finished);
+        self.set_working(&mut state, key, true, false);
         true
     }
 
-    fn publish(&self, was_working: bool, working: bool, finished: bool) {
-        let stopped = !working && (was_working || finished);
-        if working != was_working || stopped {
+    pub(in crate::app) fn terminal_quiet(&self, key: &TabKey, instance: &str, deadline: Instant) {
+        let mut state = self.state.lock().unwrap();
+        let still_quiet = state.current(key, instance).is_some_and(|tab| {
+            tab.delivered
+                .is_none_or(|at| at + crate::pty::AGENT_WORKING_WINDOW <= deadline)
+        });
+        if still_quiet {
+            self.set_working(&mut state, key, false, false);
+        }
+    }
+
+    fn set_working(&self, state: &mut Sessions, key: &TabKey, working: bool, finished: bool) {
+        let was_active = !state.working.is_empty();
+        if working {
+            if !state.working.contains(key) {
+                state.working.insert(key.clone());
+            }
+        } else {
+            state.working.remove(key);
+        }
+        let active = !state.working.is_empty();
+        let stopped = !active && (was_active || finished);
+        if active != was_active || stopped {
             self.activity.send_modify(|activity| {
-                activity.active = working;
+                activity.active = active;
                 if stopped {
                     activity.stops = activity.stops.wrapping_add(1);
                 }
             });
         }
     }
+
+    #[cfg(test)]
+    fn observe(&self, key: &TabKey, instance: &str, working: bool, finished: bool) {
+        let mut state = self.state.lock().unwrap();
+        if state.current(key, instance).is_some() {
+            self.set_working(&mut state, key, working, finished);
+        }
+    }
 }
 
-/// Remember completions even when the status watch coalesces a whole turn.
+/// Keep evidence of a complete turn even if its working snapshot was
+/// coalesced. EOF and the status pump share the same observation boundary.
 #[derive(Default)]
-pub(in crate::app) struct NativeTurn {
+struct NativeTurn {
+    ended: u64,
     successes: u64,
     legacy_finish: Option<String>,
 }
 
 impl NativeTurn {
-    pub(in crate::app) fn observe(
-        &mut self,
-        turns: &WorkingTurns,
-        key: &TabKey,
-        instance: &str,
-        snapshot: &SessionStatusSnapshot,
-        changed: bool,
-        ended: bool,
-    ) {
-        let successful = std::mem::replace(&mut self.successes, snapshot.successful_turn_count)
-            < snapshot.successful_turn_count;
-        let legacy_finished = snapshot.turn_open.is_none()
-            && snapshot.last_worked_at.is_some()
-            && self.legacy_finish != snapshot.last_worked_at;
+    fn finished(&mut self, snapshot: &SessionStatusSnapshot) -> bool {
+        let ended = snapshot.ended_turn_count > self.ended;
+        let successful = snapshot.successful_turn_count > self.successes;
+        self.ended = self.ended.max(snapshot.ended_turn_count);
+        self.successes = self.successes.max(snapshot.successful_turn_count);
+        let legacy_finished =
+            snapshot.turn_open.is_none() && snapshot.last_worked_at > self.legacy_finish;
         if legacy_finished {
             self.legacy_finish.clone_from(&snapshot.last_worked_at);
         }
-        let finished = ended || successful || legacy_finished;
-        if changed || finished {
-            let working =
-                snapshot.status == AgentStatus::Working && snapshot.turn_open.unwrap_or(true);
-            turns.observe(key, instance, working, finished);
-        }
+        ended || successful || legacy_finished
     }
 }
 
@@ -204,14 +281,50 @@ mod tests {
         let key = key("a");
         let activity = turns.subscribe();
         turns.register(&key, Some("a1"));
-        let mut native = NativeTurn::default();
         let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Working);
         snapshot.turn_open = Some(true);
-        native.observe(&turns, &key, "a1", &snapshot, true, false);
+        turns.observe_native(&key, "a1", &snapshot, false);
         assert!(activity.borrow().active);
 
         snapshot.turn_open = Some(false);
-        native.observe(&turns, &key, "a1", &snapshot, true, true);
+        turns.observe_native(&key, "a1", &snapshot, false);
+        assert_eq!(
+            *activity.borrow(),
+            TurnActivity {
+                active: false,
+                stops: 1
+            }
+        );
+    }
+
+    #[test]
+    fn a_legacy_delivery_starts_work_even_before_the_byte_pump_watches() {
+        let turns = WorkingTurns::default();
+        let key = key("a");
+        let activity = turns.subscribe();
+        turns.register(&key, Some("a1"));
+
+        assert!(!turns.terminal_painted(&key, "a1"), "startup paint");
+        turns.delivered_to_terminal(&key, "a1");
+        let delivery = turns.terminal_deliveries(&key, "a1").unwrap();
+        assert!(delivery.borrow().is_some());
+        assert!(activity.borrow().active);
+        turns.register(&key, Some("a2"));
+        assert!(!turns.terminal_painted(&key, "a1"), "retired terminal");
+        assert_eq!(activity.borrow().stops, 1);
+    }
+
+    #[test]
+    fn native_completion_observed_twice_requests_just_one_final_sample() {
+        let turns = WorkingTurns::default();
+        let key = key("a");
+        let activity = turns.subscribe();
+        turns.register(&key, Some("a1"));
+        let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Waiting);
+        snapshot.ended_turn_count = 1;
+        turns.observe_native(&key, "a1", &snapshot, false);
+        turns.observe_native(&key, "a1", &snapshot, true);
+        turns.register(&key, None);
         assert_eq!(
             *activity.borrow(),
             TurnActivity {

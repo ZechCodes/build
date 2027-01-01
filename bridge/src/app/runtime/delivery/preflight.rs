@@ -801,6 +801,12 @@ pub(in crate::app) fn deliver(
         {
             return Ok(delivered);
         }
+        if !reports_turn_boundaries {
+            state
+                .tabs()
+                .working_turns()
+                .delivered_to_terminal(&key, &instance.id);
+        }
         record_delivered_turn_activity(&mut app, turn, maintenance, reports_turn_boundaries, &now);
     } else if crate::router::is_router_agent(agent_id) {
         assert_agent(agent_id);

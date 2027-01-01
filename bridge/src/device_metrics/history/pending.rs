@@ -29,7 +29,12 @@ impl Pending {
             return;
         }
         let key = (start_of(sample.at, FINE_SECONDS), id.clone());
-        let bucket = Bucket::of(sample.value, sample.total, sample.at);
+        let bucket = Bucket::of(
+            sample.value,
+            sample.peak.unwrap_or(sample.value),
+            sample.total,
+            sample.at,
+        );
         self.batch.series.insert(id, sample.series);
         self.batch.add(key, bucket);
     }

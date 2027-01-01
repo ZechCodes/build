@@ -21,7 +21,8 @@ function ageNotice(record, now) {
 
 function emptyNotice(record) {
   if (!record?.reply) return "No history saved in this browser yet. It appears once this device answers.";
-  return record.reply.series.length ? "" : "No readings yet. The first ones appear within a minute.";
+  const { series, processor_series } = record.reply;
+  return series.length || processor_series?.length ? "" : "No readings yet. The first ones appear within a minute.";
 }
 
 const UPDATE_NEEDED = "Update this device's bridge to record history.";

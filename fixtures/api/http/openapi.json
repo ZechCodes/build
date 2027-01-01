@@ -5361,6 +5361,15 @@
                           ],
                           "partial": false,
                           "unavailable": null
+                        },
+                        "cpu_temperature": {
+                          "celsius": 48,
+                          "sampled_at": "2026-12-22T03:10:04Z"
+                        },
+                        "cpu_clock": {
+                          "fastest_mhz": 4050,
+                          "average_mhz": 2875,
+                          "sampled_at": "2026-12-22T03:10:04Z"
                         }
                       }
                     }
@@ -5537,6 +5546,46 @@
                                 "maximum": 410000000000,
                                 "samples": 1,
                                 "total_bytes": 500000000000
+                              }
+                            ]
+                          }
+                        ],
+                        "processor_series": [
+                          {
+                            "id": "cpu_temperature",
+                            "kind": "cpu_temperature",
+                            "label": "CPU temperature",
+                            "unit": "celsius",
+                            "bucket_seconds": 900,
+                            "last_sampled_at": "2026-12-22T03:10:04Z",
+                            "points": [
+                              {
+                                "start": "2026-12-22T03:00:00Z",
+                                "first_sampled_at": "2026-12-22T03:00:00Z",
+                                "last_sampled_at": "2026-12-22T03:10:04Z",
+                                "average": 47.5,
+                                "maximum": 68.25,
+                                "samples": 303,
+                                "total_bytes": null
+                              }
+                            ]
+                          },
+                          {
+                            "id": "cpu_clock",
+                            "kind": "cpu_clock",
+                            "label": "CPU clock speed",
+                            "unit": "mhz",
+                            "bucket_seconds": 900,
+                            "last_sampled_at": "2026-12-22T03:10:04Z",
+                            "points": [
+                              {
+                                "start": "2026-12-22T03:00:00Z",
+                                "first_sampled_at": "2026-12-22T03:00:00Z",
+                                "last_sampled_at": "2026-12-22T03:10:04Z",
+                                "average": 2875,
+                                "maximum": 4150,
+                                "samples": 303,
+                                "total_bytes": null
                               }
                             ]
                           }

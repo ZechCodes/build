@@ -77,6 +77,46 @@
           }
         ]
       }
+    ],
+    "processor_series": [
+      {
+        "id": "cpu_temperature",
+        "kind": "cpu_temperature",
+        "label": "CPU temperature",
+        "unit": "celsius",
+        "bucket_seconds": 900,
+        "last_sampled_at": "2026-12-22T03:10:04Z",
+        "points": [
+          {
+            "start": "2026-12-22T03:00:00Z",
+            "first_sampled_at": "2026-12-22T03:00:00Z",
+            "last_sampled_at": "2026-12-22T03:10:04Z",
+            "average": 47.5,
+            "maximum": 68.25,
+            "samples": 303,
+            "total_bytes": null
+          }
+        ]
+      },
+      {
+        "id": "cpu_clock",
+        "kind": "cpu_clock",
+        "label": "CPU clock speed",
+        "unit": "mhz",
+        "bucket_seconds": 900,
+        "last_sampled_at": "2026-12-22T03:10:04Z",
+        "points": [
+          {
+            "start": "2026-12-22T03:00:00Z",
+            "first_sampled_at": "2026-12-22T03:00:00Z",
+            "last_sampled_at": "2026-12-22T03:10:04Z",
+            "average": 2875.0,
+            "maximum": 4150.0,
+            "samples": 303,
+            "total_bytes": null
+          }
+        ]
+      }
     ]
   },
   "errors": [

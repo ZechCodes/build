@@ -656,13 +656,14 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const uploads = readJson(`${apiDirectory}history/verbs-3.85.json`);
     expect(uploads.api_version).toBe("3.85.0");
     expect(uploads.capabilities).toEqual([...snooze.capabilities, "fs.largeUploads"].sort());
-    // 3.86.0 adds only a Voice name, and so does 3.88.0.
+    // 3.86.0 and 3.88.0 add scoped Voice names. 3.89.0 adds fields.
     const voiceLogs = readJson(`${apiDirectory}history/verbs-3.86.json`);
     expect(voiceLogs.api_version).toBe("3.86.0");
     expect(voiceLogs.capabilities).toEqual(uploads.capabilities);
     const workers = readJson(`${apiDirectory}history/verbs-3.87.json`);
     expect(workers.api_version).toBe("3.87.0");
     expect(workers.capabilities).toEqual([...voiceLogs.capabilities, "agents.projectWorkerSurfaces"].sort());
+    expect(manifest.capabilities).toEqual(workers.capabilities);
     expect(hello.result.capabilities).toEqual([...manifest.capabilities, "workspace.resume", "workspace.suspend"].sort());
     expect(v1.capabilitiesOf(hello.result).agents.projectWorkerSurfaces).toBe(true);
     expect(v1.capabilitiesOf(hello.result).fs.largeUploads).toBe(true);

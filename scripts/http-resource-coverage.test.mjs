@@ -1207,7 +1207,8 @@ const sourceFingerprintParts = {
   "core/createWorkspaceTargets.js": ["d0cd00d5", "5aff6659", "8571716e", "5c73a8cf", "3ec6fa46", "c20cd98c", "8745059a", "6d73398d"],
   "core/writeOperationProgress.js": ["b9b772a7", "5a3414ab", "0d62e1e9", "72ec36ed", "053bbb26", "28063cd4", "1c1e1f88", "b8300944"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
-  "core/createWorkspaceWizardModel.js": ["eeb2ef39", "2947a98d", "4eace6ce", "4783eb09", "a9f8e70b", "59d2c417", "9016882f", "3b4c2bba"],
+  // #960 orders cached environments by recency for New project. No change to method selection.
+  "core/createWorkspaceWizardModel.js": ["34ee83a1", "0406c4b4", "37b56285", "1a005364", "aa15da74", "8b337e2c", "c78aa2d6", "cda24022"],
   // #276: Reads device.metrics_history while the device page is open, one read per device and range at a time.
   "core/deviceMetricHistory.js": ["daca389e", "edc495a2", "1f2eee82", "7862d34f", "114805a1", "dae6631a", "044e275c", "ea39ce1b"],
   // #275: Reads device.metrics while a device menu or overview is open, one read per device at a time.

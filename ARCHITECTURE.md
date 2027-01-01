@@ -5645,16 +5645,26 @@ uses the same executor without the project step (see
 
 The SPA wizard (`createWorkspaceWizard.js`, with page rendering in
 `createWorkspaceWizardRender.js`) has separate New project and New workspace
-drafts. New project lists environments and asks for a project name. New
-workspace still makes a first workspace when an environment is chosen.
+drafts. New project opens on the most recently used environment unless a
+shortcut or a saved draft selected another. Its menu lists each environment
+once with its device. The last action opens the environment editor, which
+also opens directly when there are no environments. The optional name,
+project agent and extra project-only folders or Git repositories share the
+form (`createProjectForm.js`). New workspace still makes a first workspace
+when an environment is chosen.
 On a device with cached `project_only_creation`, both ways of creating a
 project offer `projectAgentPicker.js` using that device's cached models and
-project agent setting. The write service rechecks the greeting on admission
+project agent setting. In New project, choosing a harness immediately selects
+its default model and clears the old effort. The displayed choice travels in
+`project_agent` for an existing environment or `project.project_agent` for a
+new one. A withdrawn choice needs reselection before submission. A retained
+attempt keeps its submitted choice for recovery.
+The write service rechecks the greeting on admission
 and replay. Older environment bridges show **Create project and workspace**
 before submission. Progress uses the retained attempt's steps across reloads.
 On success the SPA caches the conversation with the project, opens the
 project with its agent selected or returns it to the Inbox create window.
-Search and footer actions stay pinned while targets scroll
+In New workspace, search and footer actions stay pinned while targets scroll
 in the middle region. Advanced is one native details
 element in the footer: its body stays directly below its summary, has a capped
 height and scrolls independently. The list shrinks to keep pinned controls

@@ -473,7 +473,7 @@ it("opens both real editors from + with the filtered project on a phone", async 
   }, { width: 390, height: 800, hasTouch: true });
 });
 
-it("opens New Project from the keyboard and offers New environment with an empty cache", async () => {
+it("opens New Project from the keyboard and starts New environment with an empty cache", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, true);
     await chooseProject(page, "device/Build");
@@ -517,8 +517,6 @@ it("opens New Project from the keyboard and offers New environment with an empty
       { kind: "environments", deviceId: "device", entityId: "" }, []));
     await add.press("ArrowUp");
     await page.keyboard.press("Enter");
-    await dialog.getByText("No environments yet").waitFor({ timeout: 4000 });
-    await dialog.getByRole("button", { name: "New environment…" }).click();
     const createEnvironment = page.getByRole("dialog", { name: "New environment" });
     await createEnvironment.waitFor({ timeout: 4000 });
     if (process.env.INBOX_SCREENSHOTS) {

@@ -140,9 +140,15 @@ stopped 136 and 143 seconds after revocation. The same login still opened
 new connections ten minutes after revocation, the latest attempt observed.
 Those connections lasted 139–249 seconds. A reconnecting client could
 therefore keep sending bursts until credential expiry. These observations
-are specific to those runs. Shorter lifetimes with renewal and explicit
-live-session refusal are separate work. An issuer or relay outage alone
-must preserve working direct connections.
+are specific to those runs. Negotiated peers now use ten-minute logins
+and the bridge checks the sign-in independently. An issuer or relay
+outage alone must preserve working direct connections.
+
+Keep the 24-hour path while any supported app or bridge, including a
+rollback version, needs it. Before retiring it, verify that active clients
+have upgraded and legacy mints have stopped. Once the issuer stops
+issuing legacy credentials, allow the last 24-hour login to expire and
+check for remaining legacy peers before removing compatibility code.
 
 With [analytics configured](deploy/k8s/dev/README.md#turn-usage),
 `turn_poll.py` runs at startup and every five minutes. It fetches the last

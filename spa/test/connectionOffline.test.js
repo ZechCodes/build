@@ -384,15 +384,27 @@ beforeEach(async () => {
   unsubscribe = subscribeFeed((snapshot) => (feed = snapshot));
 });
 
-it("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption", async () => {
+it.each([false, true])("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption (renewal %s)", async (turnRenewal) => {
   const direct = { key: "home", source: "direct", kind: "http" };
   const rtc = { key: "webrtc", kind: "webrtc" };
   http.resolved.set("dev-a", automaticPlan([direct], rtc));
   const pending = Promise.withResolvers();
   http.open.mockImplementationOnce(() => pending.promise);
+  wire.openSession.mockImplementationOnce(async ({ deviceId, onLost }) => {
+    const session = fakeSession(deviceId, onLost);
+    if (turnRenewal) session.turnRenewal = true;
+    return session;
+  });
+  // With no cached hint the peer requests ICE after session acceptance.
+  wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers, signal }) => {
+    await fetchIceServers();
+    const { deviceId } = await signal("rtc.offer", { sdp: "v=0" });
+    return fakePeerLink(deviceId);
+  });
   const connecting = connectDevice("dev-a");
   await vi.advanceTimersByTimeAsync(99);
   expect(wire.openPeerLink).not.toHaveBeenCalled();
+  expect(account.fetchIceServers).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   await connecting;
   const candidate = http.open.mock.calls[0][2].candidate;
@@ -402,7 +414,7 @@ it("Automatic opens WebRTC during stalled HTTPS and greets exactly once before a
   const session = contextFor("dev-a").session;
   expect(session).toBe(handedOut.get("dev-a")[0]);
   expect(session.call.mock.calls.filter(([method]) => method === "session.hello")).toHaveLength(1);
-  expect(account.fetchIceServers).toHaveBeenCalledOnce();
+  expect(account.fetchIceServers.mock.calls).toEqual([turnRenewal ? ["dev-a", { turnRenewal: true }] : ["dev-a"]]);
 });
 
 describe("dial failure diagnostics", () => {

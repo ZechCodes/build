@@ -10468,8 +10468,9 @@ scrim, so `lightboxInput.js` listens there for swipes, excluding controls
 and content that scrolls sideways. Only a mounted reading view gets a window.
 Its title shares a grid row with the gallery actions. Pictures and videos
 keep the filename extension visible in the toolbar. On phones the preview
-uses the safe area of the full screen, with labelled icons for actions and
-the chevrons in the top row.
+keeps its labelled actions and chevrons below the top safe area. When the
+bottom bar is visible, the scrim supplies the height for the preview and its
+media, and the bar reserves the bottom safe area.
 `attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as
 `application/octet-stream`, so the name decides where the type says nothing, and

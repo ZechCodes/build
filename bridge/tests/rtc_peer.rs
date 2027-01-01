@@ -873,3 +873,39 @@ async fn a_bridge_the_relay_cut_off_still_ends_the_peer_of_a_refused_device() {
     }
     beating.abort();
 }
+
+/// A held issuer check completes after both browser and device have lost
+/// signaling. Neither the app nor a device-wide heartbeat reports logout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn signed_out_peer_closes_without_a_signal_socket() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    let authority = DeviceAuthority::with_session_checks(&api, &device_identity());
+    let state = tempfile::tempdir().unwrap();
+    let intake = authorized_peer_bridge(state.path(), &authority);
+    let (mut session, _demux, rendezvous) = browser_session_at("signed-out", intake).await;
+    session.sign_in = Some(uuid::Uuid::new_v4());
+    let mut peer = upgraded(&session).await;
+    assert_eq!(peer.app.call("project.list", json!({})).await["ok"], true);
+    rendezvous.cut().await;
+
+    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut request = Vec::new();
+    while !request.ends_with(b"}") {
+        assert!(socket.read_buf(&mut request).await.unwrap() > 0);
+    }
+    assert!(request.starts_with(b"POST /api/rtc/session "));
+    let decision = r#"{"active":false}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{decision}",
+        decision.len()
+    );
+    socket.write_all(response.as_bytes()).await.unwrap();
+    assert!(answer_to_an_unclosed_page(&mut peer).await.is_none());
+    assert!(!authority.holds_a_peer());
+    assert!(!authority.is_withdrawn());
+}

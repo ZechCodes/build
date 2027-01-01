@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barText, chartsOf, tableRows } from "../src/views/deviceDashboard/metricHistoryModel.js";
+import { barText, chartsOf, tableRows, valueText } from "../src/views/deviceDashboard/metricHistoryModel.js";
 import { historyNotices } from "../src/views/deviceDashboard/metricHistoryNotice.js";
 import { historyReply, NOW } from "./metricHistorySeed.mjs";
 
@@ -63,6 +63,25 @@ describe("the history charts of a reply", () => {
     expect(memory.ceiling).toBe(64_000_000_000);
   });
 
+  it("charts processor history with unit-specific axes, averages and peaks", () => {
+    const reply = historyReply({ processor: true });
+    const [temperature, clock] = chartsOf(reply).filter(({ id }) => id.startsWith("cpu_"));
+    expect(valueText(temperature.unit, temperature.ceiling)).toBe("70 °C");
+    expect(valueText(clock.unit, clock.ceiling)).toBe("4.5 GHz");
+    expect(barText(temperature, temperature.bars[0])).toMatch(/: average 48 °C, highest 60 °C, 180 readings$/);
+    expect(tableRows(clock)[0].cells).toEqual(["975 MHz", "4.21 GHz", "180"]);
+  });
+
+  it("includes temperatures below freezing in the axis and ignores byte capacities for processor charts", () => {
+    const reply = historyReply({ processor: true });
+    const [temperature, clock] = reply.processor_series;
+    temperature.points = [{ ...temperature.points[0], average: -2.5, maximum: 2, total_bytes: 123456 }];
+    clock.points = [{ ...clock.points[0], average: 785, maximum: 875, total_bytes: 123456 }];
+    const charts = chartsOf(reply).filter(({ id }) => id.startsWith("cpu_"));
+    expect(charts.map(({ floor, ceiling }) => [floor, ceiling])).toEqual([[-10, 10], [0, 1000]]);
+    expect(tableRows(charts[0])[0].cells).toEqual(["-2.5 °C", "2 °C", "180"]);
+  });
+
   it("says how long a bar is", () => {
     const reply = historyReply();
     reply.series[1].bucket_seconds = 28_800;
@@ -113,5 +132,10 @@ describe("the notices above the charts", () => {
 
   it("is quiet when the history is current", () => {
     expect(historyNotices(held(historyReply()), true, NOW)).toEqual([]);
+  });
+
+  it("counts processor history when it is the only history", () => {
+    const reply = historyReply({ processor: true });
+    expect(historyNotices(held({ ...reply, series: [] }), true, NOW)).toEqual([]);
   });
 });

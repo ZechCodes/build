@@ -16,9 +16,11 @@ from litestar.exceptions import NotAuthorizedException
 from litestar.types import ASGIApp, Receive, Scope, Send
 from skrift.config import get_settings
 from skrift.middleware.security import apply_csp_nonce
-from sqlalchemy import select
+from sqlalchemy import select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from buildapp.bridge_http_options import DISCOVERY_PURPOSES
+from buildapp.bridge_http_models import BridgeHttpOption
 from buildapp.bridge_http_proofs import canonical_origin
 from buildapp.clock import utc_now
 from buildapp.desktop_auth import auth_session_maker, bridge_http_client_binding
@@ -81,21 +83,19 @@ async def document_origins(
     """
     from buildapp.models import BridgeHttpChallenge, BridgeHttpEndpoint, Device
 
-    query = (
-        select(BridgeHttpEndpoint.origin)
-        .join(Device, Device.id == BridgeHttpEndpoint.device_id)
-        .where(
-            BridgeHttpEndpoint.user_id == user_id,
-            BridgeHttpEndpoint.enabled.is_(True),
-            BridgeHttpEndpoint.authorization_epoch == Device.authorization_epoch,
+    offers = union_all(*(
+        select(model.device_id, model.origin).join(Device, Device.id == model.device_id).where(
+            model.user_id == user_id,
+            model.enabled.is_(True),
+            model.authorization_epoch == Device.authorization_epoch,
             Device.owner_user_id == user_id,
             Device.approved.is_(True),
-        )
-        .limit(MAX_DOCUMENT_ENDPOINTS)
-    )
+        ) for model in (BridgeHttpEndpoint, BridgeHttpOption)
+    )).subquery()
+    query = select(offers.c.origin).limit(MAX_DOCUMENT_ENDPOINTS)
     if preferred:
-        query = query.order_by(BridgeHttpEndpoint.device_id.in_(preferred).desc())
-    result = await db.execute(query.order_by(BridgeHttpEndpoint.device_id))
+        query = query.order_by(offers.c.device_id.in_(preferred).desc())
+    result = await db.execute(query.order_by(offers.c.device_id, offers.c.origin))
     origins = list(dict.fromkeys(result.scalars()))
     try:
         selected_id = UUID(challenge_id) if challenge_id else None
@@ -105,7 +105,7 @@ async def document_origins(
         pending = await db.scalar(
             select(BridgeHttpChallenge.origin).where(
                 BridgeHttpChallenge.id == selected_id,
-                BridgeHttpChallenge.purpose == "discovery",
+                BridgeHttpChallenge.purpose.in_(DISCOVERY_PURPOSES),
                 BridgeHttpChallenge.user_id == user_id,
                 BridgeHttpChallenge.client_binding == client_binding,
                 BridgeHttpChallenge.consumed_at.is_(None),

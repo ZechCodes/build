@@ -17,6 +17,9 @@ listener and endpoint-state code in isolation.
 | jsonwebtoken | 10.3.0; no defaults; aws_lc_rs | Standard compact EdDSA JWS, with proof validation covered by the account HTTP checklist. |
 | aws-lc-rs | 1.17.0 | Existing provider version, also used directly to import the paired Ed25519 seed. See feature expansion below. |
 | rustix | 1.1.4; fs | Direct dependency for nonblocking OS endpoint-state transaction locks. |
+| rustls-native-certs | 0.8.4 | Already locked via reqwest's platform verifier. Imports platform trust anchors for offline personal HTTPS validation. |
+| rustls-webpki | 0.103.13; no added features | Already locked via rustls. Verifies the presented chain for server authentication and matches the DNS or IP SAN using the configured provider. |
+| x509-parser | 0.18.1; no added features | Already locked via rcgen. Reads certificate deadlines and KeyUsage for the verified path. |
 
 Tokio stays at 1.52.3, rustls at 0.23.41, reqwest at 0.13.4 and
 rustls-pki-types at 1.14.1. The standalone harness pins the same Tokio/provider
@@ -32,7 +35,13 @@ owner has included this expansion in its independent dependency review. There
 is no second rustls crypto provider added by this runtime.
 
 PEM parsing uses the existing rustls::pki_types::pem::PemObject API, with bounded
-file reads, owner-only key validation and certificate/key consistency checking.
+regular-file reads, owner-only key validation and certificate/key consistency
+checking. ACME symlinks resolve to the opened file whose permissions are checked.
+Personal HTTPS verification uses platform roots and any explicitly configured
+private CA bundle. The private CA bundle follows the same 64 KiB limit as the
+chain and key. The deadline is the earliest expiry of the leaf and the
+intermediates WebPKI verified. Clients using a private CA must have their own
+trust configured.
 No rustls-pemfile dependency is proposed: its
 [RustSec unmaintained advisory](https://rustsec.org/advisories/RUSTSEC-2025-0134.html)
 and [maintainer migration guide](https://github.com/rustls/pemfile/releases/tag/v%2F2.2.0)

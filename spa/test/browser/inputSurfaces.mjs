@@ -22,6 +22,7 @@ export const INPUT_SOURCES = {
   "core/createWorkspaceFolders.js": "new environment / workspace advanced folders",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
   "core/createWorkspaceLegacy.js": "task controls",
+  "core/directHttpsEditor.js": "Direct HTTPS setup (covered by directHttpsEditor browser test)",
   "core/dynamicModelPicker.js": "dynamic model picker",
   "core/fileEditor.js": "file editor",
   "core/globalSearchView.js": "global search",

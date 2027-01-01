@@ -62,6 +62,8 @@ pub use host_sweep::HostCandidateSweepEvent;
 #[cfg(test)]
 mod late_direct_tests;
 pub(crate) mod transports;
+#[cfg(test)]
+mod turn_renewal_tests;
 
 use log::error;
 use std::collections::{HashMap, HashSet};
@@ -926,7 +928,7 @@ where
             // Mark closing and wake any sender parked in send back-pressure, so a blocking
             // send() cannot hang waiting for a drain that will never come — the driver no
             // longer drains outstanding_bytes. Idempotent when close()/Drop already set it.
-            driver.signal_stopped();
+            driver.signal_stopped().await;
         };
 
         let driver_handle = if dedicated_reactor {
@@ -1063,17 +1065,18 @@ where
     }
 
     async fn set_local_description(&self, desc: RTCSessionDescription) -> Result<()> {
-        {
+        let generation = {
             let mut core = self.inner.core.lock().await;
             core.set_local_description(desc)?;
-        }
+            core.ice_generation()
+        };
 
         // Wake the driver with MessageInner::IceGathering. Without this
         // notify the driver would sleep until its previous (possibly 1-day default)
         // timer expired and never send STUN binding requests.
         self.inner
             .driver_event_tx
-            .send(PeerConnectionDriverEvent::IceGathering)
+            .send(PeerConnectionDriverEvent::IceGathering(generation))
             .await
             .map_err(|e| Error::Other(format!("{:?}", e)))
     }
@@ -1173,15 +1176,16 @@ where
     }
 
     async fn restart_ice(&self) -> Result<()> {
-        {
+        let generation = {
             let mut core = self.inner.core.lock().await;
             core.restart_ice();
-        }
+            core.ice_generation()
+        };
         self.inner.mark_ice_restart_rebind_pending();
 
         self.inner
             .driver_event_tx
-            .send(PeerConnectionDriverEvent::IceGathering)
+            .send(PeerConnectionDriverEvent::IceGathering(generation))
             .await
             .map_err(|e| Error::Other(format!("{:?}", e)))
     }
@@ -1227,6 +1231,9 @@ where
         let (evt_tx, evt_rx) = channel(DATA_CHANNEL_EVENT_CHANNEL_CAPACITY);
         {
             let mut data_channels = self.inner.data_channel_events_tx.lock().await;
+            if self.inner.closing.load(Ordering::Acquire) {
+                return Err(Error::ErrDataChannelClosed);
+            }
             data_channels.insert(channel_id, evt_tx);
         }
 

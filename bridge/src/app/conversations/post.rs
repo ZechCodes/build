@@ -93,7 +93,10 @@ impl AppState {
         params: &Value,
         webhook: WebhookPost,
     ) -> Result<Value, String> {
-        self.post_to_thread(params, PostOrigin::relaying_webhook(webhook))
+        // The hook targets an agent across clears. Bind the post to its
+        // current conversation only when the inbox admits the message.
+        let params = self.current_thread_params(params)?;
+        self.post_to_thread(&params, PostOrigin::relaying_webhook(webhook))
     }
 
     /// Admit a deferred task using its persisted conversation generation and origin.

@@ -4435,6 +4435,7 @@ function mountRailOnContext(host, context, swap) {
   const surfacesWithTasks = (surfaces) => {
     const focusId = agentInFocus()?.id || null;
     const merged = { ...(surfaces || {}) };
+    tasksBlock?.follow(focusId);
     const tasks = tasksBlock?.entriesFor(focusId, agentIsRunning(agentInFocus()));
     if (tasks) merged[TASKS_ENTRY_KIND] = tasks;
     // The Build agents this agent made (#216): another source again, the

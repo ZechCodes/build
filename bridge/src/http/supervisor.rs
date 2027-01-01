@@ -11,6 +11,7 @@ use super::discovery::{CanonicalOrigin, DeviceProofSigner, EndpointRegistrar, Pr
 use super::endpoint_state::{EndpointPolicy, EndpointRecord};
 use super::policy::HttpPolicy;
 use super::runtime::{self, HttpRuntime};
+#[cfg(test)]
 use super::settings::HttpSettings;
 use crate::execution::ExecutionService;
 use crate::identity::StoredIdentity;
@@ -19,34 +20,9 @@ const STATE_RETRIES: usize = 3;
 const REGISTRATION_RETRY_MIN: Duration = Duration::from_secs(2);
 const REGISTRATION_RETRY_MAX: Duration = Duration::from_secs(300);
 
-/// Prepare HTTP independently of daemon startup. Registration can remain
-/// unavailable indefinitely without delaying relay, MCP or agent services.
-/// Cancellation during preparation drops the reserved, non-serving socket;
-/// once serving, shutdown goes through the runtime's authority fence.
-pub async fn run(
-    settings: Option<HttpSettings>,
-    identity: StoredIdentity,
-    issuer: String,
-    default_allowed_origin: String,
-    state_path: PathBuf,
-    execution: Arc<ExecutionService>,
-    shutdown: watch::Receiver<bool>,
-) -> Result<(), String> {
-    run_with_ready(
-        settings,
-        identity,
-        issuer,
-        default_allowed_origin,
-        state_path,
-        execution,
-        HttpSignals {
-            shutdown,
-            ready: None,
-            voice: None,
-        },
-    )
-    .await
-}
+pub mod renewal;
+#[cfg(all(test, unix))]
+mod renewal_tests;
 
 pub struct HttpSignals {
     pub shutdown: watch::Receiver<bool>,
@@ -54,57 +30,11 @@ pub struct HttpSignals {
     pub voice: Option<Arc<crate::voice::VoiceService>>,
 }
 
-pub async fn run_with_ready(
-    settings: Option<HttpSettings>,
-    identity: StoredIdentity,
-    issuer: String,
-    default_allowed_origin: String,
-    state_path: PathBuf,
-    execution: Arc<ExecutionService>,
-    signals: HttpSignals,
-) -> Result<(), String> {
-    let HttpSignals {
-        mut shutdown,
-        ready,
-        voice,
-    } = signals;
-    let preparation = async {
-        match settings {
-            Some(settings) => PreparedHttp::prepare(
-                settings,
-                &identity,
-                &issuer,
-                &default_allowed_origin,
-                state_path,
-                execution,
-            )
-            .await
-            .map(|mut prepared| {
-                prepared.runtime = prepared.runtime.with_voice(voice);
-                Some(prepared)
-            }),
-            None => reconcile_disabled(&identity, state_path)
-                .await
-                .map(|()| None),
+impl HttpSignals {
+    fn set_ready(&self, ready: bool) {
+        if let Some(sender) = &self.ready {
+            sender.send_replace(ready);
         }
-    };
-    match prepare_or_shutdown(preparation, &mut shutdown).await {
-        Some(Ok(Some(prepared))) => {
-            if let Some(ready) = &ready {
-                ready.send_replace(true);
-            }
-            let result = prepared.serve(shutdown).await;
-            if let Some(ready) = ready {
-                ready.send_replace(false);
-            }
-            result
-        }
-        Some(Ok(None)) => {
-            wait_for_shutdown(&mut shutdown).await;
-            Ok(())
-        }
-        Some(Err(error)) => Err(error),
-        None => Ok(()),
     }
 }
 
@@ -127,24 +57,18 @@ pub(super) async fn prepare_or_shutdown<T>(
     }
 }
 
-pub struct PreparedHttp {
+struct PreparedHttp {
     listener: tokio::net::TcpListener,
-    tls: Arc<rustls::ServerConfig>,
     policy: HttpPolicy,
     runtime: HttpRuntime,
-    disable: DisableContext,
-}
-
-struct DisableContext {
-    identity: StoredIdentity,
-    origin: CanonicalOrigin,
-    state_path: PathBuf,
-    restart_invocation: Option<String>,
 }
 
 fn restart_invocation(state_path: &Path) -> Option<String> {
     if cfg!(target_os = "macos") {
-        super::endpoint_restart::publish_live_invocation(state_path).ok()
+        static PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = PUBLISH.lock().ok()?;
+        super::endpoint_restart::active_invocation(state_path, std::process::id())
+            .or_else(|| super::endpoint_restart::publish_live_invocation(state_path).ok())
     } else {
         std::env::var("INVOCATION_ID").ok()
     }
@@ -186,104 +110,6 @@ where
         .map_err(|error| format!("cannot listen on HTTP socket: {error}"))
 }
 
-impl PreparedHttp {
-    /// Complete persisted intent and hosted registration before binding is
-    /// made reachable. Disabled settings never call this constructor.
-    pub async fn prepare(
-        settings: HttpSettings,
-        identity: &StoredIdentity,
-        issuer: &str,
-        default_allowed_origin: &str,
-        state_path: PathBuf,
-        execution: Arc<ExecutionService>,
-    ) -> Result<Self, String> {
-        let origin = CanonicalOrigin::parse(&settings.origin)
-            .map_err(|error| format!("invalid HTTP origin: {error}"))?;
-        let issuer = CanonicalOrigin::parse(issuer)
-            .map_err(|error| format!("invalid hosted issuer: {error}"))?;
-        let default_allowed_origin = CanonicalOrigin::parse(default_allowed_origin)
-            .map_err(|error| format!("invalid hosted application origin: {error}"))?;
-        let allowed_origins = settings
-            .allowed_origins
-            .unwrap_or_else(|| vec![default_allowed_origin.as_str().to_owned()]);
-        // Validate every local policy input before persisting or publishing a
-        // new endpoint generation.
-        let policy = HttpPolicy::new(origin.as_str(), &allowed_origins)?;
-        let loaded_tls = super::tls::load_identity(&settings.tls_cert, &settings.tls_key)?;
-        let tls = loaded_tls.config;
-        let certificate_fingerprint = loaded_tls.certificate_fingerprint;
-        let desired = EndpointPolicy {
-            device_id: identity.device_id.clone(),
-            issuer: issuer.as_str().to_owned(),
-            origin: origin.as_str().to_owned(),
-            allowed_origins: policy.canonical_allowed_origins(),
-            certificate_fingerprint,
-            assignment_generation: None,
-        };
-        let record = prepare_record(&state_path, Some(desired))
-            .await?
-            .ok_or("HTTP endpoint intent was not persisted")?;
-        if !record.enabled {
-            return Err("HTTP endpoint intent is disabled".into());
-        }
-        let signer = Arc::new(
-            DeviceProofSigner::new(
-                identity,
-                issuer.as_str(),
-                origin.clone(),
-                record.endpoint_epoch.clone(),
-            )
-            .map_err(|error| format!("cannot construct HTTP signer: {error}"))?,
-        );
-        let verifier = HttpAuthVerifier::new(signer.clone())
-            .map_err(|error| format!("cannot construct HTTP verifier: {error}"))?;
-        let registrar = EndpointRegistrar::new(signer.clone())
-            .map_err(|error| format!("cannot construct endpoint registrar: {error}"))?;
-        let listener = prepare_listener(settings.bind, |_| async {
-            register_generation(&registrar, &record, true).await;
-            acknowledge_record(&state_path, record).await
-        })
-        .await?;
-
-        let runtime = runtime::mount(execution, verifier).with_discovery(signer);
-        let restart_invocation = restart_invocation(&state_path);
-        Ok(Self {
-            listener,
-            tls,
-            policy,
-            runtime,
-            disable: DisableContext {
-                identity: identity.clone(),
-                origin,
-                state_path,
-                restart_invocation,
-            },
-        })
-    }
-
-    pub async fn serve(self, shutdown: watch::Receiver<bool>) -> Result<(), String> {
-        let Self {
-            listener,
-            tls,
-            policy,
-            runtime,
-            disable,
-        } = self;
-        let result = runtime::serve_mounted(listener, tls, policy, runtime, shutdown)
-            .await
-            .map_err(|error| format!("HTTP listener failed: {error}"));
-        // Local authority has already been fenced and the listener retired.
-        if result.is_ok() && disable.planned_restart() {
-            return result;
-        }
-        // Hosted deactivation is bounded and can never postpone that fence.
-        if let Err(error) = tokio::time::timeout(Duration::from_secs(5), disable.register()).await {
-            eprintln!("HTTP endpoint deactivation timed out: {error}");
-        }
-        result
-    }
-}
-
 /// Persist a disabled generation on startup even when HTTP settings resolve to
 /// `None`, then best-effort reconcile a previously advertised endpoint. Local
 /// authority is already absent in this path, so hosted unavailability is
@@ -292,53 +118,27 @@ pub async fn reconcile_disabled(
     identity: &StoredIdentity,
     state_path: PathBuf,
 ) -> Result<(), String> {
-    let Some(record) = prepare_record(&state_path, None).await? else {
+    deactivate(identity, &state_path, |signer| {
+        EndpointRegistrar::new(signer)
+            .map_err(|error| format!("cannot construct endpoint registrar: {error}"))
+    })
+    .await
+}
+
+async fn deactivate(
+    identity: &StoredIdentity,
+    state_path: &Path,
+    registrar: impl FnOnce(Arc<DeviceProofSigner>) -> Result<EndpointRegistrar, String>,
+) -> Result<(), String> {
+    let Some(record) = prepare_record(state_path, None).await? else {
         return Ok(());
     };
     let origin = CanonicalOrigin::parse(&record.policy.origin)
         .map_err(|error| format!("invalid persisted HTTP origin: {error}"))?;
     let signer = endpoint_signer(identity, origin, &record)?;
-    let registrar = EndpointRegistrar::new(signer)
-        .map_err(|error| format!("cannot construct endpoint registrar: {error}"))?;
+    let registrar = registrar(signer)?;
     register_generation(&registrar, &record, false).await;
-    acknowledge_record(&state_path, record).await
-}
-
-impl DisableContext {
-    fn planned_restart(&self) -> bool {
-        self.restart_invocation
-            .as_deref()
-            .is_some_and(|invocation| {
-                super::endpoint_restart::planned(&self.state_path, invocation)
-            })
-    }
-
-    async fn register(self) {
-        let record = match prepare_record(&self.state_path, None).await {
-            Ok(Some(record)) => record,
-            Ok(None) => return,
-            Err(error) => {
-                eprintln!("HTTP endpoint disable persistence failed: {error}");
-                return;
-            }
-        };
-        let signer = match endpoint_signer(&self.identity, self.origin, &record) {
-            Ok(signer) => signer,
-            Err(error) => {
-                eprintln!("HTTP endpoint disable signer failed: {error}");
-                return;
-            }
-        };
-        let result = async {
-            let registrar = EndpointRegistrar::new(signer).map_err(|error| error.to_string())?;
-            register_generation(&registrar, &record, false).await;
-            acknowledge_record(&self.state_path, record).await
-        }
-        .await;
-        if let Err(error) = result {
-            eprintln!("HTTP endpoint deactivation remains pending: {error}");
-        }
-    }
+    acknowledge_record(state_path, record).await
 }
 
 pub(super) fn endpoint_signer(
@@ -354,6 +154,12 @@ pub(super) fn endpoint_signer(
     )
     .map_err(|error| error.to_string())?;
     signer.set_assignment_generation(record.policy.assignment_generation);
+    signer
+        .set_option(
+            record.policy.option_id.clone(),
+            record.policy.direct_termination,
+        )
+        .map_err(|error| error.to_string())?;
     Ok(Arc::new(signer))
 }
 
@@ -488,6 +294,8 @@ mod tests {
                 allowed_origins: vec!["https://account.example".into()],
                 certificate_fingerprint: "certificate".into(),
                 assignment_generation: None,
+                option_id: None,
+                direct_termination: false,
             },
             endpoint_epoch: "desired".into(),
             enabled: true,

@@ -30,6 +30,7 @@ pub struct Opening(Arc<OpeningState>);
 struct OpeningState {
     is_open: AtomicBool,
     client_hint: OnceLock<uuid::Uuid>,
+    rtc_session: OnceLock<Option<uuid::Uuid>>,
     greeted: AtomicBool,
     ordinal: u64,
     diagnostic_key: std::collections::hash_map::RandomState,
@@ -47,6 +48,7 @@ impl Opening {
         Self(Arc::new(OpeningState {
             is_open: AtomicBool::new(true),
             client_hint: OnceLock::new(),
+            rtc_session: OnceLock::new(),
             greeted: AtomicBool::new(false),
             ordinal: OPENED.fetch_add(1, Ordering::Relaxed),
             diagnostic_key: std::collections::hash_map::RandomState::new(),
@@ -121,6 +123,23 @@ impl Opening {
     pub(crate) fn diagnostic_key(&self) -> std::collections::hash_map::RandomState {
         self.0.diagnostic_key.clone()
     }
+    /// An ICE restart must keep the sign-in of the first sealed offer. An
+    /// absent id is the legacy protocol and is pinned just like a present id.
+    pub(crate) fn bind_rtc_session(&self, id: Option<uuid::Uuid>) -> Result<(), &'static str> {
+        if *self.0.rtc_session.get_or_init(|| id) != id {
+            return Err("the sign-in for this connection changed");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rtc_session(&self) -> Option<uuid::Uuid> {
+        self.0.rtc_session.get().copied().flatten()
+    }
+
+    pub(crate) fn renewable_turn(&self) -> bool {
+        self.rtc_session().is_some()
+    }
+
     pub(crate) fn bind_client_hint(&self, offered: Option<uuid::Uuid>) -> Option<uuid::Uuid> {
         if let Some(hint) = offered {
             let _ = self.0.client_hint.set(hint);

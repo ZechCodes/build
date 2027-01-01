@@ -14,7 +14,7 @@ export function canonicalBridgeOrigin(input) {
   if (typeof input !== "string" || input.length > 2048) throw invalidOrigin();
   const raw = input.trim();
   const match = /^https:\/\/([^/?#]+)\/?$/i.exec(raw);
-  if (!match || /[\\@%\s]/u.test(match[1])) throw invalidOrigin();
+  if (!match || /[\\@%\s]|:$/u.test(match[1])) throw invalidOrigin();
   let parsed;
   try { parsed = new URL(raw); } catch { throw invalidOrigin(); }
   if (parsed.hostname.endsWith(".") || parsed.port === "0") throw invalidOrigin();

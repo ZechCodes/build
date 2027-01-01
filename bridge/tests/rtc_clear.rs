@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use build_bridge::carrier::testing::within_patience;
+use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::rtc::binding::{
     fresh_token, BindProof, ChannelRole, ClearCodec, Transcript, CLEAR_PROTOCOL,
 };
@@ -13,7 +14,7 @@ use build_bridge::rtc::testing::{
     browser_peer_with, past_one_message, BrowserChannel, BrowserIce, BrowserPeer, RelaySignaling,
 };
 use build_bridge::transport::Envelope;
-use relay_session::{browser_session, peer_bridge, upgraded, RelaySession};
+use relay_session::{authorized_peer_bridge, browser_session, peer_bridge, upgraded, RelaySession};
 use serde_json::{json, Value};
 
 mod common;
@@ -47,6 +48,9 @@ impl<'a> Clear<'a> {
         });
         if let Some(token) = token {
             params["peer_token"] = json!(token);
+        }
+        if let Some(id) = self.session.sign_in {
+            params["rtc_session_id"] = json!(id.to_string());
         }
         params
     }
@@ -611,4 +615,56 @@ async fn a_certificate_the_offer_did_not_name_never_connects() {
         connected.is_err(),
         "a peer with another certificate connected"
     );
+}
+
+/// The proof does not outlive the sign-in: once the issuer refuses the one the
+/// offer named, both proven channels close, the terminal's own session or not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn signing_out_closes_channels_already_proven() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // The issuer's answer is held until both channels are proven.
+    let issuer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", issuer.local_addr().unwrap());
+    let authority = DeviceAuthority::with_session_checks(&api, &common::device_identity());
+    let state_dir = tempfile::tempdir().unwrap();
+    let intake = authorized_peer_bridge(state_dir.path(), &authority);
+    let (mut session, _demux) = browser_session("sess-clear", intake).await;
+    session.sign_in = Some(uuid::Uuid::new_v4());
+    let signaling = Clear::over(&session);
+    let mut peer = clear_peer(&signaling).await;
+    let transcript = signaling.transcript();
+    let mut app = prove(
+        &mut peer.app,
+        &page(&session),
+        &transcript,
+        ChannelRole::App,
+    )
+    .await;
+    let key = session.mint_beside("sess-term").await;
+    let terminal = Identity {
+        session_id: "sess-term",
+        key: &key,
+    };
+    peer.term
+        .send_text(&begin_message("sess-term", &signaling))
+        .await;
+    let mut term = prove(&mut peer.term, &terminal, &transcript, ChannelRole::Term).await;
+    let listed = app.call(&mut peer.app, "project.list", json!({})).await;
+    assert_eq!(listed["ok"], true, "{listed}");
+    let listed = term.call(&mut peer.term, "project.list", json!({})).await;
+    assert_eq!(listed["ok"], true, "{listed}");
+
+    let (mut socket, _) = within_patience(async { Some(issuer.accept().await.unwrap()) }).await;
+    let mut request = Vec::new();
+    while !request.ends_with(b"}") {
+        assert!(socket.read_buf(&mut request).await.unwrap() > 0);
+    }
+    let decision = r#"{"active":false}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{decision}",
+        decision.len()
+    );
+    socket.write_all(response.as_bytes()).await.unwrap();
+    assert!(peer.app.closed_after_draining().await);
+    assert!(peer.term.closed_after_draining().await);
 }

@@ -9,6 +9,7 @@ import pytest
 
 from buildctl.bridge import Bridge
 from buildctl.cli import main
+from buildctl.http_settings import saved_http_status
 from buildctl.registry import load_registry
 from buildctl.runtime import BuildctlError
 
@@ -254,6 +255,84 @@ def test_status_exposes_only_public_http_configuration(configured, capsys):
     assert json.loads(capsys.readouterr().out)["http"] == {"configured": False}
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "enabled",
+        "imported",
+        "disabled",
+        "hosted",
+        "malformed",
+        "bad_revision",
+        "insecure",
+        "symlink",
+    ],
+)
+def test_status_uses_saved_connections_when_present(configured, capsys, case):
+    env, legacy = configured
+    saved = env.state_root / "connections.json"
+    settings = {
+        **legacy,
+        "bind": "127.0.0.1:10443",
+        "origin": "https://saved.example:10443",
+        "tls_cert": "/private/cert.pem",
+        "tls_key": "/private/key.pem",
+    }
+    route = {
+        "id": "557463ea-2769-4eca-bc4c-586c9e35c759",
+        "settings": settings,
+        "enabled": case != "disabled",
+        "ca": "/private/ca.pem",
+    }
+    document = {
+        "version": 1,
+        "revision": 0 if case == "bad_revision" else 1,
+        "mode": "hosted" if case == "hosted" else "personal",
+        "direct": [] if case == "hosted" else [route],
+    }
+    if case == "imported":
+        document["imported_environment"] = list(range(32))
+        route["imported"] = True
+        route["ca"] = None
+    if case == "symlink":
+        saved.symlink_to("missing-connection-settings")
+    else:
+        saved.write_text("broken JSON" if case == "malformed" else json.dumps(document))
+        saved.chmod(0o644 if case == "insecure" else 0o600)
+
+    runner = Mock()
+    runner.run.return_value.stdout = "inactive"
+    runner.run.return_value.returncode = 3
+    assert (
+        main(
+            ["--env", "dev", "bridge", "status"],
+            runner=runner,
+            home=env.home,
+            registry_path=REGISTRY,
+        )
+        == 0
+    )
+    output = capsys.readouterr().out
+    status = json.loads(output)["http"]
+    if case in {"enabled", "imported"}:
+        assert status == {
+            "configured": True,
+            "origin": settings["origin"],
+            "bind": settings["bind"],
+        }
+    elif case in {"disabled", "hosted"}:
+        assert status == {"configured": False}
+    else:
+        assert status["configured"] is False
+        assert "connections.json" in status["error"]
+    assert legacy["origin"] not in output
+    assert "pem" not in output
+    assert str(env.state_root) not in output
+
+    # The service environment still supports rollback to a legacy binary.
+    assert env.bridge_env({})["BRIDGE_HTTP_ORIGIN"] == legacy["origin"]
+
+
 def test_prod_still_refused(tmp_path):
     env = load_registry(REGISTRY, tmp_path)["prod"]
     with pytest.raises(BuildctlError, match="authorization"):
@@ -333,8 +412,8 @@ def test_http_errors_offer_recovery_without_echoing_config(configured, failure):
         env.bridge_env({})
     message = str(result.value)
     assert str(path) in message
-    assert "fix it or move it aside" in message
-    assert "without HTTPS" in message
+    assert "fix it or move it aside to omit the legacy HTTPS environment" in message
+    assert "build-bridge connections" in message
     assert "secret_value" not in message
     if failure == "tls_path":
         assert "HTTP TLS paths must be absolute paths;" in message
@@ -362,6 +441,7 @@ def test_status_reports_invalid_http_and_remains_usable(configured, capsys):
     assert status["http"]["configured"] is False
     assert "host" in status["http"]["error"]
     assert "fix it or move it aside" in status["http"]["error"]
+    assert "build-bridge connections" in status["http"]["error"]
     assert status["state"] == "inactive"
     assert captured.err == ""
     assert "secret_value" not in captured.out
@@ -407,3 +487,38 @@ def test_nonascii_rejected_before_urlsplit(monkeypatch):
     with pytest.raises(BuildctlError, match="ASCII DNS name"):
         validate_origin("https://a\u200db.com")
     parser.assert_not_called()
+
+
+def test_status_with_multiple_named_routes_hides_certificate_profiles(configured):
+    env, legacy = configured
+    routes = [
+        {
+            "id": f"557463ea-2769-4eca-bc4c-586c9e35c75{i}",
+            "named": True,
+            "direct_termination": True,
+            "settings": {
+                **legacy,
+                "origin": f"https://saved.example:844{i}",
+                "bind": f"127.0.0.1:844{i}",
+            },
+            "enabled": i > 0,
+        }
+        for i in range(3)
+    ]
+    saved = env.state_root / "connections.json"
+    document = {
+        "version": 1,
+        "revision": 2,
+        "mode": "hosted",
+        "direct": routes,
+        "profiles": [],
+    }
+    saved.write_text(json.dumps(document))
+    saved.chmod(0o600)
+
+    result = saved_http_status(env)
+    assert result["configured"]
+    assert [r["origin"] for r in result["addresses"]] == [
+        route["settings"]["origin"] for route in routes[1:]
+    ]
+    assert "pem" not in json.dumps(result)

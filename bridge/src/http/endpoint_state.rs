@@ -15,6 +15,10 @@ pub struct EndpointPolicy {
     pub certificate_fingerprint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_termination: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,7 +74,9 @@ impl EndpointRecord {
             }
         }
         let same_authority = old.as_ref().is_some_and(|value| {
-            value.policy.device_id == policy.device_id && value.policy.issuer == policy.issuer
+            value.policy.device_id == policy.device_id
+                && value.policy.issuer == policy.issuer
+                && value.policy.option_id == policy.option_id
         });
         let registered_epoch = old
             .as_ref()
@@ -184,14 +190,14 @@ impl EndpointRecord {
 /// The sibling lock file is permanent: replacing the record never replaces the
 /// lock inode. Callers must run filesystem work off the async executor and bound
 /// any retry of Busy; this layer never waits or retries a contended lock.
-struct StateTransaction {
+pub(super) struct StateTransaction {
     path: PathBuf,
     _lock: File,
 }
 
 impl StateTransaction {
     #[cfg(unix)]
-    fn begin(path: &Path) -> Result<Self, String> {
+    pub(super) fn begin(path: &Path) -> Result<Self, String> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
         let name = path
@@ -238,7 +244,7 @@ impl StateTransaction {
     }
 
     #[cfg(not(unix))]
-    fn begin(_path: &Path) -> Result<Self, String> {
+    pub(super) fn begin(_path: &Path) -> Result<Self, String> {
         Err("HTTP endpoint state requires OS file locking support".into())
     }
 }
@@ -281,19 +287,24 @@ fn read(path: &Path) -> Result<Option<EndpointRecord>, String> {
 }
 
 fn persist(path: &Path, record: &EndpointRecord) -> Result<(), String> {
+    let bytes = serde_json::to_vec(record).map_err(|_| "cannot encode HTTP endpoint state")?;
+    persist_bytes(path, &bytes)
+}
+
+pub(super) fn persist_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or("HTTP endpoint state requires parent directory")?;
     fs::create_dir_all(parent).map_err(|_| "cannot create HTTP endpoint state directory")?;
     let temporary = parent.join(format!(".http-endpoint-{}.tmp", uuid::Uuid::new_v4()));
-    let result = persist_to(path, &temporary, record);
+    let result = persist_to(path, &temporary, bytes);
     if result.is_err() {
         let _ = fs::remove_file(temporary);
     }
     result
 }
 
-fn persist_to(path: &Path, temporary: &Path, record: &EndpointRecord) -> Result<(), String> {
+fn persist_to(path: &Path, temporary: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -304,8 +315,7 @@ fn persist_to(path: &Path, temporary: &Path, record: &EndpointRecord) -> Result<
     let mut file = options
         .open(temporary)
         .map_err(|_| "cannot create HTTP endpoint state")?;
-    let bytes = serde_json::to_vec(record).map_err(|_| "cannot encode HTTP endpoint state")?;
-    file.write_all(&bytes)
+    file.write_all(bytes)
         .map_err(|_| "cannot write HTTP endpoint state")?;
     file.sync_all()
         .map_err(|_| "cannot sync HTTP endpoint state")?;

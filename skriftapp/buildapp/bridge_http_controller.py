@@ -12,7 +12,7 @@ from litestar.response import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp import bridge_http_auth as auth
-from buildapp import hosted_tunnel_claim
+from buildapp import connection_setup, hosted_tunnel_claim
 from buildapp.clock import utc_now
 from buildapp.desktop_auth import (
     bridge_http_client_binding,
@@ -84,7 +84,10 @@ async def hosted_claim_request(operation, device_id, request, db, issuer, succes
 
 
 async def discovery_challenge(request, db_session, public_base_url, device_id=None):
-    body = await fields(request, ("origin",), 2200)
+    selectors = ("option_id", "endpoint_epoch", "pairing_generation") if device_id else ()
+    body = await fields(request, ("origin",), 2500, optional=selectors)
+    if len(body) > 1 and not all(isinstance(body.get(key), str) and body[key] for key in selectors):
+        raise ClientException("Incomplete HTTPS option")
     try:
         payload = await auth.create_discovery(
             db_session,
@@ -94,6 +97,7 @@ async def discovery_challenge(request, db_session, public_base_url, device_id=No
             public_base_url,
             utc_now(),
             device_id=device_id,
+            **{key: body[key] for key in selectors if key in body},
         )
     except ValueError:
         raise ClientException("Invalid HTTPS origin") from None
@@ -106,6 +110,29 @@ class BridgeHttpController(Controller):
     dependencies = {
         "public_base_url": Provide(provide_public_base_url, sync_to_thread=False)
     }
+
+    @post("/api/devices/{device_id:uuid}/connection-setup", guards=[build_auth_guard])
+    async def approve_setup(
+        self, device_id: UUID, request: Request, db_session: AsyncSession
+    ) -> Response:
+        data = await fields(request, ("pairing_generation", "digest"), 512)
+        approval = await connection_setup.issue(
+            db_session, device_id, require_user(request), bridge_http_client_binding(request),
+            data["pairing_generation"], data["digest"], utc_now(),
+        )
+        await db_session.commit()
+        return response(approval)
+
+    @post("/api/devices/{device_id:uuid}/connection-setup/consume")
+    async def consume_setup(
+        self, device_id: UUID, request: Request, db_session: AsyncSession, public_base_url: str
+    ) -> Response:
+        data = await fields(request, ("proof",), 4096)
+        await connection_setup.consume(
+            db_session, device_id, data["proof"], public_base_url, utc_now()
+        )
+        await db_session.commit()
+        return response({"approved": True}, 200)
 
     @post("/api/devices/{device_id:uuid}/hosted-tunnel/challenge")
     async def hosted_challenge(
@@ -209,7 +236,7 @@ class BridgeHttpController(Controller):
         public_base_url: str,
     ) -> Response:
         body = await fields(
-            request, ("family_id", "endpoint_epoch"), 8192, optional=("previous_token",)
+            request, ("family_id", "endpoint_epoch"), 8192, optional=("previous_token", "option_id")
         )
         previous_binding = None
         if "previous_token" in body:
@@ -226,6 +253,7 @@ class BridgeHttpController(Controller):
             public_base_url,
             utc_now(),
             previous_binding=previous_binding,
+            option_id=body.get("option_id"),
         )
         await db_session.commit()
         return response(payload)

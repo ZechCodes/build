@@ -4,16 +4,12 @@ from datetime import datetime
 from uuid import UUID
 
 from advanced_alchemy.types import DateTimeUTC
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from skrift.db.base import Base
 
 
-class BridgeHttpEndpoint(Base):
-    __tablename__ = "bridge_http_endpoints"
-    device_id: Mapped[UUID] = mapped_column(
-        ForeignKey("devices.id", ondelete="CASCADE"), unique=True
-    )
+class EndpointFields:
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
@@ -21,12 +17,40 @@ class BridgeHttpEndpoint(Base):
     identity_fingerprint: Mapped[str] = mapped_column(String(64))
     endpoint_epoch: Mapped[str] = mapped_column(String(128))
     authorization_epoch: Mapped[int] = mapped_column(Integer)
-    assignment_generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean)
+    direct_binding: Mapped[str | None] = mapped_column(String(64))
+
+
+class BridgeHttpEndpoint(EndpointFields, Base):
+    """One legacy/hosted slot. Old issuers must still see at most one row."""
+
+    __tablename__ = "bridge_http_endpoints"
+    device_id: Mapped[UUID] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), unique=True
+    )
+    assignment_generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    option_id = None
+
+
+class BridgeHttpOption(EndpointFields, Base):
+    """Additional bridge-owned listeners. Disabled rows retain their CAS predecessor."""
+
+    __tablename__ = "bridge_http_options"
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    option_id: Mapped[str] = mapped_column(String(36))
+    assignment_generation = None
+    __table_args__ = (
+        UniqueConstraint("device_id", "option_id", name="uq_bridge_http_option_pairing"),
+        Index("uq_bridge_http_active_origin", "device_id", "origin", unique=True,
+              postgresql_where=text("enabled IS TRUE"), sqlite_where=text("enabled IS TRUE")),
+    )
 
 
 class BridgeHttpChallenge(Base):
     __tablename__ = "bridge_http_challenges"
+    option_id: Mapped[str | None] = mapped_column(String(36))
+    endpoint_epoch: Mapped[str | None] = mapped_column(String(128))
+    pairing_generation: Mapped[str | None] = mapped_column(String(64))
     purpose: Mapped[str] = mapped_column(String(32))
     device_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("devices.id", ondelete="CASCADE"), nullable=True, index=True
@@ -46,6 +70,7 @@ class BridgeHttpChallenge(Base):
 
 class BridgeHttpFamily(Base):
     __tablename__ = "bridge_http_families"
+    option_id: Mapped[str | None] = mapped_column(String(36))
     issuer: Mapped[str] = mapped_column(String(2048))
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True

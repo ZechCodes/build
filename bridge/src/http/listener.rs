@@ -485,6 +485,7 @@ async fn connection(
 ) -> io::Result<()> {
     socket.set_nodelay(true)?;
     let authority = OutputAuthority::default();
+    let local = socket.local_addr()?;
     let peer_close = PeerClose::watch(&socket);
     let socket = TcpWriteProgress::new(socket, authority.clone());
     let stream = tokio::select! {
@@ -493,6 +494,7 @@ async fn connection(
         }
         _ = stop.changed() => return Ok(()),
     };
+    super::connections::probe::observe(local, stream.get_ref().1);
     let (upgrade, mut job) = TerminalUpgrade::new(terminal_sockets, stop.clone());
     let http = drive_http(
         stream,

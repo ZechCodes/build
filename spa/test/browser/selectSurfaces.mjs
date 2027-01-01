@@ -16,6 +16,7 @@ export const SELECT_SOURCES = {
   "core/createWorkspaceLegacy.js": "task controls",
   "core/defaultHarness.js": "device settings",
   "core/diffSort.js": "task controls",
+  "core/directHttpsEditor.js": "Direct HTTPS setup (covered by directHttpsEditor browser test)",
   "core/dynamicModelPicker.js": "dynamic model picker",
   "core/harnessDefaults.js": "local settings / workspace settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",

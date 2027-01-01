@@ -7,8 +7,10 @@ use crate::peer_connection::transport::ice::state::RTCIceTransportState;
 use ice::candidate::Candidate;
 use ice::tcp_type::TcpType;
 use ice::{Agent, AgentConfig};
+use shared::TransportContext;
 use shared::error::{Error, Result};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub(crate) mod candidate;
 pub(crate) mod candidate_pair;
@@ -24,6 +26,8 @@ pub(crate) mod state;
 #[derive(Default)]
 pub(crate) struct RTCIceTransport {
     pub(crate) agent: Agent,
+    pub(crate) generation: u64,
+    previous: Option<(TransportContext, Instant)>,
 
     pub(crate) ice_gathering_state: RTCIceGatheringState,
     pub(crate) ice_connection_state: RTCIceConnectionState,
@@ -152,8 +156,41 @@ impl RTCIceTransport {
         ufrag: String,
         pwd: String,
         keep_local_candidates: bool,
+        renew: bool,
     ) -> Result<()> {
-        self.agent.restart(ufrag, pwd, keep_local_candidates)
+        // Preserve data routing only. A repeated restart while checking
+        // cannot extend consent by refreshing the previous path's deadline.
+        let previous = if renew && self.agent.state() == ice::state::ConnectionState::Connected {
+            self.selected_path()
+                .map(|path| (path, Instant::now() + Duration::from_secs(15)))
+        } else if renew {
+            // Another restart before nomination keeps the same deadline.
+            self.handoff()
+        } else {
+            None
+        };
+        self.agent.restart(ufrag, pwd, keep_local_candidates)?;
+        self.previous = previous;
+        if renew {
+            self.generation += 1;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn selected_path(&self) -> Option<TransportContext> {
+        let (local, remote) = self.agent.get_selected_candidate_pair()?;
+        Some(TransportContext {
+            local_addr: local.base_addr(),
+            peer_addr: remote.addr(),
+            transport_protocol: local.network_type().to_protocol(),
+            ecn: None,
+        })
+    }
+
+    pub(crate) fn handoff(&self) -> Option<(TransportContext, Instant)> {
+        self.previous.filter(|(_, until)| {
+            self.agent.state() == ice::state::ConnectionState::Checking && Instant::now() < *until
+        })
     }
 
     pub(crate) fn start(

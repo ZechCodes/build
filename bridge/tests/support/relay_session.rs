@@ -30,6 +30,8 @@ use crate::common::{
 /// Every read is behind its own lock because the upgrade waits on a reply and
 /// on a push at the same time, as a browser signaling over one socket does.
 pub struct RelaySession {
+    /// The sign-in the offer names, as a page that can renew TURN does.
+    pub sign_in: Option<uuid::Uuid>,
     pub session_id: String,
     pub session_key: String,
     transport_public_key: String,
@@ -112,12 +114,11 @@ impl RelaySession {
 #[async_trait::async_trait]
 impl RelaySignaling for RelaySession {
     async fn offer(&self, sdp: String, ice_servers: &[Value]) -> String {
-        let answered = self
-            .call(
-                "rtc.offer",
-                json!({ "sdp": sdp, "ice_servers": ice_servers }),
-            )
-            .await;
+        let mut params = json!({ "sdp": sdp, "ice_servers": ice_servers });
+        if let Some(id) = self.sign_in {
+            params["rtc_session_id"] = json!(id.to_string());
+        }
+        let answered = self.call("rtc.offer", params).await;
         assert_eq!(answered["ok"], true, "{answered}");
         answered["result"]["sdp"]
             .as_str()
@@ -225,6 +226,7 @@ pub async fn browser_session_at(
 
     (
         RelaySession {
+            sign_in: None,
             session_id: session_id.to_string(),
             session_key,
             transport_public_key: device.transport_public_key,

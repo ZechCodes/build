@@ -1,13 +1,16 @@
 //! The application adapter for `device.metrics` and its history: which directories matter, and
 //! the background samples. Readings themselves never touch [`AppState`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use super::observation_reads::scopes::ScopeReadContext;
 use super::{AppMutex, AppState, DeferredWork, VerbReply};
 use crate::device_metrics::history::HistoryRange;
+#[cfg(target_os = "linux")]
+use crate::device_metrics::PROCESSOR_SAMPLE_INTERVAL;
 use crate::device_metrics::{DeviceMetricsService, StorageRoot, SAMPLE_INTERVAL};
 
 /// The reply body. Waits on drives, so never call it holding the app mutex.
@@ -54,17 +57,30 @@ impl AppState {
         self
     }
 
-    /// Keep CPU and memory sampled for as long as the app lives, so the first
-    /// request after a quiet spell already has a CPU value and history has no
-    /// gap. Writing history may block, so each sample has a blocking thread.
+    /// Keep sampling with no clients. History writes can wait on storage, so
+    /// they run with the slower load sampler away from processor sampling.
     pub fn spawn_device_metrics_sampler(state: &Arc<AppMutex>) {
         let metrics = Arc::downgrade(&state.lock().unwrap().device_metrics);
-        tokio::spawn(async move {
-            while let Some(metrics) = metrics.upgrade() {
-                // A sample that panicked costs its own reading, not the rest.
-                let _ = tokio::task::spawn_blocking(move || metrics.sample()).await;
-                tokio::time::sleep(SAMPLE_INTERVAL).await;
-            }
-        });
+        #[cfg(target_os = "linux")]
+        spawn_sampler(
+            metrics.clone(),
+            PROCESSOR_SAMPLE_INTERVAL,
+            DeviceMetricsService::sample_processor,
+        );
+        spawn_sampler(metrics, SAMPLE_INTERVAL, DeviceMetricsService::sample);
     }
+}
+
+fn spawn_sampler(
+    metrics: Weak<DeviceMetricsService>,
+    interval: Duration,
+    sample: fn(&DeviceMetricsService),
+) {
+    tokio::spawn(async move {
+        while let Some(metrics) = metrics.upgrade() {
+            // A sample that panicked costs its own reading, not the rest.
+            let _ = tokio::task::spawn_blocking(move || sample(&metrics)).await;
+            tokio::time::sleep(interval).await;
+        }
+    });
 }

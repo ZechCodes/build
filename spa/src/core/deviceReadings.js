@@ -5,6 +5,7 @@
 // value with the note beside it.
 
 import { sampleAgeMs } from "./deviceMetrics.js";
+import { celsiusText, clockSpeedText } from "./processorUnits.js";
 
 /** Past this a reading is the last one, not the current one. */
 export const STALE_AFTER_MS = 60_000;
@@ -72,6 +73,35 @@ function memoryOf(held, now, newest) {
   return measured(percent, `${memoryText(used)}/${memoryText(total)} GB`, unavailable, sampleAgeMs(held, at, now), newest);
 }
 
+function processorNote(held, { sampled_at, unavailable }, now, newest) {
+  return joined(NOTES[unavailable], olderNote(sampleAgeMs(held, sampled_at, now), newest));
+}
+
+function temperatureOf(held, now, newest) {
+  const temperature = held.reading.cpu_temperature;
+  if (!isNumber(temperature?.celsius)) return null;
+  const limit = temperature.limit_celsius;
+  return {
+    percent: null,
+    text: celsiusText(temperature.celsius),
+    detail: isNumber(limit) ? `Sensor limit ${celsiusText(limit)}` : "",
+    note: processorNote(held, temperature, now, newest),
+  };
+}
+
+function clockOf(held, now, newest) {
+  const clock = held.reading.cpu_clock;
+  if (!isNumber(clock?.fastest_mhz) || !isNumber(clock.average_mhz)) return null;
+  const average = clockSpeedText(clock.average_mhz);
+  return {
+    percent: null,
+    text: clockSpeedText(clock.fastest_mhz),
+    detail: `Fastest core · ${average} average`,
+    average,
+    note: processorNote(held, clock, now, newest),
+  };
+}
+
 function driveOf(drive, held, now, newest) {
   const share = shareTaken(drive);
   const age = sampleAgeMs(held, drive.sampled_at, now);
@@ -107,8 +137,8 @@ function diskSummary(drives, fullest, drivesNote) {
 }
 
 function newestAge(held, now) {
-  const { cpu, memory, disks } = held.reading;
-  const samples = [cpu, memory, ...(disks?.drives || [])];
+  const { cpu, memory, cpu_temperature, cpu_clock, disks } = held.reading;
+  const samples = [cpu, memory, cpu_temperature, cpu_clock, ...(disks?.drives || [])];
   const known = samples.map((sample) => sampleAgeMs(held, sample?.sampled_at, now)).filter((age) => age !== null);
   return known.length ? Math.min(...known) : null;
 }
@@ -136,6 +166,8 @@ export function deviceReadings(held, served, now = Date.now()) {
     message: null,
     cpu: cpuOf(held, now, age),
     memory: memoryOf(held, now, age),
+    temperature: temperatureOf(held, now, age),
+    clock: clockOf(held, now, age),
     ...drivesOf(held, now, age),
     stale: age === null || age > STALE_AFTER_MS,
     updated: age === null ? "No reading yet" : ageText(age),

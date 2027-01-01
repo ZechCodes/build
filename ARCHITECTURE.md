@@ -96,9 +96,19 @@ old and new values and actor. Usage never gates a connection.
 After the usual RTC eligibility check, `turn_tags.py` gets or creates a
 random 128-bit tag per channel and account. Only the issuer database links
 it to a user. Cloudflare gets the opaque tag as `customIdentifier`. If the
-mapping fails, the issuer sends the original TTL-only request. If a tagged
-mint fails, it retries once without the tag. Credentials still last 86,400
-seconds. The original STUN-only and 502 paths remain.
+mapping fails on a legacy request, the issuer sends the original TTL-only
+request. If a legacy tagged mint fails, it retries once without the tag.
+Those logins last 86,400 seconds.
+
+A bridge supporting #897 adds `turn_renewal: true` to the encrypted
+`session_accept`. The app can opt in with `turn_renewal=1` and a device ID.
+The issuer binds an opaque `rtc_session_id` to the account, pairing epoch and
+sign-in in the transaction that reserves the tagged login. It records the
+result and rechecks authority in a second transaction. Each successful
+renewable mint carries `turn_ttl_s: 600` and the account's usage tag goes to
+the provider. Missing tags, tracking failures and temporary provider failures
+return STUN, a checked session ID and a `retry` notice without a TURN lifetime.
+Unconfigured TURN also returns STUN. Sign-in loss is an authorization error.
 
 For each configured TURN mint, `turn_logins.py` commits a reservation under
 the account and pairing locks, releases the locks for the provider call,
@@ -195,6 +205,7 @@ the relay binary `bridge/src/bin/relay.rs`.
 | Subcommand | What it does |
 | --- | --- |
 | `serve` (default) | runs the daemon |
+| `connections help` | manage the local Direct HTTPS address, test the files and recover access without an app, pairing connection or running daemon |
 | `secrets get --id <id> [--env <channel>]` | reads a value from the private release socket using only launch-supplied `BRIDGE_SECRET_*` context; exact stdout bytes, fixed stderr errors |
 | `secrets stage-task --env <channel> --stdin --target <target> --draft-id <uuid> --request-id <uuid> --name <name>` | sends a bounded stdin value after `ready` on the purpose-specific staging socket. Existing targets require `--task-id`, and `--ttl-seconds` is optional. Stdout is tagged metadata. Exit 0 means `staged`, and exit 3 means `already_staged`. |
 | `secrets stage-status --env <channel> --request-id <uuid>` | looks up task-stage metadata and state using the current staging authority. Exit 0 reports `stage_status`. |
@@ -283,6 +294,52 @@ keeping the daemon policy across fork. Their own pre-exec hook sets both core
 limits to `min(1, current hard)` and the dump filter to zero. Marker cleanup
 runs even when spawn fails; concurrent ordinary forks use their own thread's
 policy.
+
+### Files the daemon maps, and a bus error's trace
+
+Reading a mapped page past the end of a file raises SIGBUS and ends the
+process, and every agent with it. Agents truncate and rewrite files at any
+moment, so the daemon must not map a file an agent can change (#901). It reads
+them into memory instead: a file that shrinks partway through is then a short
+read, which is an error or a retry for that one view.
+
+libgit2 was the code that did it. Upstream maps working files while a diff
+renders, and packs, their indexes, `packed-refs`, the commit graph and loose
+objects. Every build therefore compiles the copy in `bridge/vendor/libgit2-sys`
+with `NO_MMAP` and never links the machine's own; `bridge/vendor/README.md` has
+the patch. `packed_repository_reads_keep_no_file_mappings` fails if a build
+goes back to mapping.
+
+What the daemon still maps:
+
+| what | why it stays |
+| --- | --- |
+| its own program and shared libraries (the loader, and std's symbolizer when it prints a panic backtrace) | installed files, replaced by rename and not edited in place |
+| the `-shm` file beside each SQLite database in WAL mode | private state, not workspace files. SQLite itself only truncates it while nobody else is connected. Database files are not mapped: `mmap_size` stays 0 |
+
+`bridge/src/fatal_trace/linux.rs` covers what is left. On Linux, `serve` installs a
+SIGBUS handler that writes one line to the bridge's log and then lets the
+signal end the process; it never resumes. Core dumps stay off. The line holds
+numbers only:
+
+    fatal SIGBUS tid=… code=2 addr=0x… base=0x… libc=0x… pc=0x…
+
+- `code` is the kernel's reason. 2 fits a page past the end of a truncated
+  file, but doesn't prove it: other bad mappings give 2 as well. Zero or less
+  means a process sent the signal, and then there is no `addr`.
+- `pc` is the faulting instruction. If it lies in the bridge, subtract `base`
+  and pass the result to `addr2line -Cfie` with the same binary. It may instead
+  lie in libc, in `memcpy` for one: subtract `libc` and use that machine's
+  `libc.so.6` with its debug symbols.
+
+There is no backtrace. The unwinder can take a lock, and a handler stuck on one
+would hold the bridge up and hide the cause. For the same reason the line is
+dropped if stderr is a full pipe or socket. A second SIGBUS at the same moment
+can also end the process before the line is out. A forked child logs nothing.
+
+The handler replaces Rust's own for SIGBUS, which prints a message when a stack
+overflow arrives as one. Rust's SIGSEGV handler, which reports the stack
+overflows Linux normally raises, stays.
 
 Exactly 1 is Linux's recursion sentinel: the kernel aborts a piped dump before
 writing any ELF bytes. For file cores, 1 is below the ELF minimum, so no core
@@ -1840,12 +1897,18 @@ runtime that starts them.
   on it (#1929). The api's exact refusal, a 401 whose detail is
   `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
   read by both test suites), ends every peer at once: the device was revoked, or
-  its account disabled or removed. Every other failure, another 401 included,
-  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
-  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
-  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
-  is final, whoever closes it: an offer still waiting on it is refused too, and
-  never rebuilds the connection.
+  its account disabled or removed. Legacy peers still end after one hour
+  (`LONGEST_UNCONFIRMED`) without an accepted beat. A peer with a sign-in
+  handle survives issuer silence, even past that hour.
+- **Sign-in authority** (#897). The first sealed `rtc.offer` pins the opaque
+  handle or the legacy choice for this opening. The bridge independently
+  signs a POST to `/api/rtc/session` at registration and every 30 seconds
+  after each response. This check continues with the app asleep or the relay
+  gone. A complete 200 response with `active: false` invalidates matching
+  openings, including pending answers, and closes their peers and voice.
+  An outage can leave a removed device or signed-out client using an existing
+  direct connection until the issuer answers. The next explicit refusal ends
+  access. TURN renewal separately needs a successful mint.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
@@ -2830,7 +2893,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.88.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.90.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
+  3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
+  and optional `processor_series` to `device.metrics_history` (#2190).
+  The operation list is unchanged.
   3.88.0 adds `voice.approvals.v1` to authorized Voice Openings and a verified
   peer's greeting, wherever `voice.clock.v1` is offered (#2129).
   3.87.0 adds `agents.projectWorkerSurfaces` for opt-in project roster detail (#2131).
@@ -4798,15 +4865,27 @@ its definition changed (`store/user_messages.rs`); it is no schema version.
 #### Machine readings
 
 `bridge/src/device_metrics/` answers `device.metrics` for the whole machine,
-outside the app mutex. It never walks a directory: the inputs are `/proc/stat`,
-`/proc/meminfo`, `/proc/self/mountinfo`, udev's by-uuid and by-label links, and
-one `statvfs` per drive. Only Linux is supported; elsewhere each group answers
-`unavailable: "unsupported"` and clients should stop asking.
+outside the app mutex. The inputs are kernel interfaces in `/proc` and `/sys`,
+udev's by-uuid and by-label links, and one `statvfs` per drive. Only Linux is
+supported. Elsewhere the original groups answer `unavailable: "unsupported"`
+and the processor fields are omitted.
 
 - **CPU and memory** are sampled every 15 seconds and again on a request when
   the last sample is at least two seconds old. CPU is the busy share between
   two samples, so it is `warming_up` until there are two, and again after a
   counter reset.
+- **Processor temperature and clock speed** are sampled every two seconds, on a
+  separate schedule from history writes. Linux hwmon sensor paths are discovered
+  once a minute. Each AMD `k10temp` chip contributes `Tdie` as reported by the
+  driver, or `Tctl` if the chip has no `Tdie` channel. Intel `coretemp` contributes
+  its package reading, or the hottest core if no package channel exists. Build
+  takes the hottest of the chosen readings and carries the same channel's critical
+  or maximum limit if it has one. If hwmon produces no reading, clearly identified
+  CPU thermal zones can supply one. Clock speed is the fastest and the mean of
+  the positive `cpu MHz` readings from `/proc/cpuinfo` on a host that can report
+  them. A guest's nominal frequency is omitted. A missing initial reading has
+  no field, and a later read failure retains the timestamped last value. Replies
+  carry no sensor paths, labels or device names.
 - **Drives** are read only when a client asks, so an idle bridge does not wake
   a sleeping disk. The roots are the bridge's own directories, the folders
   holding checkouts, and project sources
@@ -4849,6 +4928,14 @@ range, and `views/deviceDashboard/metricHistory.js` draws it.
 - **Only what was read.** A bucket holds the first and last sample times, the
   average, the maximum and the sample count. Reused, stale or failed readings
   are not recorded, and a span with none has no bucket. Clients show it as a gap.
+  For temperature, both the average and maximum use the hottest sensor reading
+  at each sample. For clock speed, each sample contributes the mean across
+  reported cores to the average and the fastest core to the maximum.
+- **Compatibility.** Processor history uses the same bucket format and
+  retention. Its fixed series IDs are kept out of the legacy series catalogue,
+  so old bridges can still read CPU, memory and drive history in the same file.
+  The reply carries the new charts in optional `processor_series` so older apps
+  render only the units they understand.
 - **Drives** enter history only when a client reads them, because nothing else
   reads them.
 - **Retention:** one-second buckets for 48 hours and 15-minute buckets for 31
@@ -8700,6 +8787,43 @@ the trackers left on tasks that finished before this rule. The user's watch
 
 ### Relay and direct connection
 
+On first startup the bridge imports the personal `BRIDGE_HTTP_*` settings
+into `connections.json` under the channel state root. Version 1 stores a
+revision, the hosted or personal mode, and up to one direct route with a
+stable ID, enabled flag, bind, origin, app origins and absolute TLS file
+references. Keys stay in their original files. A present origin reserves
+the personal slot even when disabled. The daemon leaves the old service
+environment and endpoint record format intact for rollback. The settings
+store shares the endpoint transaction lock and durable replacement code,
+with its own lock file. A digest of the imported environment detects
+changes and removal at startup. Only saved settings control the listener.
+Invalid settings keep HTTPS off at startup. If a hosted first start cannot
+create the file, the bridge runs hosted and retries on the next start.
+
+`build-bridge connections` edits the channel's local settings by expected
+revision. Only the CLI accepts paths or binds. The daemon checks the saved
+selection every two seconds and retires the affected listener before
+applying a valid change. Missing, unreadable or malformed settings leave the
+running selection intact and produce one warning until reads recover.
+Disabling or removing Direct HTTPS leaves the slot
+personal. After removal, `connections hosted --confirm-hosted` explicitly
+returns to account-managed setup. See the [local example](docs/how-to/tailscale.md).
+
+The personal listener checks the key, certificate usage, validity, DNS or IP
+SAN, and offline chain against system roots and any local CA file. On an
+imported address without a CA file, an unknown issuer alone gives a warning
+once per leaf. The deadline includes every intermediate supplied in the
+file. This exception survives restarts and ends at the first successful
+edit. Client trust requirements stay unchanged.
+
+Parent directory watches, `connections reload` and a one-minute poll recheck the
+files. Partial replacements leave a valid serving pair alone. Replacing the
+chain for the same leaf updates the TLS resolver atomically. A new leaf
+fences all openings on this listener, registers a successor against its
+predecessor and waits for durable acknowledgement before accepting again.
+At leaf or intermediate expiry the listener closes even offline and retries
+withdrawal. The hosted connector keeps its own TLS lifecycle.
+
 The optional HTTPS listener prepares on the liveness runtime, independently of
 relay, MCP and agent startup (`http/supervisor.rs`). The bridge registers its
 personal origin with the hosted issuer. Endpoint registration
@@ -10693,6 +10817,15 @@ Words written beside a staged secret are never sent without it.
   review reads still fetch uncapped patches and pages. Markers follow the
   newest twenty unpushed hashes and the workspace's eviction and expiry rules;
   failed reads without size evidence remain retryable.
+- **An open conversation's tasks.** Scoped sync keeps a project's whole task
+  list current only while a view of it is mounted, so a conversation follows
+  its own agent instead. `trackerAgentTasksEntry.js` supplies the rows behind
+  the Tasks pill, and `trackerAgentTaskLists.js` registers two scopes for the
+  agent in focus: the tasks assigned to it and the tasks it tracks (finishing a
+  task removes its trackers). They move with the focus and go with the rail.
+  Rows paint from the cached whole list until both small lists are at least as
+  new; from then on those two decide. Bridges without `sync.projectTasks` and
+  browsers without Web Locks keep the whole list.
 - **Durable scope recovery.** `scopedSyncRegistry.js` describes mounted
   project task queries and task details, sharing presence with the lock holder
   across tabs and limiting each device to sixteen active scopes. Importing
@@ -11334,17 +11467,45 @@ Terminal ownership for HTTPS devices is negotiated separately below.
 list and Add by URL settings into the Connection picker. Actions, files,
 terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-still supplies the WebRTC decision and the one registered HTTPS endpoint.
+still supplies the WebRTC decision and the legacy personal or hosted endpoint.
+The device listing also includes per-address HTTPS registrations. Only an
+explicit direct termination declaration on a current registration can create
+a Direct HTTPS option. Unknown termination still requires tunnel consent.
+
+The picker shows Add and Manage only when the device’s cached greeting
+reports API 3.90.0 or later and advertises `connections.setup`. Reconnecting
+keeps the cached controls visible.
+The bridge’s profile list identifies which saved addresses reserve each bind,
+including disabled addresses and overlapping wildcard binds. When editing
+an address, only its own reservation can be reused.
+
+**Device → Connection → Add Direct HTTPS** asks the paired bridge for
+its certificate and listener profiles. The app tests a canonical origin and
+a selected profile before submitting an edit against the listed revision.
+Each request uses a fresh, sealed owner authorization. Profile IDs stay in
+the open dialog, and the app never asks for a file path. A failed network
+probe after local verification leaves an explicit **Save anyway** choice,
+since a public address may be unreachable from its own network. A different
+certificate on the same live bind produces `in_use` instead. The owner must
+switch to another connection and disable that address before testing it.
+Manage uses the same flow to edit or re-enable a route. Disable and remove
+ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try Build WebRTC when allowed. Every current HTTPS address requires a choice because no current registration attests where HTTPS ends. If WebRTC is disabled, explain why and offer the picker even on first launch. |
+| Automatic | Try Build WebRTC when allowed. Direct HTTPS is available in the picker. Tunnels always require a choice. If WebRTC is disabled, explain why and offer the picker even on first launch. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
-| Upgrade with a working HTTPS selection | Import the route from this client's previous cached listing and URL setting. Keep using the same route and request review of the disclosure. The promotion notice is independent of this choice. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available address never moves Automatic onto HTTPS. |
+| Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
+| First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
+| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto that tunnel. |
 
 `connectionChoices.js` saves a local choice under the authenticated account,
-device, fingerprint and pinned transport key. An empty choice record also
+device, pairing generation, fingerprint and pinned transport key. Recreating
+a pairing changes its generation even when both keys and IDs match.
+For named addresses the browser and desktop bind discovery to the option,
+origin, pairing generation and endpoint epoch. A new epoch retires an old
+grant without changing the choice for the same address and reader.
+An empty choice record also
 marks migration complete. The listing carries policy and device information
 in one cache commit. Choices supply no authority. The existing verified
 discovery and grant renewal paths still check access on use. A switched

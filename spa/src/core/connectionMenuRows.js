@@ -24,14 +24,17 @@ const readingHtml = (name, { text, label, note }) =>
   `<span>${esc([name, text ?? "—", label].filter(Boolean).join(" "))}${note ? ` <em>${esc(note)}</em>` : ""}</span>`;
 
 /** One sentence where every reading is missing for the same reason. */
-function sharedNote({ cpu, memory, drives, drivesNote }) {
-  const missing = !drives.length && [cpu, memory].every(({ text, note }) => text === null && note === drivesNote);
+function sharedNote({ cpu, memory, temperature, clock, drives, drivesNote }) {
+  const missing = !drives.length && !temperature && !clock
+    && [cpu, memory].every(({ text, note }) => text === null && note === drivesNote);
   return missing ? drivesNote : null;
 }
 
 function readingsLineHtml(readings) {
-  const { cpu, memory, disk, updated, stale, outdated } = readings;
-  return `<span class="connection-reading-values">${readingHtml("CPU", cpu)}${readingHtml("Mem", memory)}${readingHtml("Disk", disk)}</span>
+  const { cpu, memory, temperature, clock, disk, updated, stale, outdated } = readings;
+  const temperatureHtml = temperature ? readingHtml("Temp", temperature) : "";
+  const clockHtml = clock ? readingHtml("Clock", { ...clock, text: `${clock.text} fastest · ${clock.average} average` }) : "";
+  return `<span class="connection-reading-values">${readingHtml("CPU", cpu)}${temperatureHtml}${clockHtml}${readingHtml("Mem", memory)}${readingHtml("Disk", disk)}</span>
     <span class="connection-reading-age" data-stale="${stale}">${esc([updated, outdated].filter(Boolean).join(" · "))}</span>`;
 }
 

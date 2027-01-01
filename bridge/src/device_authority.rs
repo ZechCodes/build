@@ -8,20 +8,23 @@
 //! **Boundary** the heartbeat reports what it asked and what it heard; the
 //! peers (`crate::rtc::SessionPeers`) ask whether they may open and wait to be
 //! told to end. **Hides** the rule between them: a refusal withdraws the
-//! authority at once, silence withdraws it after [`LONGEST_UNCONFIRMED`], and
-//! only an accepted heartbeat gives it back.
+//! authority at once. Only an accepted heartbeat restores it. Silence
+//! withdraws legacy peers after [`LONGEST_UNCONFIRMED`]. A negotiated
+//! peer survives silence and also checks its own sign-in independently.
 //!
 //! It is created before the heartbeat and the peers and outlives any one
 //! heartbeat task, so a replaced heartbeat resets neither the clock nor a
 //! refusal.
 
+mod sessions;
+pub(crate) use sessions::SessionCheck;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-/// How long connections outlive the api's last word about this device. Long
+/// How long legacy connections outlive the api's last word about this device. Long
 /// enough that a deploy or an outage ends nothing, short enough that blocking
 /// the bridge's way to the api does not keep a revoked device's connections.
 pub const LONGEST_UNCONFIRMED: Duration = Duration::from_secs(60 * 60);
@@ -65,8 +68,9 @@ pub enum Watching {
 }
 
 /// The one answer the heartbeat and the peers share. Clones share it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DeviceAuthority {
+    pub(crate) sessions: Option<Arc<dyn SessionCheck>>,
     standing: Arc<watch::Sender<Standing>>,
     /// One receiver per peer the bridge holds, so the count cannot drift from
     /// the peers themselves.
@@ -77,11 +81,13 @@ pub struct DeviceAuthority {
 #[derive(Debug)]
 pub struct HeldPeer {
     _held: watch::Receiver<()>,
+    pub(crate) checks: tokio::task::JoinSet<()>,
 }
 
 impl Default for DeviceAuthority {
     fn default() -> Self {
         DeviceAuthority {
+            sessions: None,
             standing: Arc::new(watch::channel(Standing::Confirmed).0),
             held: Arc::new(watch::channel(()).0),
         }
@@ -89,6 +95,28 @@ impl Default for DeviceAuthority {
 }
 
 impl DeviceAuthority {
+    pub fn with_session_checks(api: &str, identity: &crate::relay::DeviceIdentity) -> Self {
+        Self {
+            sessions: Some(Arc::new(sessions::Issuer::new(api, identity))),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn checking(sessions: Arc<dyn SessionCheck>) -> Self {
+        Self {
+            sessions: Some(sessions),
+            ..Self::default()
+        }
+    }
+
+    /// Only an explicit refusal withdraws a peer with independent sign-in
+    /// checks. A missed heartbeat still bounds the legacy protocol.
+    pub(crate) fn withdrawn_for(&self, renewable: bool) -> bool {
+        let standing = *self.standing.borrow();
+        standing == Standing::Refused || (!renewable && standing.withdrawn())
+    }
+
     /// A heartbeat is on its way. The clock starts at the first one the api
     /// does not accept, whatever becomes of it: a failure, or a heartbeat that
     /// never comes back.
@@ -112,7 +140,7 @@ impl DeviceAuthority {
         self.standing.send_replace(Standing::Refused);
     }
 
-    /// Whether connections must end and none may open.
+    /// Whether legacy connections must end and none may open.
     pub fn is_withdrawn(&self) -> bool {
         self.standing.borrow().withdrawn()
     }
@@ -142,6 +170,7 @@ impl DeviceAuthority {
     pub fn holding_peer(&self) -> HeldPeer {
         HeldPeer {
             _held: self.held.subscribe(),
+            checks: tokio::task::JoinSet::new(),
         }
     }
 

@@ -26,10 +26,12 @@ const UNITS = "Readings cover the whole machine, not only Build. Memory counts 1
 
 export function readingsHtml(readings) {
   if (readings.message) return `<h2>Machine</h2><p>${esc(readings.message)}</p>`;
-  const { cpu, memory, drives, drivesNote, updated, stale, outdated } = readings;
+  const { cpu, memory, temperature, clock, drives, drivesNote, updated, stale, outdated } = readings;
+  const temperatureHtml = temperature ? readingHtml("cpu_temperature", "CPU temperature", temperature) : "";
+  const clockHtml = clock ? readingHtml("cpu_clock", "CPU clock speed", clock) : "";
   return `<h2>Machine</h2>
     <p class="device-reading-age" data-stale="${stale}">${esc(updated)}${outdated ? ` · ${esc(outdated)}` : ""}</p>
-    <ul class="device-readings">${readingHtml("cpu", "CPU", cpu)}${readingHtml("memory", "Memory", memory)}</ul>
+    <ul class="device-readings">${readingHtml("cpu", "CPU", cpu)}${temperatureHtml}${clockHtml}${readingHtml("memory", "Memory", memory)}</ul>
     <h2>Drives</h2>
     ${drives.length ? `<ul class="device-readings">${drives.map((drive) => readingHtml(drive.id, drive.label, drive)).join("")}</ul>` : ""}
     ${drivesNote ? `<p class="device-reading-note">${esc(drivesNote)}</p>` : ""}

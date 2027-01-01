@@ -9,6 +9,19 @@ use std::task::{Context, Poll};
 #[derive(Debug)]
 pub struct TokioRuntime;
 
+#[cfg(test)]
+impl TokioRuntime {
+    // Only the same-generation test uses the reserved delayed.invalid host.
+    pub(crate) fn delayed_lookup() -> (
+        &'static ::tokio::sync::Notify,
+        &'static ::tokio::sync::Notify,
+    ) {
+        static STARTED: ::tokio::sync::Notify = ::tokio::sync::Notify::const_new();
+        static RELEASE: ::tokio::sync::Notify = ::tokio::sync::Notify::const_new();
+        (&STARTED, &RELEASE)
+    }
+}
+
 /// Shared, bounded pool of single-threaded reactor runtimes, replacing the old
 /// one-OS-thread-per-`PeerConnection` model. Each slot is a dedicated thread
 /// hosting a `new_current_thread` runtime, created lazily on first use and kept
@@ -188,6 +201,17 @@ impl Runtime for TokioRuntime {
         host: &'a str,
     ) -> Pin<Box<dyn Future<Output = io::Result<Vec<SocketAddr>>> + Send + 'a>> {
         Box::pin(async move {
+            #[cfg(test)]
+            if host == "pending.invalid:3478" {
+                return futures::future::pending().await;
+            }
+            #[cfg(test)]
+            if let Some(port) = host.strip_prefix("delayed.invalid:") {
+                let (started, release) = Self::delayed_lookup();
+                started.notify_one();
+                release.notified().await;
+                return Ok(vec![format!("127.0.0.1:{port}").parse().unwrap()]);
+            }
             ::tokio::net::lookup_host(host)
                 .await
                 .map(|iter| iter.collect())

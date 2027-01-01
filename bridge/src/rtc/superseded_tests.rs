@@ -1209,7 +1209,7 @@ async fn path_report_releases_negotiation_while_stats_are_pending() {
 #[cfg(debug_assertions)]
 async fn build_and_close_unbound_peer(peer: &WebrtcPeer) {
     let open = peer
-        .connect(RTCConfigurationBuilder::new().build())
+        .connect(RTCConfigurationBuilder::new().build(), false)
         .await
         .unwrap();
     open.connection.close().await.unwrap();

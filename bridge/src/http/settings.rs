@@ -1,4 +1,4 @@
-//! Environment inputs for the optional native HTTPS listener.
+//! Legacy environment inputs for the optional native HTTPS listener.
 //!
 //! This stage reads no files and opens no sockets. Origin canonicalization and
 //! paired-issuer validation belong to the identity module before runtime start.
@@ -23,7 +23,8 @@ impl OriginMode {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HttpSettings {
     pub bind: SocketAddr,
     pub origin: String,

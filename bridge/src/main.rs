@@ -54,6 +54,7 @@
 //! by an account before anything is written. `uninstall-service` removes it.
 
 mod daemon_secrets;
+mod fatal_trace;
 mod state_instance_lock;
 
 use std::sync::Arc;
@@ -65,8 +66,12 @@ use build_bridge::config::{self, BridgeConfig};
 use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::execution::ExecutionService;
 use build_bridge::harness::{run_pi_rpc_command, HarnessContext};
+use build_bridge::http::connections::{
+    cli,
+    live::{self, Selection},
+    Connections,
+};
 use build_bridge::http::hosted::{self, LocalTransport};
-use build_bridge::http::settings::{HttpSettings, OriginMode};
 use build_bridge::liveness::DedicatedRuntime;
 use build_bridge::notify::Notifier;
 use build_bridge::presence::PresenceReporter;
@@ -97,6 +102,7 @@ fn main() {
             None => run_main_runtime(dispatch(command)),
         },
         _ => {
+            fatal_trace::install().unwrap_or_else(|error| exit_startup(error));
             let config = bridge_config();
             // Take ownership before recovery can relaunch a helper that
             // changes state. A lock error defers recovery until startup can
@@ -179,6 +185,14 @@ async fn dispatch(command: &str) {
     match command {
         "mcp" => mcp_stdio(dev_config.as_ref()),
         build_bridge::harness::opencode::supervisor::MCP_COMMAND => mcp_stdio(dev_config.as_ref()),
+        "connections" => {
+            let config = dev_config.unwrap_or_else(bridge_config);
+            let args: Vec<_> = std::env::args().skip(2).collect();
+            if let Err(error) = cli::run(&config.state_root, &args) {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
         "provision" => provision(),
         "pair" => pair().await,
         "backup" => backup(),
@@ -193,7 +207,7 @@ async fn dispatch(command: &str) {
         }
         other => {
             eprintln!(
-                "unknown command: {other}\nusage: build-bridge [serve|pair [--retire]|backup <path>|provision|install-service [--skip-linger]|uninstall-service|update-helper <job-path>|--version]"
+                "unknown command: {other}\nusage: build-bridge [serve|connections help|pair [--retire]|backup <path>|provision|install-service [--skip-linger]|uninstall-service|update-helper <job-path>|--version]"
             );
             std::process::exit(2);
         }
@@ -312,6 +326,7 @@ async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf, channel_root
         .as_ref()
         .map(|stored| stored.name.clone())
         .unwrap_or_else(identity::default_device_name);
+    let app = app.with_connection_setup(loaded.stored.as_ref(), &runtime.config);
     run_daemon(runtime, loaded, app.with_device_name(name)).await;
 }
 
@@ -700,10 +715,9 @@ fn start_http_service(
     reachable: Reachability,
     voice: Option<Arc<VoiceService>>,
 ) -> Option<HttpService> {
-    let mode = OriginMode::resolve(|name| std::env::var_os(name).is_some());
-    let settings = personal_http_settings(mode);
+    let selection = personal_http_settings(&runtime.config.state_root);
     let Some(stored) = stored.cloned() else {
-        if settings.is_some() {
+        if !selection.direct.is_empty() {
             exit_startup(
                 "HTTP requires the file-backed paired identity; provisioned relay-only keys are insufficient".into(),
             );
@@ -713,7 +727,7 @@ fn start_http_service(
     let state_path = runtime.tasks_dir.join("http-endpoint.json");
     let issuer = &runtime.config.api_url;
     transport.begin_rtc_policy_check();
-    transport.restore_hosted_history(&state_path, mode, &stored, issuer);
+    transport.restore_hosted_history(&state_path, selection.mode, &stored, issuer);
     transport.log_initial_check();
     let services = hosted::Services {
         voice,
@@ -729,60 +743,15 @@ fn start_http_service(
     };
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let task = liveness.spawn(run_http_services(services, mode, settings, stopped));
+    let task = liveness.spawn(live::run(services, selection, stopped));
     Some((stop, task))
 }
 
-fn personal_http_settings(mode: OriginMode) -> Option<HttpSettings> {
-    if mode != OriginMode::Personal {
-        if std::env::vars_os().any(|(name, _)| name.as_encoded_bytes().starts_with(b"BRIDGE_HTTP_"))
-        {
-            eprintln!("Ignoring personal HTTP settings because BRIDGE_HTTP_ORIGIN is unset. Hosted setup follows account policy.");
-        }
-        return None;
-    }
-    match HttpSettings::resolve(|name| std::env::var(name).ok()) {
-        Ok(settings) => settings,
-        Err(error) => {
-            eprintln!("HTTP is off: invalid personal HTTP configuration: {error}");
-            None
-        }
-    }
-}
-
-async fn run_http_services(
-    services: hosted::Services,
-    mode: OriginMode,
-    settings: Option<HttpSettings>,
-    stopped: tokio::sync::watch::Receiver<bool>,
-) -> Result<(), String> {
-    let (ready, readiness) = tokio::sync::watch::channel(false);
-    let personal = async {
-        if mode == OriginMode::Personal {
-            let result = build_bridge::http::supervisor::run_with_ready(
-                settings,
-                services.identity.clone(),
-                services.issuer.clone(),
-                services.web_origin.clone(),
-                services.state_path.clone(),
-                services.execution.clone(),
-                build_bridge::http::supervisor::HttpSignals {
-                    shutdown: stopped.clone(),
-                    ready: Some(ready),
-                    voice: services.voice.clone(),
-                },
-            )
-            .await;
-            if let Err(error) = result {
-                eprintln!("HTTP is off: personal HTTP supervisor failed: {error}");
-            }
-        }
-    };
-    let ((), result) = tokio::join!(
-        personal,
-        services.clone().run(mode, readiness, stopped.clone())
-    );
-    result
+fn personal_http_settings(root: &std::path::Path) -> Selection {
+    // A present, non-UTF-8 origin must still reserve the personal slot.
+    Selection::from_settings(Connections::initialize(root, |name| {
+        std::env::var_os(name).map(|value| value.into_string().unwrap_or_default())
+    }))
 }
 
 async fn await_daemon_stop(
@@ -917,7 +886,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     let local_transport = LocalTransport::new();
     // Created before both the heartbeat that learns of it and the peers it
     // ends, so neither can miss what the other says.
-    let authority = DeviceAuthority::default();
+    let authority = DeviceAuthority::with_session_checks(&runtime.config.api_url, &identity);
     let _presence_beats = {
         let _on_liveness = liveness.handle().enter();
         PresenceReporter::start_with_transport(
@@ -1505,6 +1474,9 @@ async fn install_service() {
         env: daemon_environment(&cfg),
     };
 
+    if let Some(warning) = Connections::install_warning(&cfg.state_root, &config.env) {
+        eprintln!("{warning}");
+    }
     let ctx = service_context(home);
     let unit_path =
         service::install(&*manager, &ctx, &config, &mut run_shell).unwrap_or_else(|error| {

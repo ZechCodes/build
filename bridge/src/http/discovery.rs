@@ -174,6 +174,8 @@ pub struct DeviceProofSigner {
     origin: CanonicalOrigin,
     endpoint_epoch: String,
     assignment_generation: Option<u64>,
+    option_id: Option<String>,
+    direct_termination: bool,
 }
 
 impl DeviceProofSigner {
@@ -189,6 +191,8 @@ impl DeviceProofSigner {
             origin,
             endpoint_epoch,
             assignment_generation: None,
+            option_id: None,
+            direct_termination: false,
         })
     }
 
@@ -196,11 +200,50 @@ impl DeviceProofSigner {
         self.assignment_generation = generation;
     }
 
+    pub(super) fn set_option(
+        &mut self,
+        id: Option<String>,
+        direct: bool,
+    ) -> Result<(), ProofError> {
+        if id
+            .as_ref()
+            .is_some_and(|id| !uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == *id))
+            || (self.assignment_generation.is_some() && (id.is_some() || direct))
+        {
+            return Err(ProofError::InvalidInput);
+        }
+        self.option_id = id;
+        self.direct_termination = direct;
+        Ok(())
+    }
+
+    fn registration_type(&self) -> &'static str {
+        // A legacy issuer must never treat a named update as a slot replacement,
+        // even during a mixed rollout between challenge and registration.
+        if self.option_id.is_some() {
+            "build-http-option-registration+jwt"
+        } else {
+            "build-http-registration+jwt"
+        }
+    }
+
+    fn option_fields(&self, mut fields: serde_json::Value) -> serde_json::Value {
+        if let Some(id) = &self.option_id {
+            fields["option_id"] = id.clone().into();
+        }
+        fields
+    }
+
     fn registration_fields(&self, mut fields: serde_json::Value) -> serde_json::Value {
         if let Some(generation) = self.assignment_generation {
             fields["assignment_generation"] = generation.into();
         }
-        fields
+        if self.direct_termination {
+            fields["termination"] = "direct".into();
+        } else if self.option_id.is_some() {
+            fields["termination"] = "unknown".into();
+        }
+        self.option_fields(fields)
     }
 
     pub fn device_id(&self) -> &str {
@@ -211,6 +254,9 @@ impl DeviceProofSigner {
     }
     pub fn origin(&self) -> &str {
         self.origin.as_str()
+    }
+    pub(super) fn option_id(&self) -> Option<&str> {
+        self.option_id.as_deref()
     }
     pub fn endpoint_epoch(&self) -> &str {
         &self.endpoint_epoch
@@ -244,7 +290,7 @@ impl DeviceProofSigner {
         bounded(challenge_id, 128)?;
         bounded(nonce, 256)?;
         self.paired.sign("build-http-discovery+jwt", format!("{}/api/bridge-discovery/complete", self.paired.issuer), now,
-            serde_json::json!({"challenge_id":challenge_id,"nonce":nonce,"origin":self.origin,"issuer":self.paired.issuer,"endpoint_epoch":self.endpoint_epoch}))
+            self.option_fields(serde_json::json!({"challenge_id":challenge_id,"nonce":nonce,"origin":self.origin,"issuer":self.paired.issuer,"endpoint_epoch":self.endpoint_epoch})))
     }
 
     pub fn registration_proof(
@@ -260,7 +306,7 @@ impl DeviceProofSigner {
         if let Some(epoch) = previous_epoch {
             bounded(epoch, 128)?;
         }
-        self.paired.sign("build-http-registration+jwt",self.registration_url(),now,
+        self.paired.sign(self.registration_type(),self.registration_url(),now,
             self.registration_fields(serde_json::json!({"challenge_id":challenge_id,"nonce":nonce,"origin":self.origin,"endpoint_epoch":self.endpoint_epoch,"previous_endpoint_epoch":previous_epoch,"enabled":enabled})))
     }
 
@@ -286,7 +332,7 @@ impl DeviceProofSigner {
             }
         }
         self.paired.sign(
-            "build-http-registration+jwt",
+            self.registration_type(),
             self.registration_url(),
             now,
             self.registration_fields(serde_json::json!({
@@ -316,7 +362,7 @@ impl DeviceProofSigner {
             "build-http-introspection+jwt",
             self.introspection_url(),
             now,
-            serde_json::json!({"token_hash":token_hash}),
+            self.option_fields(serde_json::json!({"token_hash":token_hash})),
         )
     }
 }
@@ -333,6 +379,8 @@ struct RegistrationChallenge {
     challenge_id: String,
     nonce: String,
     expires_at: u64,
+    #[serde(default)]
+    http_options: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -340,6 +388,7 @@ pub struct RegisteredEndpoint {
     pub origin: String,
     pub endpoint_epoch: String,
     pub enabled: bool,
+    pub option_id: Option<String>,
 }
 
 /// No bearer account credential or alternate credential URL enters this client.
@@ -420,7 +469,10 @@ impl EndpointRegistrar {
         )
         .await?;
         let now = unix_now()?;
-        if challenge.expires_at <= now || challenge.expires_at > now.saturating_add(65) {
+        if (self.signer.option_id.is_some() && !challenge.http_options)
+            || challenge.expires_at <= now
+            || challenge.expires_at > now.saturating_add(65)
+        {
             return Err(ProofError::Refused);
         }
         let proof = match previous_epochs {
@@ -450,7 +502,8 @@ impl EndpointRegistrar {
             return Err(ProofError::Conflict);
         }
         let registered: RegisteredEndpoint = bounded_json(response).await?;
-        if registered.origin != self.signer.origin()
+        if registered.option_id != self.signer.option_id
+            || registered.origin != self.signer.origin()
             || registered.endpoint_epoch != self.signer.endpoint_epoch()
             || registered.enabled != enabled
         {

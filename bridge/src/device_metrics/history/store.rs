@@ -6,7 +6,10 @@
 use super::bucket::{start_of, widen, Bucket};
 use super::clock::{rfc3339, ClockWatch};
 use super::pending::{Batch, Pending};
-use super::{point, HistoryRange, MetricSeries, Moment, SeriesInfo, SeriesKind};
+use super::{
+    clock_series, point, temperature_series, HistoryRange, MetricSeries, Moment, SeriesInfo,
+    SeriesKind,
+};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -103,6 +106,7 @@ impl Storage {
             let known = known_series(&transaction)?;
             known
                 .into_iter()
+                .chain([temperature_series(), clock_series()])
                 .filter_map(|info| one_series(&transaction, info, range, now).transpose())
                 .collect()
         })
@@ -171,12 +175,17 @@ fn save(connection: &mut Connection, batch: &Batch) -> rusqlite::Result<()> {
     }
     let transaction = connection.transaction()?;
     for info in batch.series.values() {
+        // Built-in processor series have fixed labels. Keep them out of the
+        // legacy series table so older bridges can still read the same file.
+        let Some(kind) = stored_kind_name(info.kind) else {
+            continue;
+        };
         transaction
             .prepare_cached(
                 "INSERT INTO series (id, kind, label) VALUES (?1, ?2, ?3)
                  ON CONFLICT (id) DO UPDATE SET label = excluded.label",
             )?
-            .execute(params![info.id, kind_name(info.kind), info.label])?;
+            .execute(params![info.id, kind, info.label])?;
     }
     for ((start, series), bucket) in &batch.buckets {
         for width in [FINE_SECONDS, COARSE_SECONDS] {
@@ -354,11 +363,12 @@ fn stored_bucket(row: &Row) -> rusqlite::Result<(i64, Bucket)> {
     Ok((row.get(0)?, bucket))
 }
 
-fn kind_name(kind: SeriesKind) -> &'static str {
+fn stored_kind_name(kind: SeriesKind) -> Option<&'static str> {
     match kind {
-        SeriesKind::Cpu => "cpu",
-        SeriesKind::Memory => "memory",
-        SeriesKind::Drive => "drive",
+        SeriesKind::Cpu => Some("cpu"),
+        SeriesKind::Memory => Some("memory"),
+        SeriesKind::Drive => Some("drive"),
+        SeriesKind::CpuTemperature | SeriesKind::CpuClock => None,
     }
 }
 

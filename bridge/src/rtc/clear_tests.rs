@@ -195,8 +195,8 @@ async fn a_terminal_session_from_an_unverified_wire_is_refused() {
 
 /// An opening that once agreed to clear payloads takes no offer without them,
 /// whether or not it still holds the peer that agreed.
-#[test]
-fn a_sealed_offer_is_refused_once_clear_payloads_were_agreed() {
+#[tokio::test]
+async fn a_sealed_offer_is_refused_once_clear_payloads_were_agreed() {
     let (page, _key) = page();
     let signaling = page.intake.sender_of(APP);
     assert!(claimed(None, &signaling).unwrap().is_none());

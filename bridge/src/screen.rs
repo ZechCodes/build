@@ -1753,6 +1753,44 @@ mod tests {
         assert_eq!(resumed[0]["type"], "term.output", "{resumed:?}");
     }
 
+    #[test]
+    fn stalled_before_first_ack_bounds_unsent_terminal_bytes() {
+        let (mut screen, mut pushes, key) = flooded_screen();
+        let chunk = chunk_of(TERM_SNAPSHOT_THRESHOLD);
+        // Leave the real encrypted carrier receiver open but undrained, like
+        // a channel writer stuck in send_text before the first ACK.
+        for batch in 1..=3 {
+            for _ in 0..16 {
+                screen.process(&chunk);
+                screen.flush("term-1");
+            }
+            eprintln!("batch {batch}: PTY={} queued={}", screen.total, pushes.len());
+        }
+        screen.process(b"\r\nlatest prompt");
+        screen.flush("term-1");
+        let mut bytes = 0;
+        while let Ok(message) = pushes.try_recv() {
+            bytes += serde_json::to_vec(message.envelope()).unwrap().len();
+        }
+        eprintln!("unsent encrypted bytes={bytes}");
+        assert!(bytes > 0 && bytes <= crate::rtc::chunk::MAX_REASSEMBLED_BYTES);
+
+        // Even if output has stopped, the next tick after drain must repair
+        // the gap. A legacy client will never send an ACK to trigger this.
+        screen.flush("term-1");
+        let reset = drain_pushes(&mut pushes, &key);
+        assert_eq!(reset.len(), 1);
+        assert_eq!(reset[0]["type"], "term.reset");
+        assert_eq!(reset[0]["cursor"], screen.total);
+        assert_eq!(reset[0]["data"], screen.snapshot());
+        let baseline = screen.total;
+        screen.process(b"next");
+        screen.flush("term-1");
+        let tail = drain_pushes(&mut pushes, &key);
+        assert_eq!(output_text(&tail, "term-1"), "next");
+        assert_eq!(assert_stream_contiguous(&tail, baseline), screen.total);
+    }
+
     /// A client from before acks existed never sends one, and it must not be
     /// starved for that: with no ack to measure by, there is no evidence it is
     /// falling behind, so it keeps today's behaviour.

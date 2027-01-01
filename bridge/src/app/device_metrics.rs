@@ -1,6 +1,11 @@
 //! The application adapter for `device.metrics` and its history: which directories matter, and
 //! the background samples. Readings themselves never touch [`AppState`].
 
+mod schedule;
+mod working_turns;
+
+pub(in crate::app) use working_turns::WorkingTurns;
+
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -41,13 +46,17 @@ impl AppState {
     /// Queue the readings for the drain, which takes them with the mutex released.
     pub(crate) fn defer_device_metrics(&mut self) -> VerbReply {
         let metrics = self.device_metrics.clone();
-        let roots = match &self.read_view.load().observations {
-            Some(published) => published.scopes.storage_roots(),
-            None => ScopeReadContext::capture(self).storage_roots(),
-        };
+        let roots = self.metric_storage_roots();
         VerbReply::deferred(DeferredWork::External(Box::new(move || {
             answer(&metrics, &roots)
         })))
+    }
+
+    fn metric_storage_roots(&self) -> Vec<StorageRoot> {
+        match &self.read_view.load().observations {
+            Some(published) => published.scopes.storage_roots(),
+            None => ScopeReadContext::capture(self).storage_roots(),
+        }
     }
 
     /// Keep past readings beside the bridge's other state.
@@ -67,6 +76,9 @@ impl AppState {
             PROCESSOR_SAMPLE_INTERVAL,
             DeviceMetricsService::sample_processor,
         );
+        if cfg!(target_os = "linux") {
+            schedule::spawn_drive_sampler(state, metrics.clone());
+        }
         spawn_sampler(metrics, SAMPLE_INTERVAL, DeviceMetricsService::sample);
     }
 }

@@ -314,7 +314,8 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.55.json", import.meta.url)));
   assert.equal(prior.api_version, "3.55.0");
   assert.ok(!prior.capabilities.includes("inbox.messageFacts"));
-  assert.equal(greeting.api_version, "3.92.0");
+  assert.equal(greeting.api_version, "3.93.0");
+  assert.ok(greeting.capabilities.includes("inbox.pin"));
   const filing = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.64.json", import.meta.url)));
   assert.equal(filing.api_version, "3.64.0");
   assert.ok(filing.verbs.includes("tasks.file"));

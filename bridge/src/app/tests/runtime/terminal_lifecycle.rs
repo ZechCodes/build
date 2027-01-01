@@ -1,30 +1,38 @@
 use super::{agent_tabs::agent_screen_text, *};
+use crate::carrier::testing::{on_each_wire, Wire};
 
-#[tokio::test]
-async fn terminal_eof_repairs_a_paused_legacy_viewer_after_drain() {
-    paused_at_terminal_eof(false).await;
+on_each_wire!(
+    []
+    async [
+        terminal_eof_repairs_a_paused_legacy_viewer_after_drain,
+        terminal_eof_repairs_an_ack_before_writer_drain,
+        terminal_eof_repairs_a_reattachment_with_the_last_screen_and_ended_state,
+    ]
+);
+
+async fn terminal_eof_repairs_a_paused_legacy_viewer_after_drain(open: fn(&str) -> Wire) {
+    paused_at_terminal_eof(open, false).await;
 }
 
-#[tokio::test]
-async fn terminal_eof_repairs_an_ack_before_writer_drain() {
-    paused_at_terminal_eof(true).await;
+async fn terminal_eof_repairs_an_ack_before_writer_drain(open: fn(&str) -> Wire) {
+    paused_at_terminal_eof(open, true).await;
 }
 
-async fn paused_at_terminal_eof(ack_before_drain: bool) {
+async fn paused_at_terminal_eof(open: fn(&str) -> Wire, ack_before_drain: bool) {
     let (dir, repo) = init_repo();
     let (state, _handler) = shared_state_and_handler(&repo, dir.path());
     let (key, session, instance, screen) = install_eof_agent(&state, &repo, dir.path());
 
-    let (sender, mut pushes, secret) = SessionSender::observable("paused");
+    let (sender, mut pushes, secret) = open("paused");
     screen.attach(&sender, None);
     let chunk = vec![b'x'; 128 * 1024];
-    for _ in 0..40 {
+    for _ in 0..64 {
         screen.feed(&chunk);
         screen.flush();
     }
     let queued = pushes.len();
-    assert!((1..40).contains(&queued), "the writer stopped at {queued}");
-    let (fast, mut immediate, fast_key) = SessionSender::observable("current");
+    assert!((1..64).contains(&queued), "the writer stopped at {queued}");
+    let (fast, mut immediate, fast_key) = open("current");
     screen.attach(&fast, None);
     screen.feed(b"\r\nFINAL PROMPT");
     let final_screen = screen.snapshot();
@@ -102,12 +110,13 @@ fn install_eof_agent(
     (key, session, instance, screen)
 }
 
-#[tokio::test]
-async fn terminal_eof_repairs_a_reattachment_with_the_last_screen_and_ended_state() {
+async fn terminal_eof_repairs_a_reattachment_with_the_last_screen_and_ended_state(
+    open: fn(&str) -> Wire,
+) {
     let (dir, repo) = init_repo();
     let (state, handler) = shared_state_and_handler(&repo, dir.path());
     let (key, session, instance, screen) = install_eof_agent(&state, &repo, dir.path());
-    let (sender, mut pushes, _) = SessionSender::observable("paused");
+    let (sender, mut pushes, _) = open("paused");
     screen.attach(&sender, None);
     screen.ack("paused", 0);
     screen.feed(b"first");

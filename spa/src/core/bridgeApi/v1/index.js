@@ -156,7 +156,7 @@ function namesOf(greeting, version) {
   if (typeof greeting?.api_version !== "string" || !satisfies(version, range)) return new Set();
   const names = new Set(Array.isArray(greeting.capabilities) ? greeting.capabilities : []);
   if (!satisfies(version, ">=3.90.0 <4.0.0")) names.delete("connections.setup");
-  if (!satisfies(version, ">=3.92.0 <4.0.0")) names.delete("agent.rename");
+  if (!satisfies(version, ">=3.93.0 <4.0.0")) names.delete("agent.rename");
   return names;
 }
 
@@ -295,7 +295,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     compaction: { harnessThresholds: names.has("compaction.harnessThresholds"), harnessDefault: names.has("compaction.harnessDefault") },
     conversations: { settings: names.has("conversations.settings"), reset: names.has("conversation.reset") },
     github: { repos: names.has("github.repos") },
-    inbox: { messageFacts: names.has("inbox.messageFacts") },
+    inbox: { pin: names.has("inbox.pin") && satisfies(version, ">=3.92.0 <4.0.0"), messageFacts: names.has("inbox.messageFacts") },
     messages: { context: names.has("messages.context") },
     threads: {
       postOperations: names.has("threads.postOperations"),
@@ -324,7 +324,11 @@ function baseCapabilitiesOf(greeting, names, version) {
       deleteProject: names.has("projects.deleteTasks"),
       deletePreview: names.has("projects.deletePreview"),
     },
-    workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
+    workspaces: {
+      measureSizes: names.has("workspace.measure_sizes"),
+      setLocked: names.has("workspace.set_locked"),
+      suspends: names.has("workspace.suspend") && names.has("workspace.resume"),
+    },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
     alerts: alertCapabilities(names, greeting),
   };

@@ -272,6 +272,9 @@ pub struct Agent {
     /// unread records and the agent's work stand as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// The user's Inbox placement, independent of the notification level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     /// Creation-sequence floor of the current watch. Zero for conversations
     /// watched from creation and records saved before watch baselines existed.
     /// Kept separate from the user's read cursor so watching never marks read.
@@ -432,6 +435,7 @@ impl Agent {
             name_asked,
             watched,
             recorded_level,
+            inbox_pinned_at,
             snooze,
             watch_started_after,
             last_context_tokens,
@@ -467,6 +471,7 @@ impl Agent {
             name_asked: *name_asked,
             watched: *watched,
             recorded_level: *recorded_level,
+            inbox_pinned_at: inbox_pinned_at.clone(),
             snooze: snooze.clone(),
             watch_started_after: *watch_started_after,
             last_context_tokens: *last_context_tokens,
@@ -513,6 +518,7 @@ impl Agent {
             created_by: None,
             watched: true,
             recorded_level: RecordedLevel::default(),
+            inbox_pinned_at: None,
             snooze: None,
             watch_started_after: 0,
             project_role: None,
@@ -644,6 +650,15 @@ pub struct AgentRoster {
 }
 
 impl AgentRoster {
+    /// An empty checkout still has a row. Otherwise it takes a followed or
+    /// explicitly pinned agent for the owner to appear on the Inbox board.
+    pub(crate) fn belongs_in_inbox(&self) -> bool {
+        self.is_empty()
+            || self
+                .iter()
+                .any(|agent| agent.watched || agent.inbox_pinned_at.is_some())
+    }
+
     /// A roster with nobody on it — what a branch is created with.
     pub fn empty() -> AgentRoster {
         Self::holding(Vec::new())
@@ -1739,6 +1754,7 @@ mod item_free_copy_tests {
             2,
             "2026-12-13T12:00:00Z",
         );
+        agent.inbox_pinned_at = Some("2027-01-01T00:00:00.123456789Z".into());
         agent.topic = Some("measure the lock".to_string());
         agent.last_context_tokens = Some(42);
         agent

@@ -56,6 +56,7 @@ impl AppState {
                 #[cfg(test)]
                 crate::workspace::read_work_counts::scope_candidate();
                 if !row.managed
+                    || row.suspension.is_some()
                     || row.status == WorkspaceStatus::Finished
                     || self.refuse_archived_project(&row.project_id).is_err()
                 {

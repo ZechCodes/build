@@ -1,7 +1,8 @@
 // Conversations at Messages or Alerts grouped as Unread, Working, Idle, Snoozed, Done and
 // Closed, narrowed by device, project and type together (#1666).
 //
-// Snoozed holds everything snoozed, whatever else is true of it and whether or
+// Pins stay above the folds, even when snoozed, muted or past their expiry.
+// Snoozed holds every other snoozed row, whatever else is true of it and whether or
 // not it is muted, until its snooze ends (#343). Nothing announces the
 // end, so it is one of the moments `nextAt` names.
 //
@@ -23,6 +24,7 @@ export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "snoozed"
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;
 export const HOLD_MS = 5000;
 
+const STATUS_ORDER = ["pinned", ...GROUP_NAMES];
 const finished = (row) => row.done || row.closed;
 
 function finishExpiry(row) {
@@ -86,6 +88,11 @@ function byLastMessageDescending(left, right) {
   return Number(rightDated) - Number(leftDated);
 }
 
+// Bridge timestamps are fixed-width UTC. Preserve the sub-millisecond
+// places, and let every device break a tie in the same order.
+const compareText = (left, right) => left < right ? -1 : Number(left > right);
+const byPinTime = (left, right) => compareText(left.inbox_pinned_at, right.inbox_pinned_at) || compareText(left.key, right.key);
+
 const earliest = (times) => times.reduce((min, at) => (at != null && (min == null || at < min) ? at : min), null);
 
 export function createInboxGroups() {
@@ -130,9 +137,11 @@ export function createInboxGroups() {
 
   function place(row, natural, options) {
     const previous = shownIn.get(row.key);
-    if (endsHold(row, natural, previous)) {
+    // Pins change placement only, after unread counts and filters. Like
+    // snoozes, both pinning and unpinning override a reading hold.
+    if (row.inbox_pinned_at || previous?.group === "pinned" || endsHold(row, natural, previous)) {
       heldIn.delete(row.key);
-      return natural;
+      return row.inbox_pinned_at ? "pinned" : natural;
     }
     const held = placeByExistingHold(row, natural, options);
     if (held !== undefined) return held;
@@ -153,7 +162,7 @@ export function createInboxGroups() {
     const all = latestByKey(rows);
     const unreadRows = [];
     const visible = [];
-    const groups = Object.fromEntries(GROUP_NAMES.map((name) => [name, []]));
+    const groups = Object.fromEntries(STATUS_ORDER.map((name) => [name, []]));
     const placed = new Map();
     const matchedRows = [];
     for (const row of all) {
@@ -170,8 +179,10 @@ export function createInboxGroups() {
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);
     shownIn = placed;
+    if (groups.pinned.length) groups.pinned.sort(byPinTime);
+    else delete groups.pinned;
     for (const name of GROUP_NAMES) groups[name].sort(byLastMessageDescending);
-    const finishExpiries = visible.filter(finished).map(finishExpiry).filter((at) => at > options.now);
+    const finishExpiries = visible.filter(row => !row.inbox_pinned_at && finished(row)).map(finishExpiry).filter((at) => at > options.now);
     const holdExpiries = [...heldIn.keys()].map((key) => holdEnds(key, options));
     const totalUnread = unreadSum(all);
     return {
@@ -198,20 +209,28 @@ const includesEmptyProject = (project, filters) => !filters.kinds?.length && mat
 /** The project grouping lists a task only while it is open (#201) or has an
  *  open alert (#578): a Done or Closed task has left the project's work. Agent
  *  rows stay whatever their state. No hold keeps a finished task, even a
- *  selected one. A snoozed row is listed only under Snoozed,
+ *  selected one. An unpinned snoozed row is listed only under Snoozed,
  *  muted or not (#420). */
 const activeInProject = (row) => !keptOut(row) && (row.kind !== "task" || !finished(row) || hasAlerts(row.alerts));
 
-export function projectInboxGroups(status, catalog, filters) {
-  const groups = new Map();
+function rowsByProject(matchedRows) {
   const byProject = new Map();
-  const snoozed = new Set(status.groups.snoozed);
-  const matchedRows = status.matchedRows.filter((row) => !snoozed.has(row) && activeInProject(row));
   for (const row of matchedRows) {
+    if (row.inbox_pinned_at) continue;
     const id = projectGroupOf(row);
     if (!byProject.has(id)) byProject.set(id, []);
     byProject.get(id).push(row);
   }
+  for (const entries of byProject.values()) entries.sort(byLastMessageDescending);
+  return byProject;
+}
+
+export function projectInboxGroups(status, catalog, filters) {
+  const groups = new Map();
+  const snoozed = new Set(status.groups.snoozed);
+  const matchedRows = status.matchedRows.filter((row) => !snoozed.has(row) && (row.inbox_pinned_at || activeInProject(row)));
+  const byProject = rowsByProject(matchedRows);
+  if (status.groups.pinned) groups.set("pinned", status.groups.pinned);
   // An active type filter still uses the catalog's order for matching groups.
   for (const project of catalog) {
     const id = projectGroupOf(project);
@@ -220,6 +239,5 @@ export function projectInboxGroups(status, catalog, filters) {
   for (const id of [...byProject.keys()].sort()) {
     if (!groups.has(id)) groups.set(id, byProject.get(id));
   }
-  for (const entries of groups.values()) entries.sort(byLastMessageDescending);
   return { ...status, matchedRows, matchCount: matchedRows.length, groups: Object.fromEntries(groups) };
 }

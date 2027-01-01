@@ -163,6 +163,8 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "workspace.finish",
     "workspace.init_git",
     "workspace.reclaim",
+    "workspace.resume",
+    "workspace.suspend",
     "workspace.remove_directory",
     "workspace.rename",
     "workspace.set_locked",
@@ -452,7 +454,7 @@ fn signaling(
     Some(match method {
         "rtc.offer" => rtc_offer(&peers, sender, params),
         "rtc.ice" => rtc_ice(&peers, sender, params),
-        "rtc.close" => rtc_close(&peers, sender),
+        "rtc.close" => rtc_close(&peers, sender, params),
         _ => return None,
     })
 }

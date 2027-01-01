@@ -22,8 +22,12 @@
     "since": "3.87.0",
     "capabilities": ["agents.projectWorkerSurfaces"]
   },
+  "inbox_pin": {
+    "since": "3.92.0",
+    "capabilities": ["inbox.pin"]
+  },
   "result": {
-    "api_version": "3.92.0",
+    "api_version": "3.93.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -81,6 +85,7 @@
       "connections.setup",
       "conversation.complete",
       "conversation.reset",
+      "conversation.set_inbox_pin",
       "conversation.set_level",
       "conversation.settings",
       "conversation.snooze",
@@ -150,6 +155,7 @@
       "harnesses.refresh",
       "inbox.completeChat",
       "inbox.messageFacts",
+      "inbox.pin",
       "inbox.snooze",
       "messages.context",
       "messages.fromAgent",
@@ -304,6 +310,7 @@
       "tasks.reviewComments",
       "tasks.secretAttachments",
       "tasks.secretDetail",
+      "tasks.set_inbox_pin",
       "tasks.set_level",
       "tasks.snooze",
       "tasks.stalled",
@@ -382,9 +389,11 @@
       "workspace.reclaim",
       "workspace.remove_directory",
       "workspace.rename",
+      "workspace.resume",
       "workspace.retry",
       "workspace.set_compaction",
       "workspace.set_locked",
+      "workspace.suspend",
       "workspaces.lifecycle",
       "workspaces.reclaimBranches",
       "worktree.diff",

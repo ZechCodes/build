@@ -58,6 +58,7 @@ struct AgentDigest {
     id: String,
     watched: bool,
     level: crate::alert::AttentionLevel,
+    inbox_pinned_at: Option<String>,
     snooze: Option<crate::snooze::Snooze>,
     conversation_id: String,
     thread_id: String,
@@ -275,6 +276,7 @@ impl AppState {
             id: agent.id.clone(),
             watched: agent.watched,
             level: agent.level(),
+            inbox_pinned_at: agent.inbox_pinned_at.clone(),
             snooze: agent.snooze.clone(),
             conversation_id: agent.conversation_id().to_owned(),
             thread_id: thread.id.clone(),
@@ -384,6 +386,9 @@ impl AgentDigest {
         }
         if let Some(role) = self.project_role {
             digest["project_role"] = json!(role);
+        }
+        if let Some(at) = self.inbox_pinned_at {
+            digest["inbox_pinned_at"] = json!(at);
         }
         if let Some(snooze) = self.snooze {
             digest["snooze"] = json!(snooze);

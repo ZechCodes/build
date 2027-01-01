@@ -16,7 +16,7 @@ import { workspaceEntries } from "./inbox.js";
 import { navigationCatalog, projectWorkspaceInventory } from "./navigationModel.js";
 import { stampWorkspace } from "./feedMerge.js";
 import { routeProjectKey } from "./deviceKey.js";
-import { workspaceRecoveryBlocked, workspaceStatusText } from "./workspaceModel.js";
+import { workspaceRecoveryBlocked, workspaceStatusText, workspaceSuspending } from "./workspaceModel.js";
 import { humanBytes, lifecycleView, workspaceCanBeMeasured } from "./workspaceLifecycle.js";
 
 /** The branch a workspace is standing on: the first of its sources that is on
@@ -28,6 +28,7 @@ const branchOf = (workspace) =>
 /** What the bridge last measured the workspace at, or null before it has
  *  (#167): a sweep of a quiet workspace, or the Workspaces section asking (#273). */
 const sizeOf = (workspace) => {
+  if (workspaceSuspending(workspace)) return null;
   const bytes = workspace?.lifecycle?.size_bytes;
   return Number.isFinite(bytes) ? bytes : null;
 };
@@ -70,11 +71,12 @@ const pageRow = (entry, workspace, measuresSizes) => ({
   facts: entry.facts,
   branch: branchOf(workspace),
   status: workspace?.status || "",
+  suspensionSize: workspace?.suspension_size,
   statusText: workspaceStatusText(workspace),
   // The reclaim service's verdict (#135): null until it has one worth saying.
   // One measured before the workspace was set aside for manual recovery no
   // longer describes it.
-  lifecycle: workspaceRecoveryBlocked(workspace) ? null : lifecycleView(workspace?.lifecycle),
+  lifecycle: workspaceRecoveryBlocked(workspace) || workspaceSuspending(workspace) ? null : lifecycleView(workspace?.lifecycle),
   sizeBytes: sizeOf(workspace),
   sizeText: sizeText(sizeOf(workspace), sizeComing(workspace, measuresSizes)),
   sizePending: sizeComing(workspace, measuresSizes),

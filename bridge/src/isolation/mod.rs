@@ -14,6 +14,7 @@ pub mod executable;
 pub(crate) mod location_lock;
 pub mod probe;
 pub mod rift;
+pub(crate) use rift::SuspendedCheckout;
 #[cfg(all(test, unix))]
 pub(crate) mod test_fixture;
 pub mod worktree;

@@ -52,9 +52,9 @@ export function createInboxTaskWatch({ optimisticVerb, redraw }) {
     if (unwatched.get(entry.key)?.owner === owner) unwatched.delete(entry.key);
   };
 
-  /** A snoozed row stays listed under Snoozed whoever watches it. */
+  /** A pinned or snoozed row stays listed whoever watches it. */
   function heldAway(entry) {
-    if (!unwatched.has(entry.key) || snoozeActive(entry)) return false;
+    if (!unwatched.has(entry.key) || entry.inbox_pinned_at || snoozeActive(entry)) return false;
     const { stampMs } = unwatched.get(entry.key);
     if (stampMs == null || entry.updatedMs == null || entry.updatedMs <= stampMs) return true;
     unwatched.delete(entry.key);

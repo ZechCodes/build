@@ -60,6 +60,12 @@ impl Budget {
         Ok(())
     }
 
+    /// Cap a bounded subprocess at the time available to its caller.
+    pub(crate) fn step_time(&self, limit: Duration) -> Result<Duration, Unfinished> {
+        self.check()?;
+        Ok(limit.min(self.deadline.saturating_duration_since(Instant::now())))
+    }
+
     /// Whether the daemon asked the service to stop.
     pub fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)

@@ -337,7 +337,7 @@ describe("levels", () => {
 });
 
 describe("Edit agent from the Inbox", () => {
-  const hello = { ...GREETING, api_version: "3.92.0", capabilities: [...GREETING.capabilities, "agent.rename"] };
+  const hello = { ...GREETING, api_version: "3.93.0", capabilities: [...GREETING.capabilities, "inbox.pin", "agent.rename"] };
   const input = () => document.querySelector("#edit-agent-name");
   const save = (value) => {
     const field = input();
@@ -346,12 +346,19 @@ describe("Edit agent from the Inbox", () => {
     field.form.requestSubmit();
   };
 
+  it("keeps Pin but hides Rename on 3.92 even if both methods were advertised", async () => {
+    await boot({ hello: { ...hello, api_version: "3.92.0" } });
+    await vi.waitFor(() => expect(button(AGENT_KEY, "pin")).toBeTruthy(), WAIT);
+    expect(button(AGENT_KEY, "rename")).toBeNull();
+  });
+
   it("renames a working agent on its own device without opening or moving the chat", async () => {
     const agent = agentFact({ working: true, thread_id: "generation-1", inbox_pinned_at: at(-2 * HOUR) });
     answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
     await boot({ agent, hello });
     expect(button(TASK_KEY, "rename")).toBeNull();
     const group = groupOf(AGENT_KEY);
+    expect(group).toBe("pinned");
     await choose(AGENT_KEY, "rename");
     expect(input().value).toBe("Menu agent");
     save("  Design   review ");
@@ -421,5 +428,117 @@ describe("Edit agent from the Inbox", () => {
     await vi.waitFor(() => expect(input().form.textContent).toContain("Update"), WAIT);
     expect(sent("agent.rename")).toEqual([]);
     input().form.querySelector('button[type="button"]').click();
+  });
+});
+
+describe("Inbox pins", () => {
+  const pinTime = "2026-09-24T11:49:01.123456789Z";
+  const hello = { ...GREETING, api_version: "3.92.0", capabilities: [...GREETING.capabilities, "inbox.pin"] };
+
+  it("pins and unpins a suspended workspace's agent and assigned task without resuming it", async () => {
+    const task = { ...TASK, assignee: { kind: "agent", agent_id: AGENT }, links: { ...TASK.links, workspace_ids: [WORKSPACE] } };
+    const support = { ...hello, capabilities: [...hello.capabilities, "workspace.suspend", "workspace.resume"] };
+    answers["conversation.set_inbox_pin"] = async ({ pinned }) => ({ agent_id: AGENT, ...(pinned && { inbox_pinned_at: pinTime }) });
+    answers["tasks.set_inbox_pin"] = async ({ pinned }) => ({ task: pinned ? { ...task, inbox_pinned_at: pinTime } : task });
+    await boot({ hello: support, workspace: { status: "suspended" }, task });
+    for (const [action, group, stamp] of [["pin", "pinned", pinTime], ["unpin", "unread", undefined]]) {
+      for (const [key, read] of [[AGENT_KEY, cachedAgent], [TASK_KEY, cachedTask]]) {
+        await choose(key, action);
+        await vi.waitFor(async () => {
+          expect((await read()).inbox_pinned_at).toBe(stamp);
+          expect(groupOf(key)).toBe(group);
+        }, WAIT);
+      }
+      expect(unreadTotal).toBe(5);
+    }
+    expect(sent("conversation.set_inbox_pin").map(params => params.pinned)).toEqual([true, false]);
+    expect(sent("tasks.set_inbox_pin").map(params => params.pinned)).toEqual([true, false]);
+    expect(sent("workspace.resume")).toEqual([]);
+  });
+
+  it("projects a pending task pin, then caches both answers without changing activity or unread", async () => {
+    const reply = Promise.withResolvers();
+    answers["tasks.set_inbox_pin"] = ({ pinned }) => pinned ? reply.promise : Promise.resolve({ task: TASK });
+    await boot({ hello });
+    await choose(TASK_KEY, "pin");
+    await vi.waitFor(() => expect(sent("tasks.set_inbox_pin")).toEqual([{ task_id: TASK.id, pinned: true }]), WAIT);
+    expect(button(TASK_KEY, "unpin")).toBeTruthy();
+    expect((await cachedTask()).inbox_pinned_at).toBeFalsy();
+    reply.resolve({ task: { ...TASK, inbox_pinned_at: pinTime } });
+    await vi.waitFor(async () => expect((await cachedTask()).inbox_pinned_at).toBe(pinTime), WAIT);
+    await choose(TASK_KEY, "unpin");
+    await vi.waitFor(async () => expect((await cachedTask()).inbox_pinned_at).toBeFalsy(), WAIT);
+    expect(sent("tasks.set_inbox_pin").at(-1)).toEqual({ task_id: TASK.id, pinned: false });
+    expect(await cachedTask()).toMatchObject({ updated_at: TASK.updated_at, unread_count: 2 });
+    expect(unreadTotal).toBe(5);
+  });
+
+  it("preserves the exact bridge time and serializes a quick reversal without losing its preview", async () => {
+    const first = Promise.withResolvers();
+    answers["conversation.set_inbox_pin"] = ({ pinned }) => pinned ? first.promise : Promise.resolve({ agent_id: AGENT });
+    await boot({ hello, agent: agentFact({ thread_id: "new-chat" }) });
+    await choose(AGENT_KEY, "pin");
+    await vi.waitFor(() => expect(sent("conversation.set_inbox_pin")).toHaveLength(1), WAIT);
+    await choose(AGENT_KEY, "unpin");
+    expect(button(AGENT_KEY, "pin")).toBeTruthy();
+    expect(sent("conversation.set_inbox_pin")).toHaveLength(1);
+    first.resolve({ agent_id: AGENT, inbox_pinned_at: pinTime });
+    await vi.waitFor(() => expect(sent("conversation.set_inbox_pin")).toEqual([true, false].map(pinned => ({
+      entity_id: RUN, agent_id: AGENT, thread_id: "new-chat", pinned,
+    }))), WAIT);
+    await vi.waitFor(async () => expect((await cachedAgent()).inbox_pinned_at).toBeUndefined(), WAIT);
+    expect(unreadTotal).toBe(5);
+  });
+
+  it("follows another client's chat pin and keeps its newer push over a delayed answer", async () => {
+    const reply = Promise.withResolvers();
+    answers["conversation.set_inbox_pin"] = () => reply.promise;
+    await boot({ hello });
+    await landAgent(agentFact({ inbox_pinned_at: pinTime }));
+    await choose(AGENT_KEY, "unpin");
+    await vi.waitFor(() => expect(sent("conversation.set_inbox_pin")).toEqual([
+      { entity_id: RUN, agent_id: AGENT, pinned: false },
+    ]), WAIT);
+    expect(button(AGENT_KEY, "pin")).toBeTruthy();
+    await landAgent(agentFact({ inbox_pinned_at: pinTime, name: "Newer" }));
+    reply.resolve({ agent_id: AGENT });
+    await vi.waitFor(() => expect(button(AGENT_KEY, "unpin")).toBeTruthy(), WAIT);
+    expect(await cachedAgent()).toEqual(agentFact({ inbox_pinned_at: pinTime, name: "Newer" }));
+  });
+
+  it("keeps the cached pin offline and rolls back a refused press", async () => {
+    await boot({ hello, agent: agentFact({ inbox_pinned_at: pinTime }) });
+    modules.contexts.setContextOffline(DEVICE, { offline: true });
+    await choose(AGENT_KEY, "unpin");
+    await vi.waitFor(() => expect(notices()).toContain("Could not unpin"), WAIT);
+    expect(sent("conversation.set_inbox_pin")).toEqual([]);
+    expect(button(AGENT_KEY, "unpin")).toBeTruthy();
+    expect(await cachedAgent()).toEqual(agentFact({ inbox_pinned_at: pinTime }));
+  });
+
+  it("brings back all unread bubbles in place at the snooze deadline, without a read or write", async () => {
+    const pin = { inbox_pinned_at: pinTime, snooze: until(60_000) };
+    await boot({ hello, agent: agentFact(pin), task: { ...TASK, ...pin } });
+    const keys = [AGENT_KEY, TASK_KEY];
+    const order = () => [...document.querySelectorAll('[data-inbox-group="pinned"] .conversation-row')].map(row => row.dataset.key);
+    const before = order();
+    expect(before).toEqual(keys);
+    await landAgent(agentFact({ ...pin, unread_count: 7 }));
+    await vi.waitFor(() => expect(unreadTotal).toBe(0), WAIT);
+    for (const key of keys) expect(rowFor(key).textContent).toContain("zzz");
+    const calls = call.mock.calls.length;
+    vi.setSystemTime(NOW + 60_000);
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.waitFor(() => expect(unreadTotal).toBe(9), WAIT);
+    expect(order()).toEqual(before);
+    for (const key of keys) expect(rowFor(key).querySelector(".conversation-count")).toBeTruthy();
+    expect(call.mock.calls.length).toBe(calls);
+    expect((await cachedAgent()).unread_count).toBe(7);
+    expect((await cachedTask()).unread_count).toBe(2);
+  });
+
+  it("offers no pin on older devices", async () => {
+    await boot({ hello: { ...hello, api_version: "3.91.0" } });
+    for (const key of [TASK_KEY, AGENT_KEY]) expect(shownActions(key)).not.toContain("pin");
   });
 });

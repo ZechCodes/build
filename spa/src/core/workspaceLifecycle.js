@@ -9,10 +9,12 @@
 //
 // No DOM, no app imports: views/projectView.js renders these.
 
+import { workspaceSuspending } from "./workspaceModel.js";
+
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 export const workspaceCanBeMeasured = (workspace) =>
-  workspace?.managed !== false && workspace?.status !== "finished";
+  workspace?.managed !== false && workspace?.status !== "finished" && !workspaceSuspending(workspace);
 
 /** A byte count as a person says it: `17.2 GB`, `640 MB`, `512 B`. The same
  *  reading the bridge gives the project agent. */

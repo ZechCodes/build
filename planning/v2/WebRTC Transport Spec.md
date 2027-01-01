@@ -200,9 +200,9 @@ waits until the peer has taken enough of what the channel already holds, and fai
 the channel is closing. The limit is per channel, so a terminal flood still cannot stall
 an RPC reply.
 
-Each terminal attachment can have at most 8 MiB of encrypted `term.output` and
-`term.reset` envelopes queued or in the writer, starting at attach. This allows
-one maximum-size reset. When the next frame would exceed the limit, the bridge
+Each terminal attachment can have at most 8 MiB of `term.output` and
+`term.reset` frames queued or in the writer, starting at attach. Sealed and clear
+frames both count at their size on the wire. This allows one maximum-size reset. When the next frame would exceed the limit, the bridge
 pauses that attachment and keeps updating the screen. It resumes with a fresh
 reset after the writer drains, even on an idle tick. A client that sends
 `term.ack` also has a 1 MiB window of unapplied PTY bytes and must acknowledge
@@ -262,8 +262,9 @@ carrier and need no change beyond running against whichever carrier is active.
 ### Security and threat model
 
 - **What Cloudflare sees.** TURN allocation source IPs, and DTLS ciphertext when a
-  session is relayed. Under DTLS is our secretbox envelope, so even a DTLS break
-  exposes only the same metadata the relay sees today.
+  session is relayed. DTLS is the only encryption on the channels since #2186
+  removed the secretbox envelope under it, so a DTLS break would expose the
+  traffic itself. An app or bridge from before #2186 still uses the envelope.
 - **What the relay sees.** Unchanged, and less of it: after migration only signaling
   and presence traffic.
 - **New exposure, accepted by decision.** On a direct path each peer learns the other's

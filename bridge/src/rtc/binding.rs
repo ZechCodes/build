@@ -176,6 +176,73 @@ impl Transcript {
     }
 }
 
+/// What a client that can drop the payload layer says with its offer. Read out
+/// of authenticated signaling, so a carrier of it can neither add nor strip it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferBinding {
+    pub negotiation: u64,
+    pub peer_nonce: String,
+    /// The peer an ICE restart continues. A first offer has none.
+    pub peer_token: Option<String>,
+}
+
+impl OfferBinding {
+    /// Nothing when the client did not ask for [`CLEAR_PROTOCOL`]. A client
+    /// that asked for it badly is refused, never served sealed instead.
+    pub fn from_params(params: &Value) -> Result<Option<Self>> {
+        if PayloadProtocol::select(params.get("payload_protocols"))? == PayloadProtocol::Secretbox {
+            return Ok(None);
+        }
+        let peer_nonce = token_field(params, "peer_nonce")?.ok_or(BindingError("peer nonce"))?;
+        Ok(Some(Self {
+            negotiation: negotiation_field(params)?,
+            peer_nonce,
+            peer_token: token_field(params, "peer_token")?,
+        }))
+    }
+}
+
+/// The peer and the negotiation a later `rtc.ice` or `rtc.close` is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlTag {
+    pub peer_token: String,
+    pub negotiation: u64,
+}
+
+impl ControlTag {
+    /// Nothing for a control that names neither: a sealed peer's, or a client's
+    /// that never accepted an answer.
+    pub fn from_params(params: &Value) -> Result<Option<Self>> {
+        let Some(peer_token) = token_field(params, "peer_token")? else {
+            return match params.get("negotiation") {
+                None => Ok(None),
+                Some(_) => Err(BindingError("negotiation without its peer")),
+            };
+        };
+        Ok(Some(Self {
+            peer_token,
+            negotiation: negotiation_field(params)?,
+        }))
+    }
+}
+
+fn token_field(params: &Value, name: &str) -> Result<Option<String>> {
+    let Some(value) = params.get(name) else {
+        return Ok(None);
+    };
+    let token = value.as_str().ok_or(BindingError("token"))?;
+    validate_token(token)?;
+    Ok(Some(token.to_owned()))
+}
+
+fn negotiation_field(params: &Value) -> Result<u64> {
+    params
+        .get("negotiation")
+        .and_then(Value::as_u64)
+        .filter(|negotiation| (1..=MAX_SEQUENCE).contains(negotiation))
+        .ok_or(BindingError("negotiation"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelRole {
     App,
@@ -334,6 +401,45 @@ pub struct ClearFrame {
     pub payload: Value,
 }
 
+/// The most bytes a data frame of `payload` takes as text. Its sequence is the
+/// writer's to give, so the widest one is counted.
+pub(crate) fn data_frame_bytes(binding_id: &str, payload: &Value) -> serde_json::Result<usize> {
+    #[derive(Serialize)]
+    struct Unnumbered<'a> {
+        protocol: &'a str,
+        binding_id: &'a str,
+        seq: u64,
+        frame_type: &'a str,
+        payload: &'a Value,
+    }
+    let mut written = ByteCount(0);
+    serde_json::to_writer(
+        &mut written,
+        &Unnumbered {
+            protocol: CLEAR_PROTOCOL,
+            binding_id,
+            seq: MAX_SEQUENCE,
+            frame_type: transport::DATA_FRAME_TYPE,
+            payload,
+        },
+    )?;
+    Ok(written.0)
+}
+
+/// Counts what is written to it and keeps none of it.
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Local ordered-channel fences, scoped to one already authorized binding.
 /// This codec has no session lookup and cannot construct caller authority.
 pub struct ClearCodec {
@@ -354,8 +460,23 @@ impl ClearCodec {
         })
     }
 
+    pub fn binding_id(&self) -> &str {
+        &self.binding_id
+    }
+
     /// Call only inside the serialized writer, after its cancellation fence.
     pub fn encode(&mut self, frame_type: &str, payload: Value) -> Result<Value> {
+        let frame = self.next_outgoing(frame_type, payload)?;
+        serde_json::to_value(frame).map_err(|_| BindingError("clear frame JSON"))
+    }
+
+    /// [`encode`](Self::encode), straight to the text a channel carries.
+    pub fn encode_text(&mut self, frame_type: &str, payload: Value) -> Result<String> {
+        let frame = self.next_outgoing(frame_type, payload)?;
+        serde_json::to_string(&frame).map_err(|_| BindingError("clear frame JSON"))
+    }
+
+    fn next_outgoing(&mut self, frame_type: &str, payload: Value) -> Result<ClearFrame> {
         if !self.live || self.outgoing > MAX_SEQUENCE || !valid_frame_type(frame_type) {
             self.live = false;
             return Err(BindingError("closed or invalid outgoing frame"));
@@ -369,17 +490,21 @@ impl ClearCodec {
         };
         self.outgoing += 1;
         self.live = frame_type != "close" && frame.seq < MAX_SEQUENCE;
-        serde_json::to_value(frame).map_err(|_| BindingError("clear frame JSON"))
+        Ok(frame)
     }
 
     pub fn decode(&mut self, value: Value) -> Result<ClearFrame> {
-        let frame: ClearFrame = match serde_json::from_value(value) {
-            Ok(frame) => frame,
+        match serde_json::from_value(value) {
+            Ok(frame) => self.admit(frame),
             Err(_) => {
                 self.live = false;
-                return Err(BindingError("clear frame fields"));
+                Err(BindingError("clear frame fields"))
             }
-        };
+        }
+    }
+
+    /// One parsed frame, if it is exactly the next one of this binding.
+    pub fn admit(&mut self, frame: ClearFrame) -> Result<ClearFrame> {
         if !self.accepts(&frame) {
             self.live = false;
             return Err(BindingError("clear frame binding or sequence"));

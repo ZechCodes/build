@@ -14,6 +14,7 @@ import { notifyError, notifySuccess } from "./notify.js";
 import { taskHeaderLinksHtml } from "./trackerTaskLinks.js";
 import { taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
 import { taskReviewRequest } from "./taskWorkReview.js";
+import { createTaskInboxPin } from "./inboxPinControl.js";
 import { levelBellHtml, mountLevelBell } from "./levelBell.js";
 import { ICON_ELLIPSIS, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
@@ -35,10 +36,11 @@ function statusMenu(task, context) {
   return menuButtonMarkup(label, columns, { title: `Status: ${label}`, arrow: false });
 }
 
-function moreMenu(task, { canEditBody, review, subtaskSupport }, request) {
+function moreMenu(task, { canEditBody, review, subtaskSupport }, request, pin) {
   const canOpenSubtasks = subtaskSupport?.subtasks === true && !taskReviewSummaryFor(task, review);
   const options = [
     request && { id: "request-review", label: "Request review", description: `From @${request.label}` },
+    pin,
     canEditBody && { id: "edit-body", label: "Edit body" },
     { id: "info", label: "Task info" },
     canOpenSubtasks && { id: "subtasks", label: "Sub-tasks" },
@@ -90,9 +92,10 @@ function syncPriority(button, before, task, { keepPriority }) {
   button.setAttribute("aria-label", `Priority: ${label}`);
 }
 
-export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, chooseAction, chooseLevel }) {
+export function mountTaskHeader(host, { deviceId, openInfo, openPicker, changeStatus, chooseAction, chooseLevel }) {
   const status = keepSplitMenu(host.querySelector("[data-task-status-menu]"), "data-task-status-chip", changeStatus);
-  const more = keepSplitMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", chooseAction, { liftFromScroller: false });
+  const pickMore = (id, button) => id === "inbox-pin" ? pin.toggle(menuTask) : chooseAction(id, button);
+  const more = keepSplitMenu(host.querySelector("[data-task-more-menu]"), "data-task-more", pickMore, { liftFromScroller: false });
   const levels = mountLevelBell(host, { onPick: chooseLevel, placement: { liftFromScroller: false } });
   const priority = host.querySelector("[data-task-priority-chip]");
   const labels = host.querySelector("[data-task-label-chips]");
@@ -102,7 +105,10 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
   const phone = host.ownerDocument.defaultView.matchMedia?.("(max-width: 640px)");
   let request;
   let menuTask, menuContext;
-  const updateMore = () => more.update(moreMenu(menuTask, menuContext, phone?.matches && request));
+  const pin = createTaskInboxPin(host, deviceId, () => updateMore());
+  const updateMore = () => {
+    if (menuTask) more.update(moreMenu(menuTask, menuContext, phone?.matches && request, pin.update(menuTask)));
+  };
   const links = new Map();
   // The pure renderer also supplies the initial label chips for HTML consumers.
   labels.replaceChildren();
@@ -154,6 +160,7 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
     },
     dispose() {
       phone?.removeEventListener("change", updateMore);
+      pin.dispose();
       void status.close();
       void more.close();
       void levels.close();
@@ -208,7 +215,7 @@ export function createTaskHeader({ scope, actions, catalog, refreshCatalog, navi
 
   return {
     mount(head) {
-      mount = mountTaskHeader(head, { openInfo, openPicker, chooseAction, changeStatus: actions.status, chooseLevel: actions.level });
+      mount = mountTaskHeader(head, { deviceId: scope.deviceId, openInfo, openPicker, chooseAction, changeStatus: actions.status, chooseLevel: actions.level });
     },
     sync(task, context) {
       current = { task, context };

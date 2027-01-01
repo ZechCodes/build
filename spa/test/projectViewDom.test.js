@@ -350,44 +350,18 @@ describe("the project's two tabs", () => {
     await flush();
     expect(mountTasksPane).toHaveBeenCalled();
     expect(document.querySelector(".project-rows")).toBeNull();
-    expect(document.querySelector(".project-workspace-empty").hidden).toBe(true);
   });
 
-  it("waits for this device's workspace list before announcing an empty project", async () => {
-    const listed = { listKnowledge: { workspaces: { present: true } } };
+  it("shows tasks without a workspace prompt when the project has no workspaces", async () => {
     snapshot = { ...snapshot, workspaces: [], devices: {
-      "dev-1": { listKnowledge: { projects: { present: true }, workspaces: { present: false } } },
-      "dev-2": listed,
+      "dev-1": { listKnowledge: { workspaces: { present: true } } },
     } };
     await openProject();
-    const empty = document.querySelector(".project-workspace-empty");
-    expect(empty.hidden).toBe(true);
-    snapshot = { ...snapshot, workspaces: [workspace("ws-existing")], devices: { "dev-1": listed } };
-    deliver();
-    expect(empty.hidden).toBe(true);
-  });
-
-  it("offers creation on the Tasks page until its first workspace appears in the feed", async () => {
-    snapshot = { ...snapshot, workspaces: [], devices: {} };
-    await openProject();
     await flush();
-    const empty = document.querySelector(".project-workspace-empty");
-    expect(empty.hidden).toBe(true);
-    snapshot = { ...snapshot, devices: { "dev-1": { listKnowledge: { workspaces: { present: true } } } } };
-    deliver();
-    expect(empty.hidden).toBe(false);
-    expect(empty.querySelector("h2").textContent).toBe("No workspaces yet");
-    const action = empty.querySelector("button");
-    expect(action.textContent).toBe("New workspace");
-    action.click();
-    expect(openCreateWorkspaceWizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      deviceId: "dev-1", projectId: "proj-1", projectName: "Build", fixedProject: true, opener: action,
-    }));
-
-    snapshot = { ...snapshot, workspaces: [workspace("ws-new")] };
-    deliver();
-    expect(empty.hidden).toBe(true);
-    expect(mountTasksPane).toHaveBeenCalledTimes(1);
+    const pane = document.querySelector("#project-pane");
+    expect(mountTasksPane).toHaveBeenCalledWith(pane, expect.objectContaining({ projectId: "proj-1" }));
+    expect(pane.textContent).not.toContain("No workspaces yet");
+    expect(pane.querySelector("[data-project-create]")).toBeNull();
   });
 
   it("holds the workspaces in Project settings, under that section's heading", async () => {

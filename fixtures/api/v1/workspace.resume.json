@@ -1,0 +1,22 @@
+{
+  "method": "workspace.resume",
+  "since": "3.91.0",
+  "params": {
+    "workspace_id": "ws-3f2a91c4"
+  },
+  "result": {
+    "workspace_id": "ws-3f2a91c4",
+    "status": "ready",
+    "before_bytes": 0,
+    "retained_bytes": 0,
+    "freed_bytes": 0
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "conflict",
+    "busy",
+    "unavailable",
+    "internal"
+  ]
+}

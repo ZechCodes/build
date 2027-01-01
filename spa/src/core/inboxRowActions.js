@@ -10,10 +10,11 @@ import { captureAgentRow, patchAgentIfUnwritten } from "./agentRowRecord.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { scopeFor } from "./cacheScope.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
-import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
+import { deviceMethodSupport, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { canRenameAgent, openAgentEditor } from "./editAgent.js";
 import { CHAT_ROW } from "./inboxConversations.js";
 import { verbCall } from "./inboxDevices.js";
+import { canPinInboxItem, onInboxPinChanged, setInboxPin, shownInboxPin } from "./inboxPin.js";
 import { inboxRowOptions, presetOf } from "./inboxRowOptions.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 import { presetUntil } from "./snooze.js";
@@ -103,10 +104,12 @@ const isChat = (row) => row.kind === CHAT_ROW;
 export function createInboxRowActions({ redraw, taskWatch }) {
   let followed = new Set(); // the devices whose cached methods were read
   const busy = new Set(); // keys of the rows a verb is in flight for
-  const stopMethods = onDeviceMethodSupportChanged(redraw);
+  // Also follows the cached capability list used by the other actions.
+  const stopPins = onInboxPinChanged(redraw);
   const stopLevels = onLevelPicked(redraw);
 
   const supportFor = (row) => ({
+    pin: canPinInboxItem(row) ? shownInboxPin(row, row) : null,
     snooze: deviceMethodSupport(row.deviceId, SNOOZE_METHOD) === true,
     rename: canRenameAgent(row.deviceId),
     completeChat: deviceMethodSupport(row.deviceId, COMPLETE_CHAT_METHOD) === true,
@@ -150,6 +153,7 @@ export function createInboxRowActions({ redraw, taskWatch }) {
     async act(row, action) {
       const level = levelOfOptionId(action);
       if (level) return pickLevel(row, level); // a later pick replaces one under way
+      if (action === "pin" || action === "unpin") return setInboxPin(row, action === "pin");
       if (busy.has(row.key)) return;
       busy.add(row.key);
       try {
@@ -159,7 +163,7 @@ export function createInboxRowActions({ redraw, taskWatch }) {
       }
     },
     dispose() {
-      stopMethods();
+      stopPins();
       stopLevels();
       follow([]);
     },

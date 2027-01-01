@@ -99,3 +99,60 @@ it.each(sizes)("comes from Agents → Manage and goes Back to the page and contr
     await expect.poll(() => page.evaluate(() => document.activeElement?.dataset.select)).toBe("agents");
   }, viewport);
 }, 60_000);
+
+it.each(sizes)("confirms suspension with measured size and resumes at $width px", async viewport => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openAt(page, basePath, section);
+    const row = page.locator('.project-workspaces [data-workspace$="/large"]');
+    await row.waitFor();
+    expect(await row.getByRole("button", { name: "Suspend" }).count()).toBe(0);
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const support = { deviceId: "flow-device", entityId: "", kind: "workspace-size-support" };
+      const address = { deviceId: "flow-device", entityId: "", kind: "workspaces" };
+      const call = window.__flowCall;
+      const space = { before_bytes: 582_000_000, retained_bytes: 12_000_000, freed_bytes: 570_000_000 };
+      window.__suspensionCalls = [];
+      window.__flowCall = async (device, method, params) => {
+        if (!["workspace.suspend", "workspace.resume"].includes(method)) return call(device, method, params);
+        window.__suspensionCalls.push([method, params]);
+        if (params.preview) return { status: "ready", ...space, freed_bytes: 0 };
+        const status = method === "workspace.resume" ? "ready" : "suspended";
+        const workspaces = (await cache.readCached(address)).value;
+        await cache.writeCached(address, workspaces.map(workspace => workspace.id === "large"
+          ? { ...workspace, status, locked: status === "suspended", suspension_size: status === "suspended" ? space : null }
+          : workspace));
+        return { status, ...space };
+      };
+      await cache.writeCached(support, { measuresSizes: true, supportsSuspension: true });
+    });
+    await row.getByRole("button", { name: "Suspend" }).click();
+    const dialog = page.getByRole("dialog", { name: "Suspend workspace" });
+    await dialog.getByText("“Move the workspace list into Project settings” uses 582 MB", { exact: false }).waitFor();
+    await dialog.evaluate(async node => {
+      const scrim = node.closest("#confirm-scrim") || node;
+      await new Promise(requestAnimationFrame);
+      await Promise.all(scrim.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
+      await new Promise(requestAnimationFrame);
+    });
+    for (const control of ["Cancel", "Suspend"]) {
+      const bounds = await dialog.getByRole("button", { name: control }).boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.y).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+    }
+    await captureLayout(page, `workspace-suspend-confirm-${viewport.width}.png`);
+    await dialog.getByRole("button", { name: "Suspend" }).click();
+    await row.getByText("570 MB freed · 12.0 MB kept").waitFor();
+    expect(await row.locator(".project-size").textContent()).toBe("");
+    await captureLayout(page, `workspace-suspended-${viewport.width}.png`);
+    await row.getByRole("button", { name: "Resume" }).click();
+    await row.getByRole("button", { name: "Suspend" }).waitFor();
+    expect(await page.evaluate(() => window.__suspensionCalls)).toEqual([
+      ["workspace.suspend", { workspace_id: "large", preview: true }],
+      ["workspace.suspend", { workspace_id: "large" }],
+      ["workspace.resume", { workspace_id: "large" }],
+    ]);
+  }, viewport);
+}, 60_000);

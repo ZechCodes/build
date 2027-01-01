@@ -23,6 +23,7 @@ fn workspace(repo: &Path) -> Workspace {
             branch: Some("main".into()),
             effective_isolation: None,
             finished_head: None,
+            added: None,
             status: DirectoryStatus::Ready,
             source_path: repo.to_path_buf(),
             base_branch: "main".into(),
@@ -33,6 +34,7 @@ fn workspace(repo: &Path) -> Workspace {
         created_by_agent: false,
         waiting_for_name: false,
         locked: false,
+        suspension: None,
     }
 }
 

@@ -1,13 +1,14 @@
 use super::*;
-use crate::carrier::testing::{client_request, session_init};
+use crate::carrier::testing::{client_request, on_each_wire, session_init, Wire};
 use crate::carrier::FrameHandler;
+use crate::rtc::binding::ClearCodec;
 use crate::test_support::off_lock::OffLockGate;
 use crate::timing::FrameClock;
 use bytes::BytesMut;
 use webrtc::data_channel::{RTCDataChannelId, RTCDataChannelMessage, RTCDataChannelState};
 use webrtc::error::Result;
 
-struct TestChannel {
+pub(super) struct TestChannel {
     closed: AtomicBool,
     block_writes: AtomicBool,
     events: mpsc::UnboundedSender<DataChannelEvent>,
@@ -15,7 +16,15 @@ struct TestChannel {
 }
 
 impl TestChannel {
-    fn new() -> Arc<Self> {
+    pub(super) fn report(&self, event: DataChannelEvent) {
+        self.events.send(event).unwrap();
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn new() -> Arc<Self> {
         let (events, incoming) = mpsc::unbounded_channel();
         Arc::new(Self {
             closed: AtomicBool::new(false),
@@ -141,7 +150,10 @@ async fn channel_close_releases_an_intake_parked_behind_sql_backlog() {
         .unwrap();
     let mut reader = tokio::spawn(pump_channel_events(
         channel.clone(),
-        intake.clone(),
+        Box::new(RidingChannel {
+            intake: intake.clone(),
+            carrier: carrier.clone(),
+        }),
         carrier.clone(),
         "blocked".into(),
         "app",
@@ -187,8 +199,13 @@ async fn turn_renewal_fences_queued_output_and_terminal_input_before_close() {
     );
     let _busy = peer.negotiation.lock().await;
     let channels = ["app", "term"].map(|label| {
-        let ride =
-            DataChannelCarrier::ride(TestChannel::new(), peer.intake.clone(), "app".into(), label);
+        let ride = DataChannelCarrier::ride(
+            TestChannel::new(),
+            peer.intake.clone(),
+            "app".into(),
+            label,
+            None,
+        );
         peer.signaling
             .diagnostic_channel(peer.intake.clone(), ride.handle.clone());
         // Queue the acceptance before either writer is first polled.
@@ -242,6 +259,7 @@ async fn parked_writer(
         "app".into(),
         "app",
         send.clone(),
+        ChannelText::of(false),
     ));
     if !fail {
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -278,9 +296,10 @@ async fn aborted_writer_releases_asset_budget() {
     assert!(!send.writing.load(Ordering::Acquire));
 }
 
-#[tokio::test]
-async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
-    let (sender, outbound, _) = SessionSender::observable("term");
+on_each_wire!([] async [stalled_terminal_writer_holds_unsent_bytes_through_abort]);
+
+async fn stalled_terminal_writer_holds_unsent_bytes_through_abort(open: fn(&str) -> Wire) {
+    let (sender, mut pushes, _) = open("term");
     let budget = Arc::new(crate::execution::terminal_queue::TerminalQueue::new(
         chunk::MAX_REASSEMBLED_BYTES,
     ));
@@ -290,6 +309,15 @@ async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
             &budget,
         )
         .unwrap();
+    let frame = pushes.try_recv().unwrap();
+    let text = match &frame {
+        OutboundEnvelope::Clear { binding_id, .. } => {
+            ChannelText::Clear(Some(ClearCodec::new(binding_id).unwrap()))
+        }
+        _ => ChannelText::Sealed,
+    };
+    let (out, outbound) = mpsc::unbounded_channel();
+    out.send(frame).unwrap();
     let remaining = budget.available();
     assert!(remaining < chunk::MAX_REASSEMBLED_BYTES);
     let channel = TestChannel::new();
@@ -303,6 +331,7 @@ async fn stalled_terminal_writer_holds_unsent_bytes_through_abort() {
         "term".into(),
         "term",
         send.clone(),
+        text,
     ));
     tokio::time::timeout(Duration::from_secs(2), async {
         while !send.writing.load(Ordering::Acquire) {

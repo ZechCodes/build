@@ -1,12 +1,12 @@
 {
-  "sourceTask": 949,
-  "sourceCommit": "eff6275e5144fd7cf5e310a63eff74940e26a08f",
+  "sourceTask": 948,
+  "sourceCommit": "5d161716802659bfbaa42c0f74fb0259d4692fbb",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "cc9593703617296799aff0283c02b84a039ce17749da75f38be7c2ac9c3ffbe6",
+  "sha256": "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85",
   "predecessor": {
-    "sourceTask": 895,
-    "sourceCommit": "bdbb14c8c2731e729317a8551388df3e6f3cd39b",
-    "sha256": "2a48c4da28d7d9b64ba1676f6e4a17ea6af80c3444be5f11e1b9117be9da6a17"
+    "sourceTask": 2196,
+    "sourceCommit": "60f2d0303c902e091fcf03b043a7b4135335cd0d",
+    "sha256": "9151571d2fc4e56ed6026285a57865d8a4ea2e0d5c71c278d85872c8b803e6bc"
   },
-  "scope": "#949 adds the optional agent.rename operation."
+  "scope": "#948 adds optional Inbox pin writes for agents and tasks."
 }

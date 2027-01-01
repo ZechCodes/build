@@ -26,7 +26,7 @@ struct Checkout {
 /// Why `branch` in `repo` is held by a checkout other than `except`, as the
 /// clause after "Build cannot delete the branch X: ". A repository whose
 /// checkouts cannot be read is held: this is the check that keeps work.
-pub(super) fn held_elsewhere(repo: &Path, branch: &str, except: Option<&Path>) -> Option<String> {
+pub(crate) fn held_elsewhere(repo: &Path, branch: &str, except: Option<&Path>) -> Option<String> {
     let Some(checkouts) = checkouts(repo) else {
         return Some("Build could not read where it is checked out".to_string());
     };

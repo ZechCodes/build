@@ -153,7 +153,7 @@ fn capture_runs(
                 .unwrap_or(Value::Null);
             let view = app.capture_run_view(id, active, DigestScope::List, captures);
             let branch = app.capture_branch_candidate(id, &stat, captures);
-            let watched = active.agents.is_empty() || active.agents.iter().any(|a| a.watched);
+            let watched = active.agents.belongs_in_inbox();
             (stat, view, branch, watched)
         })
         .collect::<Vec<_>>();

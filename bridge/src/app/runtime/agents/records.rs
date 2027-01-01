@@ -956,6 +956,28 @@ impl AppState {
         Ok(())
     }
 
+    /// Pin this roster entry, including when its thread belongs to another owner.
+    pub(crate) fn set_conversation_inbox_pin(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        pinned: bool,
+    ) -> Result<serde_json::Value, String> {
+        let agent = self.entity_agents(owner)?.resolve(Some(agent_id))?;
+        let mut at = agent.inbox_pinned_at.clone();
+        if at.is_some() != pinned {
+            at = pinned.then(crate::store::inbox_pin_time);
+            self.edit_agent_record_checked(owner, agent_id, |agent| {
+                agent.inbox_pinned_at.clone_from(&at);
+            })?;
+        }
+        let mut answer = serde_json::json!({ "agent_id": agent_id });
+        if let Some(at) = at {
+            answer["inbox_pinned_at"] = serde_json::Value::String(at);
+        }
+        Ok(answer)
+    }
+
     /// `conversation.snooze` / `conversation.unsnooze`. It sits on the record
     /// [`set_conversation_watched`](Self::set_conversation_watched) writes, so
     /// the row a person snoozes is the row that goes quiet.

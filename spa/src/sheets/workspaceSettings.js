@@ -19,7 +19,7 @@ import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core
 
 import { $ } from "../dom.js";
 import { esc, workspaceRecoveryReason, workspaceRecoveryText } from "../core/text.js";
-import { workspaceRecoveryBlocked } from "../core/workspaceModel.js";
+import { workspaceRecoveryBlocked, workspaceSuspending } from "../core/workspaceModel.js";
 import { confirmAction } from "../core/confirm.js";
 import { notifyError } from "../core/notify.js";
 import { harnessDefaultsPanelHtml, mountHarnessDefaults } from "../core/harnessDefaults.js";
@@ -27,13 +27,15 @@ import { normalizeModelCatalog } from "../core/providerCatalog.js";
 import { forgetWorkspaceDefaults, workspaceDefaultsStorage } from "../core/workspaceDefaults.js";
 import { settingsSheetHtml } from "./settingsSheet.js";
 import { deviceModelsAddress, projectSettingsAddress, watchSettingsRecord, workspaceSettingsAddress } from "../core/settingsRecords.js";
-import { deleteCached } from "../core/localCache.js";
+import { deleteCached, subscribeCache } from "../core/localCache.js";
 import { uiAddress, watchUiState } from "../core/localUiState.js";
 import { fieldTraits } from "../core/fieldTraits.js";
 import { refreshGithubRepos } from "../core/githubRepos.js";
 import { attachRepoPicker, disposeRepoPickers } from "./repoPicker.js";
 import { upsertSessionRow } from "../core/sessionListCache.js";
-import { subscribeFeed } from "../core/taskFeed.js";
+import { changeWorkspaceSuspension, suspensionButtonHtml, suspensionErrorHtml, suspensionSpaceHtml } from "../core/workspaceSuspension.js";
+import { readWorkspaceSuspensionSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
+import { refreshFeed, subscribeFeed } from "../core/taskFeed.js";
 
 /** The defaults panel's own element ids. Distinct from the account page's
  *  `def`, because both panels can be in one document. */
@@ -124,9 +126,11 @@ const dangerZoneHtml = () => `
 const AVAILABILITY_FACTS = Object.freeze({
   locked: (row) => (typeof row?.locked === "boolean" ? row.locked : undefined),
   recoveryBlocked: (row) => (row?.status ? workspaceRecoveryBlocked(row) : undefined),
+  suspended: (row) => (row?.status ? workspaceSuspending(row) : undefined),
 });
 
-const deletionRefusal = ({ locked, recoveryBlocked }) => {
+const deletionRefusal = ({ locked, recoveryBlocked, suspended }) => {
+  if (suspended) return "Resume the workspace before deleting it";
   if (recoveryBlocked) return workspaceRecoveryText;
   return locked ? "Unlock the workspace to delete it" : "";
 };
@@ -134,18 +138,19 @@ const deletionRefusal = ({ locked, recoveryBlocked }) => {
 /** What the workspace's state allows here, and deletion's own progress. Feed
  * rows carry the current lock and status; the sheet's cached detail is the cold
  * fallback for whichever of them no feed row has said. */
-function mountAvailability(workspace, { sheet, deviceId }) {
+function mountAvailability(workspace, { sheet, deviceId, onWorkspace }) {
   const button = sheet.querySelector("#wsdelete");
-  const state = { locked: workspace.locked === true, recoveryBlocked: workspaceRecoveryBlocked(workspace), pending: false };
+  const state = { locked: workspace.locked === true, recoveryBlocked: workspaceRecoveryBlocked(workspace), suspended: workspaceSuspending(workspace), pending: false };
   const feedKnown = new Set();
   const refusal = () => deletionRefusal(state);
   const paint = () => {
     button.disabled = Boolean(refusal()) || state.pending;
     button.title = refusal();
     sheet.querySelector("#wsrecovery").hidden = !state.recoveryBlocked;
-    for (const controls of sheet.querySelectorAll("[data-record-controls]")) controls.disabled = state.recoveryBlocked;
+    for (const controls of sheet.querySelectorAll("[data-record-controls]")) controls.disabled = state.recoveryBlocked || state.suspended;
   };
   const take = (row, { fromFeed }) => {
+    onWorkspace(row, { fromFeed });
     for (const [fact, read] of Object.entries(AVAILABILITY_FACTS)) {
       const said = read(row);
       if (said === undefined || (!fromFeed && feedKnown.has(fact))) continue;
@@ -205,6 +210,7 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
       ${recordControlsHtml(directoriesHtml())}
       ${scopedCompactionEditorHtml({ scope: "workspace", prefix: "workspace-compaction" })}
       ${harnessDefaultsPanelHtml({ prefix: PREFIX, title: "Agent defaults here", blurb: DEFAULTS_BLURB })}
+      <section class="field" data-suspension-controls hidden></section>
       ${dangerZoneHtml()}`,
   });
   $("#scrim").classList.add("show");
@@ -213,7 +219,8 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
   });
   let disposeDirectories = () => {};
   let disposeCatalog = () => {};
-  const deletion = mountAvailability(workspace, { sheet, deviceId });
+  const suspension = mountSuspensionControls(sheet, workspace, deviceId, callRpc);
+  const deletion = mountAvailability(workspace, { sheet, deviceId, onWorkspace: suspension.take });
   const draft = { name: null, directory: emptyDirectoryDraft() };
   let draftRecord;
   const saveDraft = (debounced = false) => {
@@ -231,6 +238,7 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
     disposeDirectories();
     disposeCatalog();
     deletion.dispose();
+    suspension.dispose();
     closed = draftRecord.flush().catch(() => {});
     draftRecord.dispose({ flushPending: false });
     $("#scrim").classList.remove("show");
@@ -489,4 +497,49 @@ async function deleteWorkspace(workspace, { callRpc, close, onDeleted, storage, 
   } catch (thrown) {
     notifyError("Workspace deleted, but refreshing the list failed", thrown.message);
   }
+}
+
+
+function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
+  const host = sheet.querySelector("[data-suspension-controls]");
+  const abort = new AbortController();
+  let row = workspace;
+  let supported = false;
+  let fromCurrentFeed = false;
+  let pending = "";
+  let error;
+  const paint = () => {
+    const button = suspensionButtonHtml(row, supported, pending);
+    host.hidden = !button;
+    host.innerHTML = button ? `<h4>Workspace suspension</h4>${button}
+      ${suspensionSpaceHtml(row)}${suspensionErrorHtml(error)}` : "";
+  };
+  const read = async () => {
+    supported = await readWorkspaceSuspensionSupport(deviceId);
+    if (!abort.signal.aborted) paint();
+  };
+  const unwatchSupport = subscribeCache({ deviceId }, (address) => {
+    if (address?.kind === WORKSPACE_SIZE_SUPPORT_KIND) void read();
+  });
+  const take = (current, { fromFeed }) => {
+    if (!current || (fromCurrentFeed && !fromFeed)) return;
+    if (fromFeed) fromCurrentFeed = true;
+    row = { ...row, ...current, suspensionSize: current.suspension_size };
+    paint();
+  };
+  const progress = (label) => { pending = label; paint(); };
+  host.onclick = async (event) => {
+    if (!event.target.closest("[data-workspace-suspension]") || pending) return;
+    error = undefined;
+    try {
+      const outcome = await changeWorkspaceSuspension(callRpc, row, progress, abort.signal);
+      if (outcome) await refreshFeed(deviceId);
+    } catch (refusal) {
+      error = refusal;
+    } finally {
+      if (!abort.signal.aborted) progress("");
+    }
+  };
+  void read();
+  return { take, dispose() { abort.abort(); unwatchSupport(); } };
 }

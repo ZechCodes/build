@@ -189,7 +189,8 @@
   background:none; color:var(--secondary, var(--ink2)); cursor:pointer; }
 .row-action { display:grid; place-items:center; width:var(--row-action); padding:0; }
 .row-action svg { width:16px; height:16px; }
-.row-action[data-row-action=unsnooze] { color:var(--accent); }
+.row-action[data-row-action=unpin] svg { fill:currentColor; }
+.row-action:is([data-row-action=unsnooze], [data-row-action=unpin]) { color:var(--accent); }
 .row-action[aria-disabled=true] { opacity:.45; }
 .row-action[aria-expanded=true] { color:var(--text, var(--ink)); background:color-mix(in srgb, currentColor 12%, transparent); }
 .row-action:focus-visible, .row-answer:focus-visible { outline-offset:-2px; }
@@ -230,6 +231,10 @@
   .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-answer-act {
     width:calc(var(--row-actions-indent) + var(--row-action-pair));
   }
+  /* On a task offering Pin, Done and Close occupy the fourth and fifth slots. */
+  .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-answer-wide {
+    width:calc(var(--row-actions-indent) + 3 * var(--row-action-width));
+  }
   .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-answer-compact {
     width:calc(var(--row-actions-indent) + var(--row-action-width)); padding-inline:0;
     font-size:11px; letter-spacing:-.04em; white-space:normal; line-height:1.1;
@@ -259,6 +264,7 @@
 .conversation-quiet:has(> attention-pill[hidden]:only-child) { display:none; }
 :is(.conversation-row, .conversation-snapshot):has(.conversation-quiet > attention-pill[aria-hidden=true]) .conversation-name { grid-column:2; }
 .conversation-meta { grid-area:1 / 3; display:flex; align-items:center; gap:6px; }
+.conversation-meta .conversation-snooze { color:var(--dim); font-size:11px; line-height:1; font-weight:650; letter-spacing:.04em; }
 .conversation-count, .conversation-working { box-sizing:border-box; }
 .conversation-count { min-width:var(--bubble-size); height:var(--bubble-size); padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
   line-height:var(--bubble-size); text-align:center; font-variant-numeric:tabular-nums;

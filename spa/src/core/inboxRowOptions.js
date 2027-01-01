@@ -1,9 +1,10 @@
 // What an Inbox row offers on hover, focus or a long press (#639):
-// Notifications (Watch on a bridge without levels), Snooze or Unsnooze, Rename on a chat, Done
+// Notifications (Watch on a bridge without levels), Pin, Snooze, Rename on a chat, Done
 // and, on a task, Close.
 //
 // `support` says what the row's device serves, from the cache:
-// `{ snooze, completeChat, level, rename }`, where `level` is the level the row shows
+// `pin` is the shown boolean or null without support. `snooze`, `rename` and `completeChat`
+// are flags. `level` is the level the row shows
 // (core/levelChanges.js), or null where the device keeps none. An action an
 // older bridge does not serve is not offered.
 //
@@ -13,7 +14,7 @@
 // Pure: no DOM, no app imports.
 
 import { LEVEL_ICONS, LEVEL_LABELS, levelMenuGroup } from "./attentionLevel.js";
-import { ICON_BELL, ICON_BELL_OFF, ICON_CLOCK, ICON_PENCIL, ICON_SQUARE_CHECK, ICON_SQUARE_SLASH } from "./icons.js";
+import { ICON_BELL, ICON_BELL_OFF, ICON_CLOCK, ICON_INBOX_PIN, ICON_PENCIL, ICON_SQUARE_CHECK, ICON_SQUARE_SLASH } from "./icons.js";
 import { SNOOZE_PRESETS, snoozeActive, snoozeLabel } from "./snooze.js";
 
 const SNOOZE_PREFIX = "snooze:";
@@ -38,6 +39,11 @@ const levelOption = (level) => ({ id: "notifications", label: "Notifications", i
 function notificationOptions(row, kind, { level }, now) {
   if (level) return [levelOption(level)];
   return kind.watches(row) ? [watchOption(row, now)] : [];
+}
+
+function pinOptions({ pin }) {
+  if (typeof pin !== "boolean") return [];
+  return [{ id: pin ? "unpin" : "pin", label: pin ? "Unpin" : "Pin", icon: ICON_INBOX_PIN }];
 }
 
 const SNOOZE = Object.freeze({
@@ -71,6 +77,7 @@ export function inboxRowOptions(row, support, now = Date.now()) {
   const kind = KINDS[row.kind] || KINDS.chat;
   return [
     ...notificationOptions(row, kind, support, now),
+    ...pinOptions(support),
     ...snoozeOptions(row, support, now),
     ...(row.kind === "chat" && support.rename ? [RENAME] : []),
     ...kind.endings(row, support),

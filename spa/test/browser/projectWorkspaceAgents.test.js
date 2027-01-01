@@ -1004,7 +1004,7 @@ it("renames a project worker and the coordinator in their own chats and the Agen
       const call = window.__workerCall;
       window.__workerCall = async (method, params) => {
         const reply = await call(method, params);
-        if (method === "session.hello") return { ...reply, api_version: "3.92.0", capabilities: [...reply.capabilities, "agent.rename"] };
+        if (method === "session.hello") return { ...reply, api_version: "3.93.0", capabilities: [...reply.capabilities, "agent.rename"] };
         if (method !== "agent.rename") return reply;
         return { agent_id: params.agent_id, name: params.name };
       };

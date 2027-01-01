@@ -38,6 +38,10 @@ async function mount(over = {}, timeline = SAID) {
     if (method === "tasks.get") return Promise.resolve({ task: serverTask, timeline });
     if (method === "tasks.attachment") return answerAttachment(params);
     if (method === "tasks.set_level") return answerLevel(params);
+    if (method === "tasks.set_inbox_pin") {
+      serverTask = { ...serverTask, inbox_pinned_at: params.pinned ? new Date().toISOString() : null };
+      return Promise.resolve({ task: serverTask });
+    }
     return method === "tasks.update" ? answerUpdate(params) : Promise.resolve({});
   });
   chat = mountTaskChat(host, {
@@ -190,6 +194,41 @@ it("writes nothing while the project is archived", async () => {
   expect(status()).toBe("Status: In progress");
   expect(taskAction(host, "edit-body")).toBeNull();
   expect(updates()).toEqual([]);
+});
+
+it("shares the chat pin with an open task menu in both directions and removes it on downgrade", async () => {
+  const { rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js");
+  const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
+  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+  await mount({ status: "done" });
+  adoptDeviceSession({ deviceId, call });
+  const beside = document.body.appendChild(document.createElement("div"));
+  const page = mountTaskPage(beside, { deviceId, projectId, taskId, projectKey, callRpc: call, feed: () => ({}), catalog: () => ({ providers: [] }) });
+  const button = () => query("[data-inbox-pin]");
+  const option = () => taskAction(beside, "inbox-pin");
+  try {
+    await vi.waitFor(() => expect(taskAction(beside, "info")).toBeTruthy());
+    expect([button(), option()]).toEqual([null, null]);
+    await rememberDeviceMethodSupport(deviceId, ["inbox.pin"]);
+    await vi.waitFor(() => expect(button()?.title).toBe("Pin to Inbox"));
+    beside.querySelector("[data-task-more]").click();
+    expect(option().textContent.trim()).toBe("Pin");
+    option().focus();
+    button().click();
+    expect(button().getAttribute("aria-pressed")).toBe("true");
+    expect(button().title).toBe("Unpin from Inbox");
+    expect(option().textContent.trim()).toBe("Unpin");
+    expect(document.activeElement).toBe(option());
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.set_inbox_pin", { task_id: taskId, pinned: true }));
+    option().click();
+    expect(button().getAttribute("aria-pressed")).toBe("false");
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.set_inbox_pin", { task_id: taskId, pinned: false }));
+    await vi.waitFor(async () => expect((await cache.readTaskRecord(deviceId, projectId, taskId)).task.inbox_pinned_at).toBeFalsy());
+    await rememberDeviceMethodSupport(deviceId, []);
+    await vi.waitFor(() => expect([button(), option()]).toEqual([null, null]));
+  } finally {
+    page.dispose();
+  }
 });
 
 describe("the task's level (#506)", () => {

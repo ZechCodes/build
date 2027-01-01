@@ -734,3 +734,36 @@ fn user_rename_does_not_reclaim_a_name_taken_while_overridden() {
     );
     assert!(state.claim_agent_name_request(&owner, &first));
 }
+
+#[test]
+fn user_rename_leaves_a_suspended_workspace_asleep() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, repo) = init_repo();
+    let mut state = super::project_agent::rooted(tmp.path());
+    let project = added_project(&mut state, &repo);
+    let id = workspace(&mut state, &project, "parked");
+    let checkout = state.workspaces.get(&id).unwrap().directories[0]
+        .path
+        .clone();
+    let params = json!({ "workspace_id": id });
+    let ensured = state.handle(req("workspace.ensure_conversation", params.clone()));
+    let owner = ensured["result"]["run_id"].as_str().unwrap();
+    let added = state.handle(req("agent.add", json!({ "entity_id": owner })));
+    let agent = added["result"]["agent"]["id"].as_str().unwrap();
+    let suspended = state.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    assert!(!checkout.exists());
+
+    let mut expected = listed(&mut state, owner, agent);
+    let saved = rename(&mut state, owner, agent, "Parked work");
+    assert_eq!(saved["ok"], true, "{saved}");
+    expected["name"] = json!("Parked work");
+    assert_eq!(listed(&mut state, owner, agent), expected);
+    assert!(state.workspaces.get(&id).unwrap().suspension.is_some());
+    assert!(!checkout.exists());
+    assert!(state.take_pending_turns().is_empty());
+
+    let resumed = state.handle(req("workspace.resume", params));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(listed(&mut state, owner, agent)["name"], "Parked work");
+}

@@ -171,7 +171,10 @@ function automaticSelection(device, options, issuerReason, history, encryptedOnl
   const https = ready.filter((row) => row.kind === "http").map((row) => selectionFor(device, row));
   const rtc = ready.some((row) => row.id === "webrtc") ? webrtcSelection : null;
   if (ready.length) {
-    return history && https.length ? history.plan(device, https, rtc) : automaticPlan(https, rtc);
+    const plan = history && https.length ? history.plan(device, https, rtc) : automaticPlan(https, rtc);
+    // A live plan may keep its old key when a sibling joins and wins a retry.
+    // A stricter policy must still retire that attempt, even across tabs.
+    return encryptedOnly ? { ...plan, automaticKey: encryptedAutomatic + plan.automaticKey } : plan;
   }
   if (encryptedOnly) return hold("no_encrypted_connection");
   if (options.some((row) => row.state === "ready")) return hold("choose_connection");

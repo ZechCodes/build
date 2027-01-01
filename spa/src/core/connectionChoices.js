@@ -10,7 +10,7 @@ import { uiAddress, updateUiState } from "./localUiState.js";
 
 export const automatic = Object.freeze({ id: "automatic" });
 // Never authorize an unmarked route while the account's saved choice is unknown.
-export const restoringChoice = Object.freeze(choiceForOption({ ...automatic, encryptedOnly: true }));
+export const restoringChoice = Object.freeze({ id: "unavailable" });
 export function pairingOf(device) {
   const keys = [device.fingerprint, device.transport_public_key_b64];
   // Keep the old key on older issuers. Never carry it to a new generation.
@@ -54,7 +54,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   const initial = App.deviceTransportPolicy && App.deviceTransportPolicy.accountId !== accountId ? [] : App.devices;
   const writer = randomToken();
   let saved = new Map();
-  let loaded = false;
+  let state = "loading";
   let stop;
   let generation = 0;
   let latestRead;
@@ -64,17 +64,31 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       read = latestRead;
       await read;
     } while (read !== latestRead);
+    if (state === "failed") throw httpFailure("busy");
   };
   const notifyRemote = (remote) => {
     for (const row of remote) {
       for (const listener of listeners) listener(row.deviceId);
     }
   };
+  const readChoices = async (request, notify) => {
+    try {
+      const stored = await readUiRecord(address, { strict: true });
+      return new Map(rows(stored?.value).map((row) => [row.deviceId, row]));
+    } catch (error) {
+      if (!current() || request !== generation) return;
+      if (!notify) throw error;
+      // The change may restrict a device with no previously saved row.
+      // Retire old attempts even if the new policy cannot yet be read.
+      state = "failed";
+      announce();
+      notifyRemote(App.devices.map(({ id }) => ({ deviceId: id })));
+    }
+  };
   const refresh = async (notify = true) => {
     const request = ++generation;
-    const value = (await readUiRecord(address, { strict: true }))?.value;
-    if (!current() || request !== generation) return;
-    const next = new Map(rows(value).map((row) => [row.deviceId, row]));
+    const next = await readChoices(request, notify);
+    if (!next || !current() || request !== generation) return;
     // Local changes are already handled by chooseDeviceTransport, which
     // may be carrying a prepared discovery grant. Never start a second dial.
     const remote = notify ? [...next.values()].filter((row) =>
@@ -84,7 +98,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       if (!current() || request !== generation) return;
     }
     saved = next;
-    loaded = true;
+    state = "ready";
     if (notify) announce();
     notifyRemote(remote);
   };
@@ -115,10 +129,11 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   }
   return {
     restore, close: () => stop?.(),
+    get failed() { return state === "failed"; },
     forDevice(device) {
-      if (!loaded) return restoringChoice;
+      if (state !== "ready") return restoringChoice;
       const row = saved.get(device.id);
-      return row?.pairing === pairingOf(device) ? row.choice ?? automatic : automatic;
+      return row?.pairing === pairingOf(device) ? row.choice ?? restoringChoice : automatic;
     },
     save(device, choice, active) {
       return change(device.id, { deviceId: device.id, pairing: pairingOf(device), choice, writer }, active);

@@ -157,7 +157,7 @@ export const httpRecoveryCandidates = (devices) => httpRecoveryDevices(devices, 
 export async function restoreHttpConnections() {
   const accountId = writeAccountId();
   if (!accountId) return;
-  if (runtime?.accountId === accountId && runtime.epoch === App.accountEpoch) return runtime.ready;
+  if (runtime?.accountId === accountId && runtime.epoch === App.accountEpoch && !runtime.choices.failed) return runtime.ready;
   resetHttpConnections();
   const epoch = App.accountEpoch;
   let held;
@@ -178,7 +178,12 @@ export async function restoreHttpConnections() {
     void readTerminalModes(held).then(() => { if (current()) announce(); });
   });
   held.ready = Promise.all([preferences.restore().then(held.choices.restore), readTerminalModes(held), held.history.restore()]);
-  await held.ready;
+  try {
+    await held.ready;
+  } catch (error) {
+    if (current()) resetHttpConnections();
+    throw error;
+  }
   if (current()) announce();
 }
 

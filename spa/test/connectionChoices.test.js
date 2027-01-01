@@ -457,3 +457,64 @@ it("keeps HTTP out of the dial plan while the saved restriction is loading", asy
   await restoring;
   expect(read().encryptedOnly).toBe(true);
 });
+
+it.each(["local", "remote"])("retires a tunnel that won a retry under the original WebRTC-only key (%s switch)", async (tab) => {
+  const { rememberAutomaticRoute, chooseAutomaticRoute } = await import("../src/core/httpConnections.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  const paired = { ...personal, pairing_generation: "a".repeat(64) };
+  App.devices = [paired];
+  await restoreHttpConnections();
+  const initial = deviceTransportFor(id);
+  await rememberAutomaticRoute(id, initial);
+  App.devices = [{ ...paired, transport: { ...hosted.transport, build_webrtc: true } }];
+  const plan = deviceTransportFor(id);
+  expect(plan.automaticKey).toBe(initial.automaticKey);
+  chooseAutomaticRoute(id, plan, plan.automaticRoutes.find(route => route.source === "hosted"));
+  const active = deviceTransportFor(id);
+  expect(active.source).toBe("hosted");
+  if (tab === "local") {
+    await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
+  } else {
+    const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+    await writeUiRecord(address, [{ deviceId: id, pairing: pairingOf(paired), writer: "other", choice: { id: "automatic-e2ee" } }]);
+    await vi.waitFor(() => expect(read().encryptedOnly).toBe(true));
+  }
+  expect(deviceTransportFor(id).kind).toBe("webrtc");
+  expect(deviceTransportFor(id).automaticKey).not.toBe(active.automaticKey);
+});
+
+it("stops a default tunnel on a failed settings reread, then restores the saved restriction", async () => {
+  const store = await import("../src/core/localUiStore.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  const { onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  await restoreHttpConnections();
+  App.devices = [hosted];
+  expect(deviceTransportFor(id).source).toBe("hosted");
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const changed = vi.fn(() => deviceTransportFor(id).kind);
+  const stop = onConnectionChoicesChanged(changed);
+  const spy = vi.spyOn(store, "readUiRecord").mockRejectedValueOnce(new Error("store unavailable"));
+  try {
+    await writeUiRecord(address, [{ deviceId: id, pairing: pairingOf(hosted), writer: "other", choice: { id: "automatic-e2ee" } }]);
+    await vi.waitFor(() => expect(changed).toHaveReturnedWith("blocked"));
+    await restoreHttpConnections();
+    expect(read()).toMatchObject({ encryptedOnly: true, selection: { kind: "blocked" } });
+  } finally { spy.mockRestore(); stop(); }
+});
+
+it("retries a failed first settings read without overriding a saved pin", async () => {
+  const store = await import("../src/core/localUiStore.js");
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  resetHttpConnections();
+  const original = store.readUiRecord;
+  const spy = vi.spyOn(store, "readUiRecord");
+  spy.mockImplementation((address, options) => options?.strict ? Promise.reject(new Error("unavailable")) : original(address, options));
+  try {
+    await expect(restoreHttpConnections()).rejects.toThrow("unavailable");
+    expect(deviceTransportFor(id).kind).toBe("blocked");
+  } finally { spy.mockRestore(); }
+  await restoreHttpConnections();
+  expect(read().selectedId).toBe("personal");
+});

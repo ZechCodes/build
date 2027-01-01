@@ -1174,6 +1174,9 @@ fn suspension_reloads_remote_tracking_refs_from_source_without_pinning_fetched_w
         &["branch", "--set-upstream-to=origin/fetched-only"],
     );
     git_in(&checkout, &["pack-refs", "--all"]);
+    assert!(fs::read_to_string(checkout.join(".git/packed-refs"))
+        .unwrap()
+        .contains("refs/remotes/origin/fetched-only"));
     git_in(
         &checkout,
         &["update-ref", "refs/remotes/origin/loose", &fetched],
@@ -1204,6 +1207,11 @@ fn suspension_reloads_remote_tracking_refs_from_source_without_pinning_fetched_w
         .join(".git/logs/refs/remotes/origin/fetched-only")
         .exists());
 
+    assert!(
+        crate::git_process::run_git(&checkout, &["status", "--porcelain"])
+            .unwrap()
+            .is_empty()
+    );
     git_in(&checkout, &["fetch", "origin"]);
     assert_eq!(rev(&checkout, "crash@{upstream}"), fetched);
     assert_eq!(rev(&source, "origin/main"), source_tip);
@@ -1243,4 +1251,29 @@ fn suspension_still_refuses_uncovered_tags_and_other_named_refs() {
         assert_eq!(rev(&checkout, name), fetched);
     }
     assert!(!has(&source, &fetched));
+}
+
+#[test]
+fn suspension_rolls_back_when_the_remote_tracking_snapshot_changes_during_staging() {
+    let f = Fixture::new();
+    let (source, checkout, before) = fetched_workspace(&f);
+    let origin = f._temp.path().join("origin");
+    git_in(
+        &origin,
+        &["commit", "--allow-empty", "-m", "Fetch races inspection"],
+    );
+    GAP.with(|gap| {
+        *gap.borrow_mut() = Some(Box::new(|path| git_in(path, &["fetch", "origin"])));
+    });
+
+    let error = try_suspend(&f).unwrap_err();
+    assert!(
+        error.contains("Git refs changed during suspension"),
+        "{error}"
+    );
+    let after = rev(&origin, "main");
+    assert_ne!(after, before);
+    assert_eq!(rev(&checkout, "origin/main"), after);
+    assert!(!has(&source, &after));
+    assert!(f.read_after_restart().suspension.is_none());
 }

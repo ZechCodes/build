@@ -10,8 +10,9 @@ for (const [layout, width] of [["desktop", 1280], ["phone", 390]]) {
       expect(await rename.count()).toBe(0);
       await page.evaluate(() => window.__layoutModules.cache.writeCached({
         deviceId: "menu-device", entityId: "", kind: "device-method-support",
-      }, { methods: ["agent.rename"] }));
+      }, { methods: ["inbox.pin", "agent.rename"] }));
       await rename.waitFor({ state: "attached", timeout: 4000 });
+      await page.locator("[data-inbox-pin]:visible").first().waitFor({ timeout: 4000 });
       for (const theme of ["light", "dark"]) {
         await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
         await page.locator(".rail-surface-menu .caret").click();

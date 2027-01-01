@@ -65,6 +65,7 @@ impl ValidatedBoundary {
         if file_id(child.as_raw_fd())?.inode != inode {
             return Err(refused());
         }
+        let mode = (mode & 0o7777) as rustix::fs::RawMode;
         rustix::fs::fchmod(&child, rustix::fs::Mode::from_bits_truncate(mode))?;
         sync_directory(&child)
     }

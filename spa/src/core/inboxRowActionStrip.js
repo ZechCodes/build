@@ -8,6 +8,8 @@ const WORDS = Object.freeze({
   notifications: (name) => `Notifications for ${name}`,
   watch: (name) => `Watch ${name}`,
   unwatch: (name) => `Stop watching ${name}`,
+  pin: (name) => `Pin ${name} to Inbox`,
+  unpin: (name) => `Unpin ${name} from Inbox`,
   snooze: (name) => `Snooze ${name}`,
   unsnooze: (name) => `Unsnooze ${name}`,
   done: (name) => `Mark ${name} done`,
@@ -33,11 +35,13 @@ export const stripHtml = (name, buttons) => `<div class="row-actions" role="grou
 /** While a strip asks, it shows the answer that acts and Cancel. Cancel
  *  covers the pressed icon's slot so a double press changes nothing.
  *  An unavailable action says why instead. */
-function confirmationHtml({ confirm, disabled, description }, secondSlot) {
+function confirmationHtml(asked, actions) {
+  const { confirm, disabled, description } = asked;
   if (disabled) return `<span class="row-actions-reason" role="status">${esc(description)}</span>
     <button type="button" class="row-answer" data-row-action="cancel" aria-description="${esc(description)}">OK</button>`;
-  const compact = secondSlot ? " row-answer-compact" : "";
-  return `<button type="button" class="row-answer row-answer-act${compact}" data-row-action="confirm">${esc(confirm)}</button>
+  const compact = asked === actions[1] ? " row-answer-compact" : "";
+  const wide = actions.length > 4 ? " row-answer-wide" : "";
+  return `<button type="button" class="row-answer row-answer-act${compact}${wide}" data-row-action="confirm">${esc(confirm)}</button>
     <button type="button" class="row-answer" data-row-action="cancel">Cancel</button>`;
 }
 
@@ -46,5 +50,5 @@ function confirmationHtml({ confirm, disabled, description }, secondSlot) {
 export function rowActionsHtml({ name, actions, asking }) {
   if (!actions.length) return "";
   const asked = actions.find(({ id }) => id === asking);
-  return stripHtml(name, asked ? confirmationHtml(asked, asked === actions[1]) : actions.map((action) => buttonHtml(action, name)).join(""));
+  return stripHtml(name, asked ? confirmationHtml(asked, actions) : actions.map((action) => buttonHtml(action, name)).join(""));
 }

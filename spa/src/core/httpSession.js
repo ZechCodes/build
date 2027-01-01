@@ -15,6 +15,7 @@ const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
 // Older bridges predate these operations.
 const legacyOptionalOperations = [
+  "conversation_set_inbox_pin", "tasks_set_inbox_pin",
   "workspace_resume", "workspace_suspend", "workspace_set_auto_suspend",
   "connections_setup",
   taskSecretDetailOperation, ...managementOperations,

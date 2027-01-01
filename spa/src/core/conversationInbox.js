@@ -163,12 +163,12 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
-    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey, engagedKey: engagedInboxRow(list),
+    const options = { expanded: new Set(expanded).add("pinned"), ...filters, now: shell.now ?? Date.now(), activeKey, engagedKey: engagedInboxRow(list),
       unlisted: nothingListed(feed, devices, filters.deviceIds) };
     const status = grouping.project(rows, options);
     const projection = face === "projects"
       ? projectProjection(status, feed.projects, projects, shell, options)
-      : { result: status, options, headingAlerts: foldedAlerts(status.groups, expanded) };
+      : { result: status, options, headingAlerts: foldedAlerts(status.groups, options.expanded) };
     const { result, metadata, headingAlerts } = projection;
     const deviceIds = devices.map((device) => device.id);
     const everyAlert = alertsOnDevices(deviceIds);
@@ -216,8 +216,9 @@ function projectProjection(status, catalog, projects, shell, options) {
   const cached = new Map(listed.map(project => [project.projectKey, project]));
   const metadata = new Map();
   const headingAlerts = new Map();
-  const expanded = new Set();
+  const expanded = new Set(["pinned"]);
   for (const [id, groupRows] of Object.entries(result.groups)) {
+    if (id === "pinned") continue;
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     metadata.set(id, { projectKey, label: projectGroupLabel(project, groupRows), device: project?.shownDevice || "", actions: Boolean(project) });

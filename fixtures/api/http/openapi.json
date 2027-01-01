@@ -4638,6 +4638,130 @@
         }
       }
     },
+    "/v1/entities/{entity_id}/conversation-inbox-pin": {
+      "put": {
+        "operationId": "conversation_set_inbox_pin",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to conversation.set_inbox_pin. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "conversation.set_inbox_pin",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/thread.rs",
+          "params": "ConversationSetInboxPinParams",
+          "result": "ConversationInboxPin",
+          "fixture": "fixtures/api/v1/conversation.set_inbox_pin.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "agent_id": "agent-2",
+                "pinned": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "agent_id": "agent-2",
+                        "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/entities/{entity_id}/conversation-level": {
       "put": {
         "operationId": "conversation_set_level",
@@ -19496,7 +19620,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.92.0",
+                        "api_version": "3.93.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -19553,6 +19677,7 @@
                           "connections.setup",
                           "conversation.complete",
                           "conversation.reset",
+                          "conversation.set_inbox_pin",
                           "conversation.set_level",
                           "conversation.settings",
                           "conversation.snooze",
@@ -19622,6 +19747,7 @@
                           "harnesses.refresh",
                           "inbox.completeChat",
                           "inbox.messageFacts",
+                          "inbox.pin",
                           "inbox.snooze",
                           "messages.context",
                           "messages.fromAgent",
@@ -19776,6 +19902,7 @@
                           "tasks.reviewComments",
                           "tasks.secretAttachments",
                           "tasks.secretDetail",
+                          "tasks.set_inbox_pin",
                           "tasks.set_level",
                           "tasks.snooze",
                           "tasks.stalled",
@@ -28442,6 +28569,175 @@
                         "next_cursor": null,
                         "timeline_incarnation": "incarnation-example",
                         "timeline_read_through": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/tasks/{task_id}/inbox-pin": {
+      "put": {
+        "operationId": "tasks_set_inbox_pin",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to tasks.set_inbox_pin. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "tasks.set_inbox_pin",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/tasks.rs",
+          "params": "TasksSetInboxPinParams",
+          "result": "TaskAnswer",
+          "fixture": "fixtures/api/v1/tasks.set_inbox_pin.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "pinned": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "task": {
+                          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                          "project_id": "proj-1",
+                          "number": 12,
+                          "title": "Kanban drag does not persist",
+                          "body": "Dragging a card to In review puts it back on the next paint.",
+                          "state": "open",
+                          "status": "in_progress",
+                          "labels": [
+                            "bug",
+                            "ui"
+                          ],
+                          "priority": "high",
+                          "assignee": {
+                            "kind": "agent",
+                            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          },
+                          "links": {
+                            "workspace_ids": [
+                              "ws-3f2a91c4"
+                            ],
+                            "branches": [
+                              "build/tasks-board"
+                            ],
+                            "commits": [
+                              "c8381faa9b1d4e6f2a0c7b5e3d8f1a2c4b6d8e0f"
+                            ],
+                            "conversation_ids": [
+                              "run-5d90b1e7"
+                            ],
+                            "parent_task_id": null
+                          },
+                          "trackers": [
+                            "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          ],
+                          "identities": {},
+                          "attachments": [],
+                          "created_by": {
+                            "kind": "user"
+                          },
+                          "created_at": "2026-09-19T09:00:00Z",
+                          "updated_at": "2026-09-19T10:12:00Z",
+                          "closed_at": null,
+                          "watched": true,
+                          "read_through": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C50",
+                          "watch_started_after": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C51",
+                          "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
+                        }
                       }
                     }
                   }

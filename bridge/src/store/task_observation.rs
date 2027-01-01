@@ -204,9 +204,11 @@ impl ReadTransaction<'_> {
         })
     }
 
-    /// A task the user does not follow still has a row while an ask on it waits.
+    /// An unfollowed task can still be pinned or have an unanswered question.
     fn may_have_an_inbox_row(&self, task: &Task) -> Result<bool, StoreError> {
-        Ok(task.watched || self.users_alerts_on_task(&task.id)? > 0)
+        Ok(task.inbox_pinned_at.is_some()
+            || task.watched
+            || self.users_alerts_on_task(&task.id)? > 0)
     }
 
     fn parent_digest(&self, task: &Task) -> Result<Option<ParentDigest>, StoreError> {

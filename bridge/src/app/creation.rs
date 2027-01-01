@@ -387,7 +387,38 @@ fn validate_continuation(
     }
     Ok(())
 }
+/// Held by operation from creation through terminal recording, including
+/// recovery. The project may be visible before the agent step has run.
+#[derive(Default)]
+pub(in crate::app) struct ProjectClaims {
+    sources: Vec<super::projects::SourceDirectoryLease>,
+    initial_agent: Option<(String, Value)>,
+}
+
 impl AppState {
+    fn hold_creation_agent(&mut self, record: &MutationRecord) {
+        let (Some(owner), Some(key), Some(choice)) = (
+            record.execution["source_owner"].as_str(),
+            record.execution["project_key"].as_str(),
+            execution::project_agent_params(record),
+        ) else {
+            return;
+        };
+        self.project_creation_claims
+            .entry(owner.to_owned())
+            .or_default()
+            .initial_agent = Some((key.to_owned(), choice.clone()));
+    }
+
+    pub(in crate::app) fn pending_project_agent(&self, key: &str) -> Option<(&str, &Value)> {
+        self.project_creation_claims
+            .iter()
+            .find_map(|(operation, claims)| {
+                let (project_key, choice) = claims.initial_agent.as_ref()?;
+                (key == project_key).then_some((operation.as_str(), choice))
+            })
+    }
+
     pub(in crate::app) fn refuse_pending_creation(&self, project_id: &str) -> Result<(), String> {
         let Some(project) = self.projects.get(project_id) else {
             return Ok(());
@@ -451,7 +482,7 @@ impl AppState {
     }
     pub(in crate::app) fn release_creation_workspace(&mut self, evidence: &Value) {
         if let Some(owner) = evidence["source_owner"].as_str() {
-            self.creation_source_claims.remove(owner);
+            self.project_creation_claims.remove(owner);
         }
         if let Some(id) = evidence["workspace"]["id"].as_str() {
             self.workspace_claims.release_creation(id);

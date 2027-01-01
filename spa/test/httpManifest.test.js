@@ -7,7 +7,7 @@ import { createHttpRoutes } from "../src/core/httpRoutes.js";
 describe("reviewed REST manifest consumption", () => {
   it("pins the generated manifest bytes and exact operation IDs", () => {
     const bytes = readFileSync(new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("653d897824ca4a45946c4c60669c254273ce2731e253da68707c3e9a428c5242");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe("2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede");
     expect(manifest.operations.find(({ method }) => method === "models.list")).toMatchObject({
       operationId: "models_list", contract: { params: "ModelsListParams" },
     });
@@ -24,7 +24,8 @@ describe("reviewed REST manifest consumption", () => {
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"]));
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["workspace_resume", "workspace_suspend", "workspace_set_auto_suspend"]));
     // Terminal WSS mounts separately. Its descriptor does not add REST operation IDs.
-    expect(manifest.operations).toHaveLength(226);
+    expect(manifest.operations).toHaveLength(228);
+    expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["conversation_set_inbox_pin", "tasks_set_inbox_pin", "workspace_suspend", "workspace_resume"]));
     expect(createHttpRoutes(manifest).operationIds()).toEqual(expect.arrayContaining(["alerts_snooze", "alerts_unsnooze"]));
     for (const operation of ["environment_delete", "project_rename", "environment_rename", "environment_add_source", "environment_remove_source", "environment_update_source", "environment_sync_source", "environment_set_isolation", "environment_create_project", "environment_create", "environment_discard_unused", "project_archive", "project_restore", "environment_list", "tasks_review_snapshot", "tasks_review_act", "tasks_review_complete", "sync_head", "sync_snapshot", "sync_changes", "secrets_create", "secrets_list", "secrets_revoke", "secrets_audit"]) {
       expect(createHttpRoutes(manifest).operationIds()).toContain(operation);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountProjectAgentPicker, projectAgentParams } from "../src/core/projectAgentPicker.js";
 
 const catalog = {
@@ -16,6 +16,8 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="picker" data-project-agent-picker></div>';
   host = document.querySelector("#picker");
 });
+
+afterEach(() => { host.remove(); });
 
 const trigger = () => host.querySelector("[aria-expanded]");
 const harnesses = () => [...host.querySelectorAll("[data-agent-picker-provider]")];
@@ -153,4 +155,42 @@ it("omits defaults and clamps options against the startable device catalog", () 
   expect(projectAgentParams(catalog, { provider: "codex", model: "unavailable", effort: "high" })).toEqual({ provider: "codex" });
   expect(projectAgentParams(catalog, { provider: "claude_adk", model: "sonnet", effort: "high" })).toEqual({ provider: "claude_adk", model: "sonnet" });
   expect(projectAgentParams(catalog, { provider: "", model: "sol", effort: "high" }, { provider: "codex" })).toEqual({ model: "sol", effort: "high" });
+});
+
+it("names and selects the harness immediately in New project, resetting the model and effort", () => {
+  const onChange = vi.fn();
+  mountProjectAgentPicker(host, { catalog, defaultChoice: { provider: "codex", model: "sol", effort: "high" }, projectOnly: true, onChange });
+  trigger().click();
+  expect(labels(harnesses())).toEqual(["Claude Code", "Codex TUI"]);
+  expect(harnesses()[1].getAttribute("aria-pressed")).toBe("true");
+  expect(models()[1].getAttribute("aria-pressed")).toBe("true");
+  harnesses()[0].click();
+  expect(onChange).toHaveBeenCalledWith({provider:"claude_adk",model:"",effort:""});
+  expect(trigger().textContent).toContain("Claude Code · Default");
+  expect(harnesses()[0].getAttribute("aria-pressed")).toBe("true");
+  expect(models()[0].getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector("select")).toBeNull();
+});
+
+it("shows the device's exact project harness even when its normal agent mode differs", () => {
+  const defaultChoice={provider:"codex",model:"sol",effort:"low"};
+  const both={...catalog, agent_modes:{codex:"headless"},providers:[...catalog.providers,
+    {id:"codex_app_server",installed:true,models:[{id:"astra",label:"Astra"}]}]};
+  mountProjectAgentPicker(host,{catalog:both,defaultChoice,projectOnly:true});
+  trigger().click();
+  expect(labels(harnesses())).toEqual(["Claude Code","Codex TUI","Codex"]);
+  expect(labels(models())).toEqual(["Default","Sol"]);
+  expect(document.activeElement.dataset.agentPickerProvider).toBe("codex");
+});
+
+it("keeps a missing project harness separate from the models of another one", () => {
+  const defaultChoice = { provider: "pi", model: "sonnet", effort: "" };
+  mountProjectAgentPicker(host, { catalog, defaultChoice, projectOnly: true });
+  expect(trigger().textContent).toContain("sonnet");
+  trigger().click();
+  expect(models()).toHaveLength(0);
+  expect(host.querySelector(".project-agent-picker-models").textContent).toMatch(/choose a harness/i);
+  harnesses()[0].click();
+  expect(labels(models())).toEqual(["Default", "Sonnet"]);
+  expect(trigger().textContent).toContain("Claude Code · Default");
 });

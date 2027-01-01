@@ -1,3 +1,4 @@
+import { loadVoiceSocket } from "./appChunks.js";
 import { nativeVoiceApi, voiceProofBrowser } from "../config.js";
 import { voiceSelectionFields } from "./voiceAgent/serviceIdentity.js";
 import { httpFailure } from "./httpEndpoint.js";
@@ -117,7 +118,7 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
   }
 
   async function dial(held, options, { signal, isCurrent, release }) {
-    const { attachVoiceSocket } = await import("./voiceAgent/wss.js");
+    const { attachVoiceSocket } = await loadVoiceSocket();
     if (!isCurrent()) throw httpFailure("scope_ended");
     const support = voiceOpeningSupport(held);
     const selected = voiceSelectionFields(options.selection, api.voiceServiceSelection === 1 ? support : { model: support?.model },

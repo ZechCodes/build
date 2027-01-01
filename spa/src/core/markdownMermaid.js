@@ -1,5 +1,8 @@
 // Progressive enhancement of renderer-owned fences. The synchronous markdown
 // entry point stays escape-first and the source remains available on failure.
+import { defineChunk } from "./loadChunk.js";
+
+const loadRenderer = defineChunk("mermaidRenderer", () => import("./mermaidRenderer.js"));
 const SELECTOR = ".md-mermaid";
 const themeOf = (doc) => doc.documentElement.dataset.theme === "dark" ? "dark" : "light";
 const sourceOf = (block) => block.querySelector(":scope > pre > code")?.textContent;
@@ -21,7 +24,7 @@ function blocksIn(node) {
   return [...(node.matches(SELECTOR) ? [node] : []), ...node.querySelectorAll(SELECTOR)];
 }
 
-export function installMarkdownMermaid(root = document, { load = () => import("./mermaidRenderer.js") } = {}) {
+export function installMarkdownMermaid(root = document, { load = loadRenderer } = {}) {
   const doc = root.ownerDocument || root;
   const states = new WeakMap();
   let disposed = false;

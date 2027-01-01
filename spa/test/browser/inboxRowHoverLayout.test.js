@@ -153,7 +153,11 @@ it.each([
   if (wide) await page.addStyleTag({ content: ".row-answer { font-family:monospace; }" });
   expect((await page.locator("#inbox-rail").boundingBox()).width).toBe(272);
   const row = rowNamed(page, "Fix inbox ordering on devices with long project names");
-  if (!snooze) {
+  if (snooze) {
+    await page.evaluate(() => window.__layoutModules.cache.writeCached(
+      { kind: "device-method-support", deviceId: "device", entityId: "" }, { methods: ["inbox.pin", "inbox.snooze"] }));
+    await rowAction(row, "pin").waitFor({ state: "attached", timeout: 3000 });
+  } else {
     await page.evaluate(() => window.__layoutModules.cache.writeCached(
       { kind: "device-method-support", deviceId: "device", entityId: "" }, { methods: [] }));
     await rowAction(row, "snooze").waitFor({ state: "detached" });

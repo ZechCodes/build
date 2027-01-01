@@ -1,0 +1,19 @@
+{
+  "method": "conversation.set_inbox_pin",
+  "since": "3.92.0",
+  "params": {
+    "entity_id": "run-7",
+    "agent_id": "agent-2",
+    "pinned": true
+  },
+  "result": {
+    "agent_id": "agent-2",
+    "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "conflict",
+    "internal"
+  ]
+}

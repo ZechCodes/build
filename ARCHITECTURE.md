@@ -2966,10 +2966,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.92.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.92.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for
+  `3.93.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.93.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for
   older HTTP openings. The workspace row and bridge settings expose their
   respective suspension preferences as optional fields.
+  3.92.0 adds `inbox.pin`, `conversation.set_inbox_pin` and `tasks.set_inbox_pin`
+  (#948). Older HTTP Openings can omit both pin operations.
   3.91.0 adds workspace suspension and resume (#2196).
   3.90.0 adds `connections.setup` for owner-authorized HTTPS edits.
   3.89.0 adds optional `cpu_temperature` and `cpu_clock` to `device.metrics`
@@ -3749,6 +3751,18 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Inbox pins (#948)
+
+The two pin methods take a required boolean `pinned`. A conversation write
+uses the same entity, agent and optional thread guard as snoozing. A task write
+names the task. Only a transition to pinned records the bridge clock. Both
+kinds of record expose `inbox_pinned_at` as a UTC RFC 3339 timestamp with
+nine fractional digits, omitted when unpinned. The conversation reply returns
+the agent ID and optional timestamp. The task reply includes the full task.
+A pin leaves activity times, notifications, read marks and the task
+timeline unchanged. Normal roster and task synchronization carries the change to peers.
+The project coordinator's `pinned_agent_id` is independent of Inbox placement.
 
 ### Snoozes (#344)
 
@@ -5633,6 +5647,11 @@ saves the project identity before preparing added sources and writing config.
 With `project_agent`, the bridge then ensures the project's conversation and
 pinned coordinator over its stable scratch directory. The empty object uses
 device settings. Explicit provider, model and effort apply to this pin alone.
+The bridge validates explicit choices before publishing either resource.
+Until the attempt ends, its creation claim holds the initial agent request
+by project key. A client opening the project or a task delivery that creates
+the first pin during that interval uses the same choice and operation ID.
+Recovery rebuilds this claim from the journal.
 The step posts no message and launches no harness. A restart before the
 checkpoint finds the same owner. On a known failure after project creation,
 the SPA can repeat `project.ensure_conversation` for that project, then resume
@@ -5648,16 +5667,26 @@ uses the same executor without the project step (see
 
 The SPA wizard (`createWorkspaceWizard.js`, with page rendering in
 `createWorkspaceWizardRender.js`) has separate New project and New workspace
-drafts. New project lists environments and asks for a project name. New
-workspace still makes a first workspace when an environment is chosen.
+drafts. New project opens on the most recently used environment unless a
+shortcut or a saved draft selected another. Its menu lists each environment
+once with its device. The last action opens the environment editor, which
+also opens directly when there are no environments. The optional name,
+project agent and extra project-only folders or Git repositories share the
+form (`createProjectForm.js`). New workspace still makes a first workspace
+when an environment is chosen.
 On a device with cached `project_only_creation`, both ways of creating a
 project offer `projectAgentPicker.js` using that device's cached models and
-project agent setting. The write service rechecks the greeting on admission
+project agent setting. In New project, choosing a harness immediately selects
+its default model and clears the old effort. The displayed choice travels in
+`project_agent` for an existing environment or `project.project_agent` for a
+new one. A withdrawn choice needs reselection before submission. A retained
+attempt keeps its submitted choice for recovery.
+The write service rechecks the greeting on admission
 and replay. Older environment bridges show **Create project and workspace**
 before submission. Progress uses the retained attempt's steps across reloads.
 On success the SPA caches the conversation with the project, opens the
 project with its agent selected or returns it to the Inbox create window.
-Search and footer actions stay pinned while targets scroll
+In New workspace, search and footer actions stay pinned while targets scroll
 in the middle region. Advanced is one native details
 element in the footer: its body stays directly below its summary, has a capped
 height and scrolls independently. The list shrinks to keep pinned controls
@@ -10827,10 +10856,10 @@ Words written beside a staged secret are never sent without it.
   (`inboxGroups.js` `projectInboxGroups`), the Inbox keeps agent rows and
   active task rows only: a Done or Closed task leaves its project group and
   its count, selected or not, and stays in the status grouping's Done and
-  Closed groups. A snoozed task or agent leaves its project group and count
+  Closed groups. An unpinned snoozed task or agent leaves its project group and count
   the same way (#420): the status grouping's Snoozed group and the project's own
   pages still list it, and it returns when the snooze ends or is lifted. No Inbox row
-  shows a last-activity time. Rows keep their recency order, and a row without
+  shows a last-activity time. Unpinned rows keep their recency order, and a row without
   a badge or working mark gives the title that space.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
@@ -12046,6 +12075,12 @@ decides what is routine, and it logs out every held token in all other cases.
 
 ### Capability gating
 
+- Inbox controls use cached device method support for `inbox.pin`. A greeting
+  must advertise it on 3.92 or later. `inboxPinState.js` previews changes in
+  each view while `inboxPin.js` sends them in press order per device and item.
+  On refusal, the views resume showing the cached state. A more recent cache
+  write takes precedence over a late reply.
+
 - The chat repository remembers `thread.replies` in the device's
   `thread-reply-support` cache entry. Only a device with that capability
   offers Reply in agent chat. Dispatch checks support again, including
@@ -12508,17 +12543,25 @@ The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the agent name, with the project-based
 default for an unnamed coordinator and the usual ordinal for other unnamed agents. Topic changes leave the heading stable.
-`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest
+`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each collapsible group the latest
 message from the user or the chat's own agent (`last_message_at`) or task
 comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
+A pin adds the row to the unlabeled top of either grouping and removes it
+from its ordinary group. The project stays visible. Pins sort by ascending
+`inbox_pinned_at`, then by the stable device-qualified row key. Pinning and
+unpinning end a reading hold. Muting and completion leave the pin in place
+indefinitely. Snoozing also keeps it there, with an accessible “zzz” in place
+of the bubble until the normal snooze clock restores it. Filters and the rules
+for unread counts and Mark all read apply across the entire list.
+
 With Status grouping, `inboxGroups.js` excludes Done and Closed tasks and completed agent chats
 from Unread, including its counts and active-row holds. Done shows recent
 completions and Closed shows recent discards, both for 72 hours. The SPA uses
 the terminal timestamp, including the legacy timestamp fallback, or `ended_at`
-for chats. Older or undated finishes drop out. An open alert is the exception:
+for chats. Older or undated finishes without pins drop out. An open alert is the exception:
 it puts even a finished row in Unread. Open rows with unseen
 messages go to Unread before Working or Idle. Ordinary unread task comments
 contribute to that count. Notifications, mentions and assignments supply task

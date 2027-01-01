@@ -441,7 +441,7 @@
       }
     },
     {
-      "since": "3.92.0",
+      "since": "3.93.0",
       "params": {},
       "result": {
         "projects_dir": "/home/ada/.build/projects",

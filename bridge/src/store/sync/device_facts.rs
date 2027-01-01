@@ -92,6 +92,9 @@ pub(super) struct AgentFacts {
     level: Option<AttentionLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// The user's Inbox placement, independent of the notification level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     pub watch_started_after: u64,
     pub thread_id: String,
     pub thread_generation_revision: String,
@@ -183,6 +186,7 @@ pub(in crate::store) fn seed_agent(
         created_by: agent.created_by.clone(),
         watched: agent.watched,
         level: Some(agent.level()),
+        inbox_pinned_at: agent.inbox_pinned_at.clone(),
         snooze: agent.snooze.clone(),
         watch_started_after: agent.watch_started_after,
         thread_id: agent.thread.id.clone(),
@@ -212,6 +216,7 @@ pub(super) fn backfill(conn: &Connection, id: &str) -> Result<(), StoreError> {
         'ordinal',ordinal,'created_at',json_extract(record,'$.created_at'),'topic',json_extract(record,'$.topic'),'name',json_extract(record,'$.name'),
         'created_by',json_extract(record,'$.created_by'),'watched',json(CASE COALESCE(json_extract(record,'$.watched'),1) WHEN 0 THEN 'false' ELSE 'true' END),
         'level',json_extract(record,'$.level'),
+        'inbox_pinned_at',json_extract(record,'$.inbox_pinned_at'),
         'snooze',json(json_extract(record,'$.snooze')),
         'watch_started_after',COALESCE(json_extract(record,'$.watch_started_after'),0),'thread_id',COALESCE(json_extract(record,'$.thread.id'),'thread:'||id),
         'thread_generation_revision',''||COALESCE(record -> '$.thread.generation_revision','0')) FROM agents WHERE id=?1")?.query_row([id],|row|Ok((row.get(0)?,row.get(1)?)))?;

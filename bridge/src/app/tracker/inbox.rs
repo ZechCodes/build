@@ -164,7 +164,8 @@ fn render_task_row(
     let timeline = &observation.timeline;
     // An open ask is answered from its row in an app that predates alerts, so
     // it has one whatever the level.
-    if !task.watched && !super::views::has_pending_asks(task, timeline) {
+    let followed_or_asked = task.watched || super::views::has_pending_asks(task, timeline);
+    if !followed_or_asked && task.inbox_pinned_at.is_none() {
         return None;
     }
     let last = timeline
@@ -210,13 +211,15 @@ fn render_task_row(
         "last_activity_ms": session.last_activity_ms,
         "unread": super::views::task_unread(task, timeline, observation.open_alerts),
         "level": task.level(),
-        // What an older app reads. It knows a muted task by the missing row,
-        // and a row here is one it should show.
-        "muted": false,
+        // Clients predating pins still hide a row included only for its pin.
+        "muted": !followed_or_asked,
         "done_until_next": task_is_done_until_next(task, timeline),
     });
     if let Some(stalled) = &task.stalled {
         row["stalled"] = json!(stalled);
+    }
+    if let Some(at) = &task.inbox_pinned_at {
+        row["inbox_pinned_at"] = json!(at);
     }
     if let Some(snooze) = &task.snooze {
         row["snooze"] = json!(snooze);

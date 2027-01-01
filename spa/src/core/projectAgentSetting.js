@@ -44,6 +44,17 @@ export function projectAgentChoiceOf(settings) {
   };
 }
 
+// New project can be the first surface to need settings on this device.
+// The wizard already follows cache changes, including a newer settings edit.
+export async function loadProjectAgentSetting(deviceId, callRpc, owner) {
+  const record = watchSettingsRecord(deviceSettingsAddress(deviceId), () => {}, { owner });
+  try {
+    await record.pull(() => callRpc("settings.get"));
+  } finally {
+    record.dispose();
+  }
+}
+
 /** The panel, empty. `mountProjectAgentSetting` fills the selects from the
  *  bridge — rendering them pre-filled would show a choice nobody has confirmed
  *  is this machine's. */

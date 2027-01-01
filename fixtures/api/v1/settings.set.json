@@ -904,7 +904,7 @@
       }
     },
     {
-      "since": "3.92.0",
+      "since": "3.93.0",
       "params": {
         "workspace_auto_suspend": false
       },

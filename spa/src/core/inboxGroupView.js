@@ -7,7 +7,6 @@ import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { sameFilters } from "./inboxFilters.js";
 import { createInboxRowMotion } from "./inboxRowMotion.js";
-import { GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxJump } from "./inboxJump.js";
@@ -159,10 +158,14 @@ function mount(list) {
   return frame;
 }
 
+const PINNED = `<div data-inbox-group="pinned">
+  <div class="conversation-fold"><div class="conversation-rows"></div></div>
+</div>`;
+
 function mountSection(frame, id, project) {
   const holder = frame.scroll.ownerDocument.createElement("template");
   const foldId = project ? `group-project-${frame.nextFoldId++}` : `group-${id}`;
-  holder.innerHTML = sectionHtml(id, foldId, project);
+  holder.innerHTML = id === "pinned" ? PINNED : sectionHtml(id, foldId, project);
   return holder.content.firstElementChild;
 }
 
@@ -257,16 +260,12 @@ function show(element, visible, batch) {
   else element.hidden = !visible;
 }
 
-function paintSection(section, frame, batch) {
-  const { model, reveal } = frame;
-  const id = section.dataset.inboxGroup;
-  const rows = model.groups[id];
+function paintFold(section, model, id, project, rows, batch) {
   const expanded = model.expanded.has(id);
   const visible = !HIDDEN_WHEN_EMPTY.has(id) || rows.length > 0;
   show(section, visible, expanded && batch);
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
-  const project = model.metadata?.get(id);
   const alerts = model.headingAlerts?.get(id);
   if (project) paintProjectHeading(section, heading, project, rows, alerts);
   else paintStatusHeading(section, heading, GROUP_LABELS[id], rows, alerts);
@@ -276,8 +275,18 @@ function paintSection(section, frame, batch) {
   const hint = section.querySelector(".conversation-empty");
   say(hint.firstElementChild, emptyText(id, model));
   show(hint, visible && !rows.length, expanded && visible && batch);
+  return expanded;
+}
+
+function paintSection(section, frame, batch) {
+  const { model, reveal } = frame;
+  const id = section.dataset.inboxGroup;
+  const rows = model.groups[id];
+  const container = section.querySelector(".conversation-rows");
+  const project = model.metadata?.get(id);
   const view = rowView(id, project, model, reveal);
-  paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, frame, batch);
+  const expanded = id === "pinned" || paintFold(section, model, id, project, rows, batch);
+  paintRows(container, expanded ? rows : [], view, frame, batch);
 }
 
 function rowView(group, project, model, reveal) {
@@ -338,7 +347,7 @@ export function renderInboxGroups(list, model) {
   const batch = frame.rowMotion.begin(model, changed);
   frame.rows.clear();
   const restoreView = holdView(frame, model, fresh, Boolean(model.metadata));
-  syncSections(frame, model.metadata ? Object.keys(model.groups) : GROUP_NAMES, model.metadata, batch);
+  syncSections(frame, Object.keys(model.groups), model.metadata, batch);
   paintStatus(frame, model);
   placeGroups(frame, model.expanded, Boolean(model.metadata));
   for (const id of frame.ids) paintSection(frame.sections[id], frame, batch);

@@ -6,7 +6,7 @@ use crate::agent_message::{BuildTool, Framing, MessageKind, ToolLoading};
 use crate::models::{AgentProvider, ModelChoice, ModelOption};
 use crate::pty::HarnessSpec;
 
-use super::dynamic_catalog::{short_id, DynamicHarness, DynamicModelId};
+use super::dynamic_catalog::{short_id, DiscoveryError, DynamicHarness, DynamicModelId};
 use super::{
     Harness, HarnessContext, HarnessError, LiveModelChange, LiveModelChoice, OpenedSession,
     SessionOpenRequest, SpawnOptions,

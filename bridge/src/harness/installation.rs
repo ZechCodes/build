@@ -8,10 +8,19 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod node;
+#[cfg(target_os = "macos")]
+#[path = "installation/darwin.rs"]
+mod platform;
+#[cfg(target_os = "linux")]
 #[path = "installation/linux.rs"]
 mod platform;
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+const NATIVE_FIXTURE: &[u8] = b"\x7fELF";
+#[cfg(all(test, target_os = "macos"))]
+const NATIVE_FIXTURE: &[u8] = include_bytes!("/usr/bin/true");
 
 const NPM_EXECUTABLE: &str = "@opencode/cli/bin/opencode.exe";
 const PI_ENTRY: &str = "@earendil-works/pi-coding-agent/dist/bundle/cli.js";
@@ -236,7 +245,10 @@ fn native_name(id: DynamicHarness, name: &str) -> bool {
                 semver::Version::parse(suffix.strip_prefix('v').unwrap_or(suffix)).is_ok()
                     || matches!(
                         suffix,
-                        "linux-x64"
+                        "darwin-x64"
+                            | "darwin-arm64"
+                            | "darwin-x64-baseline"
+                            | "linux-x64"
                             | "linux-arm64"
                             | "linux-x64-baseline"
                             | "linux-x64-musl"

@@ -12,6 +12,7 @@ fn search(home: &Path, path: &OsStr) -> Search {
     Search::new(home, path, None, None, home)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn service_paths_find_the_native_file_without_invoking_package_wrappers() {
     for (id, name, relative) in [
@@ -24,7 +25,7 @@ fn service_paths_find_the_native_file_without_invoking_package_wrappers() {
         assert_eq!(files.find(id), Ok(None));
         let wrapper = executable(home.join("usr/bin").join(name), b"#!/bin/sh\nexit 1\n");
         assert_eq!(files.find(id), Err(Invalid));
-        let native = executable(home.join(relative), b"\x7fELF");
+        let native = executable(home.join(relative), NATIVE_FIXTURE);
         assert_eq!(files.find(id), Ok(Some(Program::Native(native))));
         assert_eq!(
             files.select(id, Some(&wrapper.into_os_string())),
@@ -45,14 +46,23 @@ fn discovers_user_installs_and_rejects_pi_node_launchers() {
             OpenCode,
             ".local/share/mise/installs/opencode/latest/opencode",
         ),
+        #[cfg(target_os = "linux")]
         (OpenCode, "home/linuxbrew/.linuxbrew/bin/opencode"),
+        #[cfg(target_os = "macos")]
+        (OpenCode, "opt/homebrew/bin/opencode"),
+        #[cfg(target_os = "macos")]
+        (OpenCode, "usr/local/bin/opencode"),
+        #[cfg(target_os = "macos")]
+        (PiRpc, "opt/homebrew/bin/pi"),
+        #[cfg(target_os = "macos")]
+        (PiRpc, "usr/local/bin/pi"),
         (
             OpenCode,
             ".npm-global/lib/node_modules/@opencode/cli/bin/opencode.exe",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let native = executable(root.path().join(file), b"\x7fELF");
+        let native = executable(root.path().join(file), NATIVE_FIXTURE);
         assert_eq!(
             search(root.path(), OsStr::new("")).find(id),
             Ok(Some(Program::Native(native))),
@@ -62,7 +72,10 @@ fn discovers_user_installs_and_rejects_pi_node_launchers() {
     for file in [
         ".pi/agent/bin/pi",
         ".local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+        #[cfg(target_os = "linux")]
         "home/linuxbrew/.linuxbrew/bin/pi",
+        #[cfg(target_os = "macos")]
+        "opt/homebrew/bin/pi",
     ] {
         let root = tempfile::tempdir().unwrap();
         executable(root.path().join(file), b"#!/usr/bin/env node\n");
@@ -78,7 +91,7 @@ fn path_lookup_skips_wrappers_and_native_manager_shims() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     executable(home.join("wrappers/opencode"), b"#!/bin/sh\nexit 1\n");
-    let mise = executable(home.join("managers/mise"), b"\x7fELF");
+    let mise = executable(home.join("managers/mise"), NATIVE_FIXTURE);
     symlink(&mise, home.join("managers/opencode")).unwrap();
     std::fs::create_dir(home.join("shims")).unwrap();
     std::fs::hard_link(&mise, home.join("shims/opencode")).unwrap();
@@ -95,7 +108,7 @@ fn path_lookup_skips_wrappers_and_native_manager_shims() {
     assert_eq!(find_native(home, &path, None, None), None);
     assert!(resolve_native(&home.join("managers/opencode"), &[]).is_none());
 
-    let native = executable(home.join("native/opencode-2.6.7"), b"\x7fELF");
+    let native = executable(home.join("native/opencode-2.6.7"), NATIVE_FIXTURE);
     std::fs::create_dir(home.join("selected")).unwrap();
     symlink(&native, home.join("selected/opencode")).unwrap();
     assert_eq!(find_native(home, &path, None, None), Some(native));
@@ -105,7 +118,7 @@ fn path_lookup_skips_wrappers_and_native_manager_shims() {
 fn a_manager_hard_link_is_skipped_before_a_later_native_install() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let manager = executable(home.join("managers/mise"), b"\x7fELF");
+    let manager = executable(home.join("managers/mise"), NATIVE_FIXTURE);
     let bin = home.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::hard_link(&manager, bin.join("mise")).unwrap();
@@ -114,7 +127,7 @@ fn a_manager_hard_link_is_skipped_before_a_later_native_install() {
     assert_eq!(find_native(home, OsStr::new(""), None, None), None);
 
     std::fs::remove_file(bin.join("mise")).unwrap();
-    let native = executable(home.join("native/opencode"), b"\x7fELF");
+    let native = executable(home.join("native/opencode"), NATIVE_FIXTURE);
     let path = std::env::join_paths([bin, home.join("native"), home.join("managers")]).unwrap();
     assert_eq!(find_native(home, &path, None, None), Some(native));
 }
@@ -126,7 +139,7 @@ fn lookup_finds_an_existing_npm_native_file_behind_a_global_entry() {
     executable(home.join("npm/bin/opencode"), b"#!/bin/sh\nexit 1\n");
     let native = executable(
         home.join("npm/lib/node_modules").join(NPM_EXECUTABLE),
-        b"\x7fELF",
+        NATIVE_FIXTURE,
     );
     assert_eq!(
         find_native(home, home.join("npm/bin").as_os_str(), None, None),
@@ -138,7 +151,7 @@ fn lookup_finds_an_existing_npm_native_file_behind_a_global_entry() {
 fn lookup_finds_the_native_user_install_without_path() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let native = executable(home.join(".opencode/bin/opencode"), b"\x7fELF");
+    let native = executable(home.join(".opencode/bin/opencode"), NATIVE_FIXTURE);
     assert_eq!(
         find_native(home, OsStr::new(":relative"), None, None),
         Some(native)
@@ -151,10 +164,10 @@ fn new_lookup_follows_mise_latest_after_an_upgrade() {
     let home = home.path();
     let data = home.join("custom-data");
     let installs = data.join("mise/installs/opencode");
-    let first = executable(installs.join("2.6.7/bin/opencode"), b"\x7fELF");
+    let first = executable(installs.join("2.6.7/bin/opencode"), NATIVE_FIXTURE);
     let second = executable(
         installs.join("2.7.0/node_modules").join(NPM_EXECUTABLE),
-        b"\x7fELF",
+        NATIVE_FIXTURE,
     );
     let latest = installs.join("latest");
     let lookup = || find_native(home, OsStr::new(""), None, Some(&data));

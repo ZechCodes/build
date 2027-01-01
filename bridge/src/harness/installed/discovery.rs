@@ -10,7 +10,7 @@ use crate::harness::{
     HarnessContext,
 };
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 pub(crate) fn readings_for_context(context: &HarnessContext) -> Arc<Readings> {

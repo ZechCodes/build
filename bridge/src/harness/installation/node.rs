@@ -183,6 +183,7 @@ fn bounded_text(path: &Path, limit: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::NATIVE_FIXTURE;
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
@@ -218,7 +219,7 @@ mod tests {
     fn resolves_npm_and_mise_links_and_rechecks_pinned_files() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
-        let node = write(home.join("bin/node"), b"\x7fELF");
+        let node = write(home.join("bin/node"), NATIVE_FIXTURE);
         let entry = package(&home.join("lib"));
         let link = home.join("bin/pi");
         symlink(&entry, &link).unwrap();
@@ -251,7 +252,7 @@ mod tests {
         let home = root.path();
         let node = write(
             home.join(".local/share/pi-node/current/bin/node"),
-            b"\x7fELF",
+            NATIVE_FIXTURE,
         );
         let agent = home.join(".pi/agent");
         let launcher = write(agent.join("bin/pi"), b"#!/bin/sh\nexit 1\n");
@@ -266,7 +267,7 @@ mod tests {
         let brew = home.join("linuxbrew/Cellar/pi-coding-agent/1.10.0");
         let wrapper = write(brew.join("bin/pi"), b"#!/bin/sh\nexit 1\n");
         let brew_entry = package(&brew.join("libexec/lib"));
-        write(home.join("bin/node"), b"\x7fELF");
+        write(home.join("bin/node"), NATIVE_FIXTURE);
         assert_eq!(find(home, &wrapper).unwrap().entry, brew_entry);
         let unknown = write(home.join("other/bin/pi"), b"#!/usr/bin/env node\n");
         package(&home.join("other/libexec/lib"));
@@ -277,7 +278,7 @@ mod tests {
     fn rejects_an_unqualified_package_or_node() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
-        write(home.join("bin/node"), b"\x7fELF");
+        write(home.join("bin/node"), NATIVE_FIXTURE);
         let entry = package(&home.join("lib"));
         assert!(
             resolve_with(&entry, home, &[home.join("bin")], |_| Some(Version::new(

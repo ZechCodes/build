@@ -25,7 +25,8 @@ import { createRendezvousLifecycle } from "./core/rendezvousLifecycle.js";
 import { createDeviceConnectionAttempts } from "./core/deviceConnectionAttempts.js";
 import { createDeviceRecoverySupervisor } from "./core/deviceRecovery.js";
 import { openSession } from "./core/session.js";
-import { watchRtcWake } from "./core/rtcWake.js";
+import { raceAutomatic } from "./core/automaticRoutes.js";
+import { checkCandidate, watchRtcWake } from "./core/rtcWake.js";
 import { openPeerLink } from "./core/peerLink.js";
 import { openRtcTerminalLink } from "./core/rtcTerminalLink.js";
 import { clearTerminalPeerLinks, configureTerminalPeerLinks, terminalPeerLink } from "./core/terminalPeerLinks.js";
@@ -78,7 +79,7 @@ import { forgetRtcClientHints, rememberRtcClientSupport, rtcClientId } from "./c
 import { openHttpDeviceConnection } from "./core/httpDeviceConnection.js";
 import { pairingOf } from "./core/connectionChoices.js";
 import {
-  deviceTransportFor, forgetHttpConnection, httpRecoveryCandidates, onConnectionChoicesChanged,
+  canTryHttp, chooseAutomaticRoute, rememberAutomaticRoute, deviceTransportFor, forgetHttpConnection, httpRecoveryCandidates, onConnectionChoicesChanged,
   restoreHttpConnections, retireHttpSelection, selectConnectionOption, selectHttpConnection, usesHttp,
 } from "./core/httpConnections.js";
 import { httpFailure } from "./core/httpEndpoint.js";
@@ -381,7 +382,7 @@ const devicePairing = (deviceId) => {
   return device ? pairingOf(device) : null;
 };
 const dialSelectionKey = (deviceId, selection = deviceTransportFor(deviceId)) =>
-  JSON.stringify([devicePairing(deviceId), selection.key]);
+  JSON.stringify([devicePairing(deviceId), selection.automaticKey ?? selection.key]);
 
 // Intentionally content-free and bounded; support can ask a user to run this
 // after a failure without requiring the console to have been open beforehand.
@@ -538,15 +539,29 @@ async function connectOnce(deviceId, attempt) {
     if (selection.reason === "policy_unknown") void refreshDevices().catch(() => {});
     throw becauseOf(new Error(transportReasonText(selection.reason)), "http-setup");
   }
-  if (selection.kind === "http") return connectOverHttp(deviceId, attempt, selection, () => dialSelectionKey(deviceId) === key);
-  return connectOverChannels(deviceId, attempt, null, firstDial);
+  const current = () => attempt.isCurrent() && dialSelectionKey(deviceId) === key;
+  const dial = (route, child, candidate) => route.kind === "http"
+    ? connectOverHttp(deviceId, child, route, () => dialSelectionKey(deviceId) === key, candidate)
+    : connectOverChannels(deviceId, child, candidate, firstDial);
+  const routes = selection.automaticRoutes?.filter((route) => route.kind !== "webrtc" || globalThis.RTCPeerConnection);
+  const connected = routes
+    ? await raceAutomatic(routes, attempt, {
+      current,
+      choose: (route) => chooseAutomaticRoute(deviceId, selection, route),
+      dial: (route, child, candidate) => dial(route, child, { ...candidate, prepare: checkCandidate }),
+    })
+    : await dial(selection, attempt, null);
+  if (current() && listedDevice(deviceId)?.pairing_generation) {
+    void rememberAutomaticRoute(deviceId, deviceTransportFor(deviceId)).catch(() => {});
+  }
+  return connected;
 }
 
-async function connectOverHttp(deviceId, attempt, selection, selectionCurrent) {
+async function connectOverHttp(deviceId, attempt, selection, selectionCurrent, candidate) {
   try {
     return await openHttpDeviceConnection(deviceId, attempt, {
       selection,
-      selectionCurrent,
+      selectionCurrent, candidate,
       greet: greetLiveBridge,
       onLost: (lifetime, error) => loseEstablishedConnection(deviceId, lifetime, error?.retryAfterMs),
       onAdopt: (context) => { joinFeed(context); syncHome(context); followTerminalsIfTheirs(context, { freshSession: true }); },
@@ -1053,6 +1068,7 @@ async function landSession(session, link, releaseInitialLease, attempt, authorit
   let receivedGreeting;
   if (candidate) {
     receivedGreeting = await candidate.prepare(session, link);
+    if (!authority.current()) throw new Error("Connection superseded");
     candidate.commit(link);
   }
   if (!authority.current()) throw new Error(`connection attempt for ${session.deviceId} was cancelled`);
@@ -1304,7 +1320,7 @@ function wantsSession(device) {
   if (deviceTransportFor(device.id).kind === "blocked") return false;
   if (existingDeviceLifecycle(device.id)?.snapshot().securityStop) return false;
   if (connectionAttempts.isConnecting(device.id) || context?.blocked) return false;
-  return (device.status === "online" || usesHttp(device.id)) && !canAnswer(context);
+  return (device.status === "online" || canTryHttp(device.id)) && !canAnswer(context);
 }
 
 /** A caller usually wants one of the two promises. Handling the other here

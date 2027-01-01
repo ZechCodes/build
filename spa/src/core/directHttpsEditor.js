@@ -20,7 +20,7 @@ const fields = `<div class="direct-fields">
 <div class="direct-disclosure">
   <strong data-direct-origin></strong>
   <p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. Your app and bridge can read code, prompts and terminal traffic.</p>
-  <p>Build learns this address, even if it’s private. Once saved, it appears as a connection choice on all your signed-in devices.</p>
+  <p>Build learns this address, even if it’s private. Saving makes it available to Automatic on all your signed-in devices.</p>
 </div>`;
 
 const warnings = {

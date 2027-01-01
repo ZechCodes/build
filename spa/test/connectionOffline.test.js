@@ -12,6 +12,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
+import { automaticPlan } from "../src/core/automaticRoutes.js";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
 import { createBridgeDiscovery } from "../src/core/httpDiscovery.js";
@@ -26,8 +27,13 @@ const http = vi.hoisted(() => ({
 }));
 vi.mock("../src/core/httpConnections.js", async (importOriginal) => ({
   ...(await importOriginal()),
+  canTryHttp: (id) => resolvedTransport(id).kind === "http" || !!resolvedTransport(id).automaticRoutes,
   usesHttp: (id) => resolvedTransport(id).kind === "http",
   deviceTransportFor: (id) => resolvedTransport(id),
+  chooseAutomaticRoute: (id, selection, route) => http.resolved.set(id, {
+    ...automaticPlan(selection.automaticRoutes.filter((item) => item.kind === "http"),
+      selection.automaticRoutes.find((item) => item.kind === "webrtc"), route),
+  }),
   httpEndpointFor: (...args) => http.endpoint(...args),
   rememberHttpTerminalMode: async () => {},
   httpRecoveryCandidates: (devices) => devices.map((device) => resolvedTransport(device.id).kind === "http" ? { ...device, status: "online" } : device),
@@ -376,6 +382,27 @@ beforeEach(async () => {
     return fakePeerLink(deviceId);
   });
   unsubscribe = subscribeFeed((snapshot) => (feed = snapshot));
+});
+
+it("Automatic opens WebRTC during stalled HTTPS and greets exactly once before adoption", async () => {
+  const direct = { key: "home", source: "direct", kind: "http" };
+  const rtc = { key: "webrtc", kind: "webrtc" };
+  http.resolved.set("dev-a", automaticPlan([direct], rtc));
+  const pending = Promise.withResolvers();
+  http.open.mockImplementationOnce(() => pending.promise);
+  const connecting = connectDevice("dev-a");
+  await vi.advanceTimersByTimeAsync(99);
+  expect(wire.openPeerLink).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await connecting;
+  const candidate = http.open.mock.calls[0][2].candidate;
+  expect(candidate.signal.aborted).toBe(true);
+  expect(() => candidate.commit()).toThrow();
+  pending.resolve();
+  const session = contextFor("dev-a").session;
+  expect(session).toBe(handedOut.get("dev-a")[0]);
+  expect(session.call.mock.calls.filter(([method]) => method === "session.hello")).toHaveLength(1);
+  expect(account.fetchIceServers).toHaveBeenCalledOnce();
 });
 
 describe("dial failure diagnostics", () => {
@@ -2611,6 +2638,37 @@ describe("explicit HTTP selection with independent relay presence", () => {
   };
 
   afterEach(() => vi.restoreAllMocks());
+
+  it.each(["none", "stalled", "reachable"])("measures usable first and repeat sessions with %s home", async (home) => {
+    // Set BUILD_ROUTE_TIMINGS=1 to measure the same fixture on the wall clock.
+    const measure = process.env.BUILD_ROUTE_TIMINGS === "1";
+    if (measure) vi.useRealTimers();
+    const direct = { key: "home", kind: "http", source: "direct", wssOnly: true };
+    const rtc = { key: "webrtc", kind: "webrtc" };
+    const id = "dev-a";
+    if (home !== "none") {
+      const fixture = serveHttpStream();
+      if (home === "stalled") fixture.stallNext("POST", "/v1/sessions");
+    }
+    slowMs.set(id, 35);
+    http.resolved.set(id, automaticPlan(home === "none" ? [] : [direct], rtc));
+    const times = [];
+    for (let n = 0; n < 2; n++) {
+      const start = performance.now();
+      const connecting = connectDevice(id).then((context) => {
+        times.push(Math.round((performance.now() - start) * 10) / 10);
+        expect(canAnswer(context)).toBe(true);
+        expect(context.session.transport === "http").toBe(home === "reachable");
+      });
+      if (!measure) await vi.advanceTimersByTimeAsync(200);
+      await connecting;
+    }
+    if (measure) process.stdout.write(JSON.stringify({ home, times }) + "\n");
+    else expect(times).toEqual({ none: [35, 35], stalled: [135, 35], reachable: [0, 0] }[home]);
+    expect(http.open.mock.calls.length).toBe({ none: 0, stalled: 1, reachable: 2 }[home]);
+    expect(wire.openPeerLink.mock.calls.length).toBe(home === "reachable" ? 0 : 2);
+    if (measure) vi.useFakeTimers();
+  });
 
   it("replaces an SSE stream that went silent while hidden and catches the cache up on visibility", async () => {
     const fixture = serveHttpStream();

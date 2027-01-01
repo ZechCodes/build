@@ -2,6 +2,14 @@
 
 > This describes the WebRTC path. See [Account types and hosted tunnels](<Account Types and Hosted Tunnels Plan.md>).
 
+## Renaming an agent · #949
+
+Choose **Rename** on the Inbox row or in the conversation header menu to
+open **Edit agent**. This works for project and workspace agents, including
+agents that have finished. Keep the name in the field when validation fails
+and explain the problem there. Saving protects the name from changes by
+the agent. Clear the field and save to return to automatic naming.
+
 ## Global inbox and conversations · #1661 design (2026-12-15)
 
 The inbox and the workspace have independent selections. Opening a chat

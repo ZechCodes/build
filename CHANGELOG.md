@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.90.0.
+Wire 3.92.0.
 
 ### Before you update
 
@@ -20,6 +20,9 @@ Wire 3.90.0.
   registrations keep their original slot (#928).
 
 ### Added
+
+- Rename an agent from its Inbox row or conversation menu, even after it
+  finishes. The agent keeps your choice until you clear the name (#949).
 
 - Task comments show which agents received the full comment. Hover, focus
   or tap the read count beside the time to see names and first read times.

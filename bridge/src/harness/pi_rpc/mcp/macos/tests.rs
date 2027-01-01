@@ -53,9 +53,10 @@ async fn authenticates_only_the_live_launch_chain_and_bound_socket() {
     let listener = UnixListener::bind(&path).unwrap();
     let unrelated = Client::connect(&path).unwrap();
     let foreign_peer = accept(&listener).await;
-    let mut supervisor = spawn("supervisor", &path);
     let exe = std::env::current_exe().unwrap();
-    let launch = Launch::pin(&listener, supervisor.id(), &exe, &exe).unwrap();
+    let files = PeerFiles::pin(&listener, &exe, &exe).unwrap();
+    let mut supervisor = spawn("supervisor", &path);
+    let launch = Launch::pin(files, supervisor.id()).unwrap();
 
     // Even the expected executable, run outside this Pi tree, gets no access.
     assert!(!launch.belongs_to_pi(&foreign_peer));
@@ -63,11 +64,13 @@ async fn authenticates_only_the_live_launch_chain_and_bound_socket() {
 
     let peer = accept(&listener).await;
     assert!(launch.belongs_to_pi(&peer));
+    assert!(same_user(&peer, rustix::process::geteuid().as_raw()));
+    assert!(!same_user(&peer, rustix::process::geteuid().as_raw() ^ 1));
     let mut wrong = launch.clone();
-    wrong.pi = FileId::read(Path::new("/bin/sh")).unwrap();
+    wrong.files.pi = FileId::read(Path::new("/bin/sh")).unwrap();
     assert!(!wrong.belongs_to_pi(&peer));
     let mut wrong = launch.clone();
-    wrong.bridge = FileId::read(Path::new("/bin/sh")).unwrap();
+    wrong.files.bridge = FileId::read(Path::new("/bin/sh")).unwrap();
     assert!(!wrong.belongs_to_pi(&peer));
     let mut reused = launch.clone();
     reused.supervisor_id ^= 1;
@@ -92,8 +95,9 @@ async fn rejects_closed_peer_and_missing_metadata() {
     let listener = UnixListener::bind(&path).unwrap();
     let exe = std::env::current_exe().unwrap();
     let missing = root.path().join("missing");
-    assert!(Launch::pin(&listener, std::process::id(), &exe, &missing).is_none());
-    assert!(Launch::pin(&listener, u32::MAX, &exe, &exe).is_none());
+    assert!(PeerFiles::pin(&listener, &exe, &missing).is_none());
+    let files = PeerFiles::pin(&listener, &exe, &exe).unwrap();
+    assert!(Launch::pin(files, u32::MAX).is_none());
     let client = Client::connect(&path).unwrap();
     let peer = accept(&listener).await;
     drop(client);

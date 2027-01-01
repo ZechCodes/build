@@ -167,6 +167,12 @@ pub(super) struct Pins<'a> {
     pub(super) compact: Option<&'a str>,
 }
 
+enum AggregateMode {
+    Install,
+    Verify,
+    Release,
+}
+
 impl Pins<'_> {
     pub(super) fn install(&self, local: &Path, budget: &Budget) -> Result<()> {
         let store = self.repo.odb().map_err(display)?;
@@ -198,7 +204,7 @@ impl Pins<'_> {
         }
         let mut direct = self.objects.iter().map(String::as_str).collect();
         if let Some(key) = self.compact {
-            let (aggregate, other) = self.aggregate(Some(budget), true)?;
+            let (aggregate, other) = self.aggregate(Some(budget), AggregateMode::Install)?;
             self.create(&self.aggregate_name(key)?, aggregate, budget)?;
             direct = other;
         }
@@ -223,9 +229,10 @@ impl Pins<'_> {
     /// (including annotated tags themselves) need direct refs to retain their
     /// object identities. The deterministic commit binds its exact parent
     /// list and transaction to its OID.
-    fn aggregate(&self, budget: Option<&Budget>, write: bool) -> Result<(Oid, Vec<&str>)> {
+    fn aggregate(&self, budget: Option<&Budget>, mode: AggregateMode) -> Result<(Oid, Vec<&str>)> {
         use std::fmt::Write as _;
         let store = self.repo.odb().map_err(display)?;
+        let write = matches!(mode, AggregateMode::Install);
         let tree = write_if_missing(&store, ObjectType::Tree, b"", write)?;
         let mut commit = format!("tree {tree}\n");
         let mut direct = Vec::new();
@@ -236,7 +243,21 @@ impl Pins<'_> {
                     .map_err(|_| "Saving Git objects exceeded its budget.")?;
             }
             let oid = Oid::from_str(value).map_err(display)?;
-            if store.read_header(oid).map_err(display)?.1 == ObjectType::Commit {
+            let kind = match store.read_header(oid) {
+                Ok((_, kind)) => kind,
+                // Commit tips are still reachable through the aggregate. A
+                // direct object may have been collected after an earlier
+                // cleanup removed its ref. It contributed no parent.
+                Err(error)
+                    if matches!(mode, AggregateMode::Release)
+                        && error.code() == ErrorCode::NotFound
+                        && self.target(&self.name(oid))?.is_none() =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(display(error)),
+            };
+            if kind == ObjectType::Commit {
                 writeln!(commit, "parent {oid}").expect("format String");
             } else {
                 direct.push(value.as_str());
@@ -271,7 +292,7 @@ impl Pins<'_> {
     pub(super) fn verify(&self) -> Result<()> {
         let mut direct = self.objects.iter().map(String::as_str).collect();
         if let Some(key) = self.compact {
-            let (aggregate, other) = self.aggregate(None, false)?;
+            let (aggregate, other) = self.aggregate(None, AggregateMode::Verify)?;
             self.verify_ref(&self.aggregate_name(key)?, aggregate)?;
             direct = other;
         }
@@ -299,7 +320,7 @@ impl Pins<'_> {
             if self.target(&name)?.is_none() {
                 return Ok(());
             }
-            let (aggregate, other) = self.aggregate(Some(budget), false)?;
+            let (aggregate, other) = self.aggregate(Some(budget), AggregateMode::Release)?;
             self.release_direct(other.into_iter(), budget)?;
             return self.delete(&name, aggregate, budget);
         }

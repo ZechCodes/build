@@ -79,9 +79,16 @@ it("withholds routes during a change read and notifies dialers of the encrypted 
     await store.writeUiRecord(address, []);
     expect(read().selection.kind).toBe("blocked");
     expect(changed).not.toHaveBeenCalled();
+    // Relay presence must not tear down the current HTTPS session while
+    // this notice might still turn out to concern a different device.
+    expect(connections.usesHttp(device.id)).toBe(true);
+    const offline = [{ ...device, status: "offline" }];
+    expect(connections.httpRecoveryCandidates(offline)[0].status).toBe("online");
     refuseReads();
     pending.resolve();
     await vi.waitFor(() => expect(changed).toHaveReturnedWith("webrtc"));
+    expect(connections.usesHttp(device.id)).toBe(false);
+    expect(connections.httpRecoveryCandidates(offline)[0].status).toBe("offline");
     expect(read().encryptedOnly).toBe(true);
     expect(connections.canTryHttp(device.id)).toBe(false);
   } finally { pending.resolve(); stop(); }

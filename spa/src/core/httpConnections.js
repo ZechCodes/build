@@ -157,12 +157,13 @@ export function cachedTerminalTransport(deviceId, activeKey) {
   return cached?.key === selection.key ? cached.mode : "unknown";
 }
 
-export const usesHttp = (deviceId) => deviceTransportFor(deviceId).kind === "http";
-export function canTryHttp(deviceId) {
-  const selection = deviceTransportFor(deviceId);
-  return selection.kind === "http" || !!selection.automaticRoutes;
-}
-export const httpRecoveryCandidates = (devices) => httpRecoveryDevices(devices, canTryHttp);
+// Relay presence cannot retire a live HTTPS session during a settings
+// reread. New attempts still require the fresh selection in connectOnce.
+export const usesHttp = (deviceId) => deviceTransportFor(deviceId, { existing: true }).kind === "http";
+const includesHttp = (selection) => selection.kind === "http" || !!selection.automaticRoutes;
+export const canTryHttp = (deviceId) => includesHttp(deviceTransportFor(deviceId));
+export const httpRecoveryCandidates = (devices) =>
+  httpRecoveryDevices(devices, (id) => includesHttp(deviceTransportFor(id, { existing: true })));
 
 export async function restoreHttpConnections() {
   const accountId = writeAccountId();
@@ -261,8 +262,13 @@ function checkedChoice(device, option, preference) {
   return choice;
 }
 
+// Opening the picker also refreshes presence. A cache read creates a new
+// object even when the pairing, policy and addresses are unchanged.
+const listingBinding = (device) => device && JSON.stringify([pairingOf(device), device.transport, device.http_endpoints]);
+
 async function saveChoice(held, device, choice) {
-  const active = () => held.current() && listedDevice(device.id) === device;
+  const binding = listingBinding(device);
+  const active = () => held.current() && listingBinding(listedDevice(device.id)) === binding;
   await held.choices.save(device, choice, active);
   held.history.retire(device.id);
 }

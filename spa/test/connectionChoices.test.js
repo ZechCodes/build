@@ -575,3 +575,16 @@ it("keeps a live WebRTC fallback when the last tunnel disappears", async () => {
   expect(deviceTransportFor(id)).toMatchObject({ kind: "webrtc", automaticKey: plan.automaticKey });
   expect(deviceTransportFor(id).automaticRoutes).toBeUndefined();
 });
+
+it("saves a pick across an identical presence refresh but rejects a changed policy during the write", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  const pick = selectConnectionOption(id, offer("webrtc"));
+  App.devices = [structuredClone(personal)];
+  await pick;
+  expect(read().selectedId).toBe("webrtc");
+  const changed = selectConnectionOption(id, offer("personal"));
+  App.devices = [{ ...personal, transport: { ...personal.transport, origin: "https://other.example" } }];
+  await expect(changed).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selectedId).toBe("webrtc");
+});

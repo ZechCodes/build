@@ -81,19 +81,21 @@ impl Launch {
         if !same_user(peer, rustix::process::geteuid().as_raw()) {
             return false;
         }
-        let Some(token) = peer_token(peer) else {
+        let Some(identity) = credentials(peer) else {
             return false;
         };
-        self.matches_token(token)
+        self.matches_credentials(identity)
             && FileId::socket(&self.files.socket) == Some(self.files.bound)
-            && peer_token(peer) == Some(token)
+            && credentials(peer) == Some(identity)
     }
 
-    fn matches_token(&self, token: [u32; 8]) -> bool {
+    fn matches_credentials(&self, identity: Credentials) -> bool {
+        let token = identity.token;
         let Some(proxy) = process(token[5]) else {
             return false;
         };
         proxy.version == token[7]
+            && proxy.uuid == identity.uuid
             && proxy.uid == token[1]
             && proxy.uid == rustix::process::geteuid().as_raw()
             && self.matches_tree(proxy)
@@ -169,11 +171,28 @@ fn same_user(peer: &UnixStream, expected: libc::uid_t) -> bool {
     result == 0 && uid == expected
 }
 
-// Darwin audit_token_t contains eight 32-bit words, including effective UID,
-// PID and PID version at indices 1, 5 and 7. Reject short and stale results.
-fn peer_token(peer: &UnixStream) -> Option<[u32; 8]> {
-    let mut token = [0u32; 8];
-    let size = std::mem::size_of_val(&token) as libc::socklen_t;
+// LOCAL_PEERTOKEN resolves the socket's last PID at query time. Also
+// compare the image UUID recorded on the socket to the current process.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Credentials {
+    // Darwin audit_token_t words 1, 5 and 7 are the effective UID, PID
+    // and PID version respectively.
+    token: [u32; 8],
+    uuid: [u8; 16],
+}
+
+fn credentials(peer: &UnixStream) -> Option<Credentials> {
+    let bytes: [u8; 32] = socket_value(peer, libc::LOCAL_PEERTOKEN)?;
+    let (words, _) = bytes.as_chunks::<4>();
+    Some(Credentials {
+        token: std::array::from_fn(|index| u32::from_ne_bytes(words[index])),
+        uuid: socket_value(peer, libc::LOCAL_PEERUUID)?,
+    })
+}
+
+fn socket_value<const N: usize>(peer: &UnixStream, option: i32) -> Option<[u8; N]> {
+    let mut value = [0u8; N];
+    let size = N as libc::socklen_t;
     let mut len = size;
     // SAFETY: peer owns the descriptor. The output buffer is exactly len
     // bytes long and both it and len remain writable for the entire call.
@@ -182,12 +201,12 @@ fn peer_token(peer: &UnixStream) -> Option<[u32; 8]> {
         libc::getsockopt(
             peer.as_raw_fd(),
             libc::SOL_LOCAL,
-            libc::LOCAL_PEERTOKEN,
-            token.as_mut_ptr().cast(),
+            option,
+            value.as_mut_ptr().cast(),
             &mut len,
         )
     };
-    (result == 0 && len == size).then_some(token)
+    (result == 0 && len == size).then_some(value)
 }
 
 #[cfg(test)]

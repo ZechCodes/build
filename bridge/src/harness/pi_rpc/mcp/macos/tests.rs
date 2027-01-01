@@ -76,9 +76,12 @@ async fn authenticates_only_the_live_launch_chain_and_bound_socket() {
     reused.supervisor_id ^= 1;
     assert!(!reused.belongs_to_pi(&peer));
 
-    let mut old = peer_token(&peer).unwrap();
-    old[7] ^= 1;
-    assert!(!launch.matches_token(old));
+    let mut old = credentials(&peer).unwrap();
+    old.token[7] ^= 1;
+    assert!(!launch.matches_credentials(old));
+    let mut wrong_image = credentials(&peer).unwrap();
+    wrong_image.uuid[0] ^= 1;
+    assert!(!launch.matches_credentials(wrong_image));
 
     std::fs::remove_file(&path).unwrap();
     let _replacement = UnixListener::bind(&path).unwrap();
@@ -101,5 +104,5 @@ async fn rejects_closed_peer_and_missing_metadata() {
     let client = Client::connect(&path).unwrap();
     let peer = accept(&listener).await;
     drop(client);
-    assert!(peer_token(&peer).is_none());
+    assert!(credentials(&peer).is_none());
 }

@@ -78,6 +78,38 @@ fn assert_suspension_space(suspended: &Value) {
     assert!(result["retained_bytes"].as_u64().unwrap() > 0, "{result}");
 }
 
+#[test]
+fn suspension_preserves_the_users_lock_and_keeps_removal_blocked() {
+    for locked in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_source_home, source) = init_repo();
+        let mut app = rooted(tmp.path());
+        let store = crate::store::Store::new(tmp.path().join("device-store")).unwrap();
+        app.store = Some(store.clone());
+        let project = added_project(&mut app, &source);
+        let id = workspace(&mut app, &project, "lock-round-trip");
+        let changed = app.handle(req(
+            "workspace.set_locked",
+            json!({ "workspace_id": id, "locked": locked }),
+        ));
+        assert_eq!(changed["ok"], true, "{changed}");
+        let params = json!({ "workspace_id": id });
+        let suspended = app.handle(req("workspace.suspend", params.clone()));
+        assert_eq!(suspended["ok"], true, "{suspended}");
+        let listed = app.handle(req("workspace.list", json!({ "project_id": project })));
+        assert_eq!(listed["result"]["workspaces"][0]["locked"], locked);
+        app.reconcile_device_lifecycle().unwrap();
+        assert_eq!(synced_workspace(&store, &id)["locked"], locked);
+        for method in ["workspace.delete", "workspace.reclaim"] {
+            let refused = app.handle(req(method, params.clone()));
+            assert_ne!(refused["ok"], true, "{refused}");
+        }
+        let resumed = app.handle(req("workspace.resume", params));
+        assert_eq!(resumed["ok"], true, "{resumed}");
+        assert_eq!(app.workspaces.get(&id).unwrap().locked, locked);
+    }
+}
+
 fn assert_restored_checkout(app: &AppState, checkout: &Path, branch: &str, head: &str) {
     assert!(app.worktree_roots().values().any(|root| root == checkout));
     assert_eq!(git_answer(checkout, &["branch", "--show-current"]), branch);
@@ -201,7 +233,7 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
     let refused = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
     assert_eq!(refused["ok"], false, "{refused}");
     let error = refused.to_string();
-    for reason in ["untracked", "stash", "locked"] {
+    for reason in ["untracked", "stash"] {
         assert!(error.contains(reason), "{reason} is missing from {refused}");
     }
     assert_eq!(

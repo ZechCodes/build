@@ -398,6 +398,7 @@ fn suspension_recovers_when_resume_is_interrupted_between_destinations() {
 // ---- review 2205 proofs: each asserts the SAFE behaviour ----
 type Gap = Box<dyn FnOnce(&Path)>;
 thread_local! { pub(super) static GAP: std::cell::RefCell<Option<Gap>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { pub(super) static RETAINED_MOVED: std::cell::RefCell<Option<Gap>> = const { std::cell::RefCell::new(None) }; }
 
 fn try_suspend(fixture: &Fixture) -> Result<Workspace> {
     let mut blocked = Vec::new();
@@ -510,12 +511,7 @@ fn suspension_space_counts_a_hardlinked_file_as_kept_if_any_link_stays() {
     let output = checkout.join("__pycache__");
     fs::create_dir(&output).unwrap();
     let baseline = f.prepare().space();
-    // Move the retained directory as a unit. Moving the hard-linked file
-    // itself would change the discarded alias's ctime and trigger the
-    // staged-inventory guard.
-    let retained = checkout.join(".env");
-    fs::create_dir(&retained).unwrap();
-    let local = retained.join("data");
+    let local = checkout.join(".env");
     fs::write(&local, vec![42; 2 << 20]).unwrap();
     fs::hard_link(&local, output.join("alias")).unwrap();
 
@@ -529,6 +525,33 @@ fn suspension_space_counts_a_hardlinked_file_as_kept_if_any_link_stays() {
     back(&f, &suspended).unwrap();
     assert_eq!(fs::metadata(local).unwrap().len(), 2 << 20);
     assert!(!output.exists());
+}
+
+#[test]
+fn suspension_refuses_a_hardlink_edit_after_its_retained_name_moves() {
+    let f = Fixture::new();
+    let (_, checkout) = private(&f);
+    let output = checkout.join("__pycache__");
+    fs::create_dir(&output).unwrap();
+    let local = checkout.join(".env");
+    fs::write(&local, b"original").unwrap();
+    fs::hard_link(&local, output.join("alias")).unwrap();
+    RETAINED_MOVED.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|discard| {
+            let alias = discard.join("__pycache__/alias");
+            let last_modified = fs::metadata(&alias).unwrap().modified().unwrap();
+            fs::write(&alias, b"new data").unwrap();
+            fs::File::open(alias)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(last_modified))
+                .unwrap();
+        }));
+    });
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("changed after the final move"), "{error}");
+    assert_eq!(fs::read(local).unwrap(), b"new data");
+    assert_eq!(fs::read(output.join("alias")).unwrap(), b"new data");
+    assert!(f.read_after_restart().suspension.is_none());
 }
 
 fn private(fixture: &Fixture) -> (PathBuf, PathBuf) {

@@ -1,4 +1,5 @@
 import { environmentIdOf, environmentKeyOf } from "../environmentIdentity.js";
+import { normalizedAgentName, projectAgentName } from "../agentName.js";
 import { deviceKey } from "../deviceKey.js";
 import { isFinished } from "../trackerModel.js";
 import { taskConversationKey } from "../inboxConversations.js";
@@ -51,11 +52,13 @@ const agentStatus = ({ done, working }) => done ? "ended" : working ? "working" 
 function projectAgentWords({ project, device, context }) {
   // The short role forms work as addresses. Including them in fuzzy
   // suggestions would rank “Kettle Recipes agent” ahead of “Recipe tester”.
-  const exactAliases = [`${project} builder`, `${project} agent`, `${project} bot`,
+  const projectName = normalizedAgentName(project);
+  const legacyName = /(?:^| )bot$/i.test(projectName) ? projectName : `${projectName} Bot`;
+  const exactAliases = [projectAgentName(project), `${project} agent`, legacyName,
     `${project}'s project builder`, `${project}'s project agent`];
   const aliases = [PROJECT_AGENT, LEGACY_PROJECT_AGENT].flatMap((role) =>
     [role, `${role} for ${project}`, `${project} ${role}`, `${role} for ${project} on ${device}`]);
-  return { role: PROJECT_AGENT, context: joined(context, PROJECT_AGENT, LEGACY_PROJECT_AGENT), aliases, exactAliases };
+  return { role: PROJECT_AGENT, context: joined(context, PROJECT_AGENT, LEGACY_PROJECT_AGENT, legacyName), aliases, exactAliases };
 }
 
 /** Tell apart rows that would otherwise read the same, by what else is known of them. */

@@ -321,6 +321,17 @@ it.each(["project builder", "Trailhead builder", "project agent", "Trailhead age
   },
 );
 
+it("still hears the old name of a project whose name already ends in Bot", async () => {
+  const [project] = world.account.feed.projects;
+  project.name = "News Bot";
+  world.account.feed.projects = [project];
+  const call = await voice();
+  expect(await call("send_instruction", { agent: "News Bot", text: "Check the base" })).toEqual({
+    status: "delivered", sent_to: { agent: "News Bot Builder", project: "News Bot", device: "The Beast" },
+  });
+  expect(world.sent).toEqual([{ agent: "agent-harbor", body: "Check the base" }]);
+});
+
 it("keeps the Builder suffix on the longest coordinator and assignee names", () => {
   const name = `${"é".repeat(100)} Builder`;
   const ids = { of: () => "voice-id" };

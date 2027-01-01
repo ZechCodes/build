@@ -4,6 +4,9 @@ import { canonicalBridgeOrigin } from "./httpEndpoint.js";
 import { confirmAction } from "./confirm.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 import { esc } from "./text.js";
+import {
+  browserWarning, disclosure, inUseBy, otherDevice, showSuggestions, testAddress, testWarning, verificationFailed,
+} from "./directHttpsSuggestions.js";
 import "../styles/directHttps.css";
 
 const profileCommand = `<code class="direct-profile-command"><span>build-bridge</span> connections profile add</code>`;
@@ -11,7 +14,7 @@ const ipv6Hint = "Use a domain name that points to this IPv6 address.";
 const badHost = "Enter a domain name or IPv4 address without a scheme, port or path.";
 const fields = `<div class="direct-fields">
   <label>Domain or IPv4<input name="host" placeholder="desk.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-  <label>Port<input name="port" value="443" inputmode="numeric" maxlength="5" autocomplete="off" autocapitalize="off" required></label>
+  <label>Port<input name="port" inputmode="numeric" maxlength="5" autocomplete="off" autocapitalize="off" required></label>
 </div>
 <p class="sub">A domain name is recommended. Your browser may ask for local network access.</p>
 <label>Bridge certificate and listener<select name="profile" required></select></label>
@@ -19,15 +22,23 @@ const fields = `<div class="direct-fields">
 <div class="sub" data-direct-occupied></div>
 <div class="direct-disclosure">
   <strong data-direct-origin></strong>
-  <p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. Your app and bridge can read code, prompts and terminal traffic.</p>
-  <p>Build learns this address, even if it’s private. Saving makes it available to Automatic on all your signed-in devices.</p>
+  ${disclosure}
 </div>`;
 
 const warnings = {
   list: "Connect to this device and check that its bridge supports Direct HTTPS setup. Then try again.",
-  test: "The bridge couldn’t verify this setup. Check the address, certificate and listener, then test again.",
+  test: verificationFailed,
+  tailscale: "Couldn’t confirm whether the bridge got a certificate. Check the available addresses before trying again.",
   write: "Couldn’t confirm the change. Check the addresses on the bridge before trying again.",
 };
+
+const setupErrors = new Map([
+  ["disconnected", "Connect to this device before setting up Direct HTTPS."],
+  ["unsupported", "Update the bridge on this device to set up Direct HTTPS."],
+  ["ownership", "Build couldn’t confirm ownership. Sign in with this computer’s owner account."],
+  ["timeout", "The bridge didn’t answer in time. Check your connection to this computer."],
+  ["unavailable", "The bridge couldn’t open its HTTPS settings. Check that the bridge is running and up to date."],
+]);
 
 export function directOrigin(input, port) {
   const host = input.trim();
@@ -66,14 +77,6 @@ function removal(action, row, last, view) {
     ? impact + " This is the last enabled HTTPS address. You can restore access on the computer with build-bridge connections."
     : impact;
   return confirmAction({ title: verb + " " + row.origin + "?", intro, danger: true, confirmLabel: verb, scrollable: true }, { signal: view.signal });
-}
-
-function inUseBy(profile, addresses, currentId) {
-  // Older bridges list only the exact profile. Newer bridges also tell us
-  // about wildcard listeners and other certificates on the same port.
-  const owners = profile.used_by ?? addresses.filter((row) => row.profile_id === profile.id).map((row) => row.id);
-  return owners.filter((id) => id !== currentId).map((id) =>
-    addresses.find((row) => row.id === id)?.origin ?? "another address");
 }
 
 function populateProfiles(form, { profiles, addresses }, address) {
@@ -119,9 +122,14 @@ function prepareFields(form, inventory, address) {
     port.value = parsed.port || "443";
   }
   populateProfiles(form, inventory, address);
+  let selected = address && profile.value;
   const update = () => {
     if (form.querySelector("fieldset").disabled) return;
     const chosen = inventory.profiles.find((row) => row.id === profile.value);
+    if (chosen && selected !== profile.value) {
+      selected = profile.value;
+      port.value = chosen.bind.split(":").at(-1);
+    }
     form.querySelector("[data-direct-bind]").textContent = chosen ? "Listens on " + chosen.bind : "Choose a certificate.";
     const preview = form.querySelector("[data-direct-origin]");
     try { preview.textContent = directOrigin(host.value, port.value); }
@@ -140,21 +148,31 @@ function draft(form, revision, address) {
   return { revision, origin: directOrigin(host.value, port.value), profile_id: profile.value, ...(address && { id: address.id }) };
 }
 
-const certificateWarnings = new Map([
-  ["certificate_name", "The selected certificate doesn’t cover this domain or IP address. Check the address or choose a matching certificate."],
-  ["certificate_expired", "A certificate in the selected chain has expired. Renew it on the bridge computer or choose another certificate."],
-  ["certificate_untrusted", "The bridge doesn’t trust the selected certificate chain. Check for missing certificates. For a private authority, add its CA certificate to the profile with --ca. Each browser or phone must also trust that authority."],
-]);
+function manualWarning(inventory, request) {
+  const profile = inventory.profiles.find((row) => row.id === request.profile_id);
+  const listener = profile.bind.split(":").at(-1);
+  const port = new URL(request.origin).port || "443";
+  const mismatch = listener !== port ? `The bridge listens on port ${listener}. Check that your router forwards port ${port} to it. ` : "";
+  return mismatch + "The bridge couldn’t reach this address. Only save it if you’ve verified the forwarding from another network. You can’t use this address until the bridge answers there.";
+}
 
-function testWarning(reason, diagnostics) {
-  if (reason === "in_use") {
-    return "The bridge can’t test a different certificate while this listener is in use. Switch to another connection, disable this address, then edit and test it again.";
+function manualResult(inventory, request, response) {
+  if (!response.ok) return [manualWarning(inventory, request), "Save anyway"];
+  if (response.browser === false) return [browserWarning(request.origin), "Save for other devices"];
+  return ["The certificate matches and the bridge verified the address.", "Save"];
+}
+
+function addAddress(view, inventory) {
+  if (inventory.published_addresses === true && (inventory.profiles.length || inventory.tailscale)) {
+    showSuggestions(view, inventory, editAddress);
+  } else {
+    editAddress(view, inventory);
   }
-  return (diagnostics && certificateWarnings.get(reason)) || warnings.test;
 }
 
 function editAddress(view, inventory, address) {
   const { profiles, revision } = inventory;
+  view.clearProblem();
   view.title(address ? "Edit Direct HTTPS" : "Add Direct HTTPS");
   if (!profiles.length) {
     view.content.innerHTML = `<p>No certificates are available for setup.</p>
@@ -181,28 +199,33 @@ function editAddress(view, inventory, address) {
     tested = null;
     save.disabled = true;
     save.textContent = "Save";
+    test.textContent = "Test address";
+    view.clearProblem();
     result.textContent = "";
     update();
   };
   const conflict = (origin) => {
     if (!view.registeredElsewhere(origin)) return false;
     reset();
-    result.textContent = "This address is registered to a different device. Check the domain or IP address and port for this device.";
+    result.textContent = otherDevice;
     return true;
   };
-  const diagnostics = inventory.certificate_reasons === true;
+
   const showResult = (request, response) => {
+    test.textContent = "Try again";
     if (!response) return;
+    if (response.reason === "changed") return view.problem(testWarning(response.reason, inventory));
     if (response.reason !== undefined || typeof response.ok !== "boolean") {
-      result.textContent = testWarning(response.reason, diagnostics);
+      result.textContent = testWarning(response.reason, inventory);
       return;
     }
-    if (!response.ok && conflict(request.origin)) return;
-    result.textContent = response.ok
-      ? "The certificate matches and the bridge verified the address."
-      : "Build couldn’t confirm that this address reaches this device. You can save it now, but you can’t use this address until the bridge answers there.";
-    save.textContent = response.ok ? "Save" : "Save anyway";
-    tested = { request, verified: response.ok };
+    if (conflict(request.origin)) return;
+    if (!response.ok && profiles.some((entry) => entry.origins?.includes(request.origin))) {
+      result.textContent = verificationFailed;
+      return;
+    }
+    [result.textContent, save.textContent] = manualResult(inventory, request, response);
+    tested = request;
     save.disabled = false;
   };
   form.oninput = reset;
@@ -217,9 +240,7 @@ function editAddress(view, inventory, address) {
     catch (error) { result.textContent = error.message; return; }
     test.disabled = inputs.disabled = true;
     result.textContent = "Checking the certificate and address…";
-    const testRequest = { action: "test", ...request };
-    if (diagnostics) testRequest.certificate_reasons = true;
-    const response = await view.call(testRequest, "test");
+    const response = await testAddress(view, inventory, request);
     test.disabled = inputs.disabled = false;
     result.textContent = "";
     if (draftVersion !== version) return;
@@ -227,10 +248,10 @@ function editAddress(view, inventory, address) {
   };
   save.onclick = () => {
     if (!tested || save.disabled) return;
-    if (!tested.verified && conflict(tested.request.origin)) return;
+    if (conflict(tested.origin)) return;
     save.disabled = inputs.disabled = test.disabled = true;
     result.textContent = "";
-    void view.write({ action: address ? "edit" : "add", ...tested.request, accept_direct: true });
+    void view.write({ action: address ? "edit" : "add", ...tested, accept_direct: true });
   };
   form.elements.host.focus();
 }
@@ -259,31 +280,58 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
   const controller = new AbortController();
   const modal = openModal({
     dialogHtml: modalDialogHtml(`<header><h3>${title}</h3><button type="button" class="btn" data-direct-close>Cancel</button></header>
-      <div data-direct-content></div><p data-direct-status role="status">Reading bridge settings…</p>`, { className: "direct-editor" }),
+      <div data-direct-content></div><p data-direct-status role="status"></p>
+      <button type="button" class="btn" data-direct-retry hidden>Try again</button>`, { className: "direct-editor" }),
     trap: true, restoreFocus: () => trigger, dismissOnBackdrop: false,
     onClosing: () => { controller.abort(); done(); },
   });
   const status = modal.body.querySelector("[data-direct-status]");
+  const retry = modal.body.querySelector("[data-direct-retry]");
   modal.body.querySelector("[data-direct-close]").onclick = modal.close;
   const view = {
-    signal: controller.signal, close: modal.close, busy: false, activeOrigin, registeredElsewhere,
+    signal: controller.signal, close: modal.close, busy: false, activeOrigin, registeredElsewhere, retry,
     title(text) {
       modal.body.querySelector("[data-direct-close]").textContent = text === "Manage HTTPS addresses" ? "Close" : "Cancel";
       modal.body.querySelector("h3").textContent = text;
       modal.body.setAttribute("aria-label", text);
     },
     content: modal.body.querySelector("[data-direct-content]"),
+    clearProblem() {
+      status.textContent = "";
+      retry.hidden = true;
+    },
+    problem(message) {
+      status.textContent = message;
+      retry.hidden = false;
+    },
+    async list(render) {
+      view.title(title);
+      view.content.onclick = null;
+      view.content.replaceChildren();
+      const inventory = await view.call({ action: "list" }, "list");
+      if (inventory) render(view, inventory);
+    },
+    failed(stage, error) {
+      const uncertain = stage === "write" || stage === "tailscale";
+      if (uncertain) view.content.replaceChildren();
+      const detail = setupErrors.get(error?.code);
+      view.problem(uncertain ? [detail, warnings[stage]].filter(Boolean).join(" ") : detail || warnings[stage]);
+    },
     async call(payload, stage) {
       if (view.busy || view.signal.aborted || !current()) return null;
       view.busy = true;
-      status.textContent = stage === "write" ? "Saving…" : "";
+      view.content.inert = true;
+      view.clearProblem();
+      status.textContent = { write: "Saving…", list: "Reading bridge settings…", tailscale: "Requesting a certificate…" }[stage] || "";
       try {
         const result = await request(payload, { signal: view.signal });
+        status.textContent = "";
         return current() && !view.signal.aborted ? result : null;
-      } catch {
-        status.textContent = warnings[stage];
+      } catch (error) {
+        view.failed(stage, error);
         return null;
       } finally {
+        view.content.inert = false;
         view.busy = false;
       }
     },
@@ -295,7 +343,6 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
       }
     },
   };
-  view.title(title);
   return view;
 }
 
@@ -322,10 +369,10 @@ export function mountDirectHttpsEditor(host, deviceId, { setup, refresh, scope, 
       request: (data, options) => setup(deviceId, data, options),
     });
     view = dialog;
-    const inventory = await dialog.call({ action: "list" }, "list");
-    if (inventory) render(dialog, inventory);
+    dialog.retry.onclick = () => dialog.list(render);
+    await dialog.list(render);
   };
-  add.onclick = () => open(add, "Add Direct HTTPS", editAddress);
+  add.onclick = () => open(add, "Add Direct HTTPS", addAddress);
   manage.onclick = () => open(manage, "Manage HTTPS addresses", manageAddresses);
   const close = () => view?.close();
   const paint = () => {

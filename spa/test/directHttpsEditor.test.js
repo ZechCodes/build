@@ -53,7 +53,7 @@ it("requires a test of the exact draft, discloses readers and submits only a pro
   setup.mockResolvedValueOnce({ ok: true });
   press("test");
   await vi.waitFor(() => expect(get("[data-direct-save]").disabled).toBe(false));
-  fill("port", "8443");
+  fill("port", "4443");
   expect(get("[data-direct-save]").disabled).toBe(true);
   setup.mockResolvedValueOnce({ ok: true });
   press("test");
@@ -62,7 +62,7 @@ it("requires a test of the exact draft, discloses readers and submits only a pro
   press("save");
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(setup.mock.calls.at(-1)[1]).toEqual({
-    action: "add", origin: row.origin + ":8443", profile_id: "home", revision: 7, accept_direct: true,
+    action: "add", origin: row.origin + ":4443", profile_id: "home", revision: 7, accept_direct: true,
   });
 });
 
@@ -217,7 +217,7 @@ it("rechecks other devices before saving an unverified address", async () => {
   await vi.waitFor(() => expect(get("[data-direct-save]").disabled).toBe(false));
   registeredElsewhere.mockReturnValue(true);
   press("save");
-  expect(registeredElsewhere).toHaveBeenCalledWith(row.origin);
+  expect(registeredElsewhere).toHaveBeenCalledWith(row.origin + ":8443");
   expect(get("[data-direct-result]").textContent).toContain("different device");
   expect(get("[data-direct-save]").disabled).toBe(true);
   expect(setup).toHaveBeenCalledTimes(2);
@@ -265,4 +265,147 @@ it("keeps diagnostics off writes and handles an unknown reason without exposing 
   press("save");
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(setup.mock.calls.at(-1)[1]).not.toHaveProperty("certificate_reasons");
+});
+
+const origin = "https://desk.example:8443";
+const published = {
+  ...listing, published_addresses: true, certificate_reasons: true,
+  profiles: [{ ...profile, origins: [origin] }],
+};
+const tailscale = { origin: "https://desk.tail1234.ts.net:9443", bind: "100.101.102.103:9443" };
+const offer = async (inventory = published) => {
+  setup.mockResolvedValueOnce(inventory);
+  press("add");
+  await vi.waitFor(() => expect(get("[data-direct-manual]")).not.toBeNull());
+};
+const requests = () => setup.mock.calls.map(([, request]) => request);
+
+it("lists only available actions and tests then saves the exact published address in one press", async () => {
+  await offer({ ...published, tailscale });
+  expect(field("host")).toBeNull();
+  expect(document.body.textContent).toContain("Build learns this address");
+  expect(document.body.textContent).toContain("desk.example:8443");
+  expect(document.querySelectorAll(".direct-editor .btn.primary")).toHaveLength(1);
+  expect(get("[data-direct-suggest]").classList.contains("primary")).toBe(true);
+  setup.mockResolvedValueOnce({ ok: true, browser: true }).mockResolvedValueOnce({ revision: 8 });
+  press("suggest");
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const draft = { revision: 7, origin, profile_id: profile.id };
+  expect(requests()).toEqual([
+    { action: "list" }, { action: "test", ...draft, certificate_reasons: true, diagnostics: true },
+    { action: "add", ...draft, accept_direct: true },
+  ]);
+});
+
+it("offers to correct a saved port on its own reserved listener without adding a duplicate", async () => {
+  await offer({
+    ...published, profiles: [{ ...published.profiles[0], used_by: [row.id] }], addresses: [row],
+  });
+  expect(document.body.textContent).toMatch(/443.*8443/);
+  setup.mockResolvedValueOnce({ ok: true, browser: true }).mockResolvedValueOnce({ revision: 8 });
+  press("suggest");
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(requests()[1]).toMatchObject({ id: row.id, origin });
+  expect(requests()[2]).toEqual({ action: "edit", id: row.id, revision: 7, profile_id: profile.id, origin, accept_direct: true });
+});
+
+it("keeps saved addresses and overlapping listeners out of the actions", async () => {
+  await offer({
+    ...published, profiles: [{ ...profile, origins: [origin, "https://other.example:8443"], used_by: [row.id] }],
+    addresses: [{ ...row, origin }],
+  });
+  expect(document.body.textContent).toContain("Added");
+  expect(get("[data-direct-suggest]")).toBeNull();
+});
+
+it("uses the listener port for manual setup, even for wildcard profiles and IPv6 binds", async () => {
+  await offer({ ...published, profiles: [{ ...profile, origins: [] }, { ...spare, bind: "[::]:9443", origins: [] }] });
+  press("manual");
+  expect(field("port").value).toBe("8443");
+  fill("profile", "office");
+  expect(field("port").value).toBe("9443");
+  fill("port", "443");
+  fill("host", "remote.example.com");
+  expect(field("port").value).toBe("443");
+  setup.mockResolvedValueOnce({ ok: false });
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-save]").textContent).toBe("Save anyway"));
+  expect(document.body.textContent).toContain("9443");
+  expect(get("[data-direct-result]").textContent).toContain("443");
+});
+
+it("can’t override failed network verification by typing a published address", async () => {
+  await offer();
+  press("manual");
+  fill("host", "desk.example");
+  fill("port", "8443");
+  setup.mockResolvedValueOnce({ ok: false });
+  press("test");
+  await vi.waitFor(() => expect(get("[data-direct-test]").disabled).toBe(false));
+  expect(get("[data-direct-save]").disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("Save anyway");
+});
+
+it.each([
+  ["dns", /name/i], ["port", /nothing answered/i], ["tls", /certificate/i],
+  ["unreachable", /couldn’t reach/i], ["listener", /listen/i], ["profile", /certificate/i],
+  ["changed", /changed/i], ["certificate_expired", /expired/i], ["unrecognized", /couldn’t verify/i],
+])("explains %s without an override or raw error", async (reason, explanation) => {
+  await offer();
+  setup.mockResolvedValueOnce({ reason });
+  press("suggest");
+  await vi.waitFor(() => expect(document.body.textContent).toMatch(explanation));
+  expect(document.body.textContent).toContain("Try again");
+  expect(document.body.textContent).not.toMatch(/Save anyway|unrecognized|Check that Tailscale is on/);
+  expect(requests()).toHaveLength(2);
+});
+
+it("asks separately to save for other devices if the browser cannot reach the verified bridge", async () => {
+  await offer({ ...published, profiles: [{ ...spare, origins: [tailscale.origin] }], tailscale });
+  expect(document.querySelectorAll("[data-direct-suggest]")).toHaveLength(1);
+  expect(document.body.textContent).not.toMatch(/public/);
+  setup.mockResolvedValueOnce({ ok: true, browser: false }).mockResolvedValueOnce({ revision: 8 });
+  press("suggest");
+  await vi.waitFor(() => expect(document.body.textContent).toMatch(/this browser can’t reach/i));
+  expect(document.body.textContent).toContain("Check that Tailscale is on");
+  expect(requests()).toHaveLength(2);
+  press("save");
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(requests()[2]).toMatchObject({ action: "add", profile_id: spare.id, origin: tailscale.origin });
+});
+
+it("requires public name consent before asking for a certificate and uses the resulting revision", async () => {
+  await offer({ ...published, profiles: [], tailscale });
+  expect(requests()).toEqual([{ action: "list" }]);
+  expect(document.body.textContent).toMatch(/name public/);
+  setup.mockResolvedValueOnce({
+    ...published, revision: 8, profiles: [{ ...spare, bind: tailscale.bind, origins: [tailscale.origin] }],
+  }).mockResolvedValueOnce({ ok: true, browser: true }).mockResolvedValueOnce({ revision: 9 });
+  press("suggest");
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(requests()[1]).toEqual({ action: "tailscale", revision: 7, ...tailscale, accept_public_name: true });
+  expect(requests()[2]).toMatchObject({ action: "test", revision: 8, profile_id: spare.id, origin: tailscale.origin });
+  expect(requests()[3]).toMatchObject({ action: "add", revision: 8, profile_id: spare.id, origin: tailscale.origin });
+});
+
+it("never retries a write when its result is uncertain", async () => {
+  await offer();
+  setup.mockResolvedValueOnce({ ok: true, browser: true }).mockRejectedValueOnce(new Error("sensitive details"));
+  press("suggest");
+  await vi.waitFor(() => expect(get("[data-direct-retry]")?.hidden).toBe(false));
+  expect(document.body.textContent).not.toContain("sensitive details");
+  setup.mockResolvedValueOnce({ ...published, revision: 8, addresses: [{ ...row, origin }] });
+  press("retry");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Added"));
+  expect(requests().map(({ action }) => action)).toEqual(["list", "test", "add", "list"]);
+});
+
+it("explains an unavailable session and can request a new list after reconnect", async () => {
+  setup.mockRejectedValueOnce({ code: "disconnected" }).mockResolvedValueOnce(published);
+  press("add");
+  await vi.waitFor(() => expect(get("[data-direct-retry]")?.hidden).toBe(false));
+  expect(document.body.textContent).toMatch(/connect/i);
+  press("retry");
+  await vi.waitFor(() => expect(get("[data-direct-suggest]")).not.toBeNull());
+  expect(requests()).toEqual([{ action: "list" }, { action: "list" }]);
 });

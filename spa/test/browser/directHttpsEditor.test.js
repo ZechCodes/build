@@ -66,22 +66,28 @@ async function openSettings(page, basePath, theme, supported = true) {
   }, { device, other, theme, profile, supported });
 }
 
-it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
+function captureEditor(page, width, theme) {
+  return async (name) => {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().iterations === 1)
+        .map((a) => a.finished.catch(() => {})));
+    });
+    const overflow = await page.evaluate(() => [...document.querySelectorAll(".direct-editor, .connection-picker, .app-settings-detail")]
+      .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map((el) => el.className));
+    expect(overflow).toEqual([]);
+    await captureLayout(page, `https-${name}-${width}-${theme}.png`);
+  };
+}
+
+const layouts = [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]];
+
+it.each(layouts)(
   "tests an address and shows the named options at %s px in %s", async (width, theme) => {
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);
       await openSettings(page, basePath, theme);
-      const capture = async (name) => {
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-          await Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().iterations === 1)
-            .map((a) => a.finished.catch(() => {})));
-        });
-        const overflow = await page.evaluate(() => [...document.querySelectorAll(".direct-editor, .connection-picker, .app-settings-detail")]
-          .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map((el) => el.className));
-        expect(overflow).toEqual([]);
-        await captureLayout(page, `https-${name}-${width}-${theme}.png`);
-      };
+      const capture = captureEditor(page, width, theme);
       await page.getByText(addresses[1].origin, { exact: true }).waitFor();
       expect(await page.getByText(/HTTPS ends on the bridge/).count()).toBe(1);
       await capture("picker");
@@ -92,6 +98,8 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
         fields.map((field) => field.getBoundingClientRect().height));
       expect(heights).toEqual(Array(3).fill(width <= 760 ? 44 : 36));
       expect(await editor.locator("option:disabled").count()).toBe(2);
+      expect(await editor.getByLabel("Port").inputValue()).toBe("9443");
+      await editor.getByLabel("Port").fill("443");
       await editor.getByLabel("Domain or IPv4").fill("home.example.com");
       await editor.getByRole("button", { name: "Test address" }).click();
       await editor.getByRole("button", { name: "Save anyway" }).waitFor();
@@ -173,4 +181,97 @@ it("only offers setup when the cached greeting advertises it and closes the draf
     expect(await manage.isVisible()).toBe(false);
     expect(await page.getByText(addresses[1].origin, { exact: true }).isVisible()).toBe(true);
   }, { width: 390, height: 844 });
+}, 30_000);
+
+const failures = [
+  ["dns", /couldn’t find this name/],
+  ["port", /Nothing answered/],
+  ["tls", /verify its certificate/],
+  ["unreachable", /couldn’t reach/],
+  ["profile", /load this certificate/],
+  ["listener", /start its listener/],
+  ["certificate_name", /doesn’t cover/],
+  ["certificate_expired", /has expired/],
+  ["certificate_untrusted", /doesn’t trust/],
+];
+
+it.each(layouts)("offers published addresses and shows setup failures at %s px in %s", async (width, theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await openSettings(page, basePath, theme);
+    const capture = captureEditor(page, width, theme);
+    const add = page.locator("[data-direct-add]");
+    const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
+    const action = editor.locator("[data-direct-suggest]").first();
+    await page.evaluate((profile) => {
+      const origin = "https://desk.example.com:9443";
+      const tailscale = { origin: "https://desk.tail1234.ts.net:9443", bind: "100.101.102.103:9443" };
+      const inventory = {
+        published_addresses: true, certificate_reasons: true, revision: 7,
+        profiles: [{ ...profile, origins: [origin] }], addresses: [], tailscale,
+      };
+      window.bridgeSetup = ({ action }) => {
+        if (action === "list") return window.listing;
+        if (action === "test") return window.result;
+        throw new Error("Unexpected write");
+      };
+      window.listing = inventory;
+    }, profile);
+    await add.click();
+    await editor.getByText("desk.example.com:9443").waitFor();
+    expect(await editor.locator(".primary").count()).toBe(1);
+    expect(await action.getAttribute("class")).toContain("primary");
+    expect(await editor.locator("input").count()).toBe(0);
+    await capture("suggestions");
+
+    await page.keyboard.press("Escape");
+    await editor.waitFor({ state: "hidden" });
+    await page.evaluate(() => {
+      const { profiles } = window.listing;
+      const saved = { id: "saved", enabled: true, origin: "https://desk.example.com", profile_id: "office" };
+      window.listing.addresses = [saved];
+      profiles[0].used_by = [saved.id];
+      delete window.listing.tailscale;
+    });
+    await add.click();
+    await editor.getByText(/Change port 443 to 9443/).waitFor();
+    await capture("correction");
+    for (const [reason, explanation] of failures) {
+      await page.evaluate((reason) => { window.result = { reason }; }, reason);
+      await action.click();
+      await editor.getByText(explanation).waitFor();
+      expect(await action.textContent()).toBe("Try again");
+      expect(await editor.locator("[data-direct-save]").count()).toBe(0);
+      await capture(reason);
+    }
+    await page.evaluate(() => { window.result = { ok: true, browser: false }; });
+    await action.click();
+    await editor.getByText(/this browser can’t reach/).waitFor();
+    await editor.getByRole("button", { name: "Save for other devices" }).waitFor();
+    expect(await editor.getByText(/Tailscale/).count()).toBe(0);
+    await capture("browser");
+
+    await page.evaluate(() => { window.result = { reason: "changed" }; });
+    await action.click();
+    await editor.getByText(/settings on the bridge changed/).waitFor();
+    await capture("changed");
+    const retry = editor.locator("[data-direct-retry]");
+    for (const [reason, text] of [["tailscale_https", /Enable HTTPS/], ["tailscale_permission", /needs permission/]]) {
+      await page.evaluate((reason) => {
+        Object.assign(window.listing, { profiles: [], addresses: [], tailscale: { reason } });
+      }, reason);
+      await retry.click();
+      await editor.getByText(text).waitFor();
+      await capture(reason);
+    }
+    for (const code of ["disconnected", "unsupported", "ownership", "timeout", "unavailable"]) {
+      await page.evaluate((code) => {
+        window.bridgeSetup = () => { throw Object.assign(new Error("private details"), { code }); };
+      }, code);
+      await retry.click();
+      await retry.waitFor();
+      expect(await editor.locator("[data-direct-status]").textContent()).not.toContain("private");
+      await capture(code);
+    }
+  }, { width, height: width < 760 ? 844 : 960, hasTouch: width < 760 });
 }, 30_000);

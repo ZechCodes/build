@@ -144,7 +144,7 @@ impl Session {
         let Some(binary) = prepare_or_shutdown(install, &mut stop).await else {
             return Ok(Attempt::Stop);
         };
-        let binary = binary.map_err(|_| "connector release verification or install failed")?;
+        let binary = binary?;
         let Some(prepared) = prepare_or_shutdown(self.prepare_origin(), &mut stop).await else {
             return Ok(Attempt::Stop);
         };
@@ -184,13 +184,11 @@ impl Session {
         if let Some(fixture) = &self.fixture {
             return Ok(fixture.executable.clone());
         }
-        let executable = self.services.executable.clone();
-        let install = self
-            .services
-            .state_root
-            .join("connectors")
-            .join(env!("CARGO_PKG_VERSION"));
-        crate::update::release::connector::install(install, executable).await
+        crate::update::release::connector::install(
+            &self.services.state_root,
+            self.services.executable.clone(),
+        )
+        .await
     }
 
     fn registrar(&self, signer: Arc<DeviceProofSigner>) -> Result<EndpointRegistrar, String> {

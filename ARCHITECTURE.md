@@ -9569,6 +9569,23 @@ schedules, staging, helper dispatch, recovery, probation or heartbeat. Its
 calls no backend. This is separate from a production-channel development
 binary, whose explicit release-replacement behavior below is unchanged.
 
+The [hosted tunnel installer](bridge/src/update/release/connector.rs) shares
+`connectors/<cloudflared version>/` across bridge upgrades in the same state
+root. Before each start it checks the private directories, regular file type,
+owner, mode 0700, single link and platform SHA-256 from
+[`bridge/cloudflared.SHA256SUMS`](bridge/cloudflared.SHA256SUMS). Missing files
+and owned regular files with a bad digest, mode or link count get a verified
+atomic replacement from Cloudflare's official HTTPS release (96 MiB limit).
+Unsafe paths and foreign owners stop the attempt. An absolute, unaliased
+`BRIDGE_CLOUDFLARED_EXECUTABLE` must match the same pin before private staging.
+
+The compiled pin inherits the trust of the running bridge. The installer
+checks the bridge tarball checksum and skips Sigstore when cosign is absent.
+The updater always verifies the signature. A second manifest check could
+catch a misbuilt pin, but a tampered bridge could skip that check too.
+Older bridges still need the pins in signed release manifests. Current
+tunnel startup requires neither a published Build release nor cosign.
+
 - `bridge/src/update/`: `UpdateService` (`service.rs`) checks the public releases
   repo (`release.rs`) and verifies the signed `SHA256SUMS`. `installer.rs` runs a
   detached helper (via `systemd-run` on Linux) that swaps the binary, watches the

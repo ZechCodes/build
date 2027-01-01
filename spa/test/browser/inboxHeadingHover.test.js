@@ -128,9 +128,49 @@ it.each(CASES)("paints one full-width hover on a $grouping heading, $panel, $the
 // while a project badge fills its viewport.
 const iconLeft = (svg) => {
   const stroke = parseFloat(getComputedStyle(svg).strokeWidth);
-  const start = svg.getBBox().x - (svg.matches(".lucide-square-check") ? stroke / 2 : 0);
+  const start = svg.getBBox().x - (svg.matches(".lucide") ? stroke / 2 : 0);
   return new DOMPoint(start, 0).matrixTransform(svg.getScreenCTM()).x;
 };
+
+async function checkRowFills(page, group, working, width) {
+  const button = group.locator("[data-conversation-key]").first();
+  const rail = await page.locator(".inbox-scroll").boundingBox();
+  const row = await button.boundingBox();
+  expect.soft([row.x, row.width]).toEqual([rail.x, rail.width]);
+  const edges = [rail.x, rail.x + rail.width - 1].map(x => [x, row.y + row.height / 2]);
+  const sample = [rail.x + rail.width / 2, row.y + 3];
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => window.__layoutModules.theme.applyTheme(value), theme);
+    const shoot = state => captureLayout(page, `inbox-${width}-${theme}-${state}.png`);
+    const [rest] = await coloursAt(page, [sample]);
+    await shoot("rest");
+    await button.hover({ position: { x: 50, y: 12 } });
+    const [shade, ...ends] = await coloursAt(page, [sample, ...edges]);
+    expect.soft(shade).not.toBe(rest);
+    expect.soft(ends).toEqual([shade, shade]);
+    await shoot("row");
+    await page.mouse.down();
+    const [press, ...pressedEnds] = await coloursAt(page, [sample, ...edges]);
+    expect.soft(press).not.toBe(rest);
+    expect.soft(pressedEnds).toEqual([press, press]);
+    await away(page);
+    await page.mouse.up();
+    await working.locator(".conversation-heading").hover();
+    await shoot("heading");
+    await away(page);
+    // Show the selected state without navigating away from the phone list.
+    await button.evaluate(node => node.setAttribute("aria-current", "page"));
+    const [selected, ...selectedEnds] = await coloursAt(page, [sample, ...edges]);
+    expect.soft(selected).not.toBe(rest);
+    expect.soft(selectedEnds).toEqual([selected, selected]);
+    expect.soft(await button.evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.borderRadius, style.borderWidth];
+    })).toEqual(["0px", "0px"]);
+    await shoot("selected");
+    await button.evaluate(node => node.removeAttribute("aria-current"));
+  }
+}
 
 it.each(["narrow", "full", "docked"])("aligns Inbox rows and separates visible sections, %s", async (panel) => {
   const { width } = PANELS[panel];
@@ -150,53 +190,19 @@ it.each(["narrow", "full", "docked"])("aligns Inbox rows and separates visible s
     await page.evaluate(() => document.fonts.ready);
     expect.soft(await borders()).toEqual(separated);
     const label = await group.locator(".conversation-heading-label b").boundingBox();
-    if (panel === "narrow") expect(label.x).toBeGreaterThan(12);
+    if (panel === "narrow") expect(label.x).toBeGreaterThan(14);
     for (const selector of [".lucide-square-check", ".identity-badge"]) {
       const left = await group.locator(".conversation-icon " + selector).first().evaluate(iconLeft);
       expect.soft(Math.abs(left - label.x), selector).toBeLessThanOrEqual(0.5);
     }
 
-    for (const icon of await working.locator(".conversation-icon svg:visible").all()) {
+    const logos = await working.locator(".conversation-icon svg:visible").all();
+    expect(logos).toHaveLength(2);
+    for (const icon of logos) {
       expect.soft(Math.abs(await icon.evaluate(iconLeft) - label.x), "working chat").toBeLessThanOrEqual(0.5);
     }
 
-    const button = group.locator("[data-conversation-key]").first();
-    const rail = await page.locator(".inbox-scroll").boundingBox();
-    const row = await button.boundingBox();
-    expect.soft([row.x, row.width]).toEqual([rail.x, rail.width]);
-    const edges = [rail.x, rail.x + rail.width - 1].map(x => [x, row.y + row.height / 2]);
-    const sample = [rail.x + rail.width / 2, row.y + 3];
-    for (const theme of ["light", "dark"]) {
-      await page.evaluate(value => window.__layoutModules.theme.applyTheme(value), theme);
-      const shoot = state => captureLayout(page, `inbox-${width}-${theme}-${state}.png`);
-      const [rest] = await coloursAt(page, [sample]);
-      await shoot("rest");
-      await button.hover({ position: { x: 50, y: 12 } });
-      const [shade, ...ends] = await coloursAt(page, [sample, ...edges]);
-      expect.soft(shade).not.toBe(rest);
-      expect.soft(ends).toEqual([shade, shade]);
-      await shoot("row");
-      await page.mouse.down();
-      const [press, ...pressedEnds] = await coloursAt(page, [sample, ...edges]);
-      expect.soft(press).not.toBe(rest);
-      expect.soft(pressedEnds).toEqual([press, press]);
-      await away(page);
-      await page.mouse.up();
-      await working.locator(".conversation-heading").hover();
-      await shoot("heading");
-      await away(page);
-      // Show the selected state without navigating away from the phone list.
-      await button.evaluate(node => node.setAttribute("aria-current", "page"));
-      const [selected, ...selectedEnds] = await coloursAt(page, [sample, ...edges]);
-      expect.soft(selected).not.toBe(rest);
-      expect.soft(selectedEnds).toEqual([selected, selected]);
-      expect.soft(await button.evaluate(node => {
-        const style = getComputedStyle(node);
-        return [style.borderRadius, style.borderWidth];
-      })).toEqual(["0px", "0px"]);
-      await shoot("selected");
-      await button.evaluate(node => node.removeAttribute("aria-current"));
-    }
+    await checkRowFills(page, group, working, width);
     await working.locator(".conversation-heading").click();
     await group.locator(".conversation-heading").click({ position: { x: 40, y: 12 } });
     expect.soft(await borders()).toEqual(separated);

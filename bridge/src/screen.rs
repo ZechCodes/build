@@ -1808,6 +1808,84 @@ mod tests {
     }
 
     #[test]
+    fn terminal_eof_repairs_a_rate_limited_flood_without_another_tick() {
+        let (sender, mut pushes, key) = SessionSender::observable("viewer");
+        let screen = ScreenHandle::new("agent:flood", 80, 24);
+        screen.screen.lock().unwrap().snapshot_min_interval = HELD_FLOOD_WINDOW;
+        screen.attach(&sender, None);
+        screen.feed(&flood_chunk());
+        screen.flush();
+        drain_pushes(&mut pushes, &key);
+        screen.feed(&flood_chunk());
+        screen.flush();
+        assert!(pushes.is_empty());
+        screen.session_ended("agent_session_ended");
+        let seen = drain_pushes(&mut pushes, &key);
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0]["type"], "term.reset");
+        assert_eq!(seen[0]["cursor"], screen.snapshot().cursor);
+        assert_eq!(seen[1]["type"], "term.closed");
+    }
+
+    fn ended_with_a_held_frame() -> (
+        ScreenHandle,
+        ClientCapture,
+        crate::carrier::OutboundEnvelope,
+    ) {
+        let screen = ScreenHandle::new("agent:ending", 80, 24);
+        let (sender, mut pushes, key) = SessionSender::observable("viewer");
+        screen.attach(&sender, None);
+        screen.ack("viewer", 0);
+        screen.feed(b"first");
+        screen.flush();
+        let held = pushes.try_recv().unwrap();
+        screen.feed(&chunk_of(TERM_UNACKED_BUDGET_BYTES as usize));
+        screen.flush();
+        screen.session_ended("agent_session_ended");
+        (screen, (pushes, key), held)
+    }
+
+    #[tokio::test]
+    async fn terminal_eof_repairs_a_drained_viewer_only_after_the_last_ack() {
+        let (screen, (mut pushes, key), held) = ended_with_a_held_frame();
+        drop(held);
+        screen.ack("viewer", 4);
+        assert!(pushes.is_empty(), "a partial ACK cannot release the close");
+        screen.ack("viewer", 5);
+        screen.ack("viewer", 5);
+        let seen = drain_pushes(&mut pushes, &key);
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0]["type"], "term.reset");
+        assert_eq!(seen[0]["data"], screen.snapshot().snapshot);
+        assert_eq!(seen[1]["type"], "term.closed");
+    }
+
+    #[tokio::test]
+    async fn terminal_eof_repairs_never_cross_a_restart() {
+        let (screen, (mut pushes, key), held) = ended_with_a_held_frame();
+        screen.ack("viewer", 5);
+        screen.restart();
+        drop(held);
+        screen.flush();
+        let seen = drain_pushes(&mut pushes, &key);
+        assert_eq!(seen.len(), 1, "only the replacement's opening reset");
+        assert_eq!(seen[0]["type"], "term.reset");
+        assert_eq!(seen[0]["data"], screen.snapshot().snapshot);
+    }
+
+    #[tokio::test]
+    async fn terminal_eof_repairs_stop_on_permanent_close() {
+        let (screen, (mut pushes, key), held) = ended_with_a_held_frame();
+        screen.ack("viewer", 5);
+        screen.close("reaped");
+        drop(held);
+        assert_eq!(screen.attached(), 0);
+        let seen = drain_pushes(&mut pushes, &key);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0]["reason"], "reaped");
+    }
+
+    #[test]
     fn stalled_before_first_ack_bounds_unsent_terminal_bytes() {
         let (mut screen, mut pushes, key) = flooded_screen();
         let chunk = chunk_of(TERM_SNAPSHOT_THRESHOLD);

@@ -1,17 +1,5 @@
-// When a workspace counts as quiet, and whether a quiet one loses its build
-// output (#167).
-//
-// Both are the DEVICE's, beside the other bridge settings: the bridge's reclaim
-// service acts on them every hour whether or not a browser is open. An
-// environment variable on the machine (`BRIDGE_WORKSPACE_IDLE_SECS`,
-// `BRIDGE_WORKSPACE_PRUNE`) still wins; the bridge names the setting it pins,
-// and the panel holds that control still and says which variable holds it.
-//
-// Painted from the cached settings record, saved with settings.set, repainted
-// from whatever the bridge answers: the controls show what the machine holds,
-// never what was merely attempted. A bridge older than 1.25.0 answers without
-// the fields, and the panel says so in a sentence instead of offering controls
-// it cannot save.
+// Quiet workspace settings belong to the bridge. The cached answer paints
+// first, and the bridge reports which controls the machine environment pins.
 
 import { ICON_WORKSPACE } from "./icons.js";
 import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
@@ -19,6 +7,8 @@ import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js
 const PINNED_BY = Object.freeze({
   workspace_idle_secs: "BRIDGE_WORKSPACE_IDLE_SECS",
   workspace_prune: "BRIDGE_WORKSPACE_PRUNE",
+  workspace_auto_suspend: "BRIDGE_WORKSPACE_AUTO_SUSPEND",
+  workspace_idle_digest_at: "BRIDGE_WORKSPACE_IDLE_DIGEST_AT",
 });
 
 /** The units the threshold is read in, largest first, and their seconds. */
@@ -47,17 +37,24 @@ export function workspaceLifecycleOf(settings) {
     prune: settings?.workspace_prune === true,
     idlePinned: pinned.has("workspace_idle_secs"),
     prunePinned: pinned.has("workspace_prune"),
+    ...(typeof settings?.workspace_auto_suspend === "boolean" ? {
+      automatic: {
+        enabled: settings.workspace_auto_suspend,
+        time: settings.workspace_idle_digest_at,
+        enabledPinned: pinned.has("workspace_auto_suspend"),
+        timePinned: pinned.has("workspace_idle_digest_at"),
+      },
+    } : {}),
   };
 }
 
 const pinnedSentence = (pinned, setting) => (pinned ? `${PINNED_BY[setting]} sets this on this machine.` : "");
 
-/** The panel, with both controls disabled until the machine, or what this
- *  device last cached of it, has said. */
+/** Controls start disabled until the cache or bridge supplies their values. */
 export function workspaceLifecyclePanelHtml() {
   return `<div class="panel" data-workspace-lifecycle-setting>
       <h3>${ICON_WORKSPACE}Quiet workspaces</h3>
-      <div class="dim" style="font-size:13px;margin-bottom:10px">A workspace with no agent turn, commit or file change for this long is quiet. The project agent is told, and merges it, deletes it or asks you.</div>
+      <div class="dim" style="font-size:13px;margin-bottom:10px">A workspace with no agent turn, commit or file change for this long is quiet. The daily check sends the project agent a report.</div>
       <div data-lifecycle-controls>
         <label class="field-row" style="display:flex;gap:8px;align-items:center">
           <span>Quiet after</span>
@@ -65,6 +62,19 @@ export function workspaceLifecyclePanelHtml() {
           <span id="workspaceidleunit">hours</span>
         </label>
         <div class="dim" id="workspaceidlepinned" style="font-size:12px"></div>
+        <div data-auto-suspend-controls hidden>
+          <label class="field-row" style="display:flex;gap:8px;align-items:center;margin-top:8px">
+            <input type="checkbox" id="workspaceautosuspend" disabled />
+            <span>Suspend quiet workspaces automatically</span>
+          </label>
+          <div class="dim" id="workspaceautosuspendpinned" style="font-size:12px"></div>
+          <label class="field-row" style="display:flex;gap:8px;align-items:center;margin-top:8px">
+            <span>Daily check time</span>
+            <input type="time" id="workspacechecktime" aria-describedby="workspacechecktimezone" required disabled />
+          </label>
+          <div class="dim" id="workspacechecktimezone" style="font-size:12px">This machine’s local time.</div>
+          <div class="dim" id="workspacechecktimepinned" style="font-size:12px"></div>
+        </div>
         <label class="field-row" style="display:flex;gap:8px;align-items:center;margin-top:8px">
           <input type="checkbox" id="workspaceprune" disabled />
           <span>Drop build output from quiet workspaces</span>
@@ -86,6 +96,11 @@ function panelParts(panel) {
     hours: find("#workspaceidlehours"),
     unit: find("#workspaceidleunit"),
     prune: find("#workspaceprune"),
+    automaticControls: find("[data-auto-suspend-controls]"),
+    automatic: find("#workspaceautosuspend"),
+    checkTime: find("#workspacechecktime"),
+    automaticPinned: find("#workspaceautosuspendpinned"),
+    checkTimePinned: find("#workspacechecktimepinned"),
     idlePinned: find("#workspaceidlepinned"),
     prunePinned: find("#workspaceprunepinned"),
     older: find("#workspacelifecycleolder"),
@@ -110,6 +125,15 @@ function paint(parts, settings) {
   parts.prune.checked = lifecycle.prune;
   parts.prune.disabled = lifecycle.prunePinned;
   parts.prunePinned.textContent = pinnedSentence(lifecycle.prunePinned, "workspace_prune");
+  const automatic = lifecycle.automatic;
+  parts.automaticControls.hidden = !automatic;
+  parts.automatic.disabled = !automatic || automatic.enabledPinned;
+  parts.checkTime.disabled = !automatic?.time || automatic.timePinned;
+  if (!automatic) return;
+  parts.automatic.checked = automatic.enabled;
+  parts.checkTime.value = automatic.time || "";
+  parts.automaticPinned.textContent = pinnedSentence(automatic.enabledPinned, "workspace_auto_suspend");
+  parts.checkTimePinned.textContent = pinnedSentence(automatic.timePinned, "workspace_idle_digest_at");
 }
 
 /** The threshold the field asks for, in the unit it is showing, as the whole
@@ -162,6 +186,15 @@ export async function mountWorkspaceLifecycleSetting(host, { callRpc, deviceId =
     await save({ workspace_idle_secs: seconds });
   };
   parts.prune.onchange = () => save({ workspace_prune: parts.prune.checked });
+  parts.automatic.onchange = () => save({ workspace_auto_suspend: parts.automatic.checked });
+  parts.checkTime.onchange = async () => {
+    if (!parts.checkTime.validity.valid) {
+      await record.read();
+      parts.failed.textContent = "Enter a time of day.";
+      return;
+    }
+    await save({ workspace_idle_digest_at: parts.checkTime.value });
+  };
 
   try {
     await record.pull(() => callRpc("settings.get"));

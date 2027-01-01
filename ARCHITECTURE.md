@@ -11759,8 +11759,15 @@ ask for confirmation and warn about losing the last route.
 chooses restricted Automatic in one write, including from a pin. Its distinct
 stored ID `automatic-e2ee` makes the preceding reader block an unknown choice.
 The switch applies to this account and device pairing on this client. Explicit
-pins replace Automatic. During choice restoration the app withholds unmarked
-routes. `automaticEligible` filters the authenticated offers before looking up
+pins replace Automatic. While a choice read can still succeed, the app
+withholds new dials, including delayed candidates in an Automatic race.
+If IndexedDB is absent or the local UI store stops retrying for this page,
+the app uses encrypted-only Automatic in memory, without overwriting any
+saved choice. The same rule applies when a change notice arrives in another
+tab. An eligible live WebRTC session keeps serving the same pairing and
+the app closes a live HTTPS session. The picker reports failed saves.
+
+`automaticEligible` filters the authenticated offers before looking up
 history, scheduling attempts or probing a route. Turning on the switch
 retires an active session that no longer qualifies. Reconnect, wake and
 HTTP recovery use the same selection. An empty restricted plan blocks with a message in the picker.

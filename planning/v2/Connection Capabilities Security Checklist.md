@@ -73,7 +73,7 @@ are outside this local check. No limits or invite expansion were enabled.
 
 ## Automatic and the encryption switch (#968)
 
-This section covers the app changes against `807f38c14`. It supersedes the
+This section covers the app changes against `e611ab0c7`. It supersedes the
 earlier restriction on ready Build tunnels for dev. It does not approve
 a production rollout, change a grant or authorize provisioning.
 
@@ -85,15 +85,15 @@ a production rollout, change a grant or authorize provisioning.
 | 10 | Filter before dialing | `connectionOffline.test.js` observes no HTTP opening after switching. Chromium records no tunnel request when an assignment appears with the switch on. `connectionChoices.test.js` rejects a stale candidate and stale native discovery. |
 | 10 | Active session retirement | A newly restricted choice closes the old HTTP session. Local and sibling-tab tests change the dial key even if a tunnel won under a previous WebRTC-only key. Switching off and back on in another tab cannot preserve a tunnel under a restricted key. |
 | 10 | Recovery | No eligible encrypted option produces a blocked selection, a plain-language reason and no HTTP recovery candidate. A subsequent allowed WebRTC opening works. Last-winner hints do not expand eligibility. |
-| 10 | Local choice | Account, pairing, sign-out and restart cases cover persisted choices. A failed initial read blocks dialing until retry. A failed change notification read retires previous attempts, even on a device with no saved pin. |
+| 10 | Local choice | Tests cover account, pairing, sign-out and restart. Pending and recoverable reads withhold new dials. With no IndexedDB or after the store stops retrying, startup and change notices use encrypted-only Automatic in memory. Eligible WebRTC stays live, HTTPS closes and the picker reports failed saves. |
 | 10 | Rollback | The restricted choice has its own ID. The unmodified readers from `45e66a6f7` and `807f38c14` returned `blocked / invalid_choice` for that serialized choice with a ready tunnel and Direct address, both with and without WebRTC permission. This only protects clients that read the same local choice. |
 | 10 | Explicit pins | Tests retain pins on retirement or reassignment, require confirmation on trust changes and select restricted Automatic directly from a pin. The existing disclosure revision and migration stay intact. |
 | 10 | Disclosure and access | The Automatic card and setup dialog say Cloudflare can read or change tunnel traffic. Keyboard and touch exercise the switch. The picker tests check light and dark at 390 and 1280 px, including card labels and overflow. The waiting screen explains the restriction beside an online device and links to the picker. |
 
 **Automatic app score — 100/100** for the ten dev checks above at
-`4e42ba92c`. The bridge owner mark, live infrastructure and production
-notice remain open. The evidence on #968 includes the list of Vitest
-files, the rollback script and screenshots.
+`12e9d4465`. The bridge owner mark, live infrastructure and production
+notice remain open. The rollback script and screenshots are on #968.
+Review #977 has the revision 2 test lists.
 
 * `automaticRoutes.test.js` verifies that history can reorder only Direct
   addresses. WebRTC starts 100 ms after a pending tunnel, waits at most
@@ -113,19 +113,22 @@ files, the rollback script and screenshots.
   Linux x86_64. The previous readers rejected all four cases. The new
   reader selected WebRTC when permitted and stopped otherwise. This checks
   the stored choice and does not exercise a deployed downgrade.
-* On Linux with Chromium 159, `../scripts/heavy-build.sh --short-test`
-  in `spa/` passed all 273 tests in automaticRoutes, connectionChoices,
-  connectionOffline, deviceTransportSelection, httpConnections and the
-  connectionPicker and gateSignOutLayout browser files. A separate run of voiceAgentAudio
-  passed all 15 tests after a Chromium audio cleanup timeout in an
-  earlier Mac run at `d7d7b7d17`.
-* The Mac mini ran `TZ=UTC npx vitest run $(cat final-list.txt)` from
-  `spa/`. All 3,022 tests in 157 files passed, covering connection paths,
-  settings, boot, sessions, recovery, terminal, voice and browser layouts.
-* In `spa/`, `npm run build` passed on the Mac mini with chunk size and
-  dynamic import warnings. `npm run lint` passed on Linux. At the repository root,
+* On Linux, `../scripts/heavy-build.sh --short-test` in `spa/` passed all
+  282 tests in connectionStorage, connectionChoices, connectionOffline,
+  httpConnections, localUiStore, voiceAuthority, voiceOffByDefault and
+  the Chromium connectionPicker and directHttpsEditor files. The tests
+  cover a recoverable read across retry rounds, lost storage on startup
+  and on a change notice, live WebRTC pushes, HTTPS retirement, failed
+  saves, and a presence refresh during a save.
+  Both Chromium files passed two more runs of 28 tests each.
+* The Mac mini passed 4,737 tests in 230 files on `2e482b506` before
+  the presence fix. On `12e9d4465`, `TZ=UTC npx vitest run $(cat final-focus-977.txt)`
+  passed 375 tests in 16 files, including voiceAuthority, voiceOffByDefault
+  and the Direct HTTPS editor. Both runs used `spa/` as the working directory.
+* In `spa/`, `npm run build` passed on the Mac mini with chunk size,
+  module format and dynamic import warnings. `npm run lint` passed on Linux. At the repository root,
   `node --test scripts/http-resource-coverage.test.mjs` passed all 30 checks.
-  `semgrep --config auto --error` found no issues in 18 changed source and
+  `semgrep --config auto --error` found no issues in 23 changed source and
   test files.
 
 **Open before production.** Existing users may have received a grant without

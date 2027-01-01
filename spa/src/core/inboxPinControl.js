@@ -42,7 +42,7 @@ export function createTaskInboxPin(host, deviceId, redraw) {
       if (bar) return syncInboxPinButton(bar, place(task), task);
       if (!canPinInboxItem({ deviceId })) return null;
       const pinned = shownInboxPin(place(task), task);
-      return { id: "inbox-pin", label: pinned ? "Unpin" : "Pin", iconHtml: ICON_INBOX_PIN };
+      return { id: "inbox-pin", label: pinned ? "Unpin" : "Pin" };
     },
     toggle(task) {
       const target = place(task);

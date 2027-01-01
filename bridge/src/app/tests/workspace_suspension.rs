@@ -483,6 +483,11 @@ fn suspension_tools_return_space_and_list_the_project_agents_suspended_workspace
     assert!(suspended["before_bytes"].as_u64().unwrap() > 0);
     assert!(suspended["freed_bytes"].as_u64().unwrap() > 0);
     assert!(suspended["retained_bytes"].is_number());
+    assert!(suspended["upper_limit"].is_boolean());
+    assert_eq!(
+        suspended["before_bytes"].as_u64().unwrap(),
+        suspended["freed_bytes"].as_u64().unwrap() + suspended["retained_bytes"].as_u64().unwrap(),
+    );
     assert!(!checkout.exists());
     let list = app
         .on_agent_mcp_action(&owner, &agent, BridgeAction::ListWorkspaces)
@@ -735,18 +740,40 @@ fn suspending_a_clone_with_many_branches_keeps_devices_syncing() {
     let saved = serde_json::to_string(app.workspaces.get(&id).unwrap()).unwrap();
     assert!(saved.len() > 65_536, "the journal must exceed a sync row");
     app.reconcile_device_lifecycle().unwrap();
+    let row = synced_workspace(&store, &id);
+    assert_eq!(row["name"], "many-branches");
+    assert_eq!(row["status"], "suspended");
+    let public_row = crate::app::workspaces::workspace_json(app.workspaces.get(&id).unwrap());
+    assert_eq!(row["suspension_size"], public_row["suspension_size"]);
+    assert!(row["suspension_size"]["freed_bytes"].is_number());
+    assert!(row.get("suspension").is_none(), "{row}");
+    assert_device_sync_settled(&store);
+
+    let resumed = app.handle(req("workspace.resume", json!({ "workspace_id": id })));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    app.reconcile_device_lifecycle().unwrap();
+    let row = synced_workspace(&store, &id);
+    assert_eq!(row["status"], "ready");
+    assert!(row.get("suspension_size").is_none(), "{row}");
+    assert!(row.get("suspension").is_none(), "{row}");
+    assert_device_sync_settled(&store);
+}
+
+fn synced_workspace(store: &crate::store::Store, id: &str) -> Value {
     let writer = store.writer_for_test();
     let row: String = writer
         .query_row(
             "SELECT record FROM sync_projection WHERE kind='workspace' AND key=?1 AND deleted=0",
-            [&id],
+            [id],
             |row| row.get(0),
         )
         .unwrap();
-    let row: Value = serde_json::from_str(&row).unwrap();
-    assert_eq!(row["name"], "many-branches");
-    assert!(row.get("suspension").is_none(), "{row}");
-    let unsettled: i64 = writer
+    serde_json::from_str(&row).unwrap()
+}
+
+fn assert_device_sync_settled(store: &crate::store::Store) {
+    let unsettled: i64 = store
+        .writer_for_test()
         .query_row("SELECT COUNT(*) FROM sync_dirty", [], |row| row.get(0))
         .unwrap();
     assert_eq!(unsettled, 0, "devices can sync again");

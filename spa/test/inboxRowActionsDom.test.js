@@ -456,6 +456,70 @@ describe("Inbox pins", () => {
     expect(sent("workspace.resume")).toEqual([]);
   });
 
+  it.each([["Pin", true], ["Unpin", false]])("holds %s through the answer and separate header and Inbox paints", async (_, pinned) => {
+    const task = { ...TASK, inbox_pinned_at: pinned ? undefined : pinTime };
+    const answer = { ...task, title: "After the answer", inbox_pinned_at: pinned ? pinTime : undefined };
+    answers["tasks.set_inbox_pin"] = async () => ({ task: answer });
+    const state = await import("../src/core/inboxPinState.js");
+    const press = vi.spyOn(state, "previewPin");
+    const { syncInboxPinButton, followInboxPin } = await import("../src/core/inboxPinControl.js");
+    const place = { deviceId: DEVICE, projectId: PROJECT, taskId: TASK.id, number: TASK.number };
+    const pending = [];
+    const subscribe = modules.cache.subscribeCache;
+    let hold = false;
+    const delayed = vi.spyOn(modules.cache, "subscribeCache").mockImplementation((address, listener) =>
+      subscribe(address, (...args) => {
+        if (hold && address.kind === "tracker-tasks") pending.push(() => listener(...args));
+        else listener(...args);
+      }));
+    await boot({ hello, task });
+    const bar = document.body.appendChild(document.createElement("div"));
+    let detail = task;
+    const paint = () => syncInboxPinButton(bar, place, detail);
+    const stop = followInboxPin(DEVICE, paint);
+    paint();
+    const pin = bar.querySelector("[data-inbox-pin]");
+    const shown = () => [pin.getAttribute("aria-pressed"), groupOf(TASK_KEY), !!button(TASK_KEY, "unpin")];
+    const before = [String(!pinned), pinned ? "unread" : "pinned", !pinned];
+    const after = [String(pinned), pinned ? "pinned" : "unread", pinned];
+    const frames = [];
+    const watch = new MutationObserver(() => frames.push(shown()));
+    watch.observe(pin, { attributes: true, attributeFilter: ["aria-pressed"] });
+    watch.observe(document.querySelector("#inbox-list"), { childList: true, subtree: true });
+    try {
+      expect(shown()).toEqual(before);
+      hold = true;
+      pin.click();
+      await press.mock.results[0].value;
+      expect(pending.length).toBeGreaterThan(0);
+      frames.push(shown());
+      expect(frames).toEqual(frames.map(() => after));
+
+      // Both views still hold their original record. Reverse the accepted
+      // choice now. A refusal must restore the answer, even before repaint.
+      answers["tasks.set_inbox_pin"] = async () => { throw new Error("Declined"); };
+      pin.click();
+      expect(shown()).toEqual(before);
+      await press.mock.results[1].value;
+      expect(sent("tasks.set_inbox_pin").map(params => params.pinned)).toEqual([pinned, !pinned]);
+      expect(shown()).toEqual(after);
+
+      frames.length = 0;
+      detail = (await modules.tracker.readTaskRecord(DEVICE, PROJECT, TASK.id)).task;
+      paint();
+      frames.push(shown());
+      hold = false;
+      for (const flush of pending) flush();
+      await vi.waitFor(() => expect(rowFor(TASK_KEY).textContent).toContain(answer.title), WAIT);
+      expect(frames).toEqual(frames.map(() => after));
+    } finally {
+      watch.disconnect();
+      stop();
+      delayed.mockRestore();
+      press.mockRestore();
+    }
+  });
+
   it("projects a pending task pin, then caches both answers without changing activity or unread", async () => {
     const reply = Promise.withResolvers();
     answers["tasks.set_inbox_pin"] = ({ pinned }) => pinned ? reply.promise : Promise.resolve({ task: TASK });

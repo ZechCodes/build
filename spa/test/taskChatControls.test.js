@@ -213,6 +213,8 @@ it("shares the chat pin with an open task menu in both directions and removes it
     await vi.waitFor(() => expect(button()?.title).toBe("Pin to Inbox"));
     beside.querySelector("[data-task-more]").click();
     expect(option().textContent.trim()).toBe("Pin");
+    expect(option().querySelector("svg")).toBeNull();
+    expect(button().querySelector("svg")).toBeTruthy();
     option().focus();
     button().click();
     expect(button().getAttribute("aria-pressed")).toBe("true");

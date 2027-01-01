@@ -1,3 +1,4 @@
+import { loadDevices, loadConnection, loadAppState } from "../core/appChunks.js";
 import { beginHttpDiscovery, captureHttpDisclosure, completeHttpDiscovery, discardHttpDiscovery } from "../core/httpConnections.js";
 import { httpFailure } from "../core/httpEndpoint.js";
 import { settingsSheetHtml } from "./settingsSheet.js";
@@ -6,13 +7,13 @@ const defaultServices = {
   begin: beginHttpDiscovery, complete: completeHttpDiscovery, discard: discardHttpDiscovery,
   navigate(url) { const target = new URL(url); target.hash = location.hash; location.assign(target.href); },
   async disclose(identity) {
-    const { refreshDevices } = await import("../devices.js");
+    const { refreshDevices } = await loadDevices();
     await refreshDevices();
     return captureHttpDisclosure(identity);
   },
   async connect(identity) {
     const [{ refreshDevices }, { chooseDeviceTransport }, { App }] = await Promise.all([
-      import("../devices.js"), import("../connection.js"), import("../appState.js"),
+      loadDevices(), loadConnection(), loadAppState(),
     ]);
     await refreshDevices();
     if (!App.devices.some((device) => device.id === identity.deviceId)) throw httpFailure("authentication");

@@ -9,6 +9,7 @@ import { notifyError } from "./notify.js";
 import { esc, messageOf } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { AGENT_PLACEMENTS, agentDraftRefusal, workspaceChoices } from "./inboxCreateModel.js";
+import { workspacePickerOptions } from "./createPicker.js";
 import { agentNameRefusal } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import { chosenLevel, levelFieldHtml } from "./levelField.js";
@@ -20,31 +21,23 @@ import { replaceModelPickerContents } from "./dynamicModelPicker.js";
 const NAME_ID = "inbox-create-agent-name";
 const CHOICE_PREFIX = "inbox-agent-choice";
 
-const PLACEMENT_LABELS = [
-  [AGENT_PLACEMENTS.project, "In the project", "Works beside the project's coordinator."],
-  [AGENT_PLACEMENTS.workspace, "In a workspace", "Joins an existing workspace's checkout."],
-  [AGENT_PLACEMENTS.newWorkspace, "In a new workspace", "Gets a checkout of its own."],
-];
+// Only the menu uses a prefix. Drafts and requests retain the original id.
+const WORKSPACE_PREFIX = "workspace:";
+const workspaceValue = (id) => WORKSPACE_PREFIX + id;
+const workspaceOptionsHtml = (choices) => workspacePickerOptions({
+  project: AGENT_PLACEMENTS.project,
+  choices: choices.map(({ id, label }) => ({ value: workspaceValue(id), label })),
+  newWorkspace: AGENT_PLACEMENTS.newWorkspace,
+});
 
-const placementHtml = (draft, hasWorkspaces) => PLACEMENT_LABELS.map(([value, label, hint]) => {
-  const disabled = value === AGENT_PLACEMENTS.workspace && !hasWorkspaces;
-  return `<label class="inbox-create-placement">
-      <input type="radio" name="inbox-create-placement" value="${value}"${draft.placement === value ? " checked" : ""}${disabled ? " disabled" : ""}>
-      <span><strong>${esc(label)}</strong><span class="sub">${esc(disabled ? "This project has no workspaces yet." : hint)}</span></span>
+export const workspaceFieldHtml = (choices) => `<label class="inbox-create-field">
+      <span>Workspace</span>
+      <select class="create-picker" name="workspace"${choices ? "" : " disabled"}>${workspaceOptionsHtml(choices || [])}</select>
     </label>`;
-}).join("");
-
-const workspaceOptionsHtml = (choices, chosen) =>
-  `<option value="">Choose a workspace</option>${choices.map((choice) =>
-    `<option value="${esc(choice.id)}"${choice.id === chosen ? " selected" : ""}>${esc(choice.label)}</option>`).join("")}`;
 
 const formHtml = (draft, choices, deviceId) => `<form class="inbox-create-agent" novalidate>
-    <fieldset class="inbox-create-placements"><legend>Where it works</legend>${placementHtml(draft, choices.length > 0)}</fieldset>
-    <label class="inbox-create-field" data-for="${AGENT_PLACEMENTS.workspace}">
-      <span>Workspace</span>
-      <select name="workspace">${workspaceOptionsHtml(choices, draft.workspaceId)}</select>
-    </label>
-    <label class="inbox-create-field" data-for="${AGENT_PLACEMENTS.newWorkspace}">
+    ${workspaceFieldHtml(choices)}
+    <label class="inbox-create-field" data-workspace-name>
       <span>Workspace name</span>
       <input name="workspace-label" type="text" required ${fieldTraits("line")} placeholder="What the workspace is for" value="${esc(draft.workspaceName)}">
     </label>
@@ -66,9 +59,15 @@ const formHtml = (draft, choices, deviceId) => `<form class="inbox-create-agent"
     </div>
   </form>`;
 
+function placementFields(value) {
+  if (value.startsWith(WORKSPACE_PREFIX)) {
+    return { placement: AGENT_PLACEMENTS.workspace, workspaceId: value.slice(WORKSPACE_PREFIX.length) };
+  }
+  return { placement: value, workspaceId: "" };
+}
+
 const fieldValues = (form) => ({
-  placement: form.querySelector("[name=inbox-create-placement]:checked")?.value || AGENT_PLACEMENTS.project,
-  workspaceId: form.querySelector("[name=workspace]").value,
+  ...placementFields(form.querySelector("[name=workspace]").value),
   workspaceName: form.querySelector("[name=workspace-label]").value,
   name: form.querySelector("[name=agent-label]").value,
   level: chosenLevel(form),
@@ -99,6 +98,9 @@ export function mountAgentForm(host, {
   }
   host.innerHTML = formHtml(draft, choices, project?.deviceId);
   const form = host.querySelector("form");
+  const picker = form.querySelector("[name=workspace]");
+  picker.value = draft.placement === AGENT_PLACEMENTS.workspace ? workspaceValue(draft.workspaceId) : draft.placement;
+  const workspaceName = form.querySelector("[name=workspace-label]");
   const errorLine = form.querySelector(".inbox-create-error");
   const press = form.querySelector("[data-create-agent]");
   const nameInput = form.querySelector("[name=agent-label]");
@@ -119,10 +121,10 @@ export function mountAgentForm(host, {
     const text = busy ? "" : recovery();
     recoveryNote.querySelector("p").textContent = text;
     recoveryNote.hidden = !text;
-    form.querySelector("[name=workspace-label]").readOnly = workspaceRequested();
+    workspaceName.readOnly = workspaceRequested();
   };
   const paint = () => {
-    for (const field of form.querySelectorAll("[data-for]")) field.hidden = field.dataset.for !== draft.placement;
+    form.querySelector("[data-workspace-name]").hidden = draft.placement !== AGENT_PLACEMENTS.newWorkspace;
     press.disabled = busy;
     form.setAttribute("aria-busy", String(busy));
     paintRecovery();
@@ -141,18 +143,13 @@ export function mountAgentForm(host, {
   /** Stand the form on a workspace this form just cut, as if it had been
    *  chosen: the feed lists it only later. */
   const adoptWorkspace = (workspace) => {
-    const select = form.querySelector("[name=workspace]");
-    if (![...select.options].some((option) => option.value === workspace.id)) {
-      select.add(new Option(workspace.name || draft.workspaceName.trim() || workspace.id, workspace.id));
+    if (!choices.some(choice => choice.id === workspace.id)) {
+      choices.push({ id: workspace.id, label: workspace.name || draft.workspaceName.trim() || workspace.id });
+      picker.innerHTML = workspaceOptionsHtml(choices);
     }
-    select.value = workspace.id;
-    const radio = form.querySelector(`[name=inbox-create-placement][value=${AGENT_PLACEMENTS.workspace}]`);
-    radio.disabled = false;
-    radio.checked = true;
-    form.querySelector("[name=workspace-label]").value = "";
-    Object.assign(draft, fieldValues(form));
-    paint();
-    onChange(draft);
+    picker.value = workspaceValue(workspace.id);
+    workspaceName.value = "";
+    edit();
   };
 
   async function create() {
@@ -203,7 +200,14 @@ export function mountAgentForm(host, {
 
   wireAgentNameField(nameInput);
   form.addEventListener("input", edit);
-  form.addEventListener("change", edit);
+  form.addEventListener("change", ({ target }) => {
+    edit();
+    if (target !== picker || draft.placement !== AGENT_PLACEMENTS.newWorkspace) return;
+    // Chromium restores focus to the select after dispatching change.
+    requestAnimationFrame(() => {
+      if (document.activeElement === picker) workspaceName.focus();
+    });
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void create();
@@ -214,7 +218,7 @@ export function mountAgentForm(host, {
 
   return {
     say,
-    focus: () => form.querySelector("[name=inbox-create-placement]:checked")?.focus({ preventScroll: true }),
+    focus: () => picker.focus({ preventScroll: true }),
     dispose: () => { models.dispose(); host.innerHTML = ""; },
   };
 }

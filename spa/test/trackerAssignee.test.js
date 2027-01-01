@@ -51,8 +51,10 @@ describe("a workspace held for manual recovery", () => {
 
   it("offers its agents and no new one, with or without agents, until it is ready again", () => {
     const inWorkspaces = (ids) => ids.filter((id) => /^(agent|new_agent):/.test(id));
-    expect(inWorkspaces(idsWhen("ready"))).toEqual(["agent:agent-1", "agent:agent-2", "new_agent:ws-1", "new_agent:ws-2"]);
-    expect(inWorkspaces(idsWhen("recovery_blocked"))).toEqual(["agent:agent-1", "agent:agent-2"]);
+    expect(inWorkspaces(idsWhen("ready"))).toEqual(["agent:agent-1", "agent:agent-2", "new_agent:ws-2", "new_agent:ws-1"]);
+    for (const status of ["recovery_blocked", "suspended", "suspending", "resuming", "finished"]) {
+      expect(inWorkspaces(idsWhen(status))).toEqual(["agent:agent-1", "agent:agent-2"]);
+    }
   });
 
   it("still names the agents standing in it", () => {
@@ -119,12 +121,12 @@ describe("the options", () => {
 
   it("groups each workspace's agents under that workspace", () => {
     const grouped = options.filter((option) => option.group === "wire-facade").map((option) => option.label);
-    expect(grouped).toEqual(["wire-facade · Agent 1", "wire-facade · Agent 2", "New agent in wire-facade"]);
+    expect(grouped).toEqual(["wire-facade · Agent 1", "wire-facade · Agent 2"]);
   });
 
   // A workspace with no agents yet is still a place to start one.
   it("offers a new agent on a workspace that has none", () => {
-    expect(options.find((option) => option.id === "new_agent:ws-2").label).toBe("New agent in tasks-board");
+    expect(options.find((option) => option.id === "new_agent:ws-2").label).toBe("tasks-board");
   });
 
   // Assigning starts work; the reader should not discover that afterwards.
@@ -138,8 +140,8 @@ describe("the options", () => {
   // The harness/model/effort selects appear on exactly the two creating kinds.
   it("names which options open the agent-choice controls", () => {
     expect(options.filter((option) => option.form).map((option) => [option.id, option.form])).toEqual([
-      ["new_agent:ws-1", AGENT_FORM],
       ["new_agent:ws-2", AGENT_FORM],
+      ["new_agent:ws-1", AGENT_FORM],
       ["new_workspace", WORKSPACE_FORM],
     ]);
   });

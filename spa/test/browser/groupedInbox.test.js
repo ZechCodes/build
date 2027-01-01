@@ -455,7 +455,8 @@ it("opens both real editors from + with the filtered project on a phone", async 
       expect(await modal.locator(".inbox-create").evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       if (kind === "agent") {
         expect(await modal.locator("[name=workspace-label]").isVisible()).toBe(false);
-        expect(await modal.locator("[name=workspace]").isVisible()).toBe(false);
+        expect(await modal.locator("[name=workspace]").isVisible()).toBe(true);
+        expect(await modal.locator("[name=workspace]").inputValue()).toBe("project");
       }
       if (kind === "task") {
         const picker = await modal.locator("[data-create-project]").boundingBox();

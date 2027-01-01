@@ -78,7 +78,15 @@ pub(super) fn stage_lifecycle(
     id: &str,
     value: &Value,
 ) -> Result<(), StoreError> {
-    let row = json!({"workspace_id":id,"pruned_bytes":value["pruned_bytes"],"pruned_at_ms":value["pruned_at_ms"],"noticed_at_ms":value["noticed_at_ms"],"size_bytes":value["size_bytes"],"size_measured_at_ms":value["size_measured_at_ms"]});
+    let row = json!({
+        "workspace_id": id,
+        "pruned_bytes": value["pruned_bytes"],
+        "pruned_at_ms": value["pruned_at_ms"],
+        "noticed_at_ms": value["noticed_at_ms"],
+        "size_bytes": value["size_bytes"],
+        "size_measured_at_ms": value["size_measured_at_ms"],
+        "size_upper_limit": value["size_upper_limit"],
+    });
     super::stage_device(tx, batch, Entity::new("workspace_lifecycle", id), Some(row))
 }
 pub(in crate::store) fn lifecycle(

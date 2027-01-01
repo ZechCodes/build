@@ -78,12 +78,11 @@ export async function captureAgentRow(request) {
  * named, which nothing can tell unchanged: the push brings it.
  */
 export async function patchAgentIfUnwritten(seen, agentId, rewrite) {
-  if (!seen?.live()) return;
+  if (!seen?.live()) return false;
   if (!seen.runs) {
-    await mergeCachedIfUnwritten(seen.address, seen.written, (row) => (seen.live() ? rowWithAgent(row, agentId, rewrite) : null));
-    return;
+    return mergeCachedIfUnwritten(seen.address, seen.written, (row) => (seen.live() ? rowWithAgent(row, agentId, rewrite) : null));
   }
-  await updateCachedFeed(seen.address, (feed, record) => {
+  return updateCachedFeed(seen.address, (feed, record) => {
     if (!seen.live() || !isCachedWrite(record, seen.written)) return null;
     let moved = false;
     const runs = (feed?.runs || []).map((run) => {

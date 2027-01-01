@@ -7,12 +7,14 @@ import { reportPdf } from "../pdfFixtures.mjs";
 let session, first, second;
 const origin = "https://build.fixture.test";
 const updated = "Build was updated. Reload to continue.";
+const unavailable = "Couldn't load this part of Build. Try again in a moment.";
 
 // Exercise the real entry and its import sites without a live, paired device.
 // Changing the shell changes the hashes of the chunks that import it too.
 async function release(version) {
   const bundle = await build({
     logLevel: "silent", build: { write: false },
+    define: { "import.meta.env.VITE_BUILD_VERSION": JSON.stringify(version) },
     plugins: [{
       name: "release-fixture",
       transform(source, id) {
@@ -33,7 +35,9 @@ async function release(version) {
       },
     }],
   });
-  return new Map(bundle.output.map(asset => [asset.fileName, asset.type === "chunk" ? asset.code : asset.source]));
+  const assets = new Map(bundle.output.map(asset => [asset.fileName, asset.type === "chunk" ? asset.code : asset.source]));
+  assets.set("version.json", JSON.stringify({ version }));
+  return assets;
 }
 
 beforeAll(async () => {
@@ -172,6 +176,29 @@ it.each([404, 503])("retries a transient %i before idle", async status => {
   });
 });
 
+it.each(["offline", "unchanged"])("lets the user try again without Reload when the version is %s", async state => {
+  await session.withPage(async ({ page }) => {
+    await boot(page);
+    let checks = 0;
+    const outage = route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/app/static/version.json") checks++;
+      if (state === "offline") return route.abort("internetdisconnected");
+      if (path.includes("inboxCreate-")) return route.fulfill({ status: 503, body: "" });
+      return route.fallback();
+    };
+    await page.route(origin + "/**", outage);
+    await page.evaluate(() => window.create("task"));
+    expect(await page.locator("#verbar").isVisible()).toBe(false);
+    expect(await page.getByRole("button", { name: "Reload" }).count()).toBe(0);
+    expect(await page.locator("#notices .notice-summary").allTextContents()).toEqual([unavailable]);
+    expect(await page.locator("body").textContent()).not.toMatch(/dynamically imported|inboxCreate-/);
+    expect(checks).toBe(1);
+    await page.unroute(origin + "/**", outage);
+    await openTask(page);
+  });
+});
+
 it("offers one reload if the release wins the race with idle", async () => {
   await session.withPage(async ({ page }) => {
     const { swap, requests } = await boot(page);
@@ -212,11 +239,12 @@ it.each([390, 1280])("keeps the draft through the reload offer and explicit relo
 
 it.each([true, false])("waits for retried PDF styles (recovered=%s)", async recovered => {
   await session.withPage(async ({ page }) => {
-    await boot(page);
+    const { swap } = await boot(page);
     let count = 0;
     await page.route(/pdfPreview-.*\.css/, route => {
       count++;
       if (recovered && count === 2) return route.fallback();
+      if (count === 2) swap();
       return route.fulfill({ status: 503, body: "" });
     });
     await openPdf(page);

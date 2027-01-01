@@ -1,14 +1,13 @@
 // One import per feature, shared by the idle pass and anyone opening it.
 // Only the import is retried. A caller may be about to send a mutation.
+import { notifyError } from "./notify.js";
+import { changedVersion } from "./version.js";
+
 const warm = [];
 const importFrom = address => import(/* @vite-ignore */ address);
 let attempt = 0;
 
-export class ChunkUnavailable extends Error {
-  constructor(cause) {
-    super("Build was updated. Reload to continue.", { cause });
-  }
-}
+export class ChunkUnavailable extends Error {}
 
 // Vite remembers even failed stylesheet URLs. Repeating the import alone
 // would let the viewer open unstyled. Retain the failure across attempts
@@ -58,35 +57,37 @@ async function loadChunk(name, load, loadFrom) {
   } catch (error) {
     const address = error?.message?.startsWith(styleFailure) ? null : retryAddress(name, error);
     await new Promise(resolve => setTimeout(resolve, 500));
-    try {
-      return await (address ? loadFrom(`${address}?again=${++attempt}`) : load());
-    } catch (failure) {
-      throw new ChunkUnavailable(failure);
-    }
+    return address ? loadFrom(`${address}?again=${++attempt}`) : load();
   }
 }
 
-function offerReload(error) {
+async function reportFailure(cause) {
+  const updated = await changedVersion(import.meta.env.VITE_BUILD_VERSION);
   const banner = globalThis.document?.getElementById("verbar");
-  if (banner) {
-    banner.querySelector("span").textContent = error.message;
+  if (updated && banner) {
+    const message = "Build was updated. Reload to continue.";
+    banner.querySelector("span").textContent = message;
     banner.setAttribute("role", "alert");
     banner.hidden = false;
+    throw new ChunkUnavailable(message, { cause });
   }
-  throw error;
+  const message = "Couldn't load this part of Build. Try again in a moment.";
+  notifyError(message);
+  throw new ChunkUnavailable(message, { cause });
 }
 
 /** Define at module scope. Only large libraries stay on demand. A failed
  * background attempt is silent unless a caller joined it. */
 export function defineChunk(name, load, { onDemand = false, loadFrom = importFrom } = {}) {
-  let pending;
+  let pending, requested;
   const styled = withStyles(load);
   const get = () => pending ??= loadChunk(name, styled, loadFrom).catch(error => {
     pending = null;
     throw error;
   });
   if (!onDemand) warm.push(get);
-  return () => get().catch(offerReload);
+  // Share the version check and notice among callers of the same import.
+  return () => requested ??= get().catch(reportFailure).finally(() => { requested = null; });
 }
 
 /** Called once after boot, never on focus or reconnect. */

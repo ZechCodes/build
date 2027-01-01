@@ -14,10 +14,12 @@ function link(rel, href) {
 }
 
 afterEach(() => {
+  document.querySelector(".notice-x")?.click();
   document.head.replaceChildren();
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it("shares concurrent requests and keeps the successful retry", async () => {
@@ -46,9 +48,26 @@ it("does not import a foreign URL from a failure message or pin the failure", as
   const again = vi.fn();
   const load = vi.fn(refused("Failed to fetch dynamically imported module: https://other.test/example.js"));
   const get = defineChunk("example", load, { loadFrom: again, onDemand: true });
-  await expect(get()).rejects.toThrow("Build was updated. Reload to continue.");
+  await expect(get()).rejects.toThrow("Couldn't load this part of Build. Try again in a moment.");
   expect(again).not.toHaveBeenCalled();
   expect(load).toHaveBeenCalledTimes(2);
+  load.mockResolvedValue("part");
+  expect(await get()).toBe("part");
+});
+
+it("shares one failed version check and notice, then lets the next request succeed", async () => {
+  vi.stubEnv("VITE_BUILD_VERSION", "one");
+  const check = vi.fn(async () => ({ ok: false, status: 503 }));
+  vi.stubGlobal("fetch", check);
+  document.body.innerHTML = '<div id="verbar" hidden><span></span></div>';
+  const load = vi.fn(refused(SAFARI));
+  const get = defineChunk("example", load, { onDemand: true });
+  const results = await Promise.allSettled([get(), get()]);
+  expect(results.map(result => result.status)).toEqual(["rejected", "rejected"]);
+  expect(check).toHaveBeenCalledOnce();
+  expect(check).toHaveBeenCalledWith("/app/static/version.json", expect.objectContaining({ cache: "no-store" }));
+  expect(document.getElementById("verbar").hidden).toBe(true);
+  expect(document.querySelector(".notice-summary").textContent).toBe("Couldn't load this part of Build. Try again in a moment.");
   load.mockResolvedValue("part");
   expect(await get()).toBe("part");
 });
@@ -64,7 +83,7 @@ it("waits for a failed style and keeps trying on the next request", async () => 
   expect(styles()).not.toBe(failed);
   expect(load).toHaveBeenCalledOnce();
   styles().dispatchEvent(new Event("error"));
-  await expect(result).rejects.toThrow("Reload");
+  await expect(result).rejects.toThrow("Try again in a moment.");
   const recovered = get();
   await vi.advanceTimersByTimeAsync(0);
   const arrived = styles();

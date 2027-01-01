@@ -199,7 +199,9 @@ After boot the app loads these modules once during idle time. Use
 `{ onDemand: true }` for large, infrequently used libraries. Keep those
 libraries independent of the shell so a change to the app can leave their
 hashed URLs intact. A background failure stays quiet. If a requested module
-still fails after retry, the version banner offers an explicit reload.
+still fails after retry, check the served version before offering a reload.
+Only a confirmed change gets the banner. Otherwise a normal notice asks
+the user to try again in the same tab.
 No previous release is required on the server for a warmed module.
 
 `test/browser/releaseSwap.test.js` switches from one production bundle to

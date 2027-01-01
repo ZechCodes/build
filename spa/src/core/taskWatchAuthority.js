@@ -1,5 +1,6 @@
 // Shared watch coordination is independent of ordinary content and server
 // bases. Missing/reset coordination is unknown, never proof of no live owner.
+import { loadTaskWaiting } from "./appChunks.js";
 import { cachedAddresses, DELETE_CACHED_RECORD, mergeCachedRecordsTogether, readCached } from "./localCache.js";
 import { watchIntentBinding, withTaskWatchIntent, sameWatchIntent, reconcileTaskWatchIntent, selectTaskWatchIntentGuard } from "./taskWatchIntents.js";
 import { withTaskWatchIntentNote } from "./taskContentAuthority.js";
@@ -331,10 +332,10 @@ export async function settleTaskWatchMutation(owner, { answer, contentRead, roll
   if (!owner?.id || !owner.scope) return false;
   const matched = rollback ? null : ownerWatchAnswer(owner, answer);
   if (matched) {
-    const { cacheTaskWaitingOnResponse } = await import("./taskWaitingOnCache.js");
+    const { cacheTaskWaitingOnResponse } = await loadTaskWaiting();
     return cacheTaskWaitingOnResponse(owner.scope.deviceId, owner.scope.projectId, matched,
       { contentRead, issuedRead: contentRead?.readOrder, accept, watchOwner: owner });
   }
-  const { cleanupTaskWatchMutation } = await import("./taskWaitingOnCache.js");
+  const { cleanupTaskWatchMutation } = await loadTaskWaiting();
   return cleanupTaskWatchMutation(owner, { rollback, accept, contentRead });
 }

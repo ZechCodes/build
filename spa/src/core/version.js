@@ -13,10 +13,23 @@ const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 
 /** The served version, read past every HTTP cache a PWA shell may hold. */
 export async function fetchServedVersion(fetchImpl = fetch) {
-  const response = await fetchImpl("/app/static/version.json", { cache: "no-store" });
+  const response = await fetchImpl("/app/static/version.json", {
+    cache: "no-store", signal: AbortSignal.timeout(5000),
+  });
   if (!response.ok) throw new Error(`version.json: ${response.status}`);
   const body = await response.json();
-  return String(body.version || "");
+  return typeof body.version === "string" ? body.version.trim() : "";
+}
+
+/** A failed request or an unstamped bundle cannot confirm an update. */
+export async function changedVersion(currentVersion, fetchVersion = fetchServedVersion) {
+  if (!currentVersion || currentVersion === "dev") return;
+  try {
+    const served = await fetchVersion();
+    if (served && served !== currentVersion) return served;
+  } catch {
+    // Offline or a mid-deploy blip. The next check can try again.
+  }
 }
 
 export function createVersionWatcher({
@@ -31,13 +44,8 @@ export function createVersionWatcher({
 
   const check = async () => {
     if (stale) return;
-    let served;
-    try {
-      served = await fetchVersion();
-    } catch {
-      return; // offline or a mid-deploy blip: the next check answers
-    }
-    if (served && served !== currentVersion) {
+    const served = await changedVersion(currentVersion, fetchVersion);
+    if (served && !stale) {
       stale = true;
       onStale(served);
     }

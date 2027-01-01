@@ -1,3 +1,4 @@
+import { loadDeviceReconnect } from "./appChunks.js";
 import { whenGreeted } from "./deviceContexts.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { uploadProof } from "./uploadProof.js";
@@ -48,7 +49,7 @@ export function fileUploadRpc(context, callRpc = context.rpc) {
     return { ...params, ...quota, resume_key: crypto.randomUUID() };
   };
   send.watch = async () => {
-    const { deviceWatch } = await import("./deviceReconnect.js");
+    const { deviceWatch } = await loadDeviceReconnect();
     return deviceWatch(context.deviceId);
   };
   return send;

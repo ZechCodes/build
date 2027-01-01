@@ -1,5 +1,6 @@
 // Per-device upload ownership outlives the Files view. Only completed metadata
 // reaches UI storage; browser File objects and upload sessions remain in memory.
+import { loadDeviceContexts } from "./appChunks.js";
 import { discardUploadRetry, transferFile } from "./fileTransfer.js";
 import { App } from "../appState.js";
 import { readUiRecord, writeUiRecord } from "./localUiStore.js";
@@ -14,7 +15,7 @@ export function uploadsFor(deviceId, { callRpc } = {}) {
     let context;
     instances.set(deviceId, createFileUploads({
       callRpc: callRpc || (async (method, params) => {
-        const { contextFor } = await import("./deviceContexts.js");
+        const { contextFor } = await loadDeviceContexts();
         if (App.accountEpoch !== accountEpoch) throw new Error("This account changed. Reopen Files before uploading.");
         context ||= contextFor(deviceId);
         return context.rpc(method, params);

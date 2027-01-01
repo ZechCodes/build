@@ -156,18 +156,18 @@ function keepPaintedShell() {
  * the gate reads them and hands the page straight to the reader. The device
  * GET and the authenticated bridge connection catch up in the background.
  *
- * Answers whether it painted. An empty cache has nothing to stand on, and the
+ * An empty cache has nothing to stand on, and the
  * gate screens are what a first run sees, exactly as before.
  */
-async function paintFromCache() {
-  if (shellIsPainted()) return true;
+async function paintFromCache(onCachePaint) {
+  if (shellIsPainted()) return onCachePaint?.();
   // A version gate has the page, and the cache cannot stand in for it: a
   // bridge answering in a shape this tab cannot read is not a board to
   // repaint. The gate's own watch re-boots while it is up, and painting the
   // last good board over it would take away the only thing saying why.
-  if (gatedDeviceId) return false;
+  if (gatedDeviceId) return;
   const devices = await readCachedDevices({ clearMissing: true });
-  if (!devices.length) return false;
+  if (!devices.length) return;
   await restoreWriteOperations(App.devices);
   setGate(false);
   // The rail's rows, read off disk for every machine the list names — awaited,
@@ -177,7 +177,7 @@ async function paintFromCache() {
   initToolbar();
   renderUnlessStanding(); // the hash route survives a reload, so deep links paint from disk too
   await panelReady;
-  return true;
+  return onCachePaint?.();
 }
 
 // Whether the gate is holding the app for want of a machine that can answer,
@@ -849,12 +849,12 @@ function hasOnlineRecoveryCandidate() {
   });
 }
 
-export async function boot({ retry = false } = {}) {
+export async function boot({ retry = false, onCachePaint } = {}) {
   const generation = ++gateGeneration;
   stopWatchingForOnline();
   stopWatchingForFirstDevice();
   // Before the network: the page the reader had is the page they get back.
-  await paintFromCache();
+  await paintFromCache(onCachePaint);
   if (generation !== gateGeneration) return;
   const devices = await readDevicesForBoot(generation);
   if (!devices) return;

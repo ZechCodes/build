@@ -111,9 +111,13 @@ export function choiceForOption(option) {
   return validRevision(assignmentRevision) ? { ...binding, assignmentRevision } : null;
 }
 
+function wasLegacyDefault(transport, projected) {
+  return !hasIndependentPolicy(transport) && projected?.state === "ready"
+    && (projected.id === "hosted" || transport.rtc_allowed === false);
+}
+
 function migrateSelection(transport, projected, legacy, matchingPersonal, preference) {
-  if (hasIndependentPolicy(transport)) return null;
-  if (projected?.state === "ready" && (projected.id === "hosted" || transport.rtc_allowed === false)) return projected;
+  if (wasLegacyDefault(transport, projected)) return projected;
   if (preference?.selected !== "http" || !legacy) return null;
   return matchingPersonal ? projected : legacy;
 }

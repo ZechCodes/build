@@ -250,3 +250,11 @@ it("keeps a WebRTC pin on denial or downgrade and never promotes an independent 
     selectedId: "automatic", selection: { kind: "webrtc" },
   });
 });
+
+it("retains an explicit personal URL when upgrading a cached independent listing", () => {
+  const current = device({ ...personalRoute, rtc_allowed: false, build_webrtc: true });
+  expect(connectionOptions(current, manual, true)).toMatchObject({
+    selectedId: "personal", needsConsent: true, selection: { kind: "http", origin: personal },
+  });
+  expect(connectionOptions(current, null, true).selection.kind).toBe("webrtc");
+});

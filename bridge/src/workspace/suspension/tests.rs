@@ -1497,3 +1497,59 @@ fn suspension_refuses_to_replace_a_source_tip_when_its_covering_refs_move() {
     assert_eq!(rev(&checkout, "HEAD"), after);
     assert!(f.read_after_restart().suspension.is_none());
 }
+
+fn pack_tracking_fixture(path: &Path, first_ref: &str) {
+    crate::git_fixture::configure_repo(path);
+    let repo = git2::Repository::open(path).unwrap();
+    let oid = repo.head().unwrap().target().unwrap();
+    repo.reference(first_ref, oid, false, "fixture tracking cache")
+        .unwrap();
+    for index in 1..872 {
+        let name = format!("refs/remotes/bulk/branch-{index:04}");
+        repo.reference(&name, oid, false, "fixture tracking cache")
+            .unwrap();
+    }
+    git_in(path, &["pack-refs", "--all"]);
+}
+
+#[test]
+fn suspension_rebuilds_872_packed_tracking_refs_and_handles_a_changed_namespace() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let old_name = "refs/remotes/bulk/branch-0000/child";
+    let new_name = "refs/remotes/bulk/branch-0000";
+    pack_tracking_fixture(&checkout, old_name);
+    pack_tracking_fixture(&source, new_name);
+    let mut row = try_suspend(&f).unwrap();
+
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    set_phase(&mut row, Phase::Resuming);
+    publish(&guard, &row).unwrap();
+    apply_resume(&guard, &mut row, &budget(stop())).unwrap();
+    set_phase(&mut row, Phase::Resumed);
+    publish(&guard, &row).unwrap();
+
+    let record = row.suspension.as_ref().unwrap();
+    let resumed = &record.checkouts[0];
+    let started = std::time::Instant::now();
+    resumed
+        .git
+        .restore_remote_tracking(&guard, &resumed.mount, &budget(stop()))
+        .unwrap();
+    eprintln!(
+        "Rebuilt 872 packed tracking refs in {:?}",
+        started.elapsed()
+    );
+
+    // A retry after committed resume sees the new cache and is idempotent.
+    let ready = back(&f, &row).unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    let repo = git2::Repository::open(&checkout).unwrap();
+    assert_eq!(
+        repo.references_glob("refs/remotes/bulk/*").unwrap().count(),
+        872
+    );
+    assert!(repo.find_reference(old_name).is_err());
+    assert_eq!(rev(&checkout, new_name), rev(&source, new_name));
+}

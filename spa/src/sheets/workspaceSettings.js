@@ -138,7 +138,7 @@ const deletionRefusal = ({ locked, recoveryBlocked, suspended }) => {
 /** What the workspace's state allows here, and deletion's own progress. Feed
  * rows carry the current lock and status; the sheet's cached detail is the cold
  * fallback for whichever of them no feed row has said. */
-function mountAvailability(workspace, { sheet, deviceId }) {
+function mountAvailability(workspace, { sheet, deviceId, onWorkspace }) {
   const button = sheet.querySelector("#wsdelete");
   const state = { locked: workspace.locked === true, recoveryBlocked: workspaceRecoveryBlocked(workspace), suspended: workspaceSuspending(workspace), pending: false };
   const feedKnown = new Set();
@@ -150,6 +150,7 @@ function mountAvailability(workspace, { sheet, deviceId }) {
     for (const controls of sheet.querySelectorAll("[data-record-controls]")) controls.disabled = state.recoveryBlocked || state.suspended;
   };
   const take = (row, { fromFeed }) => {
+    onWorkspace(row, { fromFeed });
     for (const [fact, read] of Object.entries(AVAILABILITY_FACTS)) {
       const said = read(row);
       if (said === undefined || (!fromFeed && feedKnown.has(fact))) continue;
@@ -218,8 +219,8 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
   });
   let disposeDirectories = () => {};
   let disposeCatalog = () => {};
-  const deletion = mountAvailability(workspace, { sheet, deviceId });
   const suspension = mountSuspensionControls(sheet, workspace, deviceId, callRpc);
+  const deletion = mountAvailability(workspace, { sheet, deviceId, onWorkspace: suspension.take });
   const draft = { name: null, directory: emptyDirectoryDraft() };
   let draftRecord;
   const saveDraft = (debounced = false) => {
@@ -504,6 +505,7 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
   const abort = new AbortController();
   let row = workspace;
   let supported = false;
+  let fromCurrentFeed = false;
   let pending = "";
   let error;
   const paint = () => {
@@ -519,12 +521,12 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
   const unwatchSupport = subscribeCache({ deviceId }, (address) => {
     if (address?.kind === WORKSPACE_SIZE_SUPPORT_KIND) void read();
   });
-  const unwatchFeed = subscribeFeed((feed) => {
-    const current = feed.workspaces?.find(candidate => candidate.id === workspace.id && candidate.deviceId === deviceId);
-    if (!current) return;
-    row = { ...current, suspensionSize: current.suspension_size };
+  const take = (current, { fromFeed }) => {
+    if (!current || (fromCurrentFeed && !fromFeed)) return;
+    if (fromFeed) fromCurrentFeed = true;
+    row = { ...row, ...current, suspensionSize: current.suspension_size };
     paint();
-  });
+  };
   const progress = (label) => { pending = label; paint(); };
   host.onclick = async (event) => {
     if (!event.target.closest("[data-workspace-suspension]") || pending) return;
@@ -539,5 +541,5 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
     }
   };
   void read();
-  return { dispose() { abort.abort(); unwatchSupport(); unwatchFeed(); } };
+  return { take, dispose() { abort.abort(); unwatchSupport(); } };
 }

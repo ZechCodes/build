@@ -90,18 +90,19 @@ fn poll_snapshot(app: &AppState, method: &str) {
 #[test]
 fn workspace_list_poll_refreshes_a_settled_summary() {
     let root = tempfile::tempdir().unwrap();
-    let (mut app, _, checkout) = external_checkout(root.path());
+    let mut app = fixture(root.path());
+    app.force_stale_diff_caches = true;
     let (id, repositories) = app
         .workspace_summary_memberships()
         .into_iter()
-        .find(|(_, paths)| paths.contains(&checkout))
-        .expect("the external checkout has a workspace alias");
+        .find(|(id, _)| id == "sibling")
+        .expect("the fixture adopts the sibling workspace");
     let dirty = |app: &AppState| {
         app.workspace_summary_of(&id, &repositories).unwrap().1["dirty"]
             .as_bool()
             .unwrap()
     };
-    std::fs::write(checkout.join("outside-build.txt"), "new file\n").unwrap();
+    std::fs::write(repositories[0].join("outside-build.txt"), "new file\n").unwrap();
     app.install_board_refresh(app.capture_board_refresh().load());
     assert!(!dirty(&app));
 

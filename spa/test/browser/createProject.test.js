@@ -172,6 +172,44 @@ async function checkProjectForm(page, width, theme) {
   await page.locator(".wizard-folder-browser").waitFor({ state: "detached" });
   expect(await page.locator("[data-folder-name]").inputValue()).toBe("design-system");
   expect(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await checkMatchingFields(page);
   await captureLayout(page, `project-folder-${width}-${theme}.png`);
   await page.locator("[data-folder-remove]").click();
+}
+
+async function checkMatchingFields(page) {
+  const { environment, agent, name, folder, branch } = await page.evaluate(() => {
+    const field = (selector, pseudo) => {
+      const element = document.querySelector(selector);
+      const { fontSize, height } = getComputedStyle(element);
+      const { backgroundImage } = getComputedStyle(element, pseudo);
+      return { fontSize, height, backgroundImage };
+    };
+    const label = selector => {
+      const element = document.querySelector(selector);
+      const { fontSize, fontWeight, color } = getComputedStyle(element);
+      const optional = element.querySelector(".sub");
+      return { fontSize, fontWeight, color, optional: optional && getComputedStyle(optional).color };
+    };
+    return {
+      environment: field("#create-project-environment", "::picker-icon"),
+      agent: field(".project-agent-picker-trigger"),
+      name: label('label[for="create-work-input"]'),
+      folder: label('label[for="create-folder-label-0"]'),
+      branch: label('label[for="create-folder-branch-0"]'),
+    };
+  });
+  expect.soft(agent).toEqual(environment);
+  expect.soft(folder).toEqual({ ...name, optional: null });
+  expect.soft(branch).toEqual(name);
+  const card = page.locator("[data-folder-drafts] > :first-child");
+  const title = card.getByText("Folder 1 · shared with Design system", { exact: true });
+  const path = card.getByText("/code/design-system", { exact: true });
+  const center = async locator => {
+    const { y, height } = await locator.boundingBox();
+    return y + height / 2;
+  };
+  expect((await title.boundingBox()).y).toBeGreaterThan((await card.boundingBox()).y);
+  expect(Math.abs(await center(title) - await center(card.locator("[data-folder-remove]")))).toBeLessThan(2);
+  expect(Math.abs(await center(path) - await center(card.locator("[data-folder-choose]")))).toBeLessThan(2);
 }

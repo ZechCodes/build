@@ -1441,7 +1441,7 @@ fn a_catalog_read_asks_nothing_of_readings_that_never_ask() {
     assert!(readings.entries.lock().unwrap().is_empty());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn static_catalog_never_executes_a_pi_wrapper() {
     use std::os::unix::fs::PermissionsExt;

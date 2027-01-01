@@ -751,8 +751,13 @@ impl ListedCli {
 }
 
 impl CliProbe for ListedCli {
-    fn read(&self, _binary: &str) -> CliReading {
+    fn read(&self, binary: &str) -> CliReading {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        // The legacy Pi row has no static model listing. Giving it a Codex
+        // answer here would simulate a catalog change when the probe fails.
+        if binary == "pi" {
+            return CliReading::default();
+        }
         self.response.lock().unwrap().clone()
     }
 }
@@ -1434,4 +1439,19 @@ fn a_catalog_read_asks_nothing_of_readings_that_never_ask() {
     let readings = Readings::inert();
     readings.catalog_was_read();
     assert!(readings.entries.lock().unwrap().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn static_catalog_never_executes_a_pi_wrapper() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("pi");
+    std::fs::write(&script, "#!/bin/sh\ntouch \"$0.ran\"\necho 1.10.0\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let reading = harness_for(AgentProvider::Pi)
+        .cli_probe()
+        .read(script.to_str().unwrap());
+    assert_eq!(reading, CliReading::default());
+    assert!(!script.with_extension("ran").exists());
 }

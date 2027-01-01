@@ -19,7 +19,7 @@ async function seedStatusThread() {
   const { app: { App }, cache: { writeCached }, events: { greetBridge }, feed: { startFeed }, rail: { mountAgentRail } } = window.__layoutModules;
   const deviceId = "status-device", entityId = "status-run", projectId = "status-project", agentId = "status-agent";
   const address = { deviceId, entityId, kind: "thread", sub: agentId };
-  const created_at = "2026-09-06T18:03:11.412Z";
+  const created_at = new Date(2026, 8, 6, 18, 3, 11, 412).toISOString();
   const message = (sequence, data) => ({ type: "message", data: { sequence, role: "agent", created_at, ...data } });
   const event = (sequence, kind, summary) => ({ type: "event", data: { sequence, event: kind, summary, created_at } });
   const call = (sequence) => event(sequence, "tool_use", `Read a${sequence}.js`);
@@ -113,6 +113,12 @@ const lineOf = (run) => run.locator(".thread-activity-group-head").evaluate((hea
   const toggle = head.querySelector(".thread-activity-group-toggle");
   const mark = head.querySelector(".thread-activity-trouble");
   const preview = head.querySelector(".thread-activity-preview");
+  // Measure the text itself. A date can have a slot but wrap out of view.
+  const time = head.querySelector("time");
+  const range = document.createRange();
+  range.selectNodeContents(time);
+  const date = range.getBoundingClientRect();
+  const slot = time.getBoundingClientRect();
   const probe = head.appendChild(Object.assign(document.createElement("i"), { style: "color:var(--red)" }));
   const red = getComputedStyle(probe).color;
   probe.remove();
@@ -123,7 +129,8 @@ const lineOf = (run) => run.locator(".thread-activity-group-head").evaluate((hea
     toggleCut: toggle.scrollWidth > toggle.clientWidth,
     markCut: mark.scrollWidth > mark.clientWidth,
     preview: Boolean(preview?.getClientRects().length),
-    date: Boolean(head.querySelector("time").getClientRects().length),
+    date: date.width > 0 && (date.top < slot.bottom || getComputedStyle(time).overflowY === "visible"),
+    dateCut: date.top < slot.bottom && (date.left < slot.left || date.right > slot.right || date.top < slot.top || date.bottom > slot.bottom),
     red: getComputedStyle(mark).color === red,
   };
 });
@@ -166,30 +173,42 @@ it.each(VIEWPORTS)("folds every status line between two messages into one line a
   }, viewport);
 }, 30_000);
 
-it.each(VIEWPORTS)("marks trouble on the collapsed line, and drops the preview and then the date for it at $width pixels", async (viewport) => {
+const DATE_CASES = VIEWPORTS.flatMap((viewport) => [2026, 2027].map((year) => ({ ...viewport, year })));
+
+it.each(DATE_CASES)("marks trouble and drops the preview before the date at $width pixels in $year", async (viewport) => {
+  const { year } = viewport;
   await withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.setFixedTime(new Date(Date.UTC(year, 11, 1)));
     await mountStatusThread(page, basePath, viewport);
     await page.evaluate(() => window.__statusFold.trouble());
     await page.getByText("I need a hand with the review.").waitFor();
-    await captureLayout(page, `status-fold-trouble-${viewport.width}.png`);
+    await captureLayout(page, `status-fold-trouble-${viewport.width}-${year}.png`);
     const lines = [
-      { key: "10", words: "!1 blocked", dateFrom: 281 },
-      { key: "42", words: "!1 blocked, 2 failed", dateFrom: 331 },
+      { key: "10", words: "!1 blocked" },
+      { key: "42", words: "!1 blocked, 2 failed" },
     ];
-    for (const { key, words, dateFrom } of lines) {
+    for (const { key, words } of lines) {
       const run = page.locator(`.thread-items > [data-key="${key}"]`);
       expect(await run.locator(".thread-activity-trouble").textContent()).toBe(words);
-      // The width the chat gives the line, a wide chat, and phones of 360px
-      // and 320px. On the last, a wide font may shorten the toggle's words, and
-      // never the count.
-      const given = await run.evaluate((node) => node.getBoundingClientRect().width);
-      for (const width of [given, 640, 274, 234]) {
+      const date = await run.locator(".thread-activity-group-head time").textContent();
+      expect(date).toBe(year === 2026 ? "September 6th" : "September 6th, 2026");
+      // Measure the uncut labels and both gaps without the optional preview.
+      const { given, needed } = await run.evaluate((node) => {
+        const given = node.getBoundingClientRect().width;
+        node.style.width = "640px";
+        const head = node.querySelector(".thread-activity-group-head");
+        const labels = head.querySelectorAll("button, .thread-activity-trouble, time");
+        const gap = parseFloat(getComputedStyle(head).columnGap);
+        return { given, needed: [...labels].reduce((sum, label) => sum + label.getBoundingClientRect().width, 2 * gap) };
+      });
+      // Include both phone layouts and the fractional width from production CI.
+      for (const width of new Set([given, 640, 380, 337.1875, 332, 306, 274, 234])) {
         await run.evaluate((node, px) => { node.style.width = `${px}px`; }, width);
         expect(await lineOf(run), `${words} in ${width}px`).toEqual({
           height: 18, inOrder: true, inside: true, markCut: false, red: true,
-          toggleCut: width < 274 ? expect.any(Boolean) : false,
-          preview: width > 420, date: width >= dateFrom,
+          toggleCut: width < 274 ? expect.any(Boolean) : false, dateCut: false,
+          preview: width > 420, date: width > 280 && width >= needed,
         });
       }
     }

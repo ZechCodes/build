@@ -996,3 +996,39 @@ it("lists an agent's new task on a phone when its conversation opens and after a
     expect(asked).toEqual({ whole: 0, filters: ["assignees", "tracker_agent_id"] });
   }, { width: 390, height: 844 });
 });
+
+it("renames a project worker and the coordinator in their own chats and the Agents menu", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    await page.evaluate(async () => {
+      const call = window.__workerCall;
+      window.__workerCall = async (method, params) => {
+        const reply = await call(method, params);
+        if (method === "session.hello") return { ...reply, api_version: "3.92.0", capabilities: [...reply.capabilities, "agent.rename"] };
+        if (method !== "agent.rename") return reply;
+        return { agent_id: params.agent_id, name: params.name };
+      };
+      await window.__greetWorkers();
+    });
+    for (const [id, name] of [["project-worker", "Release notes"], ["project-pin", "Team lead"]]) {
+      await openChat(page, id);
+      const rename = page.locator('[data-action="conversation:rename"]');
+      await rename.waitFor({ state: "attached" });
+      await page.locator(".rail-surface-menu .caret").click();
+      await rename.click();
+      const field = page.getByRole("dialog", { name: "Edit agent" }).getByRole("textbox");
+      expect(await field.inputValue()).toBe(NAMES[id]);
+      await field.fill(name);
+      await field.press("Enter");
+      await field.waitFor({ state: "detached" });
+      await headNamed(page, name).waitFor();
+      await page.locator(".thread-message.agent .chat-author").filter({ hasText: name }).first().waitFor();
+    }
+    await openAgentsMenu(page);
+    await expect.poll(() => agentMenuRow(page, "project-worker").textContent()).toContain("Release notes");
+    expect(await agentMenuRow(page, "project-pin").textContent()).toContain("Team lead");
+    expect(await page.evaluate(() => window.__workerCalls.filter(({ method }) => method === "agent.rename").map(({ params }) => params)))
+      .toEqual([{ entity_id: "project-owner", agent_id: "project-worker", name: "Release notes" },
+        { entity_id: "project-owner", agent_id: "project-pin", name: "Team lead" }]);
+  });
+}, 30000);

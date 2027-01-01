@@ -130,7 +130,12 @@ fn each_failed_post_logs_only_the_operation_and_a_safe_reason() {
                     .into(),
             ),
             EnqueueError::Retry("run store: private credential\nforged line".into()),
-            EnqueueError::Retry("unknown private error".into()),
+            EnqueueError::Retry(crate::api::v1::reviews::errors::encode(
+                "busy",
+                "Run recovery is in progress; try again",
+                serde_json::json!({"context": "private detail"}),
+            )),
+            EnqueueError::Retry("unclassified private error".into()),
             EnqueueError::Refused(WebhookFailureCode::TargetClosed),
         ]
         .into_iter()
@@ -140,7 +145,7 @@ fn each_failed_post_logs_only_the_operation_and_a_safe_reason() {
             let now = 300 + attempt as u64 * MAX_POST_RETRY_MS;
             inbox.drain_messages(&targets, &mut sink, now, 1).unwrap();
         }
-        assert_eq!(sink.attempts, 4);
+        assert_eq!(sink.attempts, 5);
         return;
     }
 
@@ -167,8 +172,14 @@ fn each_failed_post_logs_only_the_operation_and_a_safe_reason() {
         .collect();
     assert_eq!(
         lines,
-        ["missing_thread_id", "run_store", "unknown", "target_closed"]
-            .map(|reason| format!("operation_id={operation} reason={reason}"))
+        [
+            "missing_thread_id",
+            "run_store",
+            "run_recovery_in_progress",
+            "internal",
+            "target_closed"
+        ]
+        .map(|reason| format!("operation_id={operation} reason={reason}"))
     );
 }
 

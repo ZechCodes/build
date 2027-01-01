@@ -238,7 +238,6 @@ Server tests are in `skriftapp/buildapp/test_disabled_account_access.py` and
 
 Out of scope: a disabled administrator's access to `/admin`, tracked separately.
 
-
 ## Shared connector (#1005)
 
 Row 4 uses the platform SHA-256 compiled into the running bridge. Its trust
@@ -248,17 +247,24 @@ Rechecking a signed manifest can detect a misbuilt pin. A compromised bridge
 could bypass that check. Keep the signed entries for older bridges and check
 both official Linux downloads against the compiled file on pin changes.
 
-Implementation `5e33f9416` on Linux x86_64. In `bridge/`, run
-`cargo test --locked --lib -- hosted connector update::` and
-`cargo test --locked --test dev_updates --test dev_channel`. The connector
-tests require exactly one valid entry per supported Linux architecture at
+**Row 4 retains 10/10 and the offline score remains 100/100.** On Linux
+x86_64, implementation `5e33f9416` with base `02da99bbe` passed both commands
+in `bridge/` (exit 0). `cargo test --locked --lib -- hosted connector update::`
+passed 209 tests with pinned cosign enabled for the updater tests. The three
+ignored cases are two child fixtures exercised by their parent tests and B2.
+`cargo test --locked --test dev_updates --test dev_channel` passed 33 tests.
+
+The connector tests require exactly one valid entry per supported Linux architecture at
 `VERSION`, allow only the official Cloudflare URL on first install, and
 reuse the same inode offline across bridge upgrades. They exercise a failed
 download, a wrong replacement digest, successful atomic repair, link count,
 permissions, a symlink, and valid and invalid overrides. Session tests check
 that unsafe directories and bad overrides fail before child launch and
 that the supervisor receives the failed step. A failed repair leaves the
-tunnel down for the normal retry. The real mock-edge exercise remains B2.
+tunnel down for the normal retry. B2 also passed separately (exit 0) in a
+loopback-only network namespace with the verified amd64 binary. REST, SSE,
+WebSocket and exact-host checks passed. The monitor closed the transport
+4.5 ms after the edge push and the replacement received zero connections.
 
 Both official 2026.11.2 downloads passed `sha256sum -c` against
 `bridge/cloudflared.SHA256SUMS` in a temporary directory (exit 0). Download

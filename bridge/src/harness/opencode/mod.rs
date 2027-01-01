@@ -5,7 +5,6 @@ mod chat;
 mod children;
 mod client;
 mod events;
-mod installation;
 mod mcp;
 mod observations;
 pub(crate) mod picker;
@@ -15,9 +14,8 @@ pub mod supervisor;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -47,9 +45,9 @@ const PASSWORD_ENV: &str = "OPENCODE_PASSWORD";
 pub enum Error {
     #[error("An installed OpenCode executable is required.")]
     Unavailable,
-    #[error("No native OpenCode executable was found. Install OpenCode or set its absolute binary path in opencode.toml.")]
-    NoNativeInstallation,
-    #[error("Set binary in opencode.toml to an executable native Linux OpenCode file.")]
+    #[error(
+        "Install a native OpenCode executable or set BRIDGE_OPENCODE_BIN to its absolute path."
+    )]
     InvalidNativeSelection,
     #[error("Configure an absolute HOME for OpenCode.")]
     HomeRequired,
@@ -336,9 +334,9 @@ fn spawn_supervisor(
 }
 
 fn native_executable(binary: &Path) -> Result<String, Error> {
-    super::child_process::check_native_elf(binary).map_err(|error| match error {
+    super::child_process::check_native_binary(binary).map_err(|error| match error {
         super::child_process::NativeBinaryError::Unavailable => Error::Unavailable,
-        super::child_process::NativeBinaryError::NotElf => Error::Unsupported,
+        super::child_process::NativeBinaryError::NotNative => Error::Unsupported,
     })?;
     binary.to_str().map(str::to_owned).ok_or(Error::Unavailable)
 }
@@ -347,57 +345,7 @@ pub(super) fn inline_configured() -> bool {
     std::env::var_os("OPENCODE_CONFIG_CONTENT").is_some_and(|content| !content.is_empty())
 }
 
-pub(super) fn resolve_native(binary: &Path) -> Result<PathBuf, Error> {
-    resolve_native_on_path(binary, &installation::search_path())
-}
-
-fn resolve_native_on_path(candidate: &Path, path: &OsStr) -> Result<PathBuf, Error> {
-    // A hard-linked shim can keep the name of the managed executable.
-    let in_shims = |path: &Path| path.parent().is_some_and(|dir| dir.ends_with("shims"));
-    if !candidate.is_absolute() || in_shims(candidate) {
-        return Err(Error::Unavailable);
-    }
-    let binary = candidate.canonicalize().map_err(|_| Error::Unavailable)?;
-    // A manager shim may be a symlink to the manager's own native binary.
-    if in_shims(&binary)
-        || binary
-            .file_name()
-            .and_then(OsStr::to_str)
-            .is_some_and(|name| installation::MANAGER_PROGRAMS.contains(&name))
-    {
-        return Err(Error::Unavailable);
-    }
-    native_executable(&binary)?;
-    if installation::aliases_manager(candidate, &binary, path).map_err(|_| Error::Unavailable)? {
-        return Err(Error::Unavailable);
-    }
-    Ok(binary)
-}
-
-pub(super) fn qualify_native(
-    setting: &OsStr,
-    home: &Path,
-    state_root: &Path,
-) -> Result<PathBuf, Error> {
-    let binary = if setting == "auto" {
-        installation::discover(home).ok_or(Error::NoNativeInstallation)?
-    } else {
-        resolve_native(Path::new(setting)).map_err(|_| Error::InvalidNativeSelection)?
-    };
-    let executable = binary.to_str().ok_or(Error::Unavailable)?;
-    // OpenCode initializes a log directory even for --version. Keep this
-    // inspection separate from the user's provider and configuration files.
-    let home = state_root.join(format!("opencode-version-{}", uuid::Uuid::new_v4()));
-    crate::private_dir::create_all(&home).map_err(|_| Error::Startup)?;
-    let version = super::installed::probe::opencode_version(executable, &home);
-    let _ = std::fs::remove_dir_all(home);
-    let version = version.ok_or(Error::Unsupported)?;
-    supports_version(&version)
-        .then_some(binary)
-        .ok_or(Error::Unsupported)
-}
-
-fn supports_version(version: &semver::Version) -> bool {
+pub(super) fn supports_version(version: &semver::Version) -> bool {
     version.major == 2 && *version >= semver::Version::new(2, 6, 7) && version.pre.is_empty()
 }
 

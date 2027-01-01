@@ -3,6 +3,7 @@
 
 use std::io::{self, BufReader, Write};
 use std::os::fd::OwnedFd;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream as BlockingStream;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixListener;
+#[cfg(target_os = "linux")]
+use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -21,6 +24,13 @@ use crate::harness::{HarnessContext, SpawnOptions};
 use crate::mcp::DoneServer;
 
 use super::{Error, PiRpc};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::Launch;
+#[cfg(target_os = "macos")]
+pub(super) use macos::PeerFiles;
 
 pub const PROXY_COMMAND: &str = "internal-pi-rpc-mcp-proxy";
 pub const SERVER_COMMAND: &str = "internal-pi-rpc-mcp-server";
@@ -130,12 +140,22 @@ impl Link {
         binding: Binding,
         supervisor: u32,
         executable: PathBuf,
+        #[cfg(target_os = "macos")] files: PeerFiles,
     ) -> Self {
         let (stop, closing) = oneshot::channel();
         let connected = Arc::new(AtomicBool::new(false));
         let ready = connected.clone();
+        #[cfg(target_os = "macos")]
+        let launch = Launch::pin(files, supervisor);
         let worker = tokio::spawn(async move {
-            let _ = serve(listener, binding, supervisor, executable, &ready, closing).await;
+            #[cfg(target_os = "linux")]
+            let launch = std::fs::metadata(&executable).ok().map(|expected| Launch {
+                supervisor,
+                expected,
+            });
+            if let Some(launch) = launch {
+                let _ = serve(listener, binding, launch, executable, &ready, closing).await;
+            }
             ready.store(false, Ordering::Release);
         });
         Self {
@@ -172,13 +192,12 @@ impl Drop for Link {
 async fn serve(
     listener: UnixListener,
     binding: Binding,
-    supervisor: u32,
+    launch: Launch,
     executable: PathBuf,
     connected: &AtomicBool,
     mut closing: oneshot::Receiver<()>,
 ) -> io::Result<()> {
-    let expected = std::fs::metadata(&executable)?;
-    let accept = || accept(&listener, supervisor, &expected);
+    let accept = || accept(&listener, &launch);
     let mut peer = tokio::select! {
         _ = &mut closing => return Ok(()),
         peer = accept() => peer?,
@@ -206,14 +225,10 @@ async fn serve(
     }
 }
 
-async fn accept(
-    listener: &UnixListener,
-    supervisor: u32,
-    expected: &std::fs::Metadata,
-) -> io::Result<BlockingStream> {
+async fn accept(listener: &UnixListener, launch: &Launch) -> io::Result<BlockingStream> {
     loop {
         let (peer, _) = listener.accept().await?;
-        if belongs_to_pi(&peer, supervisor, expected) {
+        if launch.belongs_to_pi(&peer) {
             let stream = peer.into_std()?;
             stream.set_nonblocking(false)?;
             return Ok(stream);
@@ -221,15 +236,27 @@ async fn accept(
     }
 }
 
-fn belongs_to_pi(peer: &UnixStream, supervisor: u32, expected: &std::fs::Metadata) -> bool {
-    let Some(proxy) = peer.peer_cred().ok().and_then(|cred| cred.pid()) else {
-        return false;
-    };
-    let matching_executable = std::fs::metadata(format!("/proc/{proxy}/exe"))
-        .is_ok_and(|found| (found.dev(), found.ino()) == (expected.dev(), expected.ino()));
-    matching_executable && parent(proxy).and_then(parent) == i32::try_from(supervisor).ok()
+#[cfg(target_os = "linux")]
+struct Launch {
+    supervisor: u32,
+    expected: std::fs::Metadata,
 }
 
+#[cfg(target_os = "linux")]
+impl Launch {
+    fn belongs_to_pi(&self, peer: &UnixStream) -> bool {
+        let expected = &self.expected;
+        let supervisor = self.supervisor;
+        let Some(proxy) = peer.peer_cred().ok().and_then(|cred| cred.pid()) else {
+            return false;
+        };
+        let matching_executable = std::fs::metadata(format!("/proc/{proxy}/exe"))
+            .is_ok_and(|found| (found.dev(), found.ino()) == (expected.dev(), expected.ino()));
+        matching_executable && parent(proxy).and_then(parent) == i32::try_from(supervisor).ok()
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn parent(pid: i32) -> Option<i32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     stat.rsplit_once(')')?

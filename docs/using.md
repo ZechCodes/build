@@ -32,6 +32,59 @@ machine's: the **Creation device** ("New projects and captures go to"), plus
 agent defaults, appearance, notifications, downloads, and your devices and keys.
 An amber dot on the ring means a device has a bridge update waiting.
 
+## Pi and OpenCode on Linux and macOS
+
+Both release and dev bridges discover installed agents at startup. Choose
+**Pi** for the RPC integration with Build tools or **OpenCode** for its
+private server. Use a stable **Pi 1.x from 1.4.0** or **OpenCode 2.x from
+2.6.7**. Pi's JavaScript package also needs Node.js 22.19.0 or newer and
+must satisfy the package's Node requirement.
+
+| Installation | Pi | OpenCode |
+| --- | --- | --- |
+| Arch Linux packages | `/usr/bin/pi` launches `/usr/lib/pi-coding-agent/pi` | `/usr/bin/opencode` launches `/usr/lib/opencode/opencode` |
+| Project installer | `~/.pi/agent/bin/pi` selects the npm package under `~/.pi/agent/install/releases/<version>/node_modules` using `install/current-version`. The installer can supply Node under `~/.local/share/pi-node/current/bin`. | The [v2 installer](https://opencode.ai/v2/install) places a native file in `~/.opencode/bin/opencode`. |
+| Global npm | `<prefix>/bin/pi` links into `lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`. | `<prefix>/bin/opencode` links into `lib/node_modules/@opencode/cli/bin/opencode.exe`. The package's postinstall step installs the native executable. If you disable scripts, use the native release instead. |
+| mise | Under `~/.local/share/mise/installs/pi`, a release can contain `pi/pi`, `bin/pi` or an npm installation. | Under `~/.local/share/mise/installs/opencode`, look for `opencode`, `bin/opencode` or the npm installation. |
+| Mac Homebrew | Build follows the `pi-coding-agent` formula link to the installed Node package. | Build follows the `opencode` link to its native executable. |
+| Linux Homebrew | `/home/linuxbrew/.linuxbrew/bin/pi` links to the formula launcher. The package is under the formula's `libexec/lib/node_modules`. | The v2 tap links `bin/opencode` to the native executable in the Cellar. |
+| Local binaries | `~/.local/bin/pi` or a link to the native release | `~/.local/bin/opencode` or a link to the native release |
+
+On Apple silicon, Build checks `/opt/homebrew/bin` first among the Homebrew
+fallbacks. On Intel it checks `/usr/local/bin` first. Build checks both even
+when the LaunchAgent starts with a short PATH. Native executables must
+include a slice for the architecture of the running bridge. For a native
+Pi release, keep the extracted files together and link to the executable.
+Copying just the binary can cause Pi to report version `0.0.0`.
+
+Build checks absolute directories on the bridge's PATH first, followed by
+the project installers and common fallback locations. Build uses the first
+supported installation, so an old copy earlier on PATH does not hide a
+compatible release. If none qualifies, the reason refers to the newest
+version Build could identify within ten seconds.
+Build skips manager shims and never evaluates a shell launcher to
+find its target. If your CLI is elsewhere, set `BRIDGE_PI_BIN` or
+`BRIDGE_OPENCODE_BIN` to an absolute path. Choose the native executable or
+Pi's installed package link. An invalid explicit selection disables launch
+until you correct it. Removing the override restores automatic discovery.
+
+To turn off one agent, set its variable to `off`. On macOS, set the variable
+when installing the bridge service so the LaunchAgent saves it. Changing
+a shell variable later does not update a running LaunchAgent.
+
+On Linux, run
+`systemctl --user edit build-bridge.service` and save this drop-in to
+disable Pi on the release bridge.
+
+```ini
+[Service]
+Environment="BRIDGE_PI_BIN=off"
+```
+
+Use `BRIDGE_OPENCODE_BIN=off` to disable OpenCode. Restart the bridge when
+active tasks can be interrupted. Saved choices stay in place. Dev deployments
+use the [buildctl overrides](../tools/buildctl/README.md#linux-agent-overrides).
+
 ## Custom transcription commands
 
 Open **App settings → Transcription**, select the device, then choose

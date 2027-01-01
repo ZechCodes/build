@@ -184,7 +184,7 @@ pub struct HarnessSpec {
     pub compaction_sidecar: Option<PathBuf>,
     pub(crate) secret_profile: Option<Arc<crate::harness::secret_profile::SecretProfile>>,
     pub(crate) opencode: Option<Box<crate::harness::opencode_harness::Launch>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) pi_rpc: Option<Box<crate::harness::pi_rpc_harness::Launch>>,
     pub(crate) codex_shell_policy: Option<Box<serde_json::Value>>,
     pub(crate) secret_profile_registry_root: Option<PathBuf>,
@@ -227,7 +227,7 @@ impl HarnessSpec {
             compaction_sidecar: None,
             secret_profile: None,
             opencode: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             pi_rpc: None,
             codex_shell_policy: None,
             secret_profile_registry_root: None,

@@ -1,7 +1,9 @@
-//! Native Pi through Build's real frame handler, durable chat and scoped MCP.
+//! Pi through Build's real frame handler, durable chat and scoped MCP.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "project_bridge/native_fixture.rs"]
+mod native_fixture;
 mod project_bridge;
 
 #[path = "pi_rpc/session_provider.rs"]
@@ -55,17 +57,27 @@ fn native_pi_exercises_build_sessions_in_isolation() {
 
 #[test]
 #[ignore = "requires BUILD_TEST_PI pointing to a native Pi 1.x executable"]
-fn dev_pi_setting_offers_pi_and_removal_withdraws_it() {
+fn dev_pi_setting_offers_pi_and_off_withdraws_it() {
     run_in_clean_home("dev-setting");
 }
 
+#[test]
+#[ignore = "requires a native Pi install discoverable with only /usr/bin:/bin"]
+fn production_discovers_pi_and_resumes_chat() {
+    run_in_clean_home("production");
+}
+
+#[test]
+#[ignore = "requires BUILD_TEST_PI_NODE_PREFIX with npm's bin/pi and a native bin/node"]
+fn production_npm_pi_uses_node_and_resumes_chat() {
+    run_in_clean_home("production-node");
+}
+
 fn run_in_clean_home(scenario: &str) {
-    let native =
-        std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path")).unwrap();
     let root = tempfile::Builder::new()
         .prefix(PREFIX)
         .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in("/var/tmp")
+        .tempdir_in(native_fixture::scratch())
         .unwrap();
     let home = root.path().canonicalize().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap());
@@ -88,7 +100,19 @@ fn run_in_clean_home(scenario: &str) {
         .env("XDG_STATE_HOME", home.join("state"))
         .env("PI_OFFLINE", "1")
         .env("PI_TELEMETRY_DISABLED", "1")
-        .env("BUILD_TEST_PI", native);
+        .env("BRIDGE_OPENCODE_BIN", "off");
+    if scenario == "production-node" {
+        let prefix = std::env::var_os("BUILD_TEST_PI_NODE_PREFIX").expect("npm prefix");
+        let bin = std::fs::canonicalize(Path::new(&prefix).join("bin")).unwrap();
+        let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+            .unwrap();
+        child.env("PATH", path).env("BRIDGE_PI_BIN", bin.join("pi"));
+    } else if scenario != "production" || cfg!(target_os = "macos") {
+        let native =
+            std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path"))
+                .unwrap();
+        child.env("BUILD_TEST_PI", native);
+    }
     if let Some(binary) = std::env::var_os("BUILD_TEST_BRIDGE_BIN") {
         child.env("BUILD_TEST_BRIDGE_BIN", binary);
     }
@@ -105,6 +129,19 @@ fn native_pi_sessions_child() {
         return;
     };
     let root = fresh_child_home();
+    let exe = std::env::var_os("BUILD_TEST_BRIDGE_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
+    if scenario == "production" {
+        #[cfg(target_os = "macos")]
+        native_fixture::install(&root, "BUILD_TEST_PI", ".local/bin/pi");
+        return production(&root, &exe, None);
+    }
+    if scenario == "production-node" {
+        let pi = PathBuf::from(std::env::var_os("BRIDGE_PI_BIN").unwrap());
+        let node = pi.with_file_name("node").canonicalize().unwrap();
+        return production(&root, &exe, Some(&node));
+    }
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let native = std::env::var_os("BUILD_TEST_PI").unwrap();
@@ -113,9 +150,6 @@ fn native_pi_sessions_child() {
         "PATH",
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
     );
-    let exe = std::env::var_os("BUILD_TEST_BRIDGE_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
     match scenario.as_str() {
         "fixture" => {
             std::env::set_var("BUILD_TEST_ENABLE_PI_RPC", "1");
@@ -129,7 +163,7 @@ fn native_pi_sessions_child() {
 fn fresh_child_home() -> PathBuf {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert_eq!(home.canonicalize().unwrap(), home);
-    assert!(home.starts_with("/var/tmp"));
+    native_fixture::check_root(&home);
     assert!(home
         .file_name()
         .unwrap()
@@ -147,16 +181,82 @@ fn fresh_child_home() -> PathBuf {
     home
 }
 
+fn assert_node_session(root: &Path, node: &Path) {
+    // The real RPC extension records the runtime of the session that has
+    // Build's MCP proxy. A fallback to a native Pi cannot satisfy this.
+    let marker = root.join("rpc-executable");
+    let executable = std::fs::read_to_string(&marker).unwrap();
+    assert_eq!(Path::new(&executable).canonicalize().unwrap(), node);
+    std::fs::remove_file(marker).unwrap();
+}
+
+fn production(root: &Path, exe: &Path, node: Option<&Path>) {
+    let provider = Provider::start();
+    let repo = init_repo(root);
+    configure(root, &repo, &provider.address);
+    let boot = || {
+        let bridge = Bridge::boot_native_for_channel(root, exe.to_owned(), Channel::Prod);
+        wait_catalog(&bridge);
+        bridge
+    };
+    let bridge = boot();
+    let project = bridge.ok(
+        "project.create",
+        json!({"name":"Production Pi","sources":[{"path":repo}]}),
+    );
+    let coordinator = bridge.ok(
+        "project.ensure_conversation",
+        json!({
+            "project_id":project["project_id"], "provider":"pi_rpc", "model":MODEL, "effort":"low"
+        }),
+    );
+    let owner = coordinator["run_id"].as_str().unwrap().to_owned();
+    let agent = create_worker_through_mcp(&bridge, &provider, &owner);
+    first_turn(&bridge, &provider, root, &repo, &owner, &agent);
+    if let Some(node) = node {
+        assert_node_session(root, node);
+        eprintln!("Production npm Pi ran under Node, created a worker through MCP and received {MCP_REPLY}");
+    } else {
+        eprintln!("Production Pi discovered on /usr/bin:/bin, created a worker through MCP and received {MCP_REPLY}");
+    }
+
+    const NEXT: &str = "mock/next-model";
+    bridge.ok(
+        "agent.choose",
+        json!({
+            "entity_id":owner,"agent_id":agent,"model":NEXT,"effort":"low"
+        }),
+    );
+    prompt_replied(&bridge, &owner, &agent, "op-prod-pi-switch", RECOVERY);
+    wait_idle(&bridge, &owner, &agent, NEXT, "low");
+    assert_eq!(provider.first(RECOVERY).model, "next-model");
+    stop_turn(&bridge, &provider, root, &owner, &agent, NEXT);
+    let session = exact_session(root, &agent);
+    shutdown_bridge(bridge, root);
+    eprintln!("Production Pi switched from {MODEL} to {NEXT} and stopped a held turn");
+
+    let bridge = boot();
+    resume_turn(&bridge, &provider, root, &owner, &agent, &session, NEXT);
+    assert_eq!(provider.first(FOLLOWUP).model, "next-model");
+    if let Some(node) = node {
+        assert_node_session(root, node);
+    }
+    eprintln!("Production Pi resumed the same session with history and {NEXT} after restart");
+    shutdown_bridge(bridge, root);
+}
+
 fn dev_setting(root: &Path, exe: &Path, native: &Path) {
     let provider = Provider::start();
     let repo = init_repo(root);
     configure(root, &repo, &provider.address);
-    let outside = tempfile::tempdir_in("/var/tmp").unwrap();
+    // TMPDIR points inside this child’s synthetic home. Use a sibling so
+    // the rejected agent directory is genuinely outside that home.
+    let outside = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
+    assert!(!outside.path().starts_with(root));
     assert_fixture_rejects_external_home(root, exe, outside.path());
-    assert_invalid_dev_executable_is_hidden(root, exe);
+    assert_invalid_dev_executable_is_unavailable(root, exe);
 
     std::env::set_var("BRIDGE_PI_BIN", native);
-    assert_hidden_in_production(root, exe, &repo);
     let bridge = Bridge::boot_native(root, exe.to_path_buf());
     wait_catalog(&bridge);
     assert_dev_catalog(&bridge);
@@ -182,12 +282,27 @@ fn dev_setting(root: &Path, exe: &Path, native: &Path) {
     prompt_replied(&bridge, &owner, &agent, "op-dev-pi-fixture", FIRST);
     wait_idle(&bridge, &owner, &agent, MODEL, "low");
     assert_eq!(provider.count(FIRST), 1);
-    let pin = bridge.roster(&owner, true)["pinned_agent_id"]
+    create_worker_through_mcp(&bridge, &provider, &owner);
+    shutdown_bridge(bridge, root);
+
+    std::env::set_var("BRIDGE_PI_BIN", "off");
+    let bridge = Bridge::boot_native(root, exe.to_path_buf());
+    assert_pi_hidden(&bridge);
+    assert_eq!(digest(&bridge, &owner, &agent)["provider"], "pi_rpc");
+    let saved = bridge.ok("settings.get", json!({}));
+    assert_eq!(saved["default_harness"], "pi_rpc");
+    assert_eq!(saved["project_agent"]["model"], MODEL);
+    assert_saved_tui_can_start(&bridge, &provider, &owner, &legacy);
+    shutdown_bridge(bridge, root);
+}
+
+fn create_worker_through_mcp(bridge: &Bridge, provider: &Provider, owner: &str) -> String {
+    let pin = bridge.roster(owner, true)["pinned_agent_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    prompt_replied(&bridge, &owner, &pin, "op-dev-pi-project", PROJECT);
-    wait_idle(&bridge, &owner, &pin, MODEL, "low");
+    prompt_replied(bridge, owner, &pin, "op-pi-project", PROJECT);
+    wait_idle(bridge, owner, &pin, MODEL, "low");
     assert_eq!(
         provider
             .first(PROJECT)
@@ -199,18 +314,7 @@ fn dev_setting(root: &Path, exe: &Path, native: &Path) {
             "mcp__build__add_workspace_agent"
         ]
     );
-    check_child_activity(&bridge, &provider, &owner, &pin);
-    shutdown_bridge(bridge, root);
-
-    std::env::remove_var("BRIDGE_PI_BIN");
-    let bridge = Bridge::boot_native(root, exe.to_path_buf());
-    assert_pi_hidden(&bridge);
-    assert_eq!(digest(&bridge, &owner, &agent)["provider"], "pi_rpc");
-    let saved = bridge.ok("settings.get", json!({}));
-    assert_eq!(saved["default_harness"], "pi_rpc");
-    assert_eq!(saved["project_agent"]["model"], MODEL);
-    assert_saved_tui_can_start(&bridge, &provider, &owner, &legacy);
-    shutdown_bridge(bridge, root);
+    check_child_activity(bridge, provider, owner, &pin)
 }
 
 fn assert_dev_catalog(bridge: &Bridge) {
@@ -243,14 +347,34 @@ fn assert_fixture_rejects_external_home(root: &Path, exe: &Path, outside: &Path)
     std::env::remove_var("BUILD_TEST_ENABLE_PI_RPC");
 }
 
-fn assert_invalid_dev_executable_is_hidden(root: &Path, exe: &Path) {
+fn assert_invalid_dev_executable_is_unavailable(root: &Path, exe: &Path) {
     let script = root.join("pi-wrapper");
     std::fs::write(&script, "#!/bin/sh\ntouch \"$HOME/wrapper-ran\"\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     for binary in [script.as_path(), Path::new("/usr/bin/true")] {
         std::env::set_var("BRIDGE_PI_BIN", binary);
         let bridge = Bridge::boot_native(root, exe.to_path_buf());
-        assert_pi_hidden(&bridge);
+        wait_until(
+            "Pi executable was not listed as unavailable",
+            || bridge.ok("models.list", json!({"include_dynamic":true})),
+            |catalog| {
+                catalog["dynamic_harnesses_with_completeness"]
+                    .as_array()
+                    .is_some_and(|rows| {
+                        rows.iter().any(|row| {
+                            row["id"] == "pi_rpc"
+                                && row["discovery"]["state"] == "error"
+                                && matches!(
+                                    row["discovery"]["code"].as_str(),
+                                    Some("unsupported_version" | "unavailable")
+                                )
+                                && row["providers"] == json!([])
+                        })
+                    })
+            },
+        );
+        let refused = bridge.call("settings.set", json!({"default_harness":"pi_rpc"}));
+        assert_eq!(refused["ok"], false, "{refused}");
         shutdown_bridge(bridge, root);
     }
     assert!(!root.join("wrapper-ran").exists());
@@ -274,7 +398,7 @@ fn native_sessions(root: &Path, exe: &Path) {
     let provider = Provider::start();
     let repo = init_repo(root);
     let settings = configure(root, &repo, &provider.address);
-    assert_hidden_in_production(root, exe, &repo);
+    assert_private_fixture_hidden_in_production(root, exe, &repo);
     let bridge = Bridge::boot_native(root, exe.to_path_buf());
     wait_catalog(&bridge);
     let project = bridge.ok(
@@ -314,7 +438,7 @@ fn native_sessions(root: &Path, exe: &Path) {
     eprintln!("Pi fixture: native chat, trust and scoped tools");
     first_turn(&bridge, &provider, root, &repo, owner, &agent);
     eprintln!("Pi fixture: Stop while the provider stream is held");
-    stop_turn(&bridge, &provider, root, owner, &agent);
+    stop_turn(&bridge, &provider, root, owner, &agent, MODEL);
     let session = exact_session(root, &agent);
     assert_eq!(session, idle_session);
     shutdown_bridge(bridge, root);
@@ -324,7 +448,7 @@ fn native_sessions(root: &Path, exe: &Path) {
     assert_eq!(digest(&bridge, owner, &legacy)["has_terminal"], true);
     assert_saved_tui_can_start(&bridge, &provider, owner, &legacy);
     eprintln!("Pi fixture: exact restart and durable receipt replay");
-    resume_turn(&bridge, &provider, root, owner, &agent, &session);
+    resume_turn(&bridge, &provider, root, owner, &agent, &session, MODEL);
     eprintln!("Pi fixture: model rejection and explicit switch");
     recover_model(&bridge, &provider, owner, &agent);
     eprintln!("Pi fixture: Stop during pending compaction");
@@ -418,7 +542,7 @@ fn shutdown_bridge(bridge: Bridge, home: &Path) {
     );
 }
 
-fn assert_hidden_in_production(root: &Path, exe: &Path, repo: &Path) {
+fn assert_private_fixture_hidden_in_production(root: &Path, exe: &Path, repo: &Path) {
     let state = root.join("prod");
     std::fs::create_dir(&state).unwrap();
     let bridge = Bridge::boot_native_for_channel(&state, exe.to_path_buf(), Channel::Prod);
@@ -553,6 +677,8 @@ fn configure(root: &Path, repo: &Path, address: &str) -> Value {
             "models":[
                 {"id":"org/mock:model","reasoning":true,"contextWindow":100000,"maxTokens":2048,
                  "compat":{"supportsReasoningEffort":true}},
+                {"id":"next-model","reasoning":true,"contextWindow":100000,"maxTokens":2048,
+                 "compat":{"supportsReasoningEffort":true}},
                 {"id":"older-model","reasoning":false,"contextWindow":100000,"maxTokens":2048}
             ]
         }}
@@ -658,7 +784,14 @@ fn assert_turn_activity(bridge: &Bridge, owner: &str, agent: &str) {
     );
 }
 
-fn stop_turn(bridge: &Bridge, provider: &Provider, root: &Path, owner: &str, agent: &str) {
+fn stop_turn(
+    bridge: &Bridge,
+    provider: &Provider,
+    root: &Path,
+    owner: &str,
+    agent: &str,
+    model: &str,
+) {
     post_prompt(bridge, owner, agent, "op-pi-fixture-stop", SLOW);
     let state = wait_until(
         "Pi did not begin the held turn",
@@ -689,7 +822,7 @@ fn stop_turn(bridge: &Bridge, provider: &Provider, root: &Path, owner: &str, age
     );
     assert_eq!(order.as_deref(), Some("clear then abort"));
     assert_eq!(cleared.try_recv(), Ok(1));
-    wait_idle(bridge, owner, agent, MODEL, "low");
+    wait_idle(bridge, owner, agent, model, "low");
     assert_eq!(provider.count(CANCELLED), 0);
 }
 
@@ -712,6 +845,7 @@ fn resume_turn(
     owner: &str,
     agent: &str,
     session: &Path,
+    model: &str,
 ) {
     let before = provider.count(INITIAL);
     post_prompt(bridge, owner, agent, "op-pi-fixture-first", INITIAL);
@@ -719,7 +853,7 @@ fn resume_turn(
     assert_eq!(message_count(&history, INITIAL), 1);
     assert_eq!(message_count(&history, MCP_REPLY), 1);
     prompt_replied(bridge, owner, agent, "op-pi-fixture-resume", FOLLOWUP);
-    wait_idle(bridge, owner, agent, MODEL, "low");
+    wait_idle(bridge, owner, agent, model, "low");
     assert_eq!(provider.count(INITIAL), before);
     assert_eq!(provider.count(SLOW), 1);
     assert_eq!(provider.count(FOLLOWUP), 1);
@@ -967,7 +1101,7 @@ fn check_scopes(bridge: &Bridge, provider: &Provider, owner: &str, project: &Val
     );
 }
 
-fn check_child_activity(bridge: &Bridge, provider: &Provider, owner: &str, pin: &str) {
+fn check_child_activity(bridge: &Bridge, provider: &Provider, owner: &str, pin: &str) -> String {
     let child = wait_until(
         "scoped sub-agent was not registered by the coordinator",
         || {
@@ -1035,6 +1169,7 @@ fn check_child_activity(bridge: &Bridge, provider: &Provider, owner: &str, pin: 
     wait_idle(bridge, owner, child_id, MODEL, "low");
     assert_activity(false);
     eprintln!("Pi fixture: coordinator-owned child reported working, then settled while reusable");
+    child_id.to_owned()
 }
 
 fn assert_refuses_invalid_identity(

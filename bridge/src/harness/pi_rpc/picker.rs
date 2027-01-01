@@ -7,11 +7,11 @@ use std::time::Duration;
 use crate::harness::dynamic_catalog::{Discovery, DiscoveryError, DynamicHarness, DynamicOffer};
 use crate::harness::installed::Readings;
 
-use super::{Error, PiBinary};
+use super::{Error, PiBinary, Program};
 
 pub(in crate::harness) fn start(
     readings: &Arc<Readings>,
-    binary: PathBuf,
+    binary: Program,
     home: PathBuf,
     bridge: PathBuf,
 ) {
@@ -46,7 +46,7 @@ pub(in crate::harness) fn start(
     }
 }
 
-async fn refresh(owner: Weak<Readings>, binary: PathBuf, home: PathBuf, bridge: PathBuf) {
+async fn refresh(owner: Weak<Readings>, binary: Program, home: PathBuf, bridge: PathBuf) {
     while owner.strong_count() != 0 {
         let offer = match discover(&binary, &home, &bridge).await {
             Ok(offer) => offer,
@@ -59,8 +59,8 @@ async fn refresh(owner: Weak<Readings>, binary: PathBuf, home: PathBuf, bridge: 
     }
 }
 
-async fn discover(binary: &Path, home: &Path, bridge: &Path) -> Result<DynamicOffer, Error> {
-    let native = PiBinary::probe(binary).await?;
+async fn discover(binary: &Program, home: &Path, bridge: &Path) -> Result<DynamicOffer, Error> {
+    let native = PiBinary::probe_program(binary).await?;
     Ok(native.discover(bridge, home).await?.offer().clone())
 }
 

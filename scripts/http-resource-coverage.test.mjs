@@ -486,7 +486,7 @@ const sourceFingerprintParts = {
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
-  "core/dynamicModelCatalog.js": ["e91bd72c", "fcc1404b", "44757aa7", "c9ba6b1b", "7ea623b8", "1472b8b7", "7c248beb", "c5ca793e"],
+  "core/dynamicModelCatalog.js": ["58062972", "4fed3e58", "68e1cf5f", "18f2392f", "b29a90bc", "2b505277", "5a4f3a93", "63277904"],
   "core/httpRoutes.js": ["6fe03c10", "e3885f12", "64f2d1ef", "dd2af7b2", "c284d617", "87ec0e8a", "942ac8a5", "53022522"],
   // #719: tasks.commentReads gates comment_reads on changes.subscribe. Reconnect
   // and overflow reuse sync.snapshot for open tasks. Timeline pages and write

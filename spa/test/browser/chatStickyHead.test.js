@@ -130,7 +130,14 @@ for (const [layout, size] of [["phone", { width: 390, height: 844 }], ["desktop"
       for (const state of ["closed", "open", "reclosed"]) {
         const expanded = state === "open";
         if (await pill.getAttribute("aria-expanded") !== String(expanded)) await pill.click();
-        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        // The viewer reads its saved folds before painting rows. ResizeObserver
+        // then publishes the panel height used by the sticky speaker.
+        if (expanded) await page.locator(".floating-panels-layer .surface-subagents .surface-row").first().waitFor();
+        await page.waitForFunction(() => {
+          const layer = document.querySelector(".floating-panels-layer");
+          const measured = parseFloat(document.querySelector("#rail-body").style.getPropertyValue("--activity-height"));
+          return Math.abs(measured - layer.getBoundingClientRect().height) < 0.1;
+        });
         await expectPinned(agent, 5);
         expect(await agent.boundingBox()).toEqual(reading);
         if (state !== "reclosed") await checkSpeakers(state);

@@ -163,6 +163,7 @@ fn turn_renewal_recovers_sends_after_handoff_expires() {
 fn recover_sends(disconnect: bool) {
     let rt = default_runtime().unwrap();
     rt.block_on(Box::pin(async {
+        let mut phase = "opening the original channels";
         timeout(&*rt, Duration::from_secs(30), async {
             let open = || {
                 let mut settings = SettingEngine::default();
@@ -202,12 +203,24 @@ fn recover_sends(disconnect: bool) {
             }
             // One three-part download on the same ordered stream. Withhold
             // its middle part until the previous path is unusable.
+            phase = "delivering the pre-restart messages";
             b.download(&a, 1).await;
             b.send(&a, "before restart").await;
+            // Both disconnect events can already be queued by the time the
+            // channels open. Receipt isn't an SCTP acknowledgement. Drain the
+            // first transfer so only the gap writes count against the limits.
+            phase = "acknowledging the pre-restart messages";
+            for channel in [&b.app, &b.assets] {
+                while channel.outstanding_bytes().await.unwrap() != 0 {
+                    rt.sleep(Duration::from_millis(5)).await;
+                }
+            }
             if disconnect {
+                phase = "waiting for both disconnect events";
                 a.disconnected.recv().await.unwrap();
                 b.disconnected.recv().await.unwrap();
             }
+            phase = "restarting ICE";
             let old = b.previous_port;
             negotiate(&a, &b, true).await;
             let from_a = a.gathered(host).await;
@@ -225,6 +238,7 @@ fn recover_sends(disconnect: bool) {
                 }
             }
             // No remote candidates yet. An error here permanently ends a bridge writer.
+            phase = "queueing messages without a path";
             let app = b.app.send_text("queued").await;
             let voice = b.voice.send_text("voice during restart").await;
             let assets = b
@@ -241,22 +255,26 @@ fn recover_sends(disconnect: bool) {
             assert!(b.app.outstanding_bytes().await.unwrap() >= "queued".len());
             assert!(b.voice.outstanding_bytes().await.unwrap() >= "voice during restart".len());
             assert_eq!(b.assets.outstanding_bytes().await.unwrap(), 16_000);
+            phase = "nominating the replacement path";
             b.peer.add_ice_candidate(from_a).await.unwrap();
             a.peer.add_ice_candidate(from_b).await.unwrap();
             b.wait_for_nomination().await;
             a.wait_for_nomination().await;
+            phase = "receiving the queued messages";
             Side::receive(&*a.app, b"queued").await;
             Side::receive(&*a.voice, b"voice during restart").await;
             Side::receive(&*a.assets, &[2; 16_000]).await;
+            phase = "delivering messages after nomination";
             b.send(&a, "after nomination").await;
             b.voice.send_text("voice after nomination").await.unwrap();
             Side::receive(&*a.voice, b"voice after nomination").await;
             b.download(&a, 3).await;
+            phase = "closing the peers";
             a.peer.close().await.unwrap();
             b.peer.close().await.unwrap();
         })
         .await
-        .expect("queued and subsequent messages must reach the same channels");
+        .unwrap_or_else(|_| panic!("timed out while {phase}"));
     }));
 }
 

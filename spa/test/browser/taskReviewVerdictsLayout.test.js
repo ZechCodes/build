@@ -202,7 +202,8 @@ it("keeps the phone review dialog open and mounted through pointer presses and a
     await page.keyboard.press("Shift+Tab");
     expect(await choices.last().evaluate((node) => node === document.activeElement)).toBe(true);
     await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
+    // Focus returns after both the dialog and its backdrop finish closing.
+    await page.waitForFunction(() => !window.__verdictDialog.isConnected);
     expect(await opener.evaluate((node) => node === document.activeElement)).toBe(true);
 
     await opener.click();

@@ -1,3 +1,4 @@
+import { automaticPlan } from "./automaticRoutes.js";
 import { optionBinding, registeredOffers, sourceFor } from "./registeredHttps.js";
 import { canonicalBridgeOrigin } from "./httpEndpoint.js";
 
@@ -41,7 +42,6 @@ const offerTypes = new Map([
 
 // Change this when the meaning of the traffic disclosure changes.
 const disclosureRevision = 1;
-const automaticOrder = ["webrtc"];
 const validRevision = (value) => Number.isSafeInteger(value) && value > 0;
 const isPaired = (device) => typeof device?.id === "string" && !!device.id && device.approved !== false;
 const hasIssuerProjection = (transport) => ["webrtc", "hosted", "personal"].includes(transport?.source);
@@ -125,12 +125,18 @@ function matchingOffer(choice, options) {
     && option.state === "ready" && sameDisclosure(choice, option));
 }
 
-function automaticSelection(device, options, issuerReason) {
-  for (const id of automaticOrder) {
-    const option = options.find((entry) => entry.id === id);
-    if (option?.state === "ready") return selectionFor(device, option);
+function automaticSelection(device, options, issuerReason, history) {
+  const ready = options.filter((option) => option.state === "ready");
+  const direct = ready.filter((row) => row.source === "direct").map((row) => selectionFor(device, row));
+  const allowed = ready.some((row) => row.id === "webrtc") ? webrtcSelection : null;
+  if (direct.length || allowed) {
+    return history && direct.length ? history.plan(device, direct, allowed) : automaticPlan(direct, allowed);
   }
-  if (options.some((option) => option.kind === "http" && option.state === "ready")) return hold("choose_connection");
+  if (ready.length) return hold("choose_connection");
+  return automaticUnavailable(options, issuerReason);
+}
+
+function automaticUnavailable(options, issuerReason) {
   const rtc = options.find((option) => option.id === "webrtc");
   if (rtc.reasonCode !== "rtc_disallowed") return hold(rtc.reasonCode);
   const setup = options.find((option) => option.source === "hosted" || option.source === "personal");
@@ -201,7 +207,7 @@ function currentOffers(device, preference, policyAware) {
   return { options, transport, projected, saved, matchingPersonal };
 }
 
-export function connectionOptions(device, preference, policyAware, choice = null) {
+export function connectionOptions(device, preference, policyAware, choice = null, history) {
   const paired = isPaired(device) ? device : null;
   const { options, transport, projected, saved, matchingPersonal } = currentOffers(paired, preference, policyAware);
   if (choice != null && choice.id !== "automatic") return resolvePin(paired, options, choice);
@@ -209,7 +215,7 @@ export function connectionOptions(device, preference, policyAware, choice = null
   if (migration) return selected(paired, options, migration, migration.state === "ready");
   return {
     options, selectedId: "automatic", selectedOption: null, needsConsent: false,
-    selection: automaticSelection(paired, options, transport?.reason),
+    selection: automaticSelection(paired, options, transport?.reason, history),
   };
 }
 

@@ -18,7 +18,7 @@ import "../styles/connectionOptions.css";
 
 const automatic = Object.freeze({
   id: "automatic", label: "Automatic", state: "ready",
-  reader: "Uses WebRTC when available. Your app and device can read your work. Choose an HTTPS tunnel to use one.",
+  reader: "Tries the last working Direct HTTPS or WebRTC connection first. Only your app and device can read your work. Choose a tunnel to use one.",
 });
 
 const connectionProblems = new Map([

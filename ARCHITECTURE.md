@@ -11463,11 +11463,20 @@ ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try Build WebRTC when allowed. Direct HTTPS is available in the picker. Tunnels always require a choice. If WebRTC is disabled, explain why and offer the picker even on first launch. |
+| Automatic | Try only registrations marked Direct and policy-allowed WebRTC. If neither is available, offer the picker. Tunnels, added URLs and unknown termination always require a choice. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
 | Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
 | First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto that tunnel. |
+| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto a tunnel. |
+
+Automatic remembers the last successful eligible option for each account, device
+and pairing generation. Otherwise the first Direct address goes first. After
+100 ms, start WebRTC if available, then stagger remaining Direct addresses by
+100 ms. Advance immediately after failure. Each attempt owns provisional
+resources until a supported, authenticated `session.hello` wins. Cancel the
+other dials before adoption. An origin excluded by the current document policy
+is skipped without navigation. Run the controlled first and repeat timing
+fixture from `spa` with `BUILD_ROUTE_TIMINGS=1 ../scripts/heavy-build.sh --short-test test/connectionOffline.test.js`.
 
 `connectionChoices.js` saves a local choice under the authenticated account,
 device, pairing generation, fingerprint and pinned transport key. Recreating

@@ -161,8 +161,10 @@ impl Inventory {
             budget.spend().map_err(|_| {
                 "Ignore inspection exceeded its budget. Reduce the number of files and retry."
             })?;
-            if !(cli.contains(path)
-                || entry.directory && path != root && has_inventory_descendant(&self.0, path))
+            // Git's listing can omit descendants of an ignored directory,
+            // including empty directories. Require explicit Git evidence for
+            // the output root and every file, and libgit2 agreement throughout.
+            if !(cli.contains(path) || entry.directory && path != root)
                 || !repository.status_should_ignore(path).map_err(display)?
             {
                 return Ok(false);
@@ -300,14 +302,6 @@ fn has_descendant(paths: &BTreeSet<PathBuf>, path: &Path) -> bool {
         .range((Excluded(path.to_path_buf()), Unbounded))
         .next()
         .is_some_and(|child| child.starts_with(path))
-}
-
-fn has_inventory_descendant(paths: &BTreeMap<PathBuf, Entry>, path: &Path) -> bool {
-    use std::ops::Bound::{Excluded, Unbounded};
-    paths
-        .range((Excluded(path.to_path_buf()), Unbounded))
-        .next()
-        .is_some_and(|(child, _)| child.starts_with(path))
 }
 
 fn display(error: impl std::fmt::Display) -> String {

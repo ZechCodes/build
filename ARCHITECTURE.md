@@ -6278,9 +6278,10 @@ Legacy directory IDs matching their recorded addition mounts also identify
 additions. Other legacy records receive the inherited-directory checks.
 
 Suspension requires a verifiably clean, named checkout. It reports dirty
-files, stashes, ongoing Git operations and unsafe paths with actions to fix
-them. Git worktrees retain their source administration and receive a suspension
-lock. For private clones, the source's reachable commits determine which
+files, private stashes, ongoing Git operations and unsafe paths with actions
+to fix them. Linked worktrees retain their source administration and shared
+stash and receive a suspension lock. For private clones, the source's
+reachable commits determine which
 named branches need saving. A guarded create or fast-forward verifies the old
 tip, refuses occupied branches and records ownership of the change in the
 reflog. Build branch deletion checks the source guard before and after removal.
@@ -6293,12 +6294,14 @@ A Rift checkout also keeps the registration needed to reattach its original
 marker after Rift garbage collection.
 
 Checkout trees are staged by no-replace rename after workspace processes stop.
-Build compares Git status, HEAD, named refs and stashes with the original
-inspection before moving private Git metadata. Paths that Git cannot recreate
-move into private storage under the same workspace root. Build discards an
-output directory, including Python `__pycache__`, only when Git and libgit2
-agree it is ignored. Nested repositories, files on other mounts, and unknown Git
-objects are held or refused. Freed bytes describe allocated files removed
+Build rechecks the staged status, branch and HEAD for each checkout. It also
+compares all named refs and checks for stashes before moving private Git
+metadata. Paths that Git cannot recreate move into private storage under the
+same workspace root. Build discards an output directory, including Python
+`__pycache__`, when Git and libgit2 agree on the root and its files. Empty
+descendant directories can be absent from Git's listing, but libgit2 must
+still report them ignored. Nested repositories, files on other mounts, and
+unknown Git objects are held or refused. Freed bytes describe allocated files removed
 from the staged tree. The filesystem can share blocks across reflink copies.
 No suspension operation makes a second copy of an ignored file.
 

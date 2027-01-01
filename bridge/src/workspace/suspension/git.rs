@@ -19,7 +19,7 @@ pub(super) struct Checkout {
     pub(super) source: PathBuf,
     source_id: DiskId,
     objects: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     refs: RefSnapshot,
     #[serde(default)]
     pinned: bool,
@@ -105,11 +105,10 @@ pub(super) fn checkout(
         let saves = private_saves(local, &source, &source_repo, &branch, head, blockers)?;
         (Kind::Private, saves)
     };
-    let refs = named_refs(local)?;
-    let objects = if matches!(kind, Kind::Private) {
-        pins::object_tips(local, head, budget)?
+    let (refs, objects) = if matches!(kind, Kind::Private) {
+        (named_refs(local)?, pins::object_tips(local, head, budget)?)
     } else {
-        vec![head.to_string()]
+        (Vec::new(), vec![head.to_string()])
     };
     Ok(Checkout {
         source,
@@ -227,11 +226,7 @@ fn inspect_changes(
             "A Git operation is in progress. Finish or abort it and release the index lock.".into(),
         );
     }
-    match local.find_reference("refs/stash") {
-        Ok(_) => blockers.push("A stash would be lost or unavailable. Apply it and commit the work, or move it to another repository and drop it here.".into()),
-        Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(error) => blockers.push(format!("The stash ref could not be read. Repair the checkout. {error}")),
-    }
+    inspect_private_stash(local, blockers);
     match tree.run(&["ls-files", "-v", "-z"], budget, SHORT_GIT) {
         Ok(output) if output.split(|byte| *byte == 0).any(|record| {
             record.first().is_some_and(|tag| tag.is_ascii_lowercase() || *tag == b'S')
@@ -255,6 +250,18 @@ fn inspect_changes(
         Err(error) => blockers.push(format!(
             "Git status could not be read. Repair the checkout. {error}"
         )),
+    }
+}
+
+fn inspect_private_stash(local: &Repository, blockers: &mut Vec<String>) {
+    // A linked checkout leaves the shared stash and its objects in place.
+    if local.is_worktree() {
+        return;
+    }
+    match local.find_reference("refs/stash") {
+        Ok(_) => blockers.push("A stash would be lost or unavailable. Apply it and commit the work, or move it to another repository and drop it here.".into()),
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => blockers.push(format!("The stash ref could not be read. Repair the checkout. {error}")),
     }
 }
 
@@ -724,13 +731,14 @@ impl Checkout {
         let repo = self.staged_repo(path)?;
         repo.set_workdir(path, false).map_err(display)?;
         self.verify_head(&repo)?;
-        if named_refs(&repo)? != self.refs {
-            return Err(
-                "Git refs changed during suspension. Wait for writers to finish and retry.".into(),
-            );
-        }
         if self.private() {
             independent(path, &repo)?;
+            if named_refs(&repo)? != self.refs {
+                return Err(
+                    "Git refs changed during suspension. Wait for writers to finish and retry."
+                        .into(),
+                );
+            }
             if pins::object_tips(&repo, Oid::from_str(&self.head).map_err(display)?, budget)?
                 != self.objects
             {

@@ -89,6 +89,8 @@ impl Pins<'_> {
             .collect::<Result<Vec<_>>>()?;
         for chunk in missing.chunks(128) {
             let mut args = vec![
+                "-c".as_ref(),
+                "protocol.version=2".as_ref(),
                 "fetch".as_ref(),
                 "--no-tags".as_ref(),
                 "--no-write-fetch-head".as_ref(),

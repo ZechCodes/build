@@ -6,12 +6,18 @@ use std::time::Duration;
 struct Candidates {
     gathered: Sender<RTCIceCandidate>,
     disconnected: Sender<()>,
+    completed: Sender<()>,
 }
 
 #[async_trait::async_trait]
 impl PeerConnectionEventHandler for Candidates {
     async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
         self.gathered.try_send(event.candidate).unwrap();
+    }
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete {
+            let _ = self.completed.try_send(());
+        }
     }
     async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
         if state == RTCIceConnectionState::Disconnected {
@@ -26,6 +32,7 @@ struct Side {
     assets: Arc<dyn DataChannel>,
     voice: Arc<dyn DataChannel>,
     disconnected: Receiver<()>,
+    completed: Receiver<()>,
     candidates: Receiver<RTCIceCandidate>,
     previous_port: u16,
 }
@@ -42,6 +49,7 @@ impl Side {
         settings.set_relay_acceptance_min_wait(Some(Duration::ZERO));
         let (gathered, candidates) = channel(8);
         let (disconnected, lost) = channel(1);
+        let (completed, completions) = channel(4);
         let peer = PeerConnectionBuilder::new()
             .with_configuration(config)
             .with_setting_engine(settings)
@@ -49,6 +57,7 @@ impl Side {
             .with_handler(Arc::new(Candidates {
                 gathered,
                 disconnected,
+                completed,
             }))
             .with_udp_addrs(vec![addr.to_owned()])
             .build()
@@ -69,6 +78,7 @@ impl Side {
         let assets = channel("assets", 3).await.unwrap();
         Self {
             disconnected: lost,
+            completed: completions,
             voice,
             assets,
             peer: Box::new(peer),
@@ -443,5 +453,74 @@ fn during_restart(fixed: bool, slow_dns: bool) {
         })
         .await
         .expect("the old path must keep carrying both directions");
+    }));
+}
+
+#[cfg(feature = "runtime-tokio")]
+#[test]
+fn turn_renewal_supersedes_pending_gather_in_same_generation() {
+    let rt = default_runtime().unwrap();
+    rt.block_on(Box::pin(async {
+        timeout(&*rt, Duration::from_secs(6), async {
+            let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            server.set_nonblocking(true).unwrap();
+            let port = server.local_addr().unwrap().port();
+            let empty = RTCConfigurationBuilder::new().build();
+            let mut a = Side::open(empty.clone()).await;
+            let mut b = Side::open(empty.clone()).await;
+            negotiate(&a, &b, false).await;
+            let host = RTCIceCandidateType::Host;
+            b.peer
+                .add_ice_candidate(a.gathered(host).await)
+                .await
+                .unwrap();
+            a.peer
+                .add_ice_candidate(b.gathered(host).await)
+                .await
+                .unwrap();
+            for side in [&a, &b] {
+                assert!(matches!(
+                    side.app.poll().await,
+                    Some(DataChannelEvent::OnOpen)
+                ));
+            }
+            let pending = RTCConfigurationBuilder::new()
+                .with_ice_servers(vec![RTCIceServer {
+                    urls: vec![format!("turn:delayed.invalid:{port}")],
+                    username: "test".into(),
+                    credential: "test".into(),
+                }])
+                .build();
+            b.completed.recv().await.unwrap();
+            b.peer.set_configuration(pending).await.unwrap();
+            negotiate(&a, &b, true).await;
+            let from_a = a.gathered(host).await;
+            rt.sleep(Duration::from_millis(80)).await;
+            // A duplicate answer must not complete the still-pending lookup.
+            negotiate(&a, &b, false).await;
+            rt.sleep(Duration::from_millis(80)).await;
+            let premature = b.completed.try_recv().is_ok();
+            b.peer.set_configuration(empty).await.unwrap();
+            negotiate(&a, &b, false).await;
+            b.completed.recv().await.unwrap();
+            let from_b = b.gathered(host).await;
+            b.peer.add_ice_candidate(from_a).await.unwrap();
+            a.peer.add_ice_candidate(from_b).await.unwrap();
+            b.wait_for_nomination().await;
+            a.wait_for_nomination().await;
+            b.send(&a, "same credentials").await;
+            rt.sleep(Duration::from_millis(1200)).await;
+            assert!(!premature, "duplicate gather completed before DNS");
+            assert!(b.completed.try_recv().is_err(), "gather finished twice");
+            assert_eq!(
+                server.recv_from(&mut [0; 1024]).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock,
+                "superseded TURN credentials must not allocate"
+            );
+            a.peer.close().await.unwrap();
+            b.peer.close().await.unwrap();
+        })
+        .await
+        .expect("a second answer must not block the driver");
     }));
 }

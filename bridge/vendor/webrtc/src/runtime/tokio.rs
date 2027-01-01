@@ -192,6 +192,11 @@ impl Runtime for TokioRuntime {
             if host == "pending.invalid:3478" {
                 return futures::future::pending().await;
             }
+            #[cfg(test)]
+            if let Some(port) = host.strip_prefix("delayed.invalid:") {
+                ::tokio::time::sleep(Duration::from_secs(1)).await;
+                return Ok(vec![format!("127.0.0.1:{port}").parse().unwrap()]);
+            }
             ::tokio::net::lookup_host(host)
                 .await
                 .map(|iter| iter.collect())

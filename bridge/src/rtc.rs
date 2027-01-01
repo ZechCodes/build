@@ -3228,6 +3228,20 @@ mod stall_tests {
         assert_eq!(watched(&stuck), None);
     }
 
+    #[test]
+    fn turn_renewal_ack_just_before_stall_deadline_resets_watch() {
+        let mut watch = StallWatch::default();
+        let just_before = DC_STALL_TIMEOUT - Duration::from_millis(1);
+        assert_eq!(watch.sample(reading(4096, 4096), just_before), None);
+        // The retransmission is acknowledged while more bytes are still queued.
+        assert_eq!(
+            watch.sample(reading(8192, 4096), Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(watch.sample(reading(8192, 4096), just_before), None);
+        assert_eq!(watch.sample(reading(8192, 0), DC_STALL_POLL), None);
+    }
+
     /// The false positive this must never produce: a phone on a relayed path
     /// pulling a 789 KB screenshot. The buffer sits pinned at the backpressure
     /// limit for the whole download — the level never falls, because the writer
@@ -3609,12 +3623,14 @@ mod ice_diagnostic_tests {
     /// webrtc logs is not this line's business.
     #[test]
     fn turn_renewal_records_channel_queue_failures_in_the_soak() {
-        assert!(GathererLog.enabled(
-            &log::Metadata::builder()
-                .target("rtc_channel_queue")
-                .level(log::Level::Error)
-                .build()
-        ));
+        for target in ["rtc_channel_queue_full", "rtc_channel_queue_disconnected"] {
+            assert!(GathererLog.enabled(
+                &log::Metadata::builder()
+                    .target(target)
+                    .level(log::Level::Error)
+                    .build()
+            ));
+        }
     }
 
     #[test]

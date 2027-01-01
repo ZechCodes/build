@@ -484,14 +484,21 @@ pub(crate) const BLOCKER_NOTE: &str = template!("notes/blockers.md");
 /// Shared by the task-capable role templates, cold workspace deliveries and MCP.
 pub(crate) const USER_ASK_NOTE: &str = template!("notes/user_ask.md");
 
-/// Drop the cold protocol's copy of the standing notes (the blocker note,
-/// then the ask note) when the other prompt already carries them.
+/// Shared agent and checkout guidance for role templates and cold workspace deliveries.
+pub(crate) const AGENT_PLACEMENT_NOTE: &str = template!("notes/agent_placement.md");
+
+/// Drop the cold protocol's copy of the standing notes when the other prompt
+/// already carries them.
 pub(crate) fn without_trailing_standing_notes(prompt: &str) -> &str {
     let rest = prompt
         .strip_suffix(USER_ASK_NOTE)
         .map(str::trim_end)
         .unwrap_or(prompt);
-    rest.strip_suffix(BLOCKER_NOTE)
+    let rest = rest
+        .strip_suffix(BLOCKER_NOTE)
+        .map(str::trim_end)
+        .unwrap_or(rest);
+    rest.strip_suffix(AGENT_PLACEMENT_NOTE)
         .map(str::trim_end)
         .unwrap_or(rest)
 }
@@ -513,7 +520,7 @@ fn phase_template(base: &str) -> String {
 /// agents on its project, and it can cut a checkout of its own to put one of
 /// them on.
 fn coding_template(base: &str) -> String {
-    format!("{base}\n\n{MESSAGE_AGENT_NOTE}\n\n{WORKSPACE_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{BLOCKER_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}")
+    format!("{base}\n\n{MESSAGE_AGENT_NOTE}\n\n{WORKSPACE_NOTE}\n\n{AGENT_PLACEMENT_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{BLOCKER_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}")
 }
 
 /// A template whose phase ends in changed code, so its terminal message body is the
@@ -559,7 +566,7 @@ impl Default for Templates {
             // in its own words, and the tracker is the one thing it has that
             // that prompt predates.
             project_agent: format!(
-                "{PROJECT_AGENT}\n\n{TASK_TOOLS_NOTE}\n\n{BLOCKER_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}"
+                "{PROJECT_AGENT}\n\n{AGENT_PLACEMENT_NOTE}\n\n{TASK_TOOLS_NOTE}\n\n{BLOCKER_NOTE}\n\n{USER_ASK_NOTE}\n\n{LINK_MARKUP_NOTE}"
             ),
             project_worker: coding_template(PROJECT_WORKER),
         }
@@ -1107,10 +1114,8 @@ mod tests {
         );
         for sentence in [
             "are delegated through assigned tasks",
-            "assigning one cuts the workspace and starts the agent",
-            "The task is the record",
-            "Parallelize independent work in separate workspaces",
-            "give shared files one writer",
+            "Keep briefs, decisions, questions, handoffs, evidence and reviews on the task.",
+            "Give shared files one writer.",
             "Your reach ends at this project and its environment's source membership, and you cannot read an agent's conversation.",
         ] {
             assert!(
@@ -1139,8 +1144,8 @@ mod tests {
 
         // Every rule the surface had before orchestration arrived is still here.
         for kept in [
-            "Never change it: do not edit, check out, build or commit there",
-            "Every change goes through a workspace",
+            "Do not edit, switch branches, build, or commit in the original sources.",
+            "Use a new workspace for work that changes files and needs its own branch.",
             "Deleting a workspace destroys whatever in it is not committed and pushed",
             "Call `set_topic` first",
             "`Working`",
@@ -1372,7 +1377,7 @@ mod tests {
             for sentence in [
                 "A separate checkout is a Build workspace, and `create_workspace` is how you get one.",
                 "Never `git worktree add`, never `git clone`, never a copy of the folder you are standing in",
-                "A workspace you cut is where a sub-agent goes.",
+                "Use a new workspace for work that changes files and needs its own branch.",
                 "say what you are about to remove before you remove it",
                 "Build refuses to delete the workspace you are standing in",
             ] {
@@ -1417,6 +1422,11 @@ mod tests {
                 // Rule 1: a brief is a task, not a message.
                 "Anything beyond a quick question or a one-line correction gets a task",
                 "a brief sent as a message is a brief only its reader has",
+                "Reuse an idle agent if it fits the work.",
+                "Use an agent in the existing workspace to help with its work.",
+                "Default to a project agent for work that changes no files.",
+                "Don't create a workspace just to review.",
+                "Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes.",
                 // Rule 2: where a task goes (#1217 S4).
                 "**Where tasks go.** One direct ask from the user is one top-level task.",
                 "Everything that serves it is a sub-task under it (`parent_task_id`).",

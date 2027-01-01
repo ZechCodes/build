@@ -14,6 +14,7 @@ pub(super) struct Inventory(BTreeMap<PathBuf, Entry>);
 struct Entry {
     identity: DiskId,
     modified: (i64, i64),
+    changed: (i64, i64),
     mode: u32,
     len: u64,
     blocks: u64,
@@ -25,7 +26,7 @@ struct DiscardGuard {
     identity: DiskId,
     mode: u32,
     file_len: Option<u64>,
-    file_modified: Option<(i64, i64)>,
+    file_modified: Option<((i64, i64), (i64, i64))>,
 }
 
 impl Inventory {
@@ -69,6 +70,7 @@ impl Inventory {
                     Entry {
                         identity: DiskId::of(&metadata),
                         modified: (metadata.mtime(), metadata.mtime_nsec()),
+                        changed: (metadata.ctime(), metadata.ctime_nsec()),
                         mode: metadata.mode(),
                         len: metadata.len(),
                         blocks: metadata.blocks(),
@@ -111,9 +113,20 @@ impl Inventory {
     pub(super) fn retained(
         &self,
         repository: &git2::Repository,
+        root: &Path,
+        budget: &Budget,
         marker: Option<&Path>,
     ) -> Result<Vec<RelativePath>> {
         let tracked = tracked_paths(repository)?;
+        let cli_ignored = if self
+            .0
+            .iter()
+            .any(|(path, entry)| entry.is_build_output(path) && !path.starts_with(".git"))
+        {
+            super::git::ignored_paths(root, repository.path(), budget)?
+        } else {
+            BTreeSet::new()
+        };
         let mut covered = BTreeSet::<PathBuf>::new();
         let mut retained = Vec::new();
         for (path, entry) in &self.0 {
@@ -126,17 +139,36 @@ impl Inventory {
             if entry.directory && has_descendant(&tracked, path) {
                 continue;
             }
-            let ignored = repository.status_should_ignore(path).map_err(display)?;
-            if !ignored && (!entry.directory || has_inventory_descendant(&self.0, path)) {
-                continue;
-            }
             covered.insert(path.clone());
-            if entry.is_build_output(path) && ignored {
+            if entry.is_build_output(path)
+                && self.ignored_subtree(path, repository, &cli_ignored, budget)?
+            {
                 continue;
             }
             retained.push(RelativePath::new(path)?);
         }
         Ok(retained)
+    }
+
+    fn ignored_subtree(
+        &self,
+        root: &Path,
+        repository: &git2::Repository,
+        cli: &BTreeSet<PathBuf>,
+        budget: &Budget,
+    ) -> Result<bool> {
+        for (path, entry) in self.subtree(root) {
+            budget.spend().map_err(|_| {
+                "Ignore inspection exceeded its budget. Reduce the number of files and retry."
+            })?;
+            if !(cli.contains(path)
+                || entry.directory && path != root && has_inventory_descendant(&self.0, path))
+                || !repository.status_should_ignore(path).map_err(display)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn bytes_for(&self, paths: &[RelativePath]) -> u64 {
@@ -176,10 +208,14 @@ impl Inventory {
         Ok(checkout.saturating_add(objects))
     }
 
-    fn subtree_bytes(&self, path: &Path) -> u64 {
+    fn subtree<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = (&'a PathBuf, &'a Entry)> {
         self.0
             .range(path.to_path_buf()..)
-            .take_while(|(child, _)| child.starts_with(path))
+            .take_while(move |(child, _)| child.starts_with(path))
+    }
+
+    fn subtree_bytes(&self, path: &Path) -> u64 {
+        self.subtree(path)
             .map(|(_, entry)| entry.bytes())
             .fold(0, u64::saturating_add)
     }
@@ -191,7 +227,7 @@ impl Entry {
             identity: self.identity,
             mode: self.mode,
             file_len: (!self.directory).then_some(self.len),
-            file_modified: (!self.directory).then_some(self.modified),
+            file_modified: (!self.directory).then_some((self.modified, self.changed)),
         }
     }
 

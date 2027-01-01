@@ -51,6 +51,17 @@ impl ValidatedBoundary {
         sync_directory(&destination)
     }
 
+    pub(crate) fn suspension_set_mode(&self, path: &Path, inode: u64, mode: u32) -> io::Result<()> {
+        let (parent, name) = self.suspension_parent(path)?;
+        let child = open_child(parent.as_raw_fd(), name)?;
+        same_volume(&self.root, &child)?;
+        if file_id(child.as_raw_fd())?.inode != inode {
+            return Err(refused());
+        }
+        rustix::fs::fchmod(&child, rustix::fs::Mode::from_bits_truncate(mode))?;
+        sync_directory(&child)
+    }
+
     pub(crate) fn suspension_remove(&self, path: &Path, budget: &Budget) -> io::Result<u64> {
         let (parent, name) = match self.suspension_parent(path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),

@@ -500,23 +500,14 @@ fn r2205_a3_private_commit_after_refs_read() {
             git_in(p, &["commit", "--allow-empty", "-m", "late"]);
         }))
     });
-    let result = try_suspend(&f);
-    println!("suspend: {:?}", result.as_ref().map(|_| ()));
-    if let Ok(row) = result {
-        let resumed = back(&f, &row);
-        println!("resume: {:?}", resumed.as_ref().map(|_| ()));
-        let area = f
-            .root
-            .join(row.suspension.as_ref().unwrap().area().unwrap());
-        let tip =
-            fs::read_to_string(area.join("saved-0/.git/refs/heads/crash")).unwrap_or_default();
-        println!(
-            "saved tip {tip} in source: {}",
-            !tip.is_empty() && has(&source, tip.trim())
-        );
-        resumed.expect("workspace cannot resume");
-    }
-    assert!(checkout.exists());
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("different branch or commit"), "{error}");
+    assert_eq!(rev(&checkout, "HEAD^"), rev(&source, "main"));
+    assert!(git2::Repository::open(&source)
+        .unwrap()
+        .find_reference("refs/heads/crash")
+        .is_err());
+    assert_eq!(f.read_after_restart().status, WorkspaceStatus::Ready);
 }
 #[test]
 fn r2205_b_ignore_disagreement() {
@@ -600,20 +591,24 @@ fn r2205_b2_conditional_excludes_file() {
 #[test]
 fn r2205_c_private_reflog_only_commit() {
     let f = Fixture::new();
-    let (_, checkout) = private(&f);
+    let (source, checkout) = private(&f);
     git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
     let oid = rev(&checkout, "HEAD");
     git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
-    match try_suspend(&f) {
-        Err(e) => println!("refused: {e}"),
-        Ok(row) => {
-            back(&f, &row).unwrap();
-        }
-    }
+    let row = try_suspend(&f).expect("a recoverable reflog-only commit can be suspended");
+    let transaction = &row.suspension.as_ref().unwrap().transaction;
+    let pin = format!("refs/build/suspension/{transaction}/{oid}");
+    assert_eq!(rev(&source, &pin), oid);
+    let foreign = "refs/build/suspension/other-transaction/retained";
+    git_in(&source, &["update-ref", foreign, "main"]);
+    back(&f, &row).unwrap();
     assert!(
         has(&checkout, &oid),
         "LOST commit reachable from reflog only"
     );
+    assert_eq!(rev(&checkout, "HEAD@{1}"), oid);
+    assert!(transaction_refs(&source, transaction).is_empty());
+    assert_eq!(rev(&source, foreign), rev(&source, "main"));
 }
 #[test]
 fn r2205_d_source_branch_deleted_and_gced() {
@@ -639,8 +634,21 @@ fn r2205_d2_plain_git_branch_delete_then_gc() {
     git_in(&source, &["branch", "-D", "crash"]);
     git_in(&source, &["reflog", "expire", "--expire=now", "--all"]);
     git_in(&source, &["gc", "--prune=now"]);
-    println!("resume: {:?}", back(&f, &row).map(|_| ()));
+    let transaction = &row.suspension.as_ref().unwrap().transaction;
+    let before = transaction_refs(&source, transaction);
+    assert!(!before.is_empty());
+    let error = back(&f, &row).unwrap_err();
+    assert!(error.contains("crash is missing"), "{error}");
+    assert_eq!(transaction_refs(&source, transaction), before);
     assert!(has(&source, &oid), "LOST commits of the suspended branch");
+    git_in(&source, &["branch", "crash", "main"]);
+    let error = back(&f, &row).unwrap_err();
+    assert!(error.contains("crash moved"), "{error}");
+    assert_eq!(transaction_refs(&source, transaction), before);
+    git_in(&source, &["update-ref", "refs/heads/crash", &oid]);
+    back(&f, &row).unwrap();
+    assert_eq!(rev(&checkout, "HEAD"), oid);
+    assert!(transaction_refs(&source, transaction).is_empty());
 }
 fn bump_devices(value: &mut serde_json::Value) {
     match value {
@@ -677,6 +685,7 @@ fn r2205_f_source_branch_moves_during_interrupted_suspend() {
         &checkout,
         &["commit", "--allow-empty", "-m", "Private commit"],
     );
+    let original = rev(&checkout, "HEAD");
     let Prepared {
         mut record,
         inventories,
@@ -717,14 +726,18 @@ fn r2205_f_source_branch_moves_during_interrupted_suspend() {
             String::from_utf8(out.stdout).unwrap().trim(),
         ],
     );
+    let moved = rev(&source, "crash");
+    let foreign = "refs/build/suspension/other-transaction/retained";
+    git_in(&source, &["update-ref", foreign, &moved]);
+    let transaction = &record.transaction;
+    assert!(!transaction_refs(&source, transaction).is_empty());
     let recovered = f.read_after_restart();
-    println!(
-        "phase {:?}; checkout present {}",
-        recovered.suspension.as_ref().map(|s| s.phase),
-        checkout.exists()
-    );
-    println!("retry: {:?}", back(&f, &recovered).map(|_| ()));
-    assert_eq!(f.read_after_restart().status, WorkspaceStatus::Ready);
+    assert_eq!(recovered.status, WorkspaceStatus::Ready);
+    assert!(checkout.exists());
+    assert_eq!(rev(&checkout, "HEAD"), original);
+    assert_eq!(rev(&source, "crash"), moved);
+    assert_eq!(rev(&source, foreign), moved);
+    assert!(transaction_refs(&source, transaction).is_empty());
 }
 #[test]
 fn r2205_g_tracked_file_mode_with_filemode_off() {
@@ -759,4 +772,169 @@ fn r2205_h_checkout_slower_than_git_deadline() {
         }
     }
     panic!("a checkout slower than 30 s can be suspended but never resumed");
+}
+
+fn transaction_refs(source: &Path, transaction: &str) -> Vec<String> {
+    let repo = git2::Repository::open(source).unwrap();
+    repo.references_glob(&format!("refs/build/suspension/{transaction}/*"))
+        .unwrap()
+        .map(|reference| reference.unwrap().name().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn suspension_rechecks_ref_names_even_if_the_oid_set_is_unchanged() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    let head = rev(&checkout, "HEAD");
+    GAP.with(|gap| {
+        *gap.borrow_mut() = Some(Box::new(|path| {
+            git_in(path, &["branch", "late-ref"]);
+        }));
+    });
+    let error = try_suspend(&f).unwrap_err();
+    assert!(error.contains("Git refs changed"), "{error}");
+    assert_eq!(rev(&checkout, "late-ref"), head);
+    assert!(git2::Repository::open(&source)
+        .unwrap()
+        .find_reference("refs/heads/crash")
+        .is_err());
+    assert_eq!(f.read_after_restart().status, WorkspaceStatus::Ready);
+}
+
+#[test]
+fn suspension_cancels_slow_restore_and_can_retry_with_saved_data_and_pins() {
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    let f = Fixture::new();
+    let path = f.root.join("source");
+    let source = &f.row.directories[0].source_path;
+    fs::write(path.join(".gitattributes"), "big filter=slow\n").unwrap();
+    fs::write(path.join("big"), "content\n").unwrap();
+    git_in(&path, &["add", "."]);
+    git_in(&path, &["commit", "-m", "filtered"]);
+    git_in(source, &["config", "filter.slow.clean", "cat"]);
+    let row = try_suspend(&f).unwrap();
+    let transaction = &row.suspension.as_ref().unwrap().transaction;
+    let before = transaction_refs(source, transaction);
+    assert!(!before.is_empty());
+
+    let started = f.root.join("filter-started");
+    let late = f.root.join("filter-late");
+    git_in(
+        source,
+        &[
+            "config",
+            "filter.slow.smudge",
+            &format!(
+                "touch '{}'; (sleep 2; touch '{}') & wait; cat",
+                started.display(),
+                late.display()
+            ),
+        ],
+    );
+    let signal = stop();
+    let watcher = std::thread::spawn({
+        let signal = signal.clone();
+        move || {
+            let limit = Instant::now() + Duration::from_secs(10);
+            while !started.exists() && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            signal.store(true, Ordering::Relaxed);
+            started.exists()
+        }
+    });
+    let error = resume(&row, &f.boundary(), signal, None).unwrap_err();
+    assert!(watcher.join().unwrap(), "filter never started: {error}");
+    assert!(error.contains("cancelled"), "{error}");
+    assert!(!path.exists());
+    assert_eq!(transaction_refs(source, transaction), before);
+    assert_eq!(
+        f.read_after_restart().suspension.unwrap().phase,
+        Phase::Suspended
+    );
+    git_in(source, &["config", "filter.slow.smudge", "cat"]);
+    back(&f, &row).unwrap();
+    assert_eq!(fs::read_to_string(path.join(".env")).unwrap(), "protected");
+    assert_eq!(fs::read_to_string(path.join("big")).unwrap(), "content\n");
+    std::thread::sleep(Duration::from_millis(2100));
+    assert!(!late.exists(), "cancelled filter left a writer running");
+    assert!(transaction_refs(source, transaction).is_empty());
+}
+
+#[test]
+fn suspension_keeps_committed_state_when_discard_cleanup_is_interrupted() {
+    let f = Fixture::new();
+    let Prepared {
+        mut record,
+        inventories,
+    } = f.prepare();
+    let boundary = f.boundary();
+    let guard = boundary.validate().unwrap();
+    record.create_area(&guard).unwrap();
+    record
+        .apply_suspend(&guard, &inventories, &budget(stop()))
+        .unwrap();
+    let discard = f.root.join(slot(&record.area().unwrap(), "discard", 0));
+    let mut row = f.row.clone();
+    row.locked = true;
+    row.status = WorkspaceStatus::RecoveryBlocked;
+    row.suspension = Some(Box::new(record));
+    set_phase(&mut row, Phase::Suspended);
+    publish(&guard, &row).unwrap();
+
+    let stopped = budget(Arc::new(AtomicBool::new(true)));
+    let suspended = finish_suspend(&guard, row, &stopped);
+    assert!(discard.exists());
+    assert_eq!(suspended.suspension.unwrap().phase, Phase::Suspended);
+    let recovered = f.read_after_restart();
+    assert_eq!(
+        recovered.suspension.as_ref().unwrap().phase,
+        Phase::Suspended
+    );
+    assert!(!discard.exists());
+    back(&f, &recovered).unwrap();
+    assert_eq!(
+        fs::read_to_string(f.root.join("source/.env")).unwrap(),
+        "protected"
+    );
+}
+
+thread_local! {
+    static FAIL_STAGING_SETUP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn check_staging_setup(publishing: bool) -> Result<()> {
+    FAIL_STAGING_SETUP.with(|failure| {
+        if failure.get() == Some(publishing) {
+            failure.set(None);
+            Err("injected staging setup failure".into())
+        } else {
+            Ok(())
+        }
+    })
+}
+
+#[test]
+fn suspension_rolls_back_failures_creating_or_publishing_its_staging_area() {
+    for publishing in [false, true] {
+        let f = Fixture::new();
+        let prepared = f.prepare();
+        let area = f.root.join(prepared.record.area().unwrap());
+        FAIL_STAGING_SETUP.with(|failure| failure.set(Some(publishing)));
+        let error = prepared.suspend(&f.row, &f.boundary(), stop()).unwrap_err();
+        assert_eq!(error, "injected staging setup failure");
+        assert!(!area.exists());
+        assert_eq!(
+            fs::read_to_string(f.root.join("source/.env")).unwrap(),
+            "protected"
+        );
+        let row: Workspace =
+            serde_json::from_slice(&fs::read(f.root.join(MANIFEST_FILE)).unwrap()).unwrap();
+        assert!(row.suspension.is_none());
+        assert!(!row.locked);
+        assert_eq!(row.status, WorkspaceStatus::Ready);
+    }
 }

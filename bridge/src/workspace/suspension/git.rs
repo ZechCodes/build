@@ -1,10 +1,16 @@
+mod pins;
+
 use super::DiskId;
-use crate::git_process::{git_failure, run_git_with_deadline};
+use crate::git_process::{git_failure, run_git_cancellable, run_git_with_deadline};
+use crate::reclaim::Budget;
 use git2::{ErrorCode, Oid, Repository};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -13,6 +19,10 @@ pub(super) struct Checkout {
     pub(super) source: PathBuf,
     source_id: DiskId,
     objects: Vec<String>,
+    #[serde(default)]
+    refs: RefSnapshot,
+    #[serde(default)]
+    pinned: bool,
     pub(super) branch: String,
     head: String,
     kind: Kind,
@@ -55,8 +65,15 @@ pub(super) fn checkout(
     source_path: &Path,
     local: &Repository,
     blockers: &mut Vec<String>,
+    budget: &Budget,
 ) -> Result<Checkout> {
-    inspect_changes(local_path, local, source_path, blockers);
+    inspect_changes(
+        &WorkTree::new(local_path, local.path()),
+        local,
+        crate::isolation::rift_marker_names(local_path, source_path),
+        blockers,
+        Some(budget),
+    );
     let (branch, head) = branch_tip(local)?;
     let source = source_path
         .canonicalize()
@@ -88,15 +105,18 @@ pub(super) fn checkout(
         let saves = private_saves(local, &source, &source_repo, &branch, head, blockers)?;
         (Kind::Private, saves)
     };
+    let refs = named_refs(local)?;
     let objects = if matches!(kind, Kind::Private) {
-        object_tips(local)?
+        pins::object_tips(local, head, budget)?
     } else {
-        Vec::new()
+        vec![head.to_string()]
     };
     Ok(Checkout {
         source,
         source_id,
         objects,
+        refs,
+        pinned: true,
         branch,
         head: head.to_string(),
         kind,
@@ -168,7 +188,38 @@ fn linked_admin(
     Ok((admin, previous_lock))
 }
 
-fn inspect_changes(path: &Path, local: &Repository, source: &Path, blockers: &mut Vec<String>) {
+struct WorkTree<'a> {
+    root: &'a Path,
+    git_dir: &'a Path,
+}
+
+impl<'a> WorkTree<'a> {
+    fn new(root: &'a Path, git_dir: &'a Path) -> Self {
+        Self { root, git_dir }
+    }
+
+    fn run(&self, args: &[&str], budget: Option<&Budget>, limit: Duration) -> Result<Vec<u8>> {
+        let mut explicit = vec![
+            OsStr::new("--git-dir"),
+            self.git_dir.as_os_str(),
+            OsStr::new("--work-tree"),
+            self.root.as_os_str(),
+        ];
+        explicit.extend(args.iter().map(OsStr::new));
+        run(self.root, &explicit, budget, limit)
+    }
+}
+
+const SHORT_GIT: Duration = Duration::from_secs(30);
+pub(super) const LONG_GIT: Duration = Duration::from_secs(300);
+
+fn inspect_changes(
+    tree: &WorkTree<'_>,
+    local: &Repository,
+    rift: bool,
+    blockers: &mut Vec<String>,
+    budget: Option<&Budget>,
+) {
     if local.state() != git2::RepositoryState::Clean
         || local.path().join("index.lock").symlink_metadata().is_ok()
     {
@@ -176,18 +227,19 @@ fn inspect_changes(path: &Path, local: &Repository, source: &Path, blockers: &mu
             "A Git operation is in progress. Finish or abort it and release the index lock.".into(),
         );
     }
-    if local.find_reference("refs/stash").is_ok() {
-        blockers.push("A stash would be lost or unavailable. Apply it and commit the work, or move it to another repository and drop it here.".into());
+    match local.find_reference("refs/stash") {
+        Ok(_) => blockers.push("A stash would be lost or unavailable. Apply it and commit the work, or move it to another repository and drop it here.".into()),
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => blockers.push(format!("The stash ref could not be read. Repair the checkout. {error}")),
     }
-    match command(path, &["ls-files", "-v", "-z"]) {
+    match tree.run(&["ls-files", "-v", "-z"], budget, SHORT_GIT) {
         Ok(output) if output.split(|byte| *byte == 0).any(|record| {
             record.first().is_some_and(|tag| tag.is_ascii_lowercase() || *tag == b'S')
         }) => blockers.push("The index uses assume-unchanged or skip-worktree. Clear these flags, expand sparse checkout, then verify and commit changes.".into()),
         Ok(_) => {}
         Err(error) => blockers.push(format!("Git index flags could not be read. Repair the index. {error}")),
     }
-    match command(
-        path,
+    match tree.run(
         &[
             "--no-optional-locks",
             "status",
@@ -196,16 +248,46 @@ fn inspect_changes(path: &Path, local: &Repository, source: &Path, blockers: &mu
             "--untracked-files=normal",
             "--ignore-submodules=none",
         ],
+        budget,
+        SHORT_GIT,
     ) {
-        Ok(output) => report_status(
-            &output,
-            crate::isolation::rift_marker_names(path, source),
-            blockers,
-        ),
+        Ok(output) => report_status(&output, rift, blockers),
         Err(error) => blockers.push(format!(
             "Git status could not be read. Repair the checkout. {error}"
         )),
     }
+}
+
+/// Use Git's own exclude interpretation as well as libgit2's. The two Git
+/// lists give us ignored files and wholly ignored directories respectively.
+pub(super) fn ignored_paths(
+    root: &Path,
+    git_dir: &Path,
+    budget: &Budget,
+) -> Result<BTreeSet<PathBuf>> {
+    let tree = WorkTree::new(root, git_dir);
+    let mut args = vec![
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+    ];
+    let mut ignored = BTreeSet::new();
+    for directories in [false, true] {
+        if directories {
+            args.push("--directory");
+        }
+        let listing = tree.run(&args, Some(budget), SHORT_GIT)?;
+        for name in listing
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+        {
+            let name = name.strip_suffix(b"/").unwrap_or(name);
+            ignored.insert(PathBuf::from(OsStr::from_bytes(name)));
+        }
+    }
+    Ok(ignored)
 }
 
 fn report_status(output: &[u8], rift: bool, blockers: &mut Vec<String>) {
@@ -321,16 +403,23 @@ fn private_saves(
     Ok(saves)
 }
 
-fn object_tips(repo: &Repository) -> Result<Vec<String>> {
-    let mut objects = Vec::new();
+type RefSnapshot = Vec<(Vec<u8>, Vec<u8>)>;
+
+fn named_refs(repo: &Repository) -> Result<RefSnapshot> {
+    let mut refs = BTreeMap::new();
     for reference in repo.references().map_err(display)? {
-        if let Some(oid) = reference.map_err(display)?.target() {
-            objects.push(oid.to_string());
-        }
+        let reference = reference.map_err(display)?;
+        let target = match reference.symbolic_target_bytes() {
+            Some(target) => target.to_vec(),
+            None => reference
+                .target()
+                .ok_or("Git ref has no target.")?
+                .to_string()
+                .into_bytes(),
+        };
+        refs.insert(reference.name_bytes().to_vec(), target);
     }
-    objects.sort_unstable();
-    objects.dedup();
-    Ok(objects)
+    Ok(refs.into_iter().collect())
 }
 
 struct SourceRefs {
@@ -431,7 +520,8 @@ impl Checkout {
             .map_err(|_| "Source is missing. Restore its registered path.")?;
         let repo = open(&current)?;
         if current != self.source
-            || DiskId::read(&repo.commondir().canonicalize().map_err(display)?)? != self.source_id
+            || !DiskId::read(&repo.commondir().canonicalize().map_err(display)?)?
+                .matches_journal(self.source_id)
         {
             return Err(
                 "The registered source changed. Restore the original source repository.".into(),
@@ -444,7 +534,7 @@ impl Checkout {
         matches!(self.kind, Kind::Private)
     }
 
-    pub(super) fn check_resume(&self, path: &Path, reason: &str) -> Result<()> {
+    pub(super) fn check_resume(&self, path: &Path, reason: &str, transaction: &str) -> Result<()> {
         let source = self.source_repo()?;
         let branch = &self.branch;
         let head = tip(&source, branch)?;
@@ -457,12 +547,12 @@ impl Checkout {
         if head.map(|oid| oid.to_string()).as_ref() != Some(&self.head) {
             return Err(format!("Source branch {branch} moved. Restore it at {} or preserve its new tip on another branch first.", self.head));
         }
-        self.verify_objects(&source)?;
+        self.verify_source_objects(&source, transaction)?;
         match &self.kind {
             Kind::Linked {
                 admin, admin_id, ..
             } => {
-                if DiskId::read(admin)? != *admin_id
+                if !DiskId::read(admin)?.matches_journal(*admin_id)
                     || !matches_lock_reason(read_lock(admin)?.as_deref(), reason)
                 {
                     return Err(
@@ -483,9 +573,10 @@ impl Checkout {
         budget: &crate::reclaim::Budget,
     ) -> Result<()> {
         let repo = self.source_repo()?;
+        self.pins(&repo, transaction).install(local, budget)?;
         for save in &self.saves {
             budget.check().map_err(|_| "Saving source branches exceeded its time budget. Retry with fewer unsaved branches.")?;
-            save.apply(&repo, &self.source, local, transaction)?;
+            save.apply(&repo, &self.source, transaction, budget)?;
         }
         Ok(())
     }
@@ -517,7 +608,7 @@ impl Checkout {
         else {
             return Ok(());
         };
-        if DiskId::read(admin)? != *admin_id || &read_lock(admin)? != previous_lock {
+        if !DiskId::read(admin)?.matches_journal(*admin_id) || &read_lock(admin)? != previous_lock {
             return Err("Git worktree lock changed. Restore its original lock and retry.".into());
         }
         if previous_lock.is_some() {
@@ -550,7 +641,7 @@ impl Checkout {
         else {
             return Ok(());
         };
-        if DiskId::read(admin)? != *admin_id {
+        if !DiskId::read(admin)?.matches_journal(*admin_id) {
             return Err("Git worktree registration changed. Restore it before retrying.".into());
         }
         let lock = read_lock(admin)?;
@@ -569,7 +660,7 @@ impl Checkout {
         sync_directory(admin)
     }
 
-    pub(super) fn prepare_restore(&self, scratch: &Path) -> Result<()> {
+    pub(super) fn prepare_restore(&self, scratch: &Path, budget: &Budget) -> Result<()> {
         if let Kind::Linked { admin, .. } = &self.kind {
             use std::os::unix::ffi::OsStrExt;
             let mut marker = b"gitdir: ".to_vec();
@@ -588,7 +679,7 @@ impl Checkout {
             args.push("--no-hardlinks".as_ref());
         }
         args.extend(["--".as_ref(), self.source.as_os_str(), ".".as_ref()]);
-        command_os(scratch, &args)?;
+        run(scratch, &args, Some(budget), LONG_GIT)?;
         // Keep only the recovered object store. The workspace owns its
         // original config, HEAD, branch refs, index and reflogs.
         for entry in fs::read_dir(scratch.join(".git")).map_err(display)? {
@@ -604,7 +695,7 @@ impl Checkout {
         Ok(())
     }
 
-    pub(super) fn recreate(&self, scratch: &Path) -> Result<()> {
+    fn staged_repo(&self, scratch: &Path) -> Result<Repository> {
         let repo = Repository::open_ext(
             scratch,
             git2::RepositoryOpenFlags::NO_SEARCH,
@@ -615,31 +706,98 @@ impl Checkout {
         let owns_git_dir = match &self.kind {
             Kind::Linked {
                 admin, admin_id, ..
-            } => &git_dir == admin && DiskId::read(admin)? == *admin_id,
+            } => &git_dir == admin && DiskId::read(admin)?.matches_journal(*admin_id),
             Kind::Private => git_dir == scratch.join(".git"),
         };
         if !owns_git_dir {
             return Err("The staged checkout has different Git metadata. Restore its original registration before retrying.".into());
         }
-        let (branch, head) = branch_tip(&repo)?;
-        if branch != self.branch || head.to_string() != self.head {
+        Ok(repo)
+    }
+
+    pub(super) fn validate_staged(
+        &self,
+        path: &Path,
+        rift: bool,
+        budget: &Budget,
+    ) -> Result<Repository> {
+        let repo = self.staged_repo(path)?;
+        repo.set_workdir(path, false).map_err(display)?;
+        self.verify_head(&repo)?;
+        if named_refs(&repo)? != self.refs {
             return Err(
-                "Git reopened a different branch tip. Restore the recorded source branch.".into(),
+                "Git refs changed during suspension. Wait for writers to finish and retry.".into(),
             );
         }
+        if self.private() {
+            independent(path, &repo)?;
+            if pins::object_tips(&repo, Oid::from_str(&self.head).map_err(display)?, budget)?
+                != self.objects
+            {
+                return Err("Private Git reflogs changed during suspension. Wait for writers to finish and retry.".into());
+            }
+        }
+        let mut blockers = Vec::new();
+        inspect_changes(
+            &WorkTree::new(path, repo.path()),
+            &repo,
+            rift,
+            &mut blockers,
+            Some(budget),
+        );
+        if !blockers.is_empty() {
+            return Err(blockers.join("\n"));
+        }
+        Ok(repo)
+    }
+
+    pub(super) fn verify_linked_discard(
+        &self,
+        path: &Path,
+        reason: &str,
+        budget: &Budget,
+    ) -> Result<()> {
+        let repo = self.staged_repo(path)?;
+        self.verify_head(&repo)?;
+        if !matches_lock_reason(read_lock(repo.path())?.as_deref(), reason) {
+            return Err(
+                "Git worktree lock changed while staging. Restore Build's lock and retry.".into(),
+            );
+        }
+        let mut blockers = Vec::new();
+        inspect_changes(
+            &WorkTree::new(path, repo.path()),
+            &repo,
+            false,
+            &mut blockers,
+            Some(budget),
+        );
+        if blockers.is_empty() {
+            Ok(())
+        } else {
+            Err(blockers.join("\n"))
+        }
+    }
+
+    fn verify_head(&self, repo: &Repository) -> Result<()> {
+        let (branch, head) = branch_tip(repo)?;
+        if branch != self.branch || head.to_string() != self.head {
+            return Err(
+                "Git opened a different branch or commit. Restore the recorded checkout and retry."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn recreate(&self, scratch: &Path, budget: &Budget) -> Result<()> {
+        let repo = self.staged_repo(scratch)?;
+        self.verify_head(&repo)?;
         self.verify_objects(&repo)?;
-        // The linked-worktree registration keeps the original path. Pin both
-        // Git metadata and the output directory while restoring into staging.
-        command_os(
-            scratch,
-            &[
-                "--git-dir".as_ref(),
-                git_dir.as_os_str(),
-                "--work-tree".as_ref(),
-                scratch.as_os_str(),
-                "checkout-index".as_ref(),
-                "--all".as_ref(),
-            ],
+        WorkTree::new(scratch, repo.path()).run(
+            &["checkout-index", "--all"],
+            Some(budget),
+            LONG_GIT,
         )?;
         Ok(())
     }
@@ -714,9 +872,34 @@ impl Checkout {
             .collect()
     }
 
-    pub(super) fn verify_saved_tip(&self) -> Result<()> {
+    fn pins<'a>(&'a self, repo: &'a Repository, transaction: &'a str) -> pins::Pins<'a> {
+        pins::Pins {
+            repo,
+            source: &self.source,
+            transaction,
+            objects: &self.objects,
+        }
+    }
+
+    pub(super) fn release_pins(&self, transaction: &str, budget: &Budget) -> Result<()> {
+        if self.pinned {
+            self.pins(&self.source_repo()?, transaction)
+                .release(budget)?;
+        }
+        Ok(())
+    }
+
+    fn verify_source_objects(&self, repo: &Repository, transaction: &str) -> Result<()> {
+        if self.pinned {
+            self.pins(repo, transaction).verify()
+        } else {
+            self.verify_objects(repo)
+        }
+    }
+
+    pub(super) fn verify_saved_tip(&self, transaction: &str) -> Result<()> {
         let repo = self.source_repo()?;
-        self.verify_objects(&repo)?;
+        self.verify_source_objects(&repo, transaction)?;
         for (branch, expected) in std::iter::once((&self.branch, &self.head))
             .chain(self.saves.iter().map(|save| (&save.branch, &save.tip)))
         {
@@ -735,8 +918,8 @@ impl BranchSave {
         &self,
         repo: &Repository,
         source: &Path,
-        local: &Path,
         transaction: &str,
+        budget: &Budget,
     ) -> Result<()> {
         let branch = &self.branch;
         let refname = format!("refs/heads/{branch}");
@@ -745,72 +928,71 @@ impl BranchSave {
                 "Source branch {branch} moved during suspension. Resolve the move and retry."
             ));
         }
-        // Fetch only objects, with no refspec destination, tags or FETCH_HEAD.
-        command_os(
-            source,
-            &[
-                "fetch".as_ref(),
-                "--no-tags".as_ref(),
-                "--no-write-fetch-head".as_ref(),
-                "--no-recurse-submodules".as_ref(),
-                "--".as_ref(),
-                local.as_os_str(),
-                self.tip.as_ref(),
-            ],
-        )?;
         require_unoccupied(source, branch, None)?;
-        let zero = "0000000000000000000000000000000000000000";
         let message = format!("Build workspace suspension {transaction}");
-        command(
-            source,
-            &[
-                "update-ref",
-                "--no-deref",
-                "--create-reflog",
-                "-m",
-                &message,
-                &refname,
-                &self.tip,
-                self.previous.as_deref().unwrap_or(zero),
-            ],
-        )?;
+        let args = [
+            "update-ref",
+            "--no-deref",
+            "--create-reflog",
+            "-m",
+            &message,
+            &refname,
+            &self.tip,
+            self.previous.as_deref().unwrap_or(pins::ZERO),
+        ]
+        .map(OsStr::new);
+        run(source, &args, Some(budget), SHORT_GIT)?;
         require_unoccupied(source, branch, None)
     }
 
     fn rollback(&self, repo: &Repository, source: &Path, transaction: &str) -> Result<()> {
         let branch = &self.branch;
         let refname = format!("refs/heads/{branch}");
-        let current = tip(repo, branch)?.map(|oid| oid.to_string());
-        if current == self.previous {
+        if !self.owns_tip(repo, &refname, transaction)?
+            || crate::app::workspaces::suspension_branch_hold(source, branch, None).is_some()
+        {
+            // An external change takes ownership of the branch. The private
+            // checkout is whole again, so rollback can leave that tip alone.
             return Ok(());
         }
-        if current.as_ref() != Some(&self.tip) {
-            return Err(format!(
-                "Source branch {branch} moved during suspension. Build kept it at its current tip."
-            ));
-        }
-        let journal = format!("Build workspace suspension {transaction}");
-        let log = repo.reflog(&refname).map_err(display)?;
-        if !log.get(0).is_some_and(|entry| {
-            entry
-                .message()
-                .is_some_and(|message| message.trim() == journal)
-        }) {
-            return Err(format!("Source branch {branch} was updated by another operation. Build kept its current tip."));
-        }
-        require_unoccupied(source, branch, None)?;
-        if let Some(previous) = &self.previous {
+        let result = if let Some(previous) = &self.previous {
             command(
                 source,
                 &["update-ref", "--no-deref", &refname, previous, &self.tip],
-            )?;
+            )
         } else {
             command(
                 source,
                 &["update-ref", "--no-deref", "-d", &refname, &self.tip],
-            )?;
+            )
+        };
+        if result.is_err() && self.owns_tip(repo, &refname, transaction)? {
+            result?;
         }
         Ok(())
+    }
+
+    fn owns_tip(&self, repo: &Repository, refname: &str, transaction: &str) -> Result<bool> {
+        let reference = match repo.find_reference(refname) {
+            Ok(reference) => reference,
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(display(error)),
+        };
+        let oid = Oid::from_str(&self.tip).map_err(display)?;
+        if reference.target() != Some(oid) {
+            return Ok(false);
+        }
+        let previous =
+            Oid::from_str(self.previous.as_deref().unwrap_or(pins::ZERO)).map_err(display)?;
+        let journal = format!("Build workspace suspension {transaction}");
+        let log = repo.reflog(refname).map_err(display)?;
+        Ok(log.get(0).is_some_and(|entry| {
+            entry.id_old() == previous
+                && entry.id_new() == oid
+                && entry
+                    .message()
+                    .is_some_and(|message| message.trim() == journal)
+        }))
     }
 }
 
@@ -855,18 +1037,39 @@ fn command(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 fn command_os(dir: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
+    run(dir, args, None, SHORT_GIT)
+}
+
+fn run(dir: &Path, args: &[&OsStr], budget: Option<&Budget>, limit: Duration) -> Result<Vec<u8>> {
     let mut safe = vec![
         OsStr::new("-c"),
         OsStr::new("core.hooksPath=/dev/null"),
         OsStr::new("-c"),
+        OsStr::new("core.fsmonitor=false"),
+        OsStr::new("-c"),
+        OsStr::new("core.untrackedCache=false"),
+        OsStr::new("-c"),
         OsStr::new("maintenance.auto=false"),
+        OsStr::new("-c"),
+        OsStr::new("core.fsync=all"),
+        OsStr::new("-c"),
+        OsStr::new("core.fsyncMethod=fsync"),
         OsStr::new("-c"),
         OsStr::new("protocol.allow=never"),
         OsStr::new("-c"),
         OsStr::new("protocol.file.allow=always"),
     ];
     safe.extend_from_slice(args);
-    let output = run_git_with_deadline(dir, &safe).map_err(display)?;
+    let output = match budget {
+        Some(budget) => {
+            let duration = budget.step_time(limit).map_err(|_| {
+                "Git operation cancelled or out of time. Retry when the bridge is ready."
+            })?;
+            run_git_cancellable(dir, &safe, duration, &|| budget.stopped())
+        }
+        None => run_git_with_deadline(dir, &safe),
+    }
+    .map_err(display)?;
     if output.status.success() {
         Ok(output.stdout)
     } else {

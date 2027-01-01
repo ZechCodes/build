@@ -6284,22 +6284,29 @@ lock. For private clones, the source's reachable commits determine which
 named branches need saving. A guarded create or fast-forward verifies the old
 tip, refuses occupied branches and records ownership of the change in the
 reflog. Build branch deletion checks the source guard before and after removal.
-The saved clone metadata includes origin, branches, index and local Git config.
+The saved clone metadata includes origin, branches, index, reflogs and local
+Git config. The journal pins the linked checkout's expected commit and each
+recoverable private ref and reflog tip under transaction-owned source refs.
+Those refs survive ordinary branch deletion and Git garbage collection. Build
+releases them after rollback or completed resume.
 A Rift checkout also keeps the registration needed to reattach its original
 marker after Rift garbage collection.
 
-Checkout trees are staged by no-replace rename. Ignored paths that Git cannot
-recreate move into private storage under the same workspace root. A verified
-ignored build-output directory can be discarded, including Python
-`__pycache__`. Nested repositories, files on other mounts, and unknown Git
+Checkout trees are staged by no-replace rename after workspace processes stop.
+Build compares Git status, HEAD, named refs and stashes with the original
+inspection before moving private Git metadata. Paths that Git cannot recreate
+move into private storage under the same workspace root. Build discards an
+output directory, including Python `__pycache__`, only when Git and libgit2
+agree it is ignored. Nested repositories, files on other mounts, and unknown Git
 objects are held or refused. Freed bytes describe allocated files removed
 from the staged tree. The filesystem can share blocks across reflink copies.
 No suspension operation makes a second copy of an ignored file.
 
 Resume verifies the source and exact branch tip, checks checkout occupancy and
 available space, and recreates checkouts in private staging before publishing
-the original paths. A collision leaves the existing path and saved local
-files intact. Startup rolls back an interrupted suspend or resume and finishes
+the original paths and checkout folder permissions. A collision leaves the
+existing path and saved local files intact. Startup rolls back an interrupted
+suspend or resume and finishes
 committed cleanup. A rollback that needs an operator keeps the journal and
 blocks workspace writers until the recorded paths or refs are restored.
 

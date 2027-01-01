@@ -50,6 +50,8 @@ pub(crate) struct Space {
 struct Checkout {
     mount: PathBuf,
     original: DiskId,
+    #[serde(default)]
+    mode: Option<u32>,
     restore: Option<DiskId>,
     git: git::Checkout,
     rift: Option<crate::isolation::SuspendedCheckout>,
@@ -69,6 +71,12 @@ impl DiskId {
             device: info.dev(),
             inode: info.ino(),
         }
+    }
+
+    // Journal paths are anchored by the validated workspace or Git
+    // registration. st_dev is only usable for live containment checks.
+    fn matches_journal(self, expected: Self) -> bool {
+        self.inode == expected.inode
     }
 
     fn read(path: &Path) -> Result<Self> {
@@ -195,9 +203,9 @@ impl Suspension {
             return Ok(());
         }
         if let Some(expected) = self.area_identity {
-            self.check_area(guard)?;
+            let current = require_id(&guard.expected_root().join(&area), expected)?;
             guard
-                .suspension_remove_pinned(&area, budget, expected.device, expected.inode)
+                .suspension_remove_pinned(&area, budget, current.device, current.inode)
                 .map_err(display)?;
         } else {
             // A process can stop after mkdir, before recording the inode.
@@ -251,7 +259,7 @@ pub(crate) fn inspect(
     stop: Arc<AtomicBool>,
 ) -> Result<Prepared> {
     let guard = boundary.validate().map_err(display)?;
-    let budget = budget(stop);
+    let budget = Budget::new(2_000_000, Duration::from_secs(120), stop);
     let before_bytes = guard
         .size_on_disk(&budget)
         .map_err(|_| "Workspace size could not be measured. Restore storage access and retry.")?;
@@ -359,8 +367,13 @@ impl Probe<'_> {
             );
         }
         let path = self.root.join(&mount);
-        let original = DiskId::directory(&path)?
-            .ok_or("Checkout is missing. Restore it before suspending.")?;
+        let info = path
+            .symlink_metadata()
+            .map_err(|_| "Checkout is missing or unreadable. Restore it before suspending.")?;
+        if !info.is_dir() {
+            return Err("Checkout is not a directory. Restore it before suspending.".into());
+        }
+        let original = DiskId::of(&info);
         if path.canonicalize().map_err(display)? != path
             || original.device != DiskId::read(self.root)?.device
         {
@@ -368,7 +381,7 @@ impl Probe<'_> {
         }
         let local = git::open(&path)?;
         let rift = crate::isolation::rift_marker_names(&path, &directory.source_path);
-        let git = git::checkout(&path, &directory.source_path, &local, reasons);
+        let git = git::checkout(&path, &directory.source_path, &local, reasons, self.budget);
         #[cfg(test)]
         tests::GAP.with(|gap| {
             if let Some(run) = gap.borrow_mut().take() {
@@ -384,7 +397,8 @@ impl Probe<'_> {
             }
             (Err(error), _) | (_, Err(error)) => return Err(error),
         };
-        let mut retained = inventory.retained(&local, rift.then(|| Path::new(".rift")))?;
+        let mut retained =
+            inventory.retained(&local, &path, self.budget, rift.then(|| Path::new(".rift")))?;
         if git.private() {
             retained.extend(inventory.private_metadata(rift)?);
         }
@@ -399,6 +413,7 @@ impl Probe<'_> {
             Checkout {
                 mount,
                 original,
+                mode: Some(info.mode() & 0o7777),
                 restore: None,
                 git,
                 rift,
@@ -437,13 +452,24 @@ impl Prepared {
                 directory.branch = Some(checkout.git.branch.clone());
             }
         }
+        if exists(&guard.expected_root().join(record.area()?))? {
+            return Err(
+                "Suspension storage already exists. Retry to use a new transaction.".into(),
+            );
+        }
         row.suspension = Some(record.clone());
         publish(&guard, &row)?;
         let budget = budget(stop);
-        record.create_area(&guard)?;
-        row.suspension = Some(record.clone());
-        publish(&guard, &row)?;
-        let result = record.apply_suspend(&guard, &self.inventories, &budget);
+        let result = (|| {
+            #[cfg(test)]
+            tests::check_staging_setup(false)?;
+            record.create_area(&guard)?;
+            row.suspension = Some(record.clone());
+            #[cfg(test)]
+            tests::check_staging_setup(true)?;
+            publish(&guard, &row)?;
+            record.apply_suspend(&guard, &self.inventories, &budget)
+        })();
         if let Err(error) = result {
             return recover_failure(&guard, row, error);
         }
@@ -451,12 +477,7 @@ impl Prepared {
         // A sync error can arrive after rename published this commit. In
         // that case the next opener reads the actual phase and settles it.
         publish(&guard, &row)?;
-        let freed = record.cleanup_discard(&guard, &budget)?;
-        if let Some(saved) = &mut row.suspension {
-            saved.space.freed_bytes = freed;
-        }
-        publish(&guard, &row)?;
-        Ok(row)
+        Ok(finish_suspend(&guard, row, &budget))
     }
 }
 
@@ -471,27 +492,24 @@ impl Suspension {
         for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
             let original_path = guard.expected_root().join(&checkout.mount);
             require_id(&original_path, checkout.original)?;
-            if &Inventory::read(&original_path, budget, true)? != observed {
-                return Err(format!(
-                    "{} changed during suspension. Wait for writers to finish and retry.",
-                    checkout.mount.display()
-                ));
-            }
             checkout.git.protect(&self.transaction)?;
-            checkout
-                .git
-                .save_branches(&original_path, &self.transaction, budget)?;
             checkout.git.lock(&original_path, &self.lock_reason())?;
             let discard = slot(&area, "discard", index);
             guard
                 .suspension_move(&checkout.mount, &discard)
                 .map_err(display)?;
-            require_id(&guard.expected_root().join(&discard), checkout.original)?;
-            if &Inventory::read(&guard.expected_root().join(&discard), budget, true)? != observed {
-                return Err(format!(
-                    "{} changed while it was staged. Wait for writers to finish and retry.",
-                    checkout.mount.display()
-                ));
+            checkout.validate_staged(&guard.expected_root().join(&discard), observed, budget)?;
+        }
+        // Validate every intact checkout before changing source refs or
+        // separating the Git metadata from a private checkout.
+        for (index, (checkout, observed)) in self.checkouts.iter().zip(inventories).enumerate() {
+            let discard = slot(&area, "discard", index);
+            let discard_path = guard.expected_root().join(&discard);
+            checkout
+                .git
+                .save_branches(&discard_path, &self.transaction, budget)?;
+            if checkout.git.private() {
+                checkout.validate_staged(&discard_path, observed, budget)?;
             }
             let saved = slot(&area, "saved", index);
             guard.suspension_mkdir(&saved).map_err(display)?;
@@ -510,7 +528,12 @@ impl Suspension {
                 &Inventory::read(&discard, budget, true)?,
                 &checkout.retained,
             )?;
-            checkout.git.verify_saved_tip()?;
+            checkout.git.verify_saved_tip(&self.transaction)?;
+            if !checkout.git.private() {
+                checkout
+                    .git
+                    .verify_linked_discard(&discard, &self.lock_reason(), budget)?;
+            }
         }
         Ok(())
     }
@@ -523,7 +546,7 @@ impl Suspension {
             let Some(id) = DiskId::directory(&guard.expected_root().join(&discard))? else {
                 continue;
             };
-            if id != checkout.original {
+            if !id.matches_journal(checkout.original) {
                 return Err(format!("{} changed while removing staged files. Restore the staged directory before retrying.", discard.display()));
             }
             freed = freed.saturating_add(
@@ -551,7 +574,7 @@ impl Suspension {
             let discard = slot(&area, "discard", index);
             let saved = slot(&area, "saved", index);
             if let Some(id) = DiskId::directory(&guard.expected_root().join(&discard))? {
-                if id != checkout.original {
+                if !id.matches_journal(checkout.original) {
                     return Err(
                         "Staged checkout identity changed. Restore the staged directory.".into(),
                     );
@@ -567,6 +590,7 @@ impl Suspension {
             )?;
             checkout.git.unlock(&self.lock_reason())?;
             checkout.git.rollback_branches(&self.transaction, budget)?;
+            checkout.git.release_pins(&self.transaction, budget)?;
             checkout.git.unprotect(&self.transaction)?;
         }
         self.remove_area(guard, budget)
@@ -616,7 +640,8 @@ impl Suspension {
                     path.display()
                 ));
             }
-            if let Err(error) = checkout.check_resume(&path, &self.lock_reason()) {
+            if let Err(error) = checkout.check_resume(&path, &self.lock_reason(), &self.transaction)
+            {
                 blockers.push(format!("{}: {error}", checkout.mount.display()));
             }
         }
@@ -637,16 +662,15 @@ impl Suspension {
         for (index, checkout) in self.checkouts.iter().enumerate().rev() {
             let scratch = slot(&area, "restore", index);
             let saved = slot(&area, "saved", index);
-            if checkout.restore.is_some()
-                && DiskId::directory(&guard.expected_root().join(&checkout.mount))?
-                    == checkout.restore
-            {
-                guard
-                    .suspension_move(&checkout.mount, &scratch)
-                    .map_err(display)?;
-            }
-            if let Some(id) = checkout.restore {
-                require_id(&guard.expected_root().join(&scratch), id)?;
+            if let Some(expected) = checkout.restore {
+                if DiskId::directory(&guard.expected_root().join(&checkout.mount))?
+                    .is_some_and(|id| id.matches_journal(expected))
+                {
+                    guard
+                        .suspension_move(&checkout.mount, &scratch)
+                        .map_err(display)?;
+                }
+                require_id(&guard.expected_root().join(&scratch), expected)?;
                 relocate_retained(guard, &checkout.retained, &scratch, &saved)?;
                 row.suspension
                     .as_mut()
@@ -671,7 +695,7 @@ fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace, budget: &Budget)
         let scratch = slot(&area, "restore", index);
         guard.suspension_mkdir(&scratch).map_err(display)?;
         let scratch_path = guard.expected_root().join(&scratch);
-        checkout.git.prepare_restore(&scratch_path)?;
+        checkout.git.prepare_restore(&scratch_path, budget)?;
         row.suspension
             .as_mut()
             .expect("resume has a record")
@@ -680,7 +704,7 @@ fn apply_resume(guard: &ValidatedBoundary, row: &mut Workspace, budget: &Budget)
         publish(guard, row)?;
         let saved = slot(&area, "saved", index);
         relocate_retained(guard, &checkout.retained, &saved, &scratch)?;
-        checkout.git.recreate(&scratch_path)?;
+        checkout.git.recreate(&scratch_path, budget)?;
     }
     budget
         .check()
@@ -771,6 +795,27 @@ fn recover(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget) -> Re
     Ok(row)
 }
 
+fn finish_suspend(guard: &ValidatedBoundary, mut row: Workspace, budget: &Budget) -> Workspace {
+    // The commit is durable. A blocked discard remains journaled for the
+    // next startup or resume, even if cleanup ran out of time or was cancelled.
+    let record = row
+        .suspension
+        .as_mut()
+        .expect("suspended workspace has a record");
+    match record.cleanup_discard(guard, budget) {
+        Ok(freed) => {
+            record.space.freed_bytes = freed;
+            if let Err(error) = publish(guard, &row) {
+                tracing::warn!(workspace = %row.id, %error, "Suspension space accounting could not be published");
+            }
+        }
+        Err(error) => {
+            tracing::warn!(workspace = %row.id, %error, "Suspension discard cleanup will retry")
+        }
+    }
+    row
+}
+
 fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> Result<Workspace> {
     let record = row
         .suspension
@@ -788,7 +833,13 @@ fn finish_resume(guard: &ValidatedBoundary, row: Workspace, budget: &Budget) -> 
         if let Some(rift) = &checkout.rift {
             rift.restore(&checkout.git.source, &path).map_err(display)?;
         }
+        if let Some(mode) = checkout.mode {
+            guard
+                .suspension_set_mode(&checkout.mount, expected.inode, mode)
+                .map_err(display)?;
+        }
         checkout.git.unlock(&record.lock_reason())?;
+        checkout.git.release_pins(&record.transaction, budget)?;
         checkout.git.unprotect(&record.transaction)?;
     }
     record.remove_area(guard, budget)?;
@@ -851,15 +902,15 @@ fn exists(path: &Path) -> Result<bool> {
     }
 }
 
-fn require_id(path: &Path, expected: DiskId) -> Result<()> {
-    if DiskId::directory(path)? == Some(expected) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} no longer holds the recorded checkout. Restore it before retrying.",
-            path.display()
-        ))
-    }
+fn require_id(path: &Path, expected: DiskId) -> Result<DiskId> {
+    DiskId::directory(path)?
+        .filter(|id| id.matches_journal(expected))
+        .ok_or_else(|| {
+            format!(
+                "{} no longer holds the recorded checkout. Restore it before retrying.",
+                path.display()
+            )
+        })
 }
 
 fn require_space(available: u64, needed: u64) -> Result<()> {
@@ -872,7 +923,7 @@ fn require_space(available: u64, needed: u64) -> Result<()> {
 }
 
 fn budget(stop: Arc<AtomicBool>) -> Budget {
-    Budget::new(2_000_000, Duration::from_secs(120), stop)
+    Budget::new(2_000_000, git::LONG_GIT * 2, stop)
 }
 
 fn display(error: impl std::fmt::Display) -> String {
@@ -880,8 +931,42 @@ fn display(error: impl std::fmt::Display) -> String {
 }
 
 impl Checkout {
-    fn check_resume(&self, path: &Path, lock_reason: &str) -> Result<()> {
-        self.git.check_resume(path, lock_reason)?;
+    fn validate_staged(&self, path: &Path, observed: &Inventory, budget: &Budget) -> Result<()> {
+        require_id(path, self.original)?;
+        let repo = self
+            .git
+            .validate_staged(path, self.rift.is_some(), budget)?;
+        let current = Inventory::read(path, budget, true)?;
+        if &current != observed
+            || self.mode.is_some_and(|mode| {
+                fs::metadata(path).map_or(true, |info| info.mode() & 0o7777 != mode)
+            })
+        {
+            return Err(format!(
+                "{} changed while it was staged. Wait for writers to finish and retry.",
+                self.mount.display()
+            ));
+        }
+        let mut retained = current.retained(
+            &repo,
+            path,
+            budget,
+            self.rift.as_ref().map(|_| Path::new(".rift")),
+        )?;
+        if self.git.private() {
+            retained.extend(current.private_metadata(self.rift.is_some())?);
+        }
+        if retained != self.retained {
+            return Err(
+                "Git ignore rules changed during suspension. Wait for writers to finish and retry."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn check_resume(&self, path: &Path, lock_reason: &str, transaction: &str) -> Result<()> {
+        self.git.check_resume(path, lock_reason, transaction)?;
         if let Some(rift) = &self.rift {
             rift.check(&self.git.source, path).map_err(display)?;
         }

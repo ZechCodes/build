@@ -2986,7 +2986,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
-  Linux bridges advertise `models.dynamicCatalog` during startup discovery
+  Linux and macOS bridges advertise `models.dynamicCatalog` during startup discovery
   and when Pi RPC or OpenCode has a catalog or an installation error.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
   HTTPS Openings and greeted peers (#2042). The optional
@@ -7639,7 +7639,7 @@ agent settings or migrates explicit pins. Any future automatic migration of
 pins needs its own policy for opting in, session continuity, and effort.
 The model menu does not verify account quota, access on a paid turn, or
 worktree-specific overrides. Codex already uses `model/list` for both
-carriers. On Linux only Pi RPC probes the installed Pi version. Asking the
+carriers. On Linux and macOS, Pi RPC probes the installed Pi version. Asking the
 legacy carrier by name could execute a wrapper on PATH.
 A spawn is refused on a model the CLI cannot run, before anything is written
 or started: `AgentSpawnPlan::probe_and_scaffold` (`bridge/src/delivery.rs`)
@@ -7836,11 +7836,11 @@ unavailability and catalog overflow have their own messages. The app displays
 | Legacy client reads from a current bridge | Omitted or false opt-in keeps the legacy catalog shape and static Pi TUI entry. |
 | Current client connects to an older bridge without `models.dynamicCatalog` | The app requests the legacy catalog and withdraws cached dynamic choices. Saved model and harness IDs remain available to display. |
 | Current bridge withdraws just one harness | After refresh the other eligible harness stays offered. A saved selection on the disabled harness keeps its identity and cannot start until enabled. |
-| Linux production or dev | Both channels use the same installation and version checks. |
+| Linux and macOS, production or dev | Both channels use the same installation and version checks. |
 
-#### Installed Pi RPC and OpenCode on Linux (#984)
+#### Installed Pi RPC and OpenCode on Linux and macOS (#984, #985)
 
-The [installation table](docs/using.md#pi-and-opencode-on-linux) lists the
+The [installation table](docs/using.md#pi-and-opencode-on-linux-and-macos) lists the
 supported layouts. `harness/installed/discovery.rs` runs one qualification
 job per enabled harness, off the app lock. The greeting can advertise the
 catalog protocol immediately. An empty search or `off` publishes no row.
@@ -7868,9 +7868,34 @@ The startup probes use separate temporary homes, a cleared environment and
 a three-second limit each. Each carrier retains the resolved launch target
 until restart. The bridge never asks an installer or shim to resolve it.
 
+#### Mac harness lifetime and local trust (#985)
+
+The LaunchAgent preserves the installing PATH and explicit harness settings.
+`installation/darwin.rs` also searches both Homebrew prefixes. Each native
+program, including Node, must be a thin or universal Mach-O executable
+with a slice for the bridge architecture. The Homebrew Pi wrapper leads to
+the package in the Cellar. Build launches Node with the checked entry file.
+
+A supervisor starts the agent in its own process group. It watches for pipe
+EOF with kqueue even when data remains unread. When the bridge dies or the
+agent exits, it enumerates reachable descendants, checks their PID, kernel
+identity and start time before signalling them, then ends the group before
+reaping its leader. The scoped MCP server watches its parent for exit.
+As with Claude Code and Codex, a child that left the group and lost its
+parent before observation may survive. Linux keeps its child subreaper.
+
+On 1 January 2027 the user accepted the Mac account as the trust boundary.
+Build does not isolate programs running as the same user from each other.
+Pi receives a fresh 0600 Unix socket in a 0700 directory for each launch.
+Build checks the connecting UID with `getpeereid`, the socket identity,
+the proxy and Pi executables and their ancestry up to the pinned supervisor.
+These checks guard against accidental cross-session connections. The owner,
+tool surface and token stay bound to the scoped server. OpenCode uses a
+separate loopback password and checks session ownership on each tool call.
+
 #### Private OpenCode transport (#2061)
 
-The Linux transport takes an absolute path to an installed native OpenCode
+The transport takes an absolute path to an installed native OpenCode
 binary. The bridge starts one supervised `serve --stdio` process per agent
 with an ephemeral IPv4 loopback port and a unique environment password.
 OpenCode removes that password before spawning tools. The bridge validates
@@ -7884,7 +7909,7 @@ The supervisor lives in the bridge’s child placement, holds an stdin lease
 from the bridge, and reaps the OpenCode tree. It observes the lease while
 waiting for the placement release, so a bridge crash can end startup
 before OpenCode runs. Lease closure also ends the live server on abrupt
-bridge death. The supervisor adopts orphaned descendants and cleans up
+bridge death. On Linux the supervisor adopts orphaned descendants and cleans up
 processes that started another process group. OpenCode stderr is discarded
 and stdout after startup is drained to a sink.
 
@@ -7915,10 +7940,10 @@ of the public catalog rollout. The picker publishes only sanitized observations.
 
 #### Private OpenCode sessions (#2062)
 
-The Linux session adapter starts the supervised transport and confirms an
+The session adapter starts the supervised transport and confirms an
 exact provider, model and variant through the private catalog and the session
 read-back. Model changes are frozen into queued turns and applied at native
-idle boundaries. Both Linux channels use the same qualification.
+idle boundaries. Both channels use the same qualification.
 On a bridge binary built with the testing feature, the internal fixture can
 submit the provider through the normal agent and thread RPCs by setting
 `BUILD_TEST_ENABLE_OPENCODE=1` and `BUILD_TEST_OPENCODE` to an absolute
@@ -7967,12 +7992,12 @@ times when present.
 
 #### Private Pi RPC transport (#2066)
 
-The Linux adapter qualifies the resolved Pi command with an isolated
+The adapter qualifies the resolved Pi command with an isolated
 version check. Pi 1.4.0 or a newer stable 1.x release must answer the commands
 for state, models, thinking levels and native MCP. The bridge places the
 ephemeral `--mode rpc` process in the agents slice where systemd is available.
-Its supervisor inherits the RPC stdin pipe as a lease, then reaps Pi and its
-detached descendants when the bridge closes the pipe or dies. A bounded reader
+Its supervisor inherits the RPC stdin pipe as a lease. When it closes, Linux
+reaps Pi and its detached descendants. macOS uses the group policy above. A bounded reader
 splits stdout at LF and correlates command replies by ID. Streaming events have
 a separate bounded queue. Pi stderr and native error strings stay private.
 
@@ -8009,7 +8034,7 @@ grandparent must be this session's supervisor.
 The isolated Pi test route still requires the testing feature,
 `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute `BUILD_TEST_PI`
 and a temporary Dev home containing bridge state. Its special schema is
-confined to that Pi session's scoped MCP server. Installed Linux bridges
+confined to that Pi session's scoped MCP server. Installed Linux and macOS bridges
 offer qualified Pi RPC to authenticated Coding and Project sessions.
 A child created through those tools is a Build
 roster agent with a `created_by` link. Pi's supported RPC stream describes
@@ -8479,13 +8504,13 @@ Router sessions have no task-secret capability.
 
 The workspace and project agent creation tools negotiate OpenCode and Pi RPC
 independently through `agents.create.opencode` and `agents.create.pi_rpc` on
-the same authenticated discovery path. An installed Linux bridge
+the same authenticated discovery path. An installed Linux or macOS bridge
 advertises each eligible harness while its catalog
 is loading. When either is offered, both creation schemas accept string
 effort values. Use `list_harnesses` to get the exact provider/model IDs and
 their OpenCode variants or Pi thinking levels.
 
-| Qualified Linux installations | Dynamic choices in each creation schema | Effort field |
+| Qualified installations | Dynamic choices in each creation schema | Effort field |
 | --- | --- | --- |
 | Neither | None | Legacy enumerated values |
 | OpenCode only | OpenCode (`opencode`) | String |

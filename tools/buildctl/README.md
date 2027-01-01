@@ -269,7 +269,7 @@ and exposes no TLS paths or contents.
 ## Linux agent overrides
 
 Pi RPC and OpenCode are discovered on both Linux channels at startup. See
-[Linux agent setup](../../docs/using.md#pi-and-opencode-on-linux) for versions
+[Pi and OpenCode setup](../../docs/using.md#pi-and-opencode-on-linux-and-macos) for versions
 and installation paths.
 
 For a dev override create `~/.local/state/build-dev/pi.toml` or

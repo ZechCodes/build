@@ -32,7 +32,7 @@ machine's: the **Creation device** ("New projects and captures go to"), plus
 agent defaults, appearance, notifications, downloads, and your devices and keys.
 An amber dot on the ring means a device has a bridge update waiting.
 
-## Pi and OpenCode on Linux
+## Pi and OpenCode on Linux and macOS
 
 Both release and dev bridges discover installed agents at startup. Choose
 **Pi** for the RPC integration with Build tools or **OpenCode** for its
@@ -46,8 +46,14 @@ must satisfy the package's Node requirement.
 | Project installer | `~/.pi/agent/bin/pi` selects the npm package under `~/.pi/agent/install/releases/<version>/node_modules` using `install/current-version`. The installer can supply Node under `~/.local/share/pi-node/current/bin`. | The [v2 installer](https://opencode.ai/v2/install) places a native file in `~/.opencode/bin/opencode`. |
 | Global npm | `<prefix>/bin/pi` links into `lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`. | `<prefix>/bin/opencode` links into `lib/node_modules/@opencode/cli/bin/opencode.exe`. The package's postinstall step installs the native executable. If you disable scripts, use the native release instead. |
 | mise | Under `~/.local/share/mise/installs/pi`, a release can contain `pi/pi`, `bin/pi` or an npm installation. | Under `~/.local/share/mise/installs/opencode`, look for `opencode`, `bin/opencode` or the npm installation. |
+| Mac Homebrew | Build follows the `pi-coding-agent` formula link to the installed Node package. | Build follows the `opencode` link to its native executable. |
 | Linux Homebrew | `/home/linuxbrew/.linuxbrew/bin/pi` links to the formula launcher. The package is under the formula's `libexec/lib/node_modules`. | The v2 tap links `bin/opencode` to the native executable in the Cellar. |
 | Local binaries | `~/.local/bin/pi` or a link to the native release | `~/.local/bin/opencode` or a link to the native release |
+
+On Apple silicon, Build checks `/opt/homebrew/bin` first among the Homebrew
+fallbacks. On Intel it checks `/usr/local/bin` first. Build checks both even
+when the LaunchAgent starts with a short PATH. Native executables must
+include a slice for the architecture of the running bridge.
 
 Build checks absolute directories on the bridge's PATH and common service
 locations. It skips manager shims and never evaluates a shell launcher to
@@ -56,7 +62,11 @@ find its target. If your CLI is elsewhere, set `BRIDGE_PI_BIN` or
 Pi's installed package link. An invalid explicit selection disables launch
 until you correct it. Removing the override restores automatic discovery.
 
-To turn off just one agent, set its variable to `off`. For example, run
+To turn off one agent, set its variable to `off`. On macOS, set the variable
+when installing the bridge service so the LaunchAgent saves it. Changing
+a shell variable later does not update a running LaunchAgent.
+
+On Linux, run
 `systemctl --user edit build-bridge.service` and save this drop-in to
 disable Pi on the release bridge.
 

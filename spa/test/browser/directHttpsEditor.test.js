@@ -84,6 +84,9 @@ it.each([[390, "light"], [390, "dark"], [1440, "light"], [1440, "dark"]])(
       await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
       const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
       expect(await editor.locator("select").inputValue()).toBe("office");
+      const heights = await editor.locator("input, select").evaluateAll((fields) =>
+        fields.map((field) => field.getBoundingClientRect().height));
+      expect(heights).toEqual(Array(3).fill(width <= 760 ? 44 : 36));
       expect(await editor.locator("option:disabled").count()).toBe(2);
       await editor.getByLabel("Domain or IPv4").fill("home.example.com");
       await editor.getByRole("button", { name: "Test address" }).click();

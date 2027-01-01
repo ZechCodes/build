@@ -36,7 +36,7 @@
   min-width: 0;
 }
 
-.direct-editor .btn, .direct-editor input, .direct-editor select {
+.direct-editor .btn {
   min-height: 44px;
 }
 

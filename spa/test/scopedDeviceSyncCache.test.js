@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { deviceRecord, deviceRecords, projectOwnerRecords } from "./fixtures/deviceSync.js";
 import { lifecycleView } from "../src/core/workspaceLifecycle.js";
+import { workspaceStatusText } from "../src/core/workspaceModel.js";
 
 let cache, sync, mutations;
 const deviceId = "synthetic-device", scope = { kind: "device" };
@@ -425,6 +426,28 @@ it.each([false, undefined])("replaces a synced workspace size upper limit with %
     { expectedCursor: "cursor-1", response: response("measured-size") })).toBe(true);
   expect((await lifecycle()).size_upper_limit).toBe(upperLimit);
   expect(lifecycleView(await lifecycle()).text).toBe("Idle · 300 B");
+});
+
+it("replaces a synced suspended workspace with a ready row and clears its suspension size", async () => {
+  const writer = create();
+  const records = deviceRecords();
+  const ready = records.find((record) => record.kind === "workspace").row;
+  const space = { before_bytes: 500, retained_bytes: 100, freed_bytes: 400, upper_limit: true };
+  const snapshot = records.map((record) => record.kind === "workspace"
+    ? { ...record, row: { ...ready, status: "suspended", locked: true, suspension_size: space } }
+    : record);
+  expect(await publish(writer, snapshot, { snapshot: true })).toBe(true);
+  const [suspended] = await raw("workspaces");
+  expect(workspaceStatusText(suspended)).toBe("Suspended");
+  expect(suspended.suspension_size).toEqual(space);
+  expect(Object.hasOwn(suspended, "suspension")).toBe(false);
+
+  expect(await publish(writer, [deviceRecord("workspace", ready.id, ready, "2")],
+    { expectedCursor: "cursor-1", response: response("resumed") })).toBe(true);
+  const [restored] = await raw("workspaces");
+  expect(restored.status).toBe("ready");
+  expect(restored.locked).toBe(false);
+  expect(Object.hasOwn(restored, "suspension_size")).toBe(false);
 });
 
 it("cold owner rows carry message title and unread reason for existing inbox consumers", async () => {

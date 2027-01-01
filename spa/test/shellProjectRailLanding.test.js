@@ -87,8 +87,10 @@ it("asks a landing machine for the project's owner only after its greeting", asy
 
   peer.answer("session.hello", { api_version: SUPPORTED_API });
   await landed;
-  await flush();
-  expect(asked(peer)).toContain("project.ensure_conversation");
+  await vi.waitFor(() => expect(asked(peer)).toContain("settings.get"));
+  expect(asked(peer)).not.toContain("project.ensure_conversation");
+  peer.answer("settings.get", {});
+  await vi.waitFor(() => expect(asked(peer)).toContain("project.ensure_conversation"));
   peer.answer("project.ensure_conversation", { entity_id: "run-minted" });
   await flush();
   expect(spies.mountRail).toHaveBeenCalledOnce();

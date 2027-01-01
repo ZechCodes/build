@@ -170,10 +170,17 @@ fn properties<'a>(inventory: &'a Value, name: &str) -> &'a Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn open_code_creation_schema_survives_late_discovery_and_rollback() {
     let f = Fixture::start(Caller::Coordinator).await;
+    // The socket is bound before the read service captures its shared readings.
+    // Finish a request before swapping in the legacy discovery fixture.
+    let startup = f.request("tools/list", json!({})).await;
     f.state.lock().unwrap().cli_readings = Readings::inert();
     let legacy = f.request("tools/list", json!({})).await;
     f.state.lock().unwrap().cli_readings = f.readings.clone();
     let before = f.request("tools/list", json!({})).await;
+    assert_eq!(
+        startup, before,
+        "restoring the readings restores the schema"
+    );
     let initial_catalog = f.succeeds("list_harnesses", json!({})).await;
     f.publish(true);
     let ready = f.request("tools/list", json!({})).await;

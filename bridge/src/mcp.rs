@@ -2067,7 +2067,7 @@ impl DoneServer {
                 "required": ["workspace_id"]
             }
         }), workspace_suspension_tool("suspend_workspace",
-            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard a workspace."),
+            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. You can suspend a locked workspace and the user's removal lock stays in effect. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard an unlocked workspace."),
             workspace_suspension_tool("resume_workspace",
             "Restore a suspended workspace at its recorded paths, branches and commits. The same agents, conversations and queued notices are available after resume."),
             compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({

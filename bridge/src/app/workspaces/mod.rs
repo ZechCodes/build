@@ -1561,6 +1561,7 @@ pub(in crate::app) fn apply_suspension_projection(workspace: &Workspace, row: &m
     if let Some(suspension) = &workspace.suspension {
         row["status"] = json!(suspension.wire_status());
         row["suspension_size"] = json!(suspension.space);
+        row["locked"] = json!(suspension.user_locked);
     }
 }
 

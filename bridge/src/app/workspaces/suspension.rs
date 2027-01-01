@@ -66,11 +66,10 @@ impl DeferredGitWork for Probe {
             &mut blockers,
             self.claim.stop.clone(),
         );
-        if !self.claim.row.locked
-            && self
-                .aliases
-                .iter()
-                .any(|alias| !alias.reclaim_physically_current())
+        if self
+            .aliases
+            .iter()
+            .any(|alias| !alias.suspension_physically_current())
         {
             blockers.push(Blocker::workspace(
                 "Workspace or source paths overlap another operation. Wait for it to finish or detach shared checkouts.",
@@ -129,11 +128,10 @@ impl Probe {
     fn final_blockers(&self, app: &AppState) -> Vec<Blocker> {
         let mut blockers = app.suspension_blockers(&self.claim.row);
         if !self.claim.lease.live()
-            || (!self.claim.row.locked
-                && self
-                    .aliases
-                    .iter()
-                    .any(|alias| !alias.registry_current(app)))
+            || self
+                .aliases
+                .iter()
+                .any(|alias| !alias.registry_current(app))
             || app.workspaces.get(&self.claim.row.id) != Some(&self.claim.row)
         {
             blockers.push(Blocker::workspace(
@@ -356,10 +354,6 @@ impl AppState {
     fn suspension_blockers(&self, row: &Workspace) -> Vec<Blocker> {
         let root = self.cached_snapshot_root(&row.root);
         [
-            (
-                row.locked,
-                "Workspace is locked. Unlock it in Workspace settings.",
-            ),
             (
                 row.status != WorkspaceStatus::Ready,
                 "Workspace is not ready. Finish provisioning it first.",

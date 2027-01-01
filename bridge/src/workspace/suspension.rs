@@ -27,6 +27,8 @@ pub(crate) struct Suspension {
     phase: Phase,
     area_identity: Option<DiskId>,
     checkouts: Vec<Checkout>,
+    #[serde(default)]
+    pub(crate) user_locked: bool,
     pub(crate) space: Space,
 }
 
@@ -294,6 +296,7 @@ pub(crate) fn inspect(
             phase: Phase::Suspending,
             area_identity: None,
             checkouts,
+            user_locked: workspace.locked,
             space,
         },
         inventories,
@@ -888,9 +891,8 @@ fn recover_failure(guard: &ValidatedBoundary, row: Workspace, error: String) -> 
 }
 
 fn settled_ready(mut row: Workspace) -> Workspace {
-    row.suspension = None;
+    row.locked = row.suspension.take().is_some_and(|saved| saved.user_locked);
     row.status = WorkspaceStatus::Ready;
-    row.locked = false;
     row
 }
 

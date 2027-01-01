@@ -1,42 +1,12 @@
 // Settings are only sent on a live opening. Never persist or retry an edit:
 // a disconnect might itself mean that disabling this route succeeded.
 import { authorizeConnectionSetup } from "@build/secure-transport";
+import { browserCheck } from "./core/directHttpsProbe.js";
 import { App } from "./appState.js";
 import { knownDeviceContext } from "./core/deviceContexts.js";
 import { boundedJson, jsonHeaders } from "./core/httpFetch.js";
 
 const setupError = (code) => Object.assign(new Error("Direct HTTPS setup failed"), { code });
-
-// The current page's connect-src excludes new registrations. An anonymous
-// image can check reachability without authorizing discovery, sending Build
-// credentials or widening that policy. Only try the signed draft's origin.
-function browserCheck(origin, probe, signal) {
-  const url = new URL(origin);
-  if (url.protocol !== "https:" || url.origin !== origin || !/^[a-f0-9-]{36}$/.test(probe)) {
-    throw setupError("unavailable");
-  }
-  const timeout = AbortSignal.timeout(5000);
-  const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  return new Promise(resolve => {
-    const image = new Image();
-    const finish = (ok) => {
-      stop.removeEventListener("abort", cancel);
-      image.onload = image.onerror = null;
-      resolve(ok);
-    };
-    const cancel = () => {
-      finish(false);
-      image.src = "";
-    };
-    stop.throwIfAborted();
-    stop.addEventListener("abort", cancel, { once: true });
-    image.crossOrigin = "anonymous";
-    image.referrerPolicy = "no-referrer";
-    image.onload = () => finish(true);
-    image.onerror = () => finish(false);
-    image.src = origin + "/.well-known/build-bridge/check/" + probe;
-  });
-}
 
 function requireSetupSupport(context) {
   if (context.adapter?.capabilities?.connections?.setup !== true) {

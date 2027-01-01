@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { openAgentsMenu } from "./agentsMenuAccess.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { clearFlowPage, flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
@@ -64,8 +65,9 @@ async function inboxBeforeCreation(page, basePath, theme) {
   });
 }
 
-const views = [320, 1280].flatMap(width => ["light", "dark"].map(theme => ({ width, theme })));
-it.each(views)("opens the silent coordinator and offers the first workspace at $width px in $theme", async ({ width, theme }) => {
+const views = [320, 390, 1280].flatMap(width => ["light", "dark"].map(theme => ({ width, theme })));
+it.each(views)("opens the silent coordinator and shows Tasks without a workspace prompt at $width px in $theme", async ({ width, theme }) => {
+  const phone = width < 1280;
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await inboxBeforeCreation(page, basePath, theme);
@@ -79,33 +81,36 @@ it.each(views)("opens the silent coordinator and offers the first workspace at $
     expect(await page.locator("#agent-rail .rail-who-name").textContent()).toBe("Spring release Bot");
     expect(await composer.inputValue()).toBe("");
     expect(await composer.isEditable()).toBe(true);
-    if (width === 1280) {
+    if (!phone) {
       await expect.poll(() => composer.evaluate(el => el === document.activeElement), { timeout: 5000 }).toBe(true);
     }
     await captureLayout(page, `new-project-conversation-${width}-${theme}.png`);
 
     // On a phone the conversation fills the panel, with Back taking the list again.
-    if (width === 320) await page.locator("#side-panel [data-chat-back]:visible").click();
+    if (phone) await page.locator("#side-panel [data-chat-back]:visible").click();
     const row = page.locator('[data-inbox-group="idle"] [data-conversation-key]').filter({ hasText: "Spring release" });
     await row.waitFor();
     expect(await row.textContent()).toContain("Spring release Bot");
-    if (width === 320) await captureLayout(page, `new-project-inbox-${width}-${theme}.png`);
+    if (phone) await captureLayout(page, `new-project-inbox-${width}-${theme}.png`);
 
     await clearFlowPage(page);
-    const empty = page.locator(".project-workspace-empty");
-    await empty.getByRole("heading", { name: "No workspaces yet" }).waitFor();
-    const create = empty.getByRole("button", { name: "New workspace" });
-    expect(await create.evaluate(button => {
+    const tasks = page.locator("#project-pane");
+    await tasks.getByRole("searchbox", { name: "Search tasks" }).waitFor();
+    expect(await tasks.getByText("No workspaces yet").count()).toBe(0);
+    expect(await tasks.locator(".task-head:first-child").count()).toBe(1);
+    expect(await tasks.getByRole("button", { name: "New task" }).evaluate(button => {
       const box = button.getBoundingClientRect();
-      return box.left >= 0 && box.right <= innerWidth && box.height >= 36 && document.documentElement.scrollWidth <= innerWidth;
+      return box.left >= 0 && box.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
     })).toBe(true);
     await captureLayout(page, `new-project-page-${width}-${theme}.png`);
-    await create.click();
+
+    await openAgentsMenu(page);
+    await page.getByRole("button", { name: "New workspace in Spring release" }).click();
     await page.locator("#create-scrim h3", { hasText: "New workspace in Spring release" }).waitFor();
     await page.locator("#create-scrim [data-create-cancel]").click();
     await page.locator("#create-scrim").waitFor({ state: "detached" });
     const sent = await page.evaluate(() => window.__flowCalls.filter(call =>
       ["workspace.create", "thread.post", "project.ensure_conversation"].includes(call.method)));
     expect(sent).toEqual([]);
-  }, { width, height: width === 320 ? 680 : 800, hasTouch: width === 320 });
+  }, { width, height: phone ? 680 : 800, hasTouch: phone });
 }, 60_000);

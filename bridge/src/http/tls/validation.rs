@@ -27,6 +27,44 @@ pub struct ValidatedTls {
 }
 
 pub fn validate(route: &crate::http::connections::Direct) -> Result<ValidatedTls, String> {
+    validate_profile(route).map_err(String::from)
+}
+
+// Keep the CLI's detailed diagnostics local. The setup service recognizes
+// only the three typed failures below, never arbitrary text from a file.
+#[derive(Debug, thiserror::Error)]
+pub(in crate::http) enum ProfileError {
+    #[error("HTTP TLS certificate SAN does not match the HTTPS origin")]
+    Name,
+    #[error("HTTP TLS certificate chain has expired")]
+    Expired,
+    #[error("HTTP TLS chain does not reach a trusted CA")]
+    Untrusted,
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<String> for ProfileError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for ProfileError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+
+impl From<ProfileError> for String {
+    fn from(error: ProfileError) -> Self {
+        error.to_string()
+    }
+}
+
+pub(in crate::http) fn validate_profile(
+    route: &crate::http::connections::Direct,
+) -> Result<ValidatedTls, ProfileError> {
     let settings = &route.settings;
     let validated = validate_at(
         &settings.tls_cert,
@@ -37,7 +75,7 @@ pub fn validate(route: &crate::http::connections::Direct) -> Result<ValidatedTls
         route.imported,
     )?;
     if validated.expires <= SystemTime::now() {
-        return Err("HTTP TLS certificate chain has expired".into());
+        return Err(ProfileError::Expired);
     }
     Ok(validated)
 }
@@ -49,7 +87,7 @@ pub(super) fn validate_at(
     ca_path: Option<&Path>,
     now: SystemTime,
     imported: bool,
-) -> Result<ValidatedTls, String> {
+) -> Result<ValidatedTls, ProfileError> {
     let server_name = server_name(origin)?;
     let certificates = parse_certificates(&read_pem(cert_path, false)?)?;
     let key_bytes = read_pem(key_path, true)?;
@@ -112,7 +150,7 @@ fn verify_chain(
     provider: &CryptoProvider,
     now: SystemTime,
     allow_unknown_issuer: bool,
-) -> Result<(SystemTime, bool), String> {
+) -> Result<(SystemTime, bool), ProfileError> {
     let now = UnixTime::since_unix_epoch(
         now.duration_since(UNIX_EPOCH)
             .map_err(|_| "system clock precedes Unix epoch")?,
@@ -126,7 +164,7 @@ fn verify_chain(
     }
     let leaf = EndEntityCert::try_from(leaf).map_err(chain_error)?;
     leaf.verify_is_valid_for_subject_name(server_name)
-        .map_err(|_| "HTTP TLS certificate SAN does not match the HTTPS origin")?;
+        .map_err(chain_error)?;
 
     // Reject invalid candidate paths without discarding other valid paths
     // (for example, when several cross-signed intermediates were supplied).
@@ -159,7 +197,7 @@ fn verify_chain(
                 true,
             )
         }
-        Err(error) => return Err(chain_error(error).into()),
+        Err(error) => return Err(chain_error(error)),
     };
     let expires = UNIX_EPOCH
         .checked_add(Duration::from_secs(deadline.as_secs()))
@@ -251,15 +289,18 @@ fn parse_one_certificate<'a>(
     }
 }
 
-fn chain_error(error: webpki::Error) -> &'static str {
+fn chain_error(error: webpki::Error) -> ProfileError {
     match error {
-        webpki::Error::CertExpired { .. } => "HTTP TLS certificate chain has expired",
-        webpki::Error::CertNotValidYet { .. } => "HTTP TLS certificate chain is not yet valid",
-        webpki::Error::UnknownIssuer => "HTTP TLS chain does not reach a trusted CA",
-        webpki::Error::RequiredEkuNotFoundContext(_) | webpki::Error::ExtensionValueInvalid => {
-            "HTTP TLS certificate chain has invalid key usage or extensions"
+        webpki::Error::CertNotValidForName(_) => ProfileError::Name,
+        webpki::Error::CertExpired { .. } => ProfileError::Expired,
+        webpki::Error::CertNotValidYet { .. } => {
+            "HTTP TLS certificate chain is not yet valid".into()
         }
-        _ => "HTTP TLS certificate chain failed verification",
+        webpki::Error::UnknownIssuer => ProfileError::Untrusted,
+        webpki::Error::RequiredEkuNotFoundContext(_) | webpki::Error::ExtensionValueInvalid => {
+            "HTTP TLS certificate chain has invalid key usage or extensions".into()
+        }
+        _ => "HTTP TLS certificate chain failed verification".into(),
     }
 }
 

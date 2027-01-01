@@ -425,21 +425,18 @@ impl ValidatedBoundary {
         budget: &Budget,
         mut discard: impl FnMut(&Path) -> bool,
     ) -> Result<[DiskSpace; 2], super::Unfinished> {
-        let mut sizes = [DiskSpace::default(); 2];
-        let mut counter = space::Counter::default();
+        let mut counter = space::WalkCounter::default();
         walk_disk_entries(
             self.root.as_raw_fd(),
             budget,
-            |parent, relative, name, stat| {
-                let size = match name {
-                    Some(name) => counter.entry(parent, name, stat, budget),
-                    None => DiskSpace::known((stat.st_blocks as u64).saturating_mul(512)),
-                };
-                let path = name.map(|name| relative.join(name));
-                sizes[usize::from(discard(path.as_deref().unwrap_or(relative)))].add(size);
+            |parent, relative, name, stat| match name {
+                Some(name) => {
+                    counter.entry(parent, name, stat, discard(&relative.join(name)), budget)
+                }
+                None => counter.directory(stat, discard(relative)),
             },
         )?;
-        Ok(sizes)
+        Ok(counter.finish())
     }
 
     /// The trash entries emptying skips, with their allocated bytes (#112):

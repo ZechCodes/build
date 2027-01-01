@@ -909,7 +909,7 @@ fn device_followup_workspace_lifecycle_syncs_size_upper_limit() {
             .unwrap();
         let row = projection(&store, "workspace_lifecycle", "workspace");
         assert_eq!(row["size_bytes"], size);
-        assert_eq!(row["size_upper_limit"], json!(upper_limit));
+        assert_eq!(row["size_upper_limit"], serde_json::json!(upper_limit));
     }
 }
 

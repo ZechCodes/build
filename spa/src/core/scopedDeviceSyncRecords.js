@@ -112,7 +112,7 @@ export function deviceProjectReplica(rows, project, held) {
   return next;
 }
 
-const lifecycleFields = ["pruned_bytes", "pruned_at_ms", "noticed_at_ms", "size_bytes", "size_measured_at_ms"];
+const lifecycleFields = ["pruned_bytes", "pruned_at_ms", "noticed_at_ms", "size_bytes", "size_measured_at_ms", "size_upper_limit"];
 const sessionFields = ["session_started_ms", "last_activity_ms", "retained_last_activity_ms"];
 const sessionProjection = (session) => Object.fromEntries(sessionFields.map((field) => [field, session?.[field] ?? null]));
 const lifecycleProjection = (held, row) => row ? { ...held, ...Object.fromEntries(lifecycleFields.map((field) => [field, row[field]])) } : held;

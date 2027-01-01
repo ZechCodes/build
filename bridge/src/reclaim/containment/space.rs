@@ -1,6 +1,6 @@
 //! Account for file blocks that are not shared with another inode.
 use super::{fd_stat, open_file, Budget};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -27,6 +27,71 @@ impl DiskSpace {
 }
 
 #[derive(Default)]
+pub(super) struct WalkCounter {
+    counter: Counter,
+    totals: [DiskSpace; 2],
+    links: HashMap<(libc::dev_t, libc::ino_t), LinkedFile>,
+}
+
+struct LinkedFile {
+    links: libc::nlink_t,
+    seen: libc::nlink_t,
+    kept: bool,
+    consistent: bool,
+    size: DiskSpace,
+}
+
+impl WalkCounter {
+    pub(super) fn directory(&mut self, stat: &libc::stat, discarded: bool) {
+        self.totals[usize::from(discarded)].add(DiskSpace::known(
+            (stat.st_blocks as u64).saturating_mul(512),
+        ));
+    }
+
+    pub(super) fn entry(
+        &mut self,
+        parent: RawFd,
+        name: &OsStr,
+        stat: &libc::stat,
+        discarded: bool,
+        budget: &Budget,
+    ) {
+        if stat.st_nlink <= 1 {
+            self.totals[usize::from(discarded)]
+                .add(self.counter.measure(parent, name, stat, budget));
+            return;
+        }
+        let linked = self
+            .links
+            .entry((stat.st_dev, stat.st_ino))
+            .or_insert(LinkedFile {
+                links: stat.st_nlink,
+                seen: 0,
+                kept: false,
+                consistent: true,
+                size: DiskSpace::default(),
+            });
+        linked.seen = linked.seen.saturating_add(1);
+        linked.kept |= !discarded;
+        linked.consistent &= linked.links == stat.st_nlink;
+        if linked.consistent && linked.seen == linked.links {
+            linked.size = self.counter.measure(parent, name, stat, budget);
+        }
+    }
+
+    pub(super) fn finish(mut self) -> [DiskSpace; 2] {
+        // An inode with links outside the tree contributes nothing. If all
+        // links are inside, one kept name is enough to keep its data.
+        for linked in self.links.into_values() {
+            if linked.consistent && linked.seen == linked.links {
+                self.totals[usize::from(!linked.kept)].add(linked.size);
+            }
+        }
+        self.totals
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Counter {
     unsupported: HashSet<libc::dev_t>,
 }
@@ -39,10 +104,20 @@ impl Counter {
         stat: &libc::stat,
         budget: &Budget,
     ) -> DiskSpace {
-        let allocated = (stat.st_blocks as u64).saturating_mul(512);
         if stat.st_nlink > 1 {
             return DiskSpace::known(0);
         }
+        self.measure(parent, name, stat, budget)
+    }
+
+    fn measure(
+        &mut self,
+        parent: RawFd,
+        name: &OsStr,
+        stat: &libc::stat,
+        budget: &Budget,
+    ) -> DiskSpace {
+        let allocated = (stat.st_blocks as u64).saturating_mul(512);
         if allocated == 0 || stat.st_mode & libc::S_IFMT != libc::S_IFREG {
             return DiskSpace::known(allocated);
         }

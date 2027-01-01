@@ -624,3 +624,20 @@ async def test_hosted_assignment_loss_preserves_named_direct_listener(db, assign
     assert (await introspect(db, device, key, hosted_grant)) == {"active": False}
     assert await named.active(db, device, key, direct_grant, option)
     assert (await named.renew(db, device, direct_grant))["origin"] == named.HOME
+
+
+@pytest.mark.asyncio
+async def test_automatic_can_fall_back_to_rtc_after_hosted_readiness(db, assignments):
+    from buildapp.device_transport import require_rtc_mint, rtc_allowed
+
+    owner, device, key = await entitled(db)
+    device.hosted_ready_once = True
+    await db.commit()
+    await submit(db, device, key, HOSTED | {"independent_rtc": True})
+    assignments.assign(device)
+    assert await rtc_allowed(db, device)
+    await require_rtc_mint(db, owner, str(device.id))
+    listing = await transport_projection(db, device, None, policy=await account_policy(db, owner))
+    assert listing["source"] == "hosted"
+    assert listing["rtc_allowed"] is False  # released apps retain their route
+    assert listing["build_webrtc"] is True

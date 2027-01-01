@@ -227,3 +227,12 @@ describe("registered HTTPS addresses", () => {
     expect(rowFor(badPairing, homeId)?.state).not.toBe("ready");
   });
 });
+
+it("allows Automatic to fall back to WebRTC after hosted readiness without moving a tunnel pin", () => {
+  const record = device({ ...hostedRoute, build_webrtc: true });
+  const model = connectionOptions(record, null, true, automatic);
+  expect(model.selection.kind).toBe("webrtc");
+  expect(rowFor(model, "webrtc").state).toBe("ready");
+  const pin = choiceForOption(rowFor(model, "hosted"));
+  expect(selectDeviceTransport(record, null, true, pin)).toMatchObject({ kind: "http", origin: hosted });
+});

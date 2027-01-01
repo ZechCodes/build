@@ -444,6 +444,25 @@ fn an_explicit_choice_on_ensure_conversation_beats_the_device_setting() {
     );
 }
 
+#[test]
+fn unavailable_saved_pi_refuses_direct_and_detached_project_creation() {
+    let (_home, repo) = init_repo();
+    let root = tempfile::tempdir().unwrap();
+    let mut state =
+        rooted(root.path()).with_cli_readings(crate::harness::installed::Readings::inert());
+    let project_id = added_project(&mut state, &repo);
+    state.project_agent.provider = Some(crate::models::AgentProvider::Pi);
+    let error = state
+        .project_conversation_job(state.project_for(&project_id).unwrap())
+        .err()
+        .expect("Pi is disabled");
+    assert!(error.contains("unavailable"), "{error}");
+    let refused = ensure(&mut state, &project_id);
+    assert_eq!(refused["ok"], false, "{refused:?}");
+    assert!(refused["error"].as_str().unwrap().contains("unavailable"));
+    assert!(state.runs.is_empty());
+}
+
 /// A device that has chosen nothing for its project agents leaves the default
 /// harness standing — the one answer this bridge always had.
 #[test]

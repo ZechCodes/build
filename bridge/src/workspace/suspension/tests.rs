@@ -932,3 +932,184 @@ fn suspension_rolls_back_failures_creating_or_publishing_its_staging_area() {
         assert_eq!(row.status, WorkspaceStatus::Ready);
     }
 }
+
+// ---- re-review probes ----
+fn sub(p: &Path) -> Vec<String> {
+    fs::read_dir(p)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+#[test]
+fn rr_p1_build_output_with_empty_directory_is_reclaimed() {
+    let f = Fixture::new();
+    let c = f.row.directories[0].path.clone();
+    fs::create_dir_all(c.join("__pycache__/debug/deps")).unwrap();
+    fs::write(c.join("__pycache__/debug/deps/big"), vec![1u8; 4 << 20]).unwrap();
+    // control: same layout without an empty directory
+    let p = f.prepare();
+    eprintln!(
+        "P1 control retained={:?} space={:?}",
+        p.record.checkouts[0]
+            .retained
+            .iter()
+            .map(|r| r.path().unwrap())
+            .collect::<Vec<_>>(),
+        p.space()
+    );
+    assert!(!p.record.checkouts[0]
+        .retained
+        .iter()
+        .any(|r| r.path().unwrap() == Path::new("__pycache__")));
+    fs::create_dir_all(c.join("__pycache__/debug/examples")).unwrap();
+    let p = f.prepare();
+    eprintln!(
+        "P1 empty-dir retained={:?} space={:?}",
+        p.record.checkouts[0]
+            .retained
+            .iter()
+            .map(|r| r.path().unwrap())
+            .collect::<Vec<_>>(),
+        p.space()
+    );
+    let row = p.suspend(&f.row, &f.boundary(), stop()).unwrap();
+    eprintln!(
+        "P1 after suspend {:?}",
+        row.suspension.as_ref().unwrap().space
+    );
+    let area = f
+        .root
+        .join(row.suspension.as_ref().unwrap().area().unwrap());
+    eprintln!(
+        "P1 area={:?} saved={:?}",
+        sub(&area),
+        sub(&area.join("saved-0"))
+    );
+    assert!(
+        !area.join("saved-0/__pycache__").exists(),
+        "build output kept"
+    );
+}
+#[test]
+fn rr_p2_unrelated_source_branch_moves_linked() {
+    let f = Fixture::new();
+    let source = f.row.directories[0].source_path.clone();
+    git_in(&source, &["branch", "someone-else"]);
+    let s = source.clone();
+    GAP.with(|g| {
+        *g.borrow_mut() = Some(Box::new(move |_| {
+            git_in(
+                &s,
+                &["commit", "--allow-empty", "-m", "other agent on main"],
+            );
+        }))
+    });
+    let r = try_suspend(&f);
+    eprintln!("P2 {:?}", r.as_ref().map(|_| ()));
+    r.expect("another checkout's commit must not stop this suspension");
+}
+#[test]
+fn rr_p2b_linked_own_commit_after_inspection() {
+    let f = Fixture::new();
+    GAP.with(|g| {
+        *g.borrow_mut() = Some(Box::new(move |c: &Path| {
+            git_in(c, &["commit", "--allow-empty", "-m", "own"]);
+        }))
+    });
+    let r = try_suspend(&f);
+    eprintln!("P2b {:?}", r.as_ref().map(|_| ()));
+    assert!(r.is_err());
+}
+#[test]
+fn rr_p3_many_reflog_entries_timing() {
+    let n: usize = std::env::var("RR_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1000);
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    {
+        let repo = git2::Repository::open(&checkout).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        for i in 0..n {
+            let parent = repo.head().unwrap().peel_to_commit().unwrap();
+            repo.commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                &format!("c{i}"),
+                &tree,
+                &[&parent],
+            )
+            .unwrap();
+        }
+    }
+    let t = std::time::Instant::now();
+    let row = try_suspend(&f).unwrap();
+    eprintln!(
+        "P3 n={n} suspend {:?} pins={} manifest={}B",
+        t.elapsed(),
+        transaction_refs(&source, &row.suspension.as_ref().unwrap().transaction).len(),
+        fs::metadata(f.root.join(MANIFEST_FILE)).unwrap().len()
+    );
+    let t = std::time::Instant::now();
+    back(&f, &row).unwrap();
+    eprintln!("P3 n={n} resume {:?}", t.elapsed());
+}
+#[test]
+fn rr_p4_protocol_v0() {
+    let f = Fixture::new();
+    let (source, checkout) = private(&f);
+    git_in(&source, &["config", "protocol.version", "0"]);
+    git_in(&checkout, &["commit", "--allow-empty", "-m", "dropped"]);
+    git_in(&checkout, &["reset", "--hard", "HEAD~1"]);
+    let r = try_suspend(&f);
+    eprintln!("P4 {:?}", r.as_ref().map(|_| ()));
+    let row = r.unwrap();
+    back(&f, &row).unwrap();
+}
+#[test]
+fn rr_p5_stash_in_source_blocks_linked() {
+    let f = Fixture::new();
+    let source = f.row.directories[0].source_path.clone();
+    fs::write(source.join(".gitignore"), ".env\n__pycache__/\nx\n").unwrap();
+    git_in(&source, &["stash"]);
+    let r = try_suspend(&f);
+    eprintln!("P5 {:?}", r.as_ref().map(|_| ()));
+    r.unwrap();
+}
+#[test]
+fn rr_p6_swapped_checkout_is_refused() {
+    let f = Fixture::new();
+    let p = f.prepare();
+    let c = f.row.directories[0].path.clone();
+    let aside = f.root.parent().unwrap().join("aside");
+    fs::rename(&c, &aside).unwrap();
+    fs::create_dir(&c).unwrap();
+    fs::write(c.join("precious"), "x").unwrap();
+    let r = p.suspend(&f.row, &f.boundary(), stop());
+    eprintln!("P6 {:?}", r.as_ref().map(|_| ()));
+    assert!(r.is_err());
+    assert_eq!(fs::read_to_string(c.join("precious")).unwrap(), "x");
+    assert!(aside.join(".env").exists());
+}
+#[test]
+fn rr_p7_many_source_refs_manifest() {
+    let f = Fixture::new();
+    let source = f.row.directories[0].source_path.clone();
+    let oid = rev(&source, "main");
+    let mut packed = String::from("# pack-refs with: peeled fully-peeled sorted \n");
+    for i in 0..2000 {
+        packed += &format!("{oid} refs/remotes/origin/task/{i:05}-some-branch-name-here\n");
+    }
+    fs::write(source.join(".git/packed-refs"), packed).unwrap();
+    let t = std::time::Instant::now();
+    let row = try_suspend(&f).unwrap();
+    eprintln!(
+        "P7 suspend {:?} manifest={}B",
+        t.elapsed(),
+        fs::metadata(f.root.join(MANIFEST_FILE)).unwrap().len()
+    );
+    back(&f, &row).unwrap();
+}

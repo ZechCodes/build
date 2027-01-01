@@ -229,6 +229,13 @@ describe("sizes arriving", () => {
     expect(row.lifecycle).toBeNull();
   });
 
+  it("labels an allocated fallback in the workspace size column", () => {
+    const lifecycle = { ...sizeOnly(12_000), size_upper_limit: true };
+    const [row] = listed([workspace("busy", { lifecycle })], { measuresSizes: true }).rows;
+    expect(row.sizeText).toBe("up to 12.0 KB");
+    expect(row.sizeBytes).toBe(12_000);
+  });
+
   it("sorts the reclaimable ones largest first while sizes arrive, a pending one last", () => {
     const before = listed([
       workspace("a", { lifecycle: verdict(5) }),

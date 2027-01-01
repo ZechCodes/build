@@ -46,6 +46,7 @@ it("requires a test of the exact draft, discloses readers and submits only a pro
   expect(document.body.textContent).not.toMatch(/IPv6|Chromium/);
   expect(document.body.textContent).toContain("available to Automatic on all your signed-in devices");
   expect(document.body.textContent).toContain("straight to this computer");
+  expect(document.body.textContent).toContain("Build can’t check who else can read traffic sent to it.");
   fill("host", "2001:db8::1");
   expect(document.body.textContent).toContain("Use a domain name that points to this IPv6 address.");
   fill("host", "desk.example");

@@ -667,7 +667,8 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
-  "core/directHttpsEditor.js": ["4cc3a92b", "5581d4ed", "9f6d7b3a", "693cea86", "13fdcd25", "3fce2bc3", "64c72036", "1391c775"],
+  // #967: Only the privacy message changed. Setup actions and payloads are unchanged.
+  "core/directHttpsEditor.js": ["17289619", "310210e2", "9e4f30fd", "e02a08c6", "6fc3538d", "52044954", "c1209127", "714169ff"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -714,7 +715,8 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["0b778425", "c7fcb12d", "411df110", "d8432cab", "49484381", "f07c680a", "8e96540a", "88bb8cb5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
-  "core/httpTransportControls.js": ["4d2ac850", "9cad8370", "ebc5f3ec", "c266afec", "50e4272c", "42d2d4bb", "62dc8694", "25f0ec2a"],
+  // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
+  "core/httpTransportControls.js": ["311b9390", "c185edff", "e841469e", "36439c03", "540b5b46", "4f590a95", "9921e136", "10c03317"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -1100,7 +1102,7 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
-  "core/workspaceSuspension.js": ["5d3f54c6", "cf17f9c1", "90aa26f4", "7d210c09", "54f02c35", "cb4aee2f", "aaf81d9e", "fdae9af4"],
+  "core/workspaceSuspension.js": ["016c178d", "dff4a244", "b47f646f", "e3ed3e17", "93025962", "3476fbb3", "5f8379a6", "56f766c0"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],

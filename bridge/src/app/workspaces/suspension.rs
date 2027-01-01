@@ -244,6 +244,7 @@ fn response(row: &Workspace, space: suspension::Space) -> Value {
         "before_bytes": space.before_bytes,
         "retained_bytes": space.retained_bytes,
         "freed_bytes": space.freed_bytes,
+        "upper_limit": space.upper_limit,
     })
 }
 

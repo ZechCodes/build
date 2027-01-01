@@ -106,17 +106,18 @@ it.each(sizes)("confirms suspension with measured size and resumes at $width px"
     const row = page.locator('.project-workspaces [data-workspace$="/large"]');
     await row.waitFor();
     expect(await row.getByRole("button", { name: "Suspend" }).count()).toBe(0);
-    await page.evaluate(async () => {
+    const upperLimit = viewport.width === 390;
+    await page.evaluate(async upperLimit => {
       const { cache } = window.__layoutModules;
       const support = { deviceId: "flow-device", entityId: "", kind: "workspace-size-support" };
       const address = { deviceId: "flow-device", entityId: "", kind: "workspaces" };
       const call = window.__flowCall;
-      const space = { before_bytes: 582_000_000, retained_bytes: 12_000_000, freed_bytes: 570_000_000 };
+      const space = { before_bytes: 582_000_000, retained_bytes: 12_000_000, freed_bytes: 570_000_000, upper_limit: upperLimit };
       window.__suspensionCalls = [];
       window.__flowCall = async (device, method, params) => {
         if (!["workspace.suspend", "workspace.resume"].includes(method)) return call(device, method, params);
         window.__suspensionCalls.push([method, params]);
-        if (params.preview) return { status: "ready", ...space, freed_bytes: 0 };
+        if (params.preview) return { status: "ready", ...space };
         const status = method === "workspace.resume" ? "ready" : "suspended";
         const workspaces = (await cache.readCached(address)).value;
         await cache.writeCached(address, workspaces.map(workspace => workspace.id === "large"
@@ -125,10 +126,11 @@ it.each(sizes)("confirms suspension with measured size and resumes at $width px"
         return { status, ...space };
       };
       await cache.writeCached(support, { measuresSizes: true, supportsSuspension: true });
-    });
+    }, upperLimit);
     await row.getByRole("button", { name: "Suspend" }).click();
     const dialog = page.getByRole("dialog", { name: "Suspend workspace" });
-    await dialog.getByText("“Move the workspace list into Project settings” uses 582 MB", { exact: false }).waitFor();
+    const savings = `${upperLimit ? "up to " : ""}570 MB`;
+    await dialog.getByText(`“Move the workspace list into Project settings” can free ${savings}`, { exact: false }).waitFor();
     await dialog.evaluate(async node => {
       const scrim = node.closest("#confirm-scrim") || node;
       await new Promise(requestAnimationFrame);
@@ -144,7 +146,7 @@ it.each(sizes)("confirms suspension with measured size and resumes at $width px"
     }
     await captureLayout(page, `workspace-suspend-confirm-${viewport.width}.png`);
     await dialog.getByRole("button", { name: "Suspend" }).click();
-    await row.getByText("570 MB freed · 12.0 MB kept").waitFor();
+    await row.getByText(`${savings} freed · 12.0 MB kept`).waitFor();
     expect(await row.locator(".project-size").textContent()).toBe("");
     await captureLayout(page, `workspace-suspended-${viewport.width}.png`);
     await row.getByRole("button", { name: "Resume" }).click();

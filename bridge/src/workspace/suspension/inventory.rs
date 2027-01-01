@@ -103,13 +103,6 @@ impl Inventory {
         Ok(())
     }
 
-    pub(super) fn allocated(&self) -> u64 {
-        self.0
-            .values()
-            .map(Entry::bytes)
-            .fold(0, u64::saturating_add)
-    }
-
     pub(super) fn retained(
         &self,
         repository: &git2::Repository,
@@ -171,14 +164,6 @@ impl Inventory {
             }
         }
         Ok(true)
-    }
-
-    pub(super) fn bytes_for(&self, paths: &[RelativePath]) -> u64 {
-        paths
-            .iter()
-            .filter_map(|entry| entry.path().ok())
-            .map(|path| self.subtree_bytes(&path))
-            .fold(0, u64::saturating_add)
     }
 
     pub(super) fn private_metadata(&self, rift: bool) -> Result<Vec<RelativePath>> {

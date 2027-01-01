@@ -264,7 +264,8 @@
             "suspension_size": {
               "before_bytes": 582000000,
               "retained_bytes": 12000000,
-              "freed_bytes": 570000000
+              "freed_bytes": 570000000,
+              "upper_limit": false
             }
           }
         ]

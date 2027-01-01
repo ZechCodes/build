@@ -123,19 +123,41 @@ pub(in crate::harness) fn supervise(
     }
     // Never try_wait before signalling the group. Its PID stays reserved
     // even if the leader was killed while the lease was still open.
-    let group = kill_process_group(leader, Signal::KILL);
+    let group = stop_group(leader);
     let _ = child.kill();
     let status = child.wait()?;
-    if let Err(error) = group {
-        if error != rustix::io::Errno::SRCH {
-            return Err(error.into());
-        }
-    }
+    group?;
     cleanup?;
     if ended? || (allow_clean_exit && status.success()) {
         Ok(())
     } else {
         Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+fn stop_group(leader: Pid) -> io::Result<()> {
+    match kill_process_group(leader, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(rustix::io::Errno::PERM) if exited(leader)? => {
+            // Darwin returns EPERM for an empty group whose only member
+            // is our waitable zombie. Check before reaping the leader.
+            let mut members = [0i32; 2];
+            // SAFETY: libproc writes at most the supplied array size.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let count = unsafe {
+                libc::proc_listpgrppids(
+                    leader.as_raw_pid(),
+                    members.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&members) as i32,
+                )
+            };
+            if count == 0 || (count == 1 && members[0] == leader.as_raw_pid()) {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        Err(error) => Err(error.into()),
     }
 }
 

@@ -13,8 +13,9 @@ and shows no voice controls outside App settings.
 - **Licence.** The model's weights are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/),
   so you may use them for **noncommercial purposes only**. The model's code is Apache 2.0.
 - **Who can hear you.** Audio goes from your browser to the bridge, then to the model on the same
-  machine. WebRTC connections are encrypted end to end. Hosted HTTPS passes through Cloudflare,
-  which can read the audio and everything else on that connection. Build does not save the audio.
+  machine. WebRTC connections are encrypted end to end. On hosted HTTPS, audio is encrypted in
+  transit, but TLS terminates at Cloudflare's edge, not at your Build bridge. Build does not save
+  the audio.
 - **Other programs on the machine.** Any program on this machine, including your coding agents, can
   use the voice model or block it. A malicious one could pose as the model and hear you. Only use
   voice on a device where you trust everything that runs. A [private socket](#keep-other-accounts-out)

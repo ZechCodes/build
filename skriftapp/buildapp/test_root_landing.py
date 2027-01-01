@@ -262,8 +262,8 @@ def test_public_pages_describe_who_can_read_each_connection_path(page):
         "WebRTC encrypts traffic end to end between your app and bridge, including through TURN"
     ) in html
     assert (
-        "Hosted HTTPS passes through Cloudflare. "
-        "Cloudflare can read your code, prompts and terminal traffic on this connection. "
+        "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at "
+        "Cloudflare's edge, not at your Build bridge. "
         "To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it."
     ) in html
     assert (

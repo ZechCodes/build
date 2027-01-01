@@ -338,7 +338,7 @@ it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i
     await update(page, { destination });
     await action(controls, "start").click();
     const disclosure = page.getByRole("dialog", { name: "Start voice" });
-    expect(await disclosure.textContent()).toContain("Cloudflare terminates hosted HTTPS and can read voice audio and text.");
+    expect(await disclosure.textContent()).toContain("On hosted HTTPS, voice audio and text are encrypted in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.");
     expect(await events(page)).toEqual([]);
     await captureLayout(page, `${prefix}-disclosure.png`);
     await disclosure.getByRole("button", { name: "Cancel" }).click();
@@ -706,7 +706,7 @@ it.each([375, 1280])("uses a plain microphone while waiting to talk at %i px", a
 }, 40_000);
 
 it.each([
-  ["http", 1280, "Cloudflare terminates hosted HTTPS"], ["http", 375, "Cloudflare terminates hosted HTTPS"],
+  ["http", 1280, "TLS terminates at Cloudflare's edge"], ["http", 375, "TLS terminates at Cloudflare's edge"],
   ["webrtc", 1280, TURN_DISCLOSURE], ["webrtc", 375, TURN_DISCLOSURE],
 ])("runs the account voice runtime over %s with Chromium audio at %i px", async (kind, width, reader) => {
   await session.withPage(async ({ page, basePath }) => {

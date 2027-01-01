@@ -37,7 +37,7 @@ const form = `
         <p id="voice-agent-reliability-note" class="settings-intro">Voice is experimental. It often mishears and sometimes acts on the wrong thing, so keep actions that change something on Ask.</p>
         <p id="voice-agent-trust-note" class="settings-intro">Programs on the model's device, including your coding agents, can use or block the voice model. A malicious one could pose as it and hear you.</p>
         <p id="voice-agent-mic-note" class="settings-intro">A slow microphone, such as some Bluetooth headsets, can still send the last moment of a mute.</p>
-        <p id="voice-agent-disclosure" class="settings-intro">Once you press Start, the service hears your speech. It can receive Build details and ask to run actions under the permissions below. On hosted HTTPS, Cloudflare can read the audio.</p>
+        <p id="voice-agent-disclosure" class="settings-intro">Once you press Start, the service hears your speech. It can receive Build details and ask to run actions under the permissions below. On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.</p>
         <p class="settings-intro" data-browser-unsupported hidden>Voice requires a supported Chromium browser and HTTPS connection.</p>
       </section>
       <section class="panel">

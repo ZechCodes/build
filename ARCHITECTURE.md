@@ -62,8 +62,8 @@ stays on skriftapp and never reaches a browser or a bridge.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code,
-  prompts and terminal traffic on this connection.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic
+  in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 
 A device connected by personal URL uses its verified HTTPS endpoint.
 Application calls use REST and changes arrive over SSE. When terminal WSS is
@@ -11877,8 +11877,9 @@ app treats them as unmarked, including Tailscale names. No URL, certificate
 name or local hint supplies that assurance.
 
 **Open before production (#968).** The dev picker and setup dialog explain
-that Cloudflare can read or change tunnel traffic. Older setup promised a
-separate choice and some account grants required no setup at all. Decide how
+that tunnel traffic is encrypted in transit and TLS terminates at
+Cloudflare’s edge. Older setup promised a separate choice and some account
+grants required no setup at all. Decide how
 existing users learn of the change before their first Automatic tunnel dial,
 including a losing race. A ready assignment and a promotion notice prove no
 consent. Add any required gate to `automaticEligible` before release.

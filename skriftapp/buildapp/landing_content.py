@@ -32,7 +32,7 @@ PRIVACY_PATH = "/privacy"
 
 _CONNECTION_PATHS = """<p>WebRTC encrypts traffic end to end between your app and bridge, including through TURN.</p>
   <p>For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.</p>
-  <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>"""
+  <p>Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>"""
 
 
 def load_content() -> dict[str, Any]:

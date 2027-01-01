@@ -79,7 +79,7 @@ function encryptionSwitch(checked) {
     aria-checked="${checked}" aria-labelledby="connection-encryption-label" aria-describedby="connection-encryption-note">
     <span>
       <span id="connection-encryption-label">Only use end-to-end encrypted connections</span>
-      <span id="connection-encryption-note">For now, only WebRTC qualifies. This excludes Direct HTTPS (including Tailscale) and tunnels.</span>
+      <span id="connection-encryption-note">Build can only confirm this for WebRTC so far. Direct HTTPS (including Tailscale) and tunnels won’t be used.</span>
     </span>
     <span class="menu-switch-track" aria-hidden="true"></span>
   </button>`;

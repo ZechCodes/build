@@ -595,16 +595,23 @@ mod tests {
         items.iter().map(|item| (*item).to_owned()).collect()
     }
 
+    fn list_with_home_profile(fixture: &Fixture) -> serde_json::Value {
+        use crate::http::connections::owner::apply;
+        use serde_json::json;
+
+        let mut args = owned(&["profile", "add", "--label", "Home"]);
+        args.extend_from_slice(&fixture.arguments[2..]);
+        fixture.execute(args).unwrap();
+        apply(fixture.directory.path(), json!({"action":"list"})).unwrap()
+    }
+
     #[test]
     fn app_uses_only_local_profiles_and_rechecks_revision() {
         use crate::http::connections::owner::{apply, stage};
         use serde_json::json;
         let fixture = Fixture::new();
         let root = fixture.directory.path();
-        let mut args = owned(&["profile", "add", "--label", "Home"]);
-        args.extend_from_slice(&fixture.arguments[2..]);
-        fixture.execute(args).unwrap();
-        let list = apply(root, json!({"action":"list"})).unwrap();
+        let list = list_with_home_profile(&fixture);
         assert!(!list.to_string().contains(FILE_MARKER));
         let profile_id = &list["profiles"][0]["id"];
         let mut request =
@@ -637,6 +644,25 @@ mod tests {
         assert!(!saved.to_string().contains(FILE_MARKER));
         assert!(apply(root, request).is_err());
         assert_eq!(fixture.state().mode, OriginMode::Hosted);
+    }
+
+    #[test]
+    fn app_keeps_the_profile_reserved_through_disable_and_edit() {
+        use crate::http::connections::owner::apply;
+        use serde_json::json;
+
+        let fixture = Fixture::new();
+        let root = fixture.directory.path();
+        let list = list_with_home_profile(&fixture);
+        let profile_id = &list["profiles"][0]["id"];
+        let saved = apply(
+            root,
+            json!({
+                "action": "add", "origin": ORIGIN, "revision": 1,
+                "profile_id": profile_id, "accept_direct": true,
+            }),
+        )
+        .unwrap();
         let id = &saved["addresses"][0]["id"];
         let mut retire = json!({"action":"disable","revision":2,"id":id});
         assert!(apply(root, retire.clone()).is_err());

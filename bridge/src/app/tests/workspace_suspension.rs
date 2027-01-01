@@ -101,6 +101,49 @@ fn suspension_reports_dirty_checkout_and_stash_before_changing_files() {
 }
 
 #[test]
+fn suspension_tools_return_space_and_list_the_project_agents_suspended_workspace() {
+    use crate::mcp::BridgeAction;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let mut app = rooted(tmp.path());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "project-tool");
+    let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    let (owner, agent) = super::project_agent::project_agent(&mut app, &project);
+
+    let suspended = app
+        .on_agent_mcp_action(
+            &owner,
+            &agent,
+            BridgeAction::SuspendWorkspace {
+                workspace_id: id.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(suspended["status"], "suspended");
+    assert!(suspended["before_bytes"].as_u64().unwrap() > 0);
+    assert!(suspended["freed_bytes"].as_u64().unwrap() > 0);
+    assert!(suspended["retained_bytes"].is_number());
+    assert!(!checkout.exists());
+    let list = app
+        .on_agent_mcp_action(&owner, &agent, BridgeAction::ListWorkspaces)
+        .unwrap();
+    assert_eq!(list["workspaces"][0]["workspace_id"], id);
+    assert_eq!(list["workspaces"][0]["status"], "suspended");
+
+    let resumed = app
+        .on_agent_mcp_action(
+            &owner,
+            &agent,
+            BridgeAction::ResumeWorkspace { workspace_id: id },
+        )
+        .unwrap();
+    assert_eq!(resumed["status"], "ready");
+    assert!(checkout.join("README.md").is_file());
+}
+
+#[test]
 fn suspension_holds_notice_until_direct_post_resumes_the_same_agent_after_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let (_source_home, source) = init_repo();

@@ -5234,6 +5234,8 @@ mod tests {
                     "add_environment_source",
                     "remove_environment_source",
                     "reclaim_workspace",
+                    "suspend_workspace",
+                    "resume_workspace",
                     "compact_agent",
                     "set_agent_model"
                 ][..],
@@ -5259,6 +5261,8 @@ mod tests {
             "add_environment_source",
             "remove_environment_source",
             "reclaim_workspace",
+            "suspend_workspace",
+            "resume_workspace",
             "compact_agent",
             "set_agent_model",
         ] {
@@ -5966,6 +5970,10 @@ mod tests {
             (server(), "add_project_source"),
             (server(), "remove_project_source"),
             (server(), "reclaim_workspace"),
+            (server(), "suspend_workspace"),
+            (server(), "resume_workspace"),
+            (router(), "suspend_workspace"),
+            (router(), "resume_workspace"),
             (router(), "list_workspace_agents"),
         ] {
             let refused = server.handle_message(&format!(

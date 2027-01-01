@@ -14,7 +14,7 @@ import { createHttpRoutes } from "./httpRoutes.js";
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
 import { optionBinding } from "./registeredHttps.js";
 import { choiceForOption, connectionOptions } from "./deviceTransportSelection.js";
-import { automatic, createConnectionChoices, pairingOf } from "./connectionChoices.js";
+import { automatic, createConnectionChoices, pairingOf, restoringChoice } from "./connectionChoices.js";
 export { onConnectionChoicesChanged } from "./connectionChoices.js";
 
 let runtime = null;
@@ -105,7 +105,7 @@ function optionsFor(device, preference) {
   if (!device) return connectionOptions(null, null, true, automatic);
   const policyAware = App.deviceTransportPolicy?.policyAware ?? App.devices.some((row) => Object.hasOwn(row, "transport"));
   const held = runtime?.current() ? runtime : null;
-  const choice = held ? held.choices.forDevice(device) : automatic;
+  const choice = held ? held.choices.forDevice(device) : restoringChoice;
   return connectionOptions(device, preference, policyAware, choice, held?.history);
 }
 
@@ -136,7 +136,7 @@ export async function rememberAutomaticRoute(deviceId, route) {
   // The WebRTC-only plan skips the race. Record its winner too so that
   // receiving the first Direct address preserves the live connection.
   if (route.automaticKey && !route.automaticRoutes) runtime.history.choose(device, route, route);
-  if (route.kind === "webrtc" || route.source === "direct") await runtime.history.remember(device, route);
+  if (route.kind === "webrtc" || route.source === "direct" || route.source === "hosted") await runtime.history.remember(device, route);
 }
 
 export function cachedTerminalTransport(deviceId, activeKey) {
@@ -238,7 +238,7 @@ export async function rememberHttpTerminalMode(deviceId, mode, current, selectio
 
 function checkedChoice(device, option, preference) {
   if (!option) throw httpFailure("binding_mismatch");
-  if (option.id === "automatic") return automatic;
+  if (option.id === "automatic") return choiceForOption(option);
   const offered = optionsFor(device, preference).options.find((row) => row.id === option.id);
   if (offered?.state !== "ready" || option.pairing !== choiceScope(device)) throw httpFailure("binding_mismatch");
   const choice = choiceForOption(offered);

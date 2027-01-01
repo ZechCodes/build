@@ -4,7 +4,7 @@ import { readUiRecord } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 
 const rows = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
-const routeId = (route) => route.kind === "webrtc" ? "webrtc" : route.optionId;
+const routeId = (route) => route.optionId ?? route.source ?? route.kind;
 
 // Account-local scheduling hint only. Persist no origin, grant, or session.
 // A sibling's renewal must not cause a live winning path to reconnect.
@@ -22,17 +22,17 @@ export function createAutomaticHistory(accountId, current) {
       const value = (await readUiRecord(address))?.value;
       if (current()) for (const row of rows(value)) saved.set(row.deviceId, row);
     },
-    plan(device, direct, rtc) {
-      const routes = rtc ? [...direct, rtc] : direct;
+    plan(device, https, rtc) {
+      const routes = rtc ? [...https, rtc] : https;
       const pairing = pairingOf(device);
       const winner = active.get(device.id);
       if (winner?.pairing === pairing) {
         const route = routes.find((item) => item.key === winner.key);
-        if (route) return { ...automaticPlan(direct, rtc, route), automaticKey: winner.automaticKey };
+        if (route) return { ...automaticPlan(https, rtc, route), automaticKey: winner.automaticKey };
       }
       const hint = saved.get(device.id);
       const preferred = hint?.pairing === pairing ? routes.find((route) => routeId(route) === hint.route) : null;
-      return automaticPlan(direct, rtc, preferred);
+      return automaticPlan(https, rtc, preferred);
     },
     choose(device, selection, route) {
       active.set(device.id, { pairing: pairingOf(device), key: route.key, automaticKey: selection.automaticKey });

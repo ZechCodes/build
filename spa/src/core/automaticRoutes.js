@@ -5,13 +5,15 @@ const unstable = (link) => link && (link.app.isClosed?.() || link.recovery.snaps
 
 // The order is a hint, never authority. Only the current, authenticated list
 // can supply eligible addresses. Leave the ordinary RTC-only dial untouched.
-export function automaticPlan(direct, rtc, preferred) {
+export function automaticPlan(https, rtc, preferred) {
   // A later registration can join this plan. Keep its identity distinct
   // from a WebRTC pin even while there is only one route.
-  if (!direct.length) return rtc && { ...rtc, automaticKey: JSON.stringify([rtc.key]) };
-  const first = preferred ?? direct[0];
-  const automaticRoutes = [first, rtc, ...direct].filter((route, index, routes) =>
-    route && routes.indexOf(route) === index);
+  if (!https.length) return rtc && { ...rtc, automaticKey: JSON.stringify([rtc.key]) };
+  const direct = https.filter((route) => route.source !== "hosted");
+  const tunnel = https.find((route) => route.source === "hosted");
+  const order = [preferred, direct[0], rtc, ...direct.slice(1), tunnel];
+  const automaticRoutes = [...new Set(order.filter(Boolean))];
+  const [first] = automaticRoutes;
   const automaticKey = JSON.stringify(automaticRoutes.map((route) => route.key).sort());
   return { ...first, automaticRoutes, automaticKey };
 }

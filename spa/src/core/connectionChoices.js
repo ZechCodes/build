@@ -9,6 +9,8 @@ import { readUiRecord, subscribeUiRecords } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 
 export const automatic = Object.freeze({ id: "automatic" });
+// Never authorize an unmarked route while the account's saved choice is unknown.
+export const restoringChoice = Object.freeze(choiceForOption({ ...automatic, encryptedOnly: true }));
 export function pairingOf(device) {
   const keys = [device.fingerprint, device.transport_public_key_b64];
   // Keep the old key on older issuers. Never carry it to a new generation.
@@ -26,8 +28,8 @@ export const onConnectionChoicesChanged = (listener) => {
 };
 
 // Upgrade only routes this client already had before boot. An empty record
-// marks the migration complete even on a new client. A later listing (e.g.
-// first hosted readiness) can never silently promote Automatic to HTTPS.
+// marks the migration complete even on a new client. Later listings can change
+// eligibility but never turn Automatic into a pin.
 async function previousListing(accountId, initial) {
   const [listing, policy] = await readCachedMany([DEVICES_ADDRESS, { ...DEVICES_ADDRESS, kind: "device-transport-policy" }]);
   if (policy?.value?.accountId === accountId) return rows(listing?.value);
@@ -52,6 +54,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   const initial = App.deviceTransportPolicy && App.deviceTransportPolicy.accountId !== accountId ? [] : App.devices;
   const writer = randomToken();
   let saved = new Map();
+  let loaded = false;
   let stop;
   let generation = 0;
   let latestRead;
@@ -69,7 +72,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   };
   const refresh = async (notify = true) => {
     const request = ++generation;
-    const value = (await readUiRecord(address))?.value;
+    const value = (await readUiRecord(address, { strict: true }))?.value;
     if (!current() || request !== generation) return;
     const next = new Map(rows(value).map((row) => [row.deviceId, row]));
     // Local changes are already handled by chooseDeviceTransport, which
@@ -81,11 +84,12 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       if (!current() || request !== generation) return;
     }
     saved = next;
+    loaded = true;
     if (notify) announce();
     notifyRemote(remote);
   };
   async function restore() {
-    const stored = await readUiRecord(address);
+    const stored = await readUiRecord(address, { strict: true });
     if (!stored && current()) {
       const migrated = await migrate(accountId, preferences, initial);
       await updateUiState(address, (value) => value ?? migrated, current);
@@ -112,6 +116,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   return {
     restore, close: () => stop?.(),
     forDevice(device) {
+      if (!loaded) return restoringChoice;
       const row = saved.get(device.id);
       return row?.pairing === pairingOf(device) ? row.choice ?? automatic : automatic;
     },

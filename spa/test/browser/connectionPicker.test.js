@@ -131,7 +131,7 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
         ...Array.from(row.querySelectorAll(".connection-option-detail > span"), (span) => span.textContent),
       ]));
       expect(cards).toEqual([
-        ["Automatic", "Tries available connections without creating a tunnel. Automatic can use this device’s existing tunnel. Cloudflare can read or change traffic sent through it."],
+        ["Automatic", "Tries available connections without creating a tunnel. Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through it."],
         ["Build WebRTC", "End-to-end encrypted", "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic."],
         ["Tailscale", origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
         ["Direct HTTPS", office.origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
@@ -387,7 +387,7 @@ it("reserves a tunnel only after confirmation and keeps Automatic selected", asy
     const setup = picker(page).getByRole("button", { name: "Set up Build HTTPS tunnel" });
     await setup.click();
     const dialog = page.getByRole("dialog", { name: "Set up Build HTTPS tunnel?" });
-    expect(await dialog.innerText()).toContain("Automatic can use this device’s existing tunnel. Cloudflare can read or change traffic sent through it.");
+    expect(await dialog.innerText()).toContain("Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through it.");
     expect(await dialog.innerText()).not.toContain("WebRTC may be disabled");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -471,5 +471,10 @@ it.each([false, true])("offers WebRTC alongside a working tunnel (desktop %s)", 
     expect(await dialog.innerText()).toContain("Cloudflare can read");
     await page.keyboard.press("Escape");
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
+    const toggle = picker(page).getByRole("switch", { name: "Only use end-to-end encrypted connections" });
+    expect(await toggle.isEnabled()).toBe(true);
+    await toggle.click();
+    await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
   }, { width: 760, height: 900 });
 }, 30_000);

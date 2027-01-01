@@ -446,3 +446,14 @@ it("holds one selected Direct address in the native client, across table order a
     expect(close).toHaveBeenCalledWith("handle");
   } finally { delete window.buildBridgeHttp; }
 });
+
+it("keeps HTTP out of the dial plan while the saved restriction is loading", async () => {
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, { id: "automatic", encryptedOnly: true });
+  resetHttpConnections();
+  const restoring = restoreHttpConnections();
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+  await restoring;
+  expect(read().encryptedOnly).toBe(true);
+});

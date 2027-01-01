@@ -247,7 +247,9 @@ export function mountHttpTransportControls(host, deviceId) {
       encryptedOnly: model.encryptedOnly === true,
     })).join(""));
     paintRecovery(context);
-    status.textContent = message || automaticHint(model);
+    // A failed dial may finish before a policy refresh rules the route out.
+    // Always explain the current block, even if an earlier attempt failed.
+    status.textContent = automaticHint(model) || message;
     terminal.textContent = terminalHints.get(cachedTerminalTransport(deviceId)) || "";
     terminal.hidden = !terminal.textContent;
     remove.hidden = !httpPreferenceFor(deviceId);

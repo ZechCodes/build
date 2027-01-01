@@ -281,9 +281,13 @@ it("switches Automatic to encrypted only before a new tunnel arrives and never p
     expect(await routeOption(page, "hosted").count()).toBe(0);
     const toggle = picker(page).getByRole("switch", { name: "Only use end-to-end encrypted connections" });
     expect(await toggle.getAttribute("aria-checked")).toBe("false");
+    // Settle an unsuccessful RTC dial before the new listing arrives. Its
+    // generic error must not cover the updated reason for being blocked.
+    await page.evaluate(() => { window.RTCPeerConnection = undefined; });
     await toggle.press("Space");
     await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
 
+    await picker(page).getByText("Couldn’t connect using this option. Try again.", { exact: true }).waitFor();
     await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [assigned] } }));
     await page.evaluate(() => window.__layoutModules.devices.readPresence());
     await routeOption(page, "hosted").getByText(assigned.transport.origin).waitFor();

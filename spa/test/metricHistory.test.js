@@ -93,6 +93,18 @@ describe("the history section", () => {
     expect(bridge.call).not.toHaveBeenCalled();
   });
 
+  it("explains drive sampling and gaps from cached history", async () => {
+    bridge.answers = false;
+    await hold({ reply: historyReply(), problem: "" });
+    mount();
+    await painted();
+    const caption = host().querySelector(".mh-drives");
+    expect(caption.hidden).toBe(false);
+    expect(caption.textContent).toContain("when someone views device usage");
+    expect(caption.textContent).toContain("if the bridge supports background readings, every 5 minutes while agents are working");
+    expect(caption.textContent).toContain("Gaps show periods without readings.");
+  });
+
   it("asks again when the bridge greets, and stops listening once gone", async () => {
     bridge.answers = false;
     mount();

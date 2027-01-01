@@ -36,7 +36,7 @@ const liveOperations = ["transcription_live_append", "transcription_live_cancel"
 const alertSnoozeOperations = ["alerts_snooze", "alerts_unsnooze"];
 const voiceServicesOperation = "voice_services_list";
 const expectedHash =
-  "2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede";
+  "eb8f372b0a79d33d35918bb748a42af539110beb6aac1d37383154a482792adc";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -52,12 +52,12 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 948,
-    sourceCommit: "5d161716802659bfbaa42c0f74fb0259d4692fbb",
-    sha256: "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85",
+    sourceTask: 2213,
+    sourceCommit: "e7268c72f34172e52e593d5f7b03a3d566cf7ec7",
+    sha256: "2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede",
   });
-  assert.equal(provenance.sourceTask, 2213);
-  assert.equal(provenance.sourceCommit, "e7268c72f34172e52e593d5f7b03a3d566cf7ec7");
+  assert.equal(provenance.sourceTask, 949);
+  assert.equal(provenance.sourceCommit, "3e3d4e07dce30c66df5dd7091649080f47bf68f9");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });

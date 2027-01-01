@@ -4,8 +4,8 @@
 use super::backpressure_tests::TestChannel;
 use super::binding::{fresh_token, BindProof, ClearCodec, Transcript};
 use super::*;
-use crate::carrier::testing::session_init;
-use crate::carrier::FrameHandler;
+use crate::carrier::testing::{client_request, session_init};
+use crate::carrier::{CarrierError, FrameHandler};
 use crate::relay::testing::RelayWire;
 use crate::timing::FrameClock;
 use crate::transport;
@@ -191,6 +191,60 @@ async fn a_terminal_session_from_an_unverified_wire_is_refused() {
         term.say(&page.begin("stranger")).await,
         Err("bind_begin_refused")
     );
+}
+
+/// An opening that once agreed to clear payloads takes no offer without them,
+/// whether or not it still holds the peer that agreed.
+#[test]
+fn a_sealed_offer_is_refused_once_clear_payloads_were_agreed() {
+    let (page, _key) = page();
+    let signaling = page.intake.sender_of(APP);
+    assert!(claimed(None, &signaling).unwrap().is_none());
+    assert!(claimed(Some(first_offer()), &signaling).unwrap().is_some());
+    assert!(matches!(
+        claimed(None, &signaling),
+        Err(RtcError::Refused(_))
+    ));
+}
+
+/// The same id opened again is another session, with another key: the peer its
+/// predecessor negotiated is not its to ride.
+#[tokio::test]
+async fn an_app_session_opened_again_cannot_ride_the_peer_before_it() {
+    let (mut page, _key) = page();
+    page.relay.close(APP);
+    open_on(&mut page.relay, &page.intake.clone(), APP);
+    let mut app = page.ride(ChannelRole::App);
+    assert_eq!(app.reader.opened(), Err("challenge_refused"));
+    assert!(app.outbound.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_terminal_start_naming_another_peer_is_refused() {
+    let (mut page, _key) = page();
+    open_on(&mut page.relay, &page.intake.clone(), "term-session");
+    let mut term = page.ride(ChannelRole::Term);
+    let mut begin = page.begin("term-session");
+    begin["peer_token"] = json!(fresh_token());
+    assert_eq!(term.say(&begin).await, Err("bind_begin_refused"));
+}
+
+/// The intake refuses sealed traffic for a clear wire on its own account, not
+/// only because that wire's reader never hands it any.
+#[tokio::test]
+async fn no_sealed_envelope_is_admitted_from_a_clear_wire() {
+    let (page, key) = page();
+    let riding = page.ride(ChannelRole::App);
+    let sealed = client_request(&key, APP, "data", json!({ "id": 1, "method": "ping" }));
+    assert!(matches!(
+        page.intake.accept(sealed, &riding.carrier).await,
+        Err(CarrierError::SealedOnClearChannel)
+    ));
+    let init = session_init(APP, page.intake.transport_public_key(), &key);
+    assert!(matches!(
+        page.intake.open(APP, &init, &riding.carrier),
+        Err(CarrierError::SealedOnClearChannel)
+    ));
 }
 
 /// A terminal that reattaches: the old binding carries until the new one is

@@ -198,4 +198,12 @@ async fn the_bridge_cannot_accept_what_no_client_asked_for() {
         payload_protocol: ClearPayloads::DtlsJson,
     };
     assert!(ends.wire.write(&ends.codec, &accepted).is_none());
+
+    let other = fresh_token();
+    let another_attempt = ServerMessage::Accepted {
+        attempt: &other,
+        payload_protocol: ClearPayloads::DtlsJson,
+    };
+    let ends = Ends::proven();
+    assert!(ends.wire.write(&ends.codec, &another_attempt).is_none());
 }

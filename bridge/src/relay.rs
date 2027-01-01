@@ -606,6 +606,12 @@ pub(crate) mod testing {
                     Ok(OutboundEnvelope::SessionAccept { .. })
                 )
         }
+
+        pub(crate) fn close(&self, session_id: &str) {
+            self.connection
+                .intake
+                .close_session(session_id, &self.connection.carrier);
+        }
     }
 }
 

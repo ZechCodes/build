@@ -104,9 +104,13 @@ impl Pins<'_> {
             })
             .collect::<Result<Vec<_>>>()?;
         for chunk in missing.chunks(128) {
+            // Unpacking into the source refreshes existing loose objects.
+            // A local clone may share those inodes with the staged checkout.
             let mut args = vec![
                 "-c".as_ref(),
                 "protocol.version=2".as_ref(),
+                "-c".as_ref(),
+                "fetch.unpackLimit=1".as_ref(),
                 "fetch".as_ref(),
                 "--no-tags".as_ref(),
                 "--no-write-fetch-head".as_ref(),

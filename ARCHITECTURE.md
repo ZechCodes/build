@@ -6348,7 +6348,9 @@ deletion checks the source guard before and after removal.
 The saved clone metadata includes origin, branches, index, reflogs and local
 Git config. The journal pins the linked checkout's expected commit and the
 private clone's local refs, local reflogs, and recoverable `ORIG_HEAD` under
-transaction-owned source refs. Those refs survive ordinary branch deletion
+transaction-owned source refs. Pin fetches keep incoming objects packed
+so loose objects hard-linked to the staged clone keep their timestamps.
+Those refs survive ordinary branch deletion
 and Git garbage collection. Build releases them after rollback or completed
 resume. Remote-tracking refs and their reflogs are caches. After committing a
 private restore, Build rebuilds these refs from the source's local copies and

@@ -59,9 +59,9 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     assert_workspace_summary_paused(&mut app, &id, &repositories, &cached_summary);
 
     let deletion = app.handle(req("workspace.delete", params.clone()));
-    assert_eq!(deletion["error"]["code"], "locked", "{deletion}");
+    assert_eq!(deletion["error_code"], "locked", "{deletion}");
     assert_eq!(
-        deletion["error"]["message"],
+        deletion["error"],
         "Resume the workspace before deleting it."
     );
 

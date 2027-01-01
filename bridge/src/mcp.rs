@@ -1517,7 +1517,7 @@ impl DoneServer {
                             "type": "object",
                             "description": "Who gets it, and where the work runs. Pass null to unassign.",
                             "properties": {
-                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"] },
+                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"], "description": "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent." },
                                 "agent_id": { "type": "string", "description": "With kind=agent. An agent of your project; one outside it is refused." },
                                 "workspace_id": { "type": "string", "description": "With kind=new_agent: the workspace the new agent works in." },
                                 "name": { "type": "string", "description": "With kind=new_workspace, the WORKSPACE name. The task's title when omitted." },
@@ -1868,7 +1868,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_workspace",
-                "description": "Use a new workspace for work that changes files and needs its own branch. Don't create a workspace just to review. Reuse an idle agent if it fits the work. A new workspace checks out every project source. This is how a separate checkout is obtained in Build — never `git worktree add`, never a manual clone or copy of the folder you are standing in, because a checkout Build did not cut is one nobody can see, review or clean up. It is made the way the project is configured (a git worktree, or a copy-on-write clone) unless you say otherwise, cut in your project — there is nothing to name — and nobody is working in it until you add an agent.",
+                "description": "Use a new workspace for work that changes files and needs its own branch. Don't create a workspace just to review. A new workspace checks out every project source. This is how a separate checkout is obtained in Build — never `git worktree add`, never a manual clone or copy of the folder you are standing in, because a checkout Build did not cut is one nobody can see, review or clean up. It is made the way the project is configured (a git worktree, or a copy-on-write clone) unless you say otherwise, cut in your project — there is nothing to name — and nobody is working in it until you add an agent.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1880,7 +1880,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_workspace_agent",
-                "description": "Use an agent in the existing workspace to help with its work. Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes. Reuse an idle agent if it fits the work. The new agent gets its own conversation. The workspace gets a conversation of its own if it has none yet. The agent starts receiving work when you message it or assign it a task. The agent starts muted unless you pass `level`.",
+                "description": "Use an agent in the existing workspace to help with its work. The new agent gets its own conversation. The workspace gets a conversation of its own if it has none yet. The agent starts receiving work when you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1971,7 +1971,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_project_agent",
-                "description": "Default to a project agent for work that changes no files. This includes reviews, research, planning, and answering questions. Reuse an idle agent if it fits the work. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
+                "description": "Default to a project agent for work that changes no files. This includes reviews, research, planning, and answering questions. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -4919,6 +4919,13 @@ mod tests {
         for owner in ["agent-01H", "project-01H"] {
             let tools = DoneServer::for_owner(owner).tools();
             let tools = tools.as_array().unwrap();
+            let named = |name| tools.iter().find(|tool| tool["name"] == name).unwrap();
+            let kind = &named("assign_task")["inputSchema"]["properties"]["assignee"]["properties"]
+                ["kind"]["description"];
+            assert_eq!(
+                kind,
+                "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent.",
+            );
             for (name, guidance) in [
                 (
                     "assign_task",
@@ -4949,6 +4956,7 @@ mod tests {
                     "open_review",
                     &[
                         "Don't create a workspace just to review.",
+                        "If no project agent is idle, add one first with `add_project_agent`.",
                         "Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes.",
                     ],
                 ),
@@ -4957,8 +4965,12 @@ mod tests {
                     &["Uncommitted changes are outside the snapshot."],
                 ),
             ] {
-                let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
-                let description = tool["description"].as_str().unwrap();
+                let description = named(name)["description"].as_str().unwrap();
+                assert_eq!(
+                    description.contains("Reuse an idle agent if it fits the work."),
+                    name == "assign_task",
+                    "{owner} {name}",
+                );
                 for sentence in guidance {
                     assert!(description.contains(sentence), "{owner} {name} should say {sentence:?}");
                 }

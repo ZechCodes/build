@@ -1,6 +1,8 @@
 Reuse an idle agent if it fits the work.
 
 Use a new workspace for work that changes files and needs its own branch.
+Run independent work in parallel in separate workspaces. Each piece must need
+none of your uncommitted changes and touch none of the same files.
 Call `create_workspace` or assign the task with `new_workspace`. Use an agent
 in the existing workspace to help with its work. Call `add_workspace_agent`
 or assign the task with `new_agent`.

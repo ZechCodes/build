@@ -1423,6 +1423,8 @@ mod tests {
                 "Anything beyond a quick question or a one-line correction gets a task",
                 "a brief sent as a message is a brief only its reader has",
                 "Reuse an idle agent if it fits the work.",
+                "Run independent work in parallel in separate workspaces.",
+                "Each piece must need none of your uncommitted changes and touch none of the same files.",
                 "Use an agent in the existing workspace to help with its work.",
                 "Default to a project agent for work that changes no files.",
                 "Don't create a workspace just to review.",

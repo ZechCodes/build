@@ -8394,7 +8394,7 @@ to the task that carries the ask.
 
 The coordinator, project workers, and coding agents share
 `bridge/templates/notes/agent_placement.md`. A cold workspace delivery also
-carries it. Reuse an idle agent if it fits the work. Use a new workspace for
+carries it. Use a new workspace for
 work that changes files and needs its own branch. Use an agent in the existing
 workspace to help with its work. Default to a project agent for work that
 changes no files. Choose a project worker for edits only when the work calls

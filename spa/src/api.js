@@ -95,7 +95,13 @@ export async function fetchIceServers(deviceId, { turnRenewal = false, signal } 
   const path = rtcMintUrl("/api/rtc/ice-servers", deviceId);
   const negotiate = Boolean(turnRenewal && deviceId);
   const response = await fetch(negotiate ? path + "&turn_renewal=1" : path, { method: "POST", signal });
-  if (!response.ok) throw Object.assign(new Error("could not mint ICE servers"), { status: response.status });
+  if (!response.ok) {
+    // An intermediary can return its own login page or deny a request.
+    // Only the mint endpoint marks a refusal of this sign-in.
+    const rtcAccessRefused = negotiate && [401, 403].includes(response.status)
+      && !response.redirected && response.headers?.get("X-Build-RTC-Access") === "refused";
+    throw Object.assign(new Error("could not mint ICE servers"), { status: response.status, rtcAccessRefused });
+  }
   const grant = await response.json();
   signal?.throwIfAborted();
   showNotice(grant.turn_notice);

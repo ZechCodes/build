@@ -2874,9 +2874,18 @@ describe("renewable TURN logins", () => {
     resolved.close();
   });
 
+  it.each([401, 403])("keeps the peer and retries on a proxy %i", async (status) => {
+    const { peer, resolved, fetchIceServers } = await renewable();
+    fetchIceServers.mockRejectedValueOnce({ status });
+    await vi.advanceTimersByTimeAsync(480000);
+    expect(peer.closed).toBe(false);
+    expect(fetchIceServers).toHaveBeenCalledTimes(3);
+    resolved.close();
+  });
+
   it.each([
-    ["sign-out", () => Promise.reject({ status: 401 })],
-    ["membership revoked", () => Promise.reject({ status: 403 })],
+    ["sign-out", () => Promise.reject({ status: 401, rtcAccessRefused: true })],
+    ["membership revoked", () => Promise.reject({ status: 403, rtcAccessRefused: true })],
     ["new sign-in", async () => ({ ...grant(2), rtc_session_id: "72e4716e-fc26-4356-aa2d-7342c843f21e" })],
     ["TURN withheld", async () => ({ iceServers: SERVERS, rtc_session_id: sessionId })],
   ])("ends the relayed peer promptly when access ends (%s)", async (_, refusal) => {

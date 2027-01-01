@@ -2,9 +2,9 @@
 // A legacy ICE array is valid only before this peer commits to a handle.
 function validateLogin(id, ttl, expectedId) {
   if (expectedId && !id) throw new Error("Issuer no longer supports renewal");
-  if (expectedId && id !== expectedId) throw Object.assign(new Error("RTC sign-in changed"), { status: 401 });
   if (ttl !== undefined && (ttl !== 600 || !id)) throw new Error("Invalid renewable TURN login");
   if (id !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) throw new Error("Invalid RTC sign-in");
+  if (expectedId && id !== expectedId) throw Object.assign(new Error("RTC sign-in changed"), { rtcAccessRefused: true });
 }
 
 export async function readIceLogin(fetchServers, expectedId, signal) {
@@ -21,7 +21,7 @@ export async function readIceLogin(fetchServers, expectedId, signal) {
 
 const hasTurn = ({ urls }) => [urls].flat().some((url) => /^turns?:/i.test(url));
 
-export const accessRefused = (error) => [401, 403].includes(error?.status);
+export const accessRefused = (error) => error?.rtcAccessRefused === true;
 
 // The initial dial and recovery can use STUN alone. During maintenance a
 // transient STUN-only answer should leave the current allocation untouched.

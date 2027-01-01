@@ -83,7 +83,9 @@ def test_unavailable_attribution_does_not_issue_untracked_short_logins(account, 
 
 @pytest.mark.parametrize("target", ["", "malformed", str(uuid4())])
 def test_explicit_authority_required_for_new_mints(account, provider, target):
-    assert issue(account, device_id=target).status_code == 403
+    response = issue(account, device_id=target)
+    assert response.status_code == 403
+    assert response.headers.get("x-build-rtc-access") == "refused"
     assert not rows(account)
 
 
@@ -125,7 +127,12 @@ def test_direct_session_refusal_is_signin_scoped_even_with_no_key(account, monke
     check(account, session, False)
     check(account, second, True)
     restore(client, first)
-    assert issue(account).status_code == 401
+    response = issue(account)
+    assert response.status_code == 401
+    assert response.headers.get("x-build-rtc-access") == "refused"
+    client.cookies.clear()
+    assert issue(account).headers.get("x-build-rtc-access") == "refused"
+    assert "x-build-rtc-access" not in issue(account, turn_renewal="0").headers
 
 
 def test_desktop_session_follows_refresh_but_never_other_signins(account, provider):

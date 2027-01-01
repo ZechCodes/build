@@ -313,14 +313,15 @@ mod tests {
         };
         assert_eq!(
             quiet_workspaces(&[locked, finished, only_locked], &policy),
-            "3 workspaces have had no activity for 24 hours or more. This is Build's daily report. \
-             Each automatic suspension appears once. Other quiet workspaces can appear again \
-             on later days. This message is from Build, not from the user.\n\n\
+            "3 workspaces have had no activity for 24 hours or more. This is Build's daily report \
+             for the Project Builder. Each automatic suspension appears once. Other quiet \
+             workspaces can appear again on later days. This message is from Build, not from the user.\n\n\
              - alpha (ws-alpha): #1 Quiet work (Done). Branch task/1; 0 uncommitted files, 0 \
              unpushed commits, 2 behind. 1.5 MB on disk. Last activity 2025-09-20T04:00:00Z. \
              reclaimable: reclaim_workspace removes it.\n\n\
              Locked by the user against removal. These workspaces can suspend while keeping \
-             their lock. Leave the lock in place:\n\
+             their lock. Do not reclaim these or ask the user to unlock them; evaluate whether \
+             the user should be reminded about one:\n\
              - beta (ws-beta): no linked task. Branch none; 3 uncommitted files, 1 unpushed \
              commits, 0 behind. unmeasured on disk, 2.0 KB of build output dropped. Last \
              activity unknown. kept because the user locked it; also held: it has commits no \
@@ -362,7 +363,7 @@ mod tests {
             "{digest}"
         );
         assert!(digest.contains(
-            "earlier days. This message is from Build, not from the user.\n\nLocked by the user"
+            "later days. This message is from Build, not from the user.\n\nLocked by the user"
         ));
         assert!(
             digest.ends_with("Leave the workspace alone while you wait."),

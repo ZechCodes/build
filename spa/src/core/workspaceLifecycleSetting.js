@@ -54,7 +54,7 @@ const pinnedSentence = (pinned, setting) => (pinned ? `${PINNED_BY[setting]} set
 export function workspaceLifecyclePanelHtml() {
   return `<div class="panel" data-workspace-lifecycle-setting>
       <h3>${ICON_WORKSPACE}Quiet workspaces</h3>
-      <div class="dim" style="font-size:13px;margin-bottom:10px">A workspace with no agent turn, commit or file change for this long is quiet. The daily check sends the project agent a report.</div>
+      <div class="dim" style="font-size:13px;margin-bottom:10px">A workspace with no agent turn, commit or file change for this long is quiet. The daily check sends the Project Builder a report.</div>
       <div data-lifecycle-controls>
         <label class="field-row" style="display:flex;gap:8px;align-items:center">
           <span>Quiet after</span>

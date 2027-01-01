@@ -1243,7 +1243,10 @@ impl CommentResumeFixture {
             !self.workspace.directories[0].path.exists(),
             "the sender doesn't wait for resume"
         );
-        posted["result"]["task"]["timeline"]
+        let details = self
+            .app
+            .handle(req("tasks.get", json!({ "task_id": self.task })));
+        details["result"]["timeline"]
             .as_array()
             .expect("task timeline")
             .iter()

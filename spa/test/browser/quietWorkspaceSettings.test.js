@@ -48,6 +48,7 @@ it.each(widths)("paints and saves machine-wide quiet workspace settings at %i px
     await expect.poll(() => quietAfter.inputValue()).toBe("24");
     expect(await automatic.isChecked()).toBe(true);
     expect(await time.inputValue()).toBe("09:00");
+    expect(await panel.getByText("The daily check sends the Project Builder a report.", { exact: false }).isVisible()).toBe(true);
     expect(await panel.getByText("This machine’s local time.").isVisible()).toBe(true);
     for (const control of [automatic, time, quietAfter]) {
       const bounds = await control.boundingBox();

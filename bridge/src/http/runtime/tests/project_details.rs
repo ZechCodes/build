@@ -688,7 +688,8 @@ async fn v2_task_history_reads_while_the_app_lock_is_held() {
 
 #[tokio::test]
 async fn v2_task_history_continues_within_the_first_page_after_an_append() {
-    let fixture = Fixture::with_tasks(1).await;
+    let fixture =
+        Fixture::with_task_data(1, |tasks| tasks[0].status = "ready".into(), |_, _, _| {}).await;
     let task_id = first_v2_task(&fixture).await;
     let root = fixture._root.path().join("store");
     let store = crate::store::Store::new(&root).unwrap();

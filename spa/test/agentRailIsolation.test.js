@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange, forceCloseDatabase } from "fake-indexeddb";
-import { painted } from "./waits.js";
+import { called, painted, waitForStep } from "./waits.js";
 import { applySettings } from "./composerSettingsControl.js";
 
 globalThis.indexedDB = new IDBFactory();
@@ -491,19 +491,24 @@ describe("agent rail chat ownership", () => {
     bridgeAnswersWith(call);
     await mountBranch();
 
-    addBubble().click();
-    await flush();
+    const add = await waitForStep("the add-agent button", painted(addBubble, host()));
+    add.click();
+    await waitForStep("the new agent chooser and composer", painted((root) =>
+      root.querySelector(".rail-newagent .rail-harness-choice.chosen:not(:disabled)") && input() && !input().disabled, host()));
     writeDraft("create another agent");
     host().querySelector("#railsend").click();
-    await flush();
+    await waitForStep("agent.add", called(call, () => Boolean(resolveAdd)));
     bubble("agent-b").click();
-    await flush();
+    await waitForStep("agent B's composer", painted(() =>
+      bubble("agent-b")?.classList.contains("active") && input() && !input().disabled, host()));
     writeDraft("agent B stays here");
     const selectedInput = input();
     selectedInput.focus();
 
     resolveAdd({ entity_id: "run-1", agent: agent("created-agent", 3) });
-    await flush();
+    // The new bubble is rekeyed before the first post and the call that wakes its agent.
+    await waitForStep("agent.start for created-agent", called(call, () =>
+      calls.some(({ method, params }) => method === "agent.start" && params.agent_id === "created-agent")));
 
     expect(input()).toBe(selectedInput);
     expect(document.activeElement).toBe(selectedInput);

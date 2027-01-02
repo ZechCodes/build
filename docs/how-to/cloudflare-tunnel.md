@@ -2,13 +2,19 @@
 
 Reach a paired computer at your own HTTPS address when your network blocks WebRTC.
 
-WebRTC is the default. It encrypts traffic end to end and needs no tunnel.
+WebRTC encrypts traffic end to end and needs no tunnel.
 Cloudflare tunnels encrypt traffic in transit, but TLS terminates at
 Cloudflare’s edge, not at your Build bridge. A separate encrypted
 connection carries traffic to your computer.
 
-For **Hosted HTTPS**, the Build team has to turn on tunnel access for your
-account. The bridge then manages the tunnel for you.
+During the invite-only alpha, each account can use up to three Build tunnels. This limit applies to the alpha only and may change.
+
+Pairing a computer doesn’t create a tunnel. On a Linux computer running
+the bridge, open **Connection** in its settings and choose **Set up Build
+HTTPS tunnel**. The bridge manages it for you. Automatic can use a ready
+Build tunnel. Macs can use WebRTC, Tailscale or a personal tunnel.
+
+The steps below are for a personal tunnel you manage yourself.
 
 ## Before you start
 
@@ -68,7 +74,7 @@ tls="$HOME/.config/build-tls"
 
 The CLI calls this listener Direct HTTPS. Cloudflare tunnels encrypt traffic
 in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
-The paired issuer receives the address. Automatic skips tunnels. Choose this address
+The paired issuer receives the address. Automatic skips personal tunnels. Choose this address
 explicitly, and never pass `--direct-termination` for a Cloudflare tunnel.
 If `connections help` lists that flag, each listener can use a separate
 bind alongside a hosted tunnel. Older versions have one slot and can
@@ -103,7 +109,7 @@ one address, you can also add it by URL.
 
 1. Press the ring at the bottom right. Open **App settings** → **Devices & keys** → **Add by URL…**.
 2. Enter `https://bridge.example.com` and press **Verify address**. The page may reload. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**.
-3. Press **Settings…** beside the computer, then **Connection**. Look for **HTTPS and live updates**. Change a task from another device and watch for the change without refreshing. Try a terminal and a file upload.
+3. Press **Settings…** beside the computer, then **Connection**. Check that your hostname is selected. Change a task from another device and watch for the change without refreshing. Try a terminal and a file upload.
 
 ## Renew the bridge certificate
 
@@ -126,7 +132,7 @@ bridge can serve the previous chain only while it remains valid.
 
 ## Remove the tunnel
 
-1. In **Devices & keys**, open the computer’s **Settings…** → **Connection**. Select **WebRTC** under **Views and actions**, then press **Remove HTTPS address**.
+1. In **Devices & keys**, open the computer’s **Settings…** → **Connection**. Choose **Build WebRTC** and check that a task opens. If you added this address by URL, press **Remove saved HTTPS address**.
 2. In Cloudflare, remove the published route and its DNS record. If you installed the connector service just for this tunnel, run `sudo cloudflared service uninstall` on the computer. Delete the unused tunnel in Cloudflare.
 3. On the bridge machine, find the ID with `build-bridge connections list`. Run `build-bridge connections disable ID --confirm-last-route` to stop the listener, or `build-bridge connections remove ID --confirm-last-route` to forget the address too. Removing environment variables leaves the saved listener unchanged.
 4. Check `build-bridge connections list` for a disabled or removed address and open a task over WebRTC.

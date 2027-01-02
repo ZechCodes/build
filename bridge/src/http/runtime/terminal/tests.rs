@@ -812,6 +812,69 @@ async fn application_event_renewal_read_scope_loss_retires_the_socket() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn application_event_full_opening_is_retryable_and_keeps_its_socket() {
+    let server = Server::start(fake_handler()).await;
+    let opening = server.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (handle, mut stream) = TestEventStream::open(&server, session, false).await;
+    let sessions = server.state.execution.sessions();
+    let authority = server.verifier.verify("writer", None).await.unwrap();
+    let mut retained = Vec::new();
+    for _ in 0..32 {
+        let (_, held) = sessions
+            .resume_with_request_authority(authority.caller(), session)
+            .unwrap();
+        retained.push(held);
+    }
+    for (method, path) in [("POST", "/v2/event-tickets"), ("PUT", "/v2/session/client")] {
+        let (code, refusal) = server
+            .json_with_binding(method, path, "writer", session, Some(&handle), json!({}))
+            .await;
+        assert_eq!(code, 429, "{refusal}");
+        assert_eq!(refusal["retryable"], true);
+    }
+    let (code, _) = server
+        .json_with_binding(
+            "POST",
+            "/v2/event-tickets",
+            "event-family-b",
+            session,
+            Some(&handle),
+            json!({}),
+        )
+        .await;
+    assert_eq!(code, 401);
+    drop(retained.pop());
+    let (code, registered) = server
+        .json_with_binding(
+            "PUT",
+            "/v2/session/client",
+            "writer",
+            session,
+            Some(&handle),
+            json!({}),
+        )
+        .await;
+    assert_eq!(code, 200, "{registered}");
+    assert_eq!(registered["binding"], handle);
+    let TestEventStream::Socket(socket) = &mut stream else {
+        panic!("expected WebSocket");
+    };
+    socket
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            r#"{"type":"ping","nonce":"still-live"}"#.into(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        stream.next().await,
+        json!({"type":"pong","nonce":"still-live"})
+    );
+    drop(stream);
+    server.stop().await;
+}
+
 enum TestEventStream {
     Socket(Box<Client>),
     Sse(reqwest::Response, Vec<u8>),

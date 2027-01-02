@@ -1,9 +1,10 @@
 // The exact counters use indexed relation scans. Only the first 50 related
-// tasks (by number) need state projection or prerequisite checks.
+// tasks need state projection or prerequisite checks.
 const STATE_LIMIT: usize = 50;
 
+/// Unfinished first, so the cap cuts done tasks, which `done` still counts.
 pub(super) fn subtasks(source: &str) -> String {
-    row(source, "c.number", "'status',state")
+    row(source, "c.status='done',c.number", "'status',state")
 }
 
 /// Apply each relationship update and omit the container once its last row clears.

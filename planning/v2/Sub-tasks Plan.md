@@ -214,9 +214,12 @@ list. The existing parent link row still renders.
 ### 3.3 Progress
 
 1. Board cards, Dashboard rows and task details show `done/total` and up to
-   50 dashes, with a single `+N` mark for additional tasks. The rows show
+   50 dashes, with a single `+N` mark for additional tasks. A sub-task row too
+   long for one line takes one each for done, under way and waiting, each with
+   its own `+N`. The rows show
    required direct sub-tasks, dependents and prerequisites in that order
-   when present. The bridge sends exact counts and at most 50 states per row.
+   when present. The bridge sends exact counts and at most 50 states per row,
+   unfinished sub-tasks first.
    Grey dashes fill unavailable states.
    Review stages and attention still have their own callouts.
 2. **The parent's column stays manual.** When a write takes the last open

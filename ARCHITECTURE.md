@@ -3184,7 +3184,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.44.0 advertises `tasks.relationshipProgress`. Task summaries, task
   details and synced task rows carry optional `progress` with exact done/total
   counts and up to 50 states each for required direct sub-tasks, dependents and
-  prerequisites. A task In review is sent as `in_progress`, as it is under way.
+  prerequisites. Sub-task states put unfinished tasks first, then go by number;
+  the other rows go by number. A task In review is sent as `in_progress`, as it is under way.
   The bridge refreshes related rows on graph and status writes
   in the same transaction and omits progress when no row has members. The SPA
   paints from the cached row and draws one dash per state (see Task progress
@@ -10917,10 +10918,14 @@ Words written beside a staged secret are never sent without it.
   Under way pulses red for a prerequisite and amber in the other rows, not
   started is red or grey, and a status the cache does not know is a dim grey.
   With reduced motion an under-way dash is hollow instead of pulsing, and
-  `taskProgressPulse.js` keeps every dash in step. The layout is all in
-  `styles/taskProgress.css`: a grid lines the columns up down the rows, the
-  label never shrinks, and container queries hide the dashes that would be
-  narrower than 4px and count them, with any beyond the wire's 50, in one `+N`.
+  `taskProgressPulse.js` keeps every dash in step. A Tasks row too long for one
+  line takes one each for done, under way and waiting (#1069); the other rows
+  stay on one. The renderer writes those groups with exact totals, whatever the
+  width: done comes from the count, and an unfinished task the states leave out
+  waits as unknown. The layout is all in `styles/taskProgress.css`: a grid lines
+  the columns up down the rows, the label never shrinks, and arithmetic on the
+  container's width decides whether the groups share a line, how many 4px dashes
+  each shows and what its `+N` counts. Nothing is measured in script.
 - **Sub-tasks on the task page and the Later section** (#1228, #1433). The
   task page holds one Sub-tasks strip (`taskSubtasksPage.js`, markup in
   `taskSubtaskSectionRender.js`). Its first line shows progress and Show all.

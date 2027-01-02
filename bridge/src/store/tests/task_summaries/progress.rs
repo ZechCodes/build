@@ -69,6 +69,43 @@ fn compact_progress_keeps_exact_totals_and_caps_states_in_task_order() {
 }
 
 #[test]
+fn compact_progress_sends_unfinished_subtasks_first_and_refreshes_rows_saved_in_number_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let parent = store.create_tracker_task(draft("parent"), &[]).unwrap();
+    let child = |status: &str| {
+        let mut child = draft("child");
+        child.links.parent_task_id = Some(parent.id.clone());
+        let mut child = store.create_tracker_task(child, &[]).unwrap();
+        child.status = status.into();
+        store.save_tracker_task_activity(&child, &[], &[]).unwrap();
+    };
+    for _ in 0..58 {
+        child("done");
+    }
+    child("open");
+    child("in_progress");
+    let mut expected = vec![json!({"status":"open"}), json!({"status":"in_progress"})];
+    expected.resize(50, json!({"status":"done"}));
+    let expected = json!({"done":58,"total":60,"states":expected});
+    assert_eq!(progress(&store, &parent)["subtasks"], expected);
+
+    // A row an older build saved, under that build's projection definition.
+    store
+        .connection()
+        .execute_batch(
+            "UPDATE tracker_task_summaries SET record=json_remove(record,'$.progress.subtasks.states[0]','$.progress.subtasks.states[0]');
+             UPDATE meta SET value='number-order' WHERE key='task_summary_v1_definition';
+             UPDATE meta SET value='number-order:' || (SELECT schema_version FROM pragma_schema_version) WHERE key='task_summary_v1_ready';",
+        )
+        .unwrap();
+    assert_ne!(progress(&store, &parent)["subtasks"], expected);
+    drop(store);
+    let store = Store::new(dir.path()).unwrap();
+    assert_eq!(progress(&store, &parent)["subtasks"], expected);
+}
+
+#[test]
 fn compact_progress_refreshes_prerequisites_and_their_other_dependents_on_graph_changes() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();

@@ -12,6 +12,9 @@ const render = (one, asks = 0) => {
 };
 const parent = (over = {}) => task({ id: "p-1", number: 1, title: "the ask", ...over });
 
+const linesOf = (bar) => [...bar.querySelectorAll(".task-progress-line")].map((line) => ({
+  count: line.style.getPropertyValue("--line-total"), drawn: line.style.getPropertyValue("--line-drawn"), states: dashStates(line),
+}));
 const dashStates = (row) => [...row.querySelectorAll("[data-progress-state]")].map((dash) => dash.dataset.progressState);
 
 describe("a parent’s progress", () => {
@@ -111,7 +114,8 @@ it("uses older counts with grey dashes when state lists are absent", () => {
   const drawn = render(parent({ subtasks: counts(), dependencies: { blocks_count: 2, waiting_on_count: 1 } }));
   expect([...drawn.querySelectorAll(".task-progress-count")].map((counter) => counter.textContent))
     .toEqual(["0/1", "3/5", "0/2"]);
-  expect(dashStates(drawn)).toEqual(Array(8).fill("unknown"));
+  // A sub-task count says how many are done, so only what is left is unknown.
+  expect(dashStates(drawn)).toEqual(["unknown", "done", "done", "done", ...Array(4).fill("unknown")]);
 });
 
 it.each([
@@ -125,13 +129,42 @@ it.each([
   expect(bar.getAttribute("aria-valuemax")).toBe("63");
   expect(bar.getAttribute("aria-valuenow")).toBe(done);
   expect(dashStates(bar)).toEqual(Array(50).fill(state));
-  // The stylesheet counts what is left out, from the total and the dashes drawn.
-  expect(bar.style.getPropertyValue("--progress-total")).toBe("63");
-  expect(bar.querySelector(".task-progress-overflow").hasAttribute("data-past-limit")).toBe(true);
+  // The stylesheet counts what is left out, from the line's total and its dashes.
+  expect(linesOf(bar)).toEqual([{ count: "63", drawn: "50", states: Array(50).fill(state) }]);
 });
 
-it("marks no overflow of its own at exactly the dash limit", () => {
-  const bar = render(parent({ progress: { subtasks: progressOf(Array(50).fill("open")) } })).querySelector("[role=progressbar]");
-  expect(dashStates(bar)).toHaveLength(50);
-  expect(bar.querySelector("[data-past-limit]")).toBeNull();
+describe("the sub-task row's lines", () => {
+  const states = (counts) => Object.entries(counts).flatMap(([status, number]) => Array(number).fill({ status }));
+  const linesFor = (subtasks) => linesOf(render(parent({ progress: { subtasks } })).querySelector("[role=progressbar]"));
+  const shape = (lines) => lines.map(({ count, states: drawn }) => [Number(count), [...new Set(drawn)]]);
+
+  it.each([
+    ["58 of 60, two in progress", { done: 58, total: 60, states: states({ in_progress: 2, done: 48 }) },
+      [[58, ["done"]], [2, ["under-way"]]]],
+    ["a mix of all three", { done: 3, total: 9, states: states({ open: 2, done: 3, in_review: 1, in_progress: 3 }) },
+      [[3, ["done"]], [4, ["under-way"]], [2, ["not-started"]]]],
+    ["only waiting", { done: 0, total: 40, states: states({ open: 40 }) }, [[40, ["not-started"]]]],
+    ["more unfinished tasks than the wire's states", { done: 4, total: 74, states: states({ in_progress: 10, open: 40 }) },
+      [[4, ["done"]], [10, ["under-way"]], [60, ["not-started", "unknown"]]]],
+    ["an older bridge that cut the unfinished tasks", { done: 58, total: 60, states: states({ done: 50 }) },
+      [[58, ["done"]], [2, ["unknown"]]]],
+    ["a status this app does not know", { done: 1, total: 3, states: states({ paused: 1, done: 1, in_progress: 1 }) },
+      [[1, ["done"]], [1, ["under-way"]], [1, ["unknown"]]]],
+    ["more states than the exact counts allow", { done: 2, total: 3, states: states({ in_progress: 2, open: 2 }) },
+      [[2, ["done"]], [1, ["under-way"]]]],
+  ])("split %s by status with exact counts", (_case, subtasks, expected) => {
+    expect(shape(linesFor(subtasks))).toEqual(expected);
+  });
+
+  it("draw a bounded number of dashes and keep the exact count", () => {
+    expect(linesFor({ done: 950, total: 999, states: states({ open: 49 }) }).map(({ count, drawn }) => [count, drawn]))
+      .toEqual([["950", "200"], ["49", "49"]]);
+  });
+
+  it("stay one progress bar, while the other rows stay one line", () => {
+    const mixed = { done: 1, total: 3, states: states({ done: 1, in_progress: 1, open: 1 }) };
+    const rows = rowsOf(render(parent({ progress: { subtasks: mixed, blockers: mixed, dependents: mixed } })));
+    expect(rows.map((row) => row.querySelectorAll("[role=progressbar]").length)).toEqual([1, 1, 1]);
+    expect(rows.map((row) => row.querySelectorAll(".task-progress-line").length)).toEqual([1, 3, 1]);
+  });
 });

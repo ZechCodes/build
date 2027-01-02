@@ -1,3 +1,4 @@
+import { REQUEST_V2, TASK_LIST_V2, readTaskListV2, taskListV2Request } from "./taskListV2.js";
 // The app's E2EE session, as everything above the wire holds it.
 //
 // Three primitives and nothing else: a `Rendezvous` mints the session and hands
@@ -127,6 +128,31 @@ function createGreetingGate() {
   };
 }
 
+function resourceGreeting(method, params, carrier) {
+  return method === "session.hello" && typeof carrier?.sendFrame === "function"
+    ? { ...params, resource_protocol: REQUEST_V2, application_events: "v2.events", changed_data: true } : params;
+}
+
+function rtcApplicationStream(greeting, carrier, active, rpc) {
+  const hello = greeting.application_events;
+  if (hello?.type !== "hello" || typeof hello.binding !== "string" || typeof hello.database_id !== "string" || !carrier?.sendFrame) return null;
+  let registered;
+  const request = (path, method, body, options = {}) => {
+    if (!active()) return Promise.reject(new Error("The application binding ended"));
+    const headers = { "x-build-subscription": hello.binding };
+    if (options.createOnly) headers["if-none-match"] = "*";
+    return rpc.call("application events", {}, { carrier, resource: { path, method, body, headers }, signal: options.signal, timeoutMs: 12000 });
+  };
+  return {
+    binding: hello.binding, databaseId: hello.database_id, carriedData: hello.changed_data === true,
+    async request(path, method, body, options) {
+      registered ||= request("/v2/session/client", "PUT", {}).catch((error) => { registered = null; throw error; });
+      await registered;
+      return request(path, method, body, options);
+    },
+  };
+}
+
 const beforeGreeting = (method) => method === "session.hello" || method === "ping" || isSignaling(method);
 
 /**
@@ -156,6 +182,9 @@ export async function openSession({
   /** The API adapter the last greeting selected (wire spec step 2.5), or
    *  null before one has, and for a bridge no adapter here speaks to. */
   let adapter = null;
+  let resourceV2 = false;
+  let watchStream = null;
+  const taskListV2 = () => resourceV2 && typeof carrierSwitch.active()?.sendFrame === "function";
   const greetingGate = createGreetingGate();
   /** This session's lease on the rendezvous, while one is open. */
   let signaling = null;
@@ -263,7 +292,10 @@ export async function openSession({
     // every other RPC retains the ordinary browser deadline.
     const defaultTimeoutMs = method === "workspace.get" ? null : DEFAULT_RPC_TIMEOUT_MS;
     const { timeoutMs = defaultTimeoutMs, ...wireOptions } = callOptions(options);
-    const pending = rpc.call(method, params, { ...wireOptions, timeoutMs, carrier: carrierSwitch.wireFor(method) });
+    const resource = taskListV2Request(method, params, taskListV2());
+    const wireParams = resourceGreeting(method, params, carrierSwitch.active());
+    const pending = rpc.call(method, wireParams, { ...wireOptions, resource, timeoutMs, carrier: carrierSwitch.wireFor(method) })
+      .then((answer) => resource ? readTaskListV2(method, params, answer) : answer);
     // Signaling rides the rendezvous, so its deadline says nothing about the
     // peer path and must not be allowed to judge it.
     if (isSignaling(method)) return pending;
@@ -295,11 +327,16 @@ export async function openSession({
     bridgeEpoch,
     acceptGreeting: (greeting, options) => {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
+      resourceV2 = greeting.capabilities?.includes(REQUEST_V2) === true && greeting.capabilities?.includes(TASK_LIST_V2) === true;
+      const carrier = carrierSwitch.active();
+      watchStream = rtcApplicationStream(greeting, carrier, () => !severed && carrierSwitch.active() === carrier, rpc);
       voice.greeted(greeting);
       assets.greeted(greeting);
       return true;
     },
     get assets() { return assets.assets; },
+    taskListV2,
+    get watchStream() { return watchStream; },
     lastPeerAt: () => peerHeardAt(rpc, carrierSwitch.active()),
     voiceActive: voice.active,
     voiceSupport: voice.voiceSupport,

@@ -49,11 +49,14 @@ enum ReadFence {
     Unowned,
 }
 
-pub(in crate::app) struct ReadService {
+#[derive(Clone)]
+pub(crate) struct ReadService {
     context: ReadContextSlot,
     admission: Option<Arc<crate::update::AdmissionGate>>,
     writer: Option<crate::store::StoreWriter>,
     device_ready: bool,
+    pub(crate) event_bus: Arc<crate::changes::ChangeBus>,
+    event_pool: Option<crate::store::ReadPool>,
 }
 
 impl ReadContext {
@@ -473,6 +476,8 @@ impl AppState {
             admission: self.update_admission(),
             writer: self.store.as_ref().map(crate::store::Store::writer),
             device_ready: self.snapshot_projection_initialized(),
+            event_bus: self.changes(),
+            event_pool: self.store.as_ref().map(crate::store::Store::read_pool),
         }
     }
 }
@@ -524,6 +529,132 @@ impl ReadService {
         api::reply(id, result)
     }
 
+    pub(crate) fn event_agent_owner(&self, agent: &str) -> Option<String> {
+        let context = self.context.load();
+        context
+            .as_ref()?
+            .addresses
+            .agent_owner(agent)
+            .map(str::to_owned)
+    }
+
+    pub(crate) fn event_thread_owner(&self, thread: &str) -> Option<String> {
+        let context = self.context.load();
+        Some(context.as_ref()?.addresses.thread_target(thread)?.owner)
+    }
+
+    pub(crate) fn event_views(&self) -> crate::application_events::views::ReadView {
+        let context = self.context.clone();
+        let pool = self.event_pool.clone();
+        let facts = self.event_bus.facts_reader();
+        Arc::new(move |target| {
+            let connection = match target {
+                crate::application_events::watch::Target::Task { .. } => {
+                    Some(pool.as_ref()?.try_acquire()?)
+                }
+                _ => None,
+            };
+            event_view(&context, facts.as_ref(), target, connection)
+        })
+    }
+
+    pub(crate) fn v2_event_view(
+        &self,
+        target: &crate::application_events::watch::Target,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        let facts = self.event_bus.facts_reader();
+        event_view(&self.context, facts.as_ref(), target, connection)
+            .map(crate::application_events::views::Snapshot::response)
+            .ok_or(crate::api::v2::Error::NotFound)
+    }
+
+    pub(crate) fn v2_task_list(
+        &self,
+        input: crate::api::v2::Input,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::{Error, Input};
+        let Input::ListTasks(list) = input else {
+            return Err(Error::Internal);
+        };
+        let _lease = self
+            .admission
+            .as_ref()
+            .map(|gate| gate.try_enter_read().ok_or(Error::Busy))
+            .transpose()?;
+        let context = self.context.load_full().ok_or(Error::Unavailable)?;
+        if context.deleting_project {
+            return Err(Error::Unavailable);
+        }
+        let mut connection = connection.ok_or(Error::Unavailable)?;
+        let (page, fence) = connection
+            .read(|read| {
+                context
+                    .tasks
+                    .v2_list(read, &list, crate::execution::session::DEVICE_PRINCIPAL)
+            })
+            .map_err(Error::store)??;
+        let current = self.context.load_full().ok_or(Error::Unavailable)?;
+        if current.deleting_project {
+            return Err(Error::Unavailable);
+        }
+        current
+            .tasks
+            .validate_fence(&fence)
+            .map_err(|_| Error::NotFound)?;
+        serde_json::to_value(page).map_err(|_| Error::Internal)
+    }
+
+    pub(crate) fn v2_thread_messages(
+        &self,
+        list: &crate::api::v2::threads::ListMessages,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::Error;
+        let _lease = self
+            .admission
+            .as_ref()
+            .map(|gate| gate.try_enter_read().ok_or(Error::Busy))
+            .transpose()?;
+        let context = self.context.load_full().ok_or(Error::Unavailable)?;
+        if context.deleting_project {
+            return Err(Error::Unavailable);
+        }
+        let target = context
+            .addresses
+            .thread_target(&list.thread)
+            .ok_or(Error::NotFound)?;
+        let mut connection = connection.ok_or(Error::Unavailable)?;
+        let page = connection
+            .read(|read| {
+                let (owner, canonical) = read
+                    .load_agent_record(&target.conversation)
+                    .map_err(Error::store)?
+                    .ok_or(Error::NotFound)?;
+                if owner != target.canonical_owner
+                    || canonical.thread.id != target.thread_id
+                    || canonical.thread.generation_revision != target.generation
+                {
+                    return Err(Error::CursorExpired);
+                }
+                super::conversations::sql_read::v2::page(
+                    read,
+                    list,
+                    &target.conversation,
+                    target.generation,
+                )
+            })
+            .map_err(Error::store)??;
+        let current = self.context.load_full().ok_or(Error::Unavailable)?;
+        if current.deleting_project
+            || current.addresses.thread_target(&list.thread).as_ref() != Some(&target)
+        {
+            return Err(Error::CursorExpired);
+        }
+        Ok(page)
+    }
+
     fn read(
         &self,
         method: &str,
@@ -545,7 +676,10 @@ impl ReadService {
             .context
             .load_full()
             .expect("read context initialized before admission");
-        if context.deleting_project && (method.starts_with("tasks.") || method.starts_with("sync."))
+        if context.deleting_project
+            && (method.starts_with("tasks.")
+                || method.starts_with("sync.")
+                || method.starts_with("icon."))
         {
             return Err(ApiError::unavailable(
                 super::rpc::PROJECT_DELETION_IN_PROGRESS,
@@ -581,8 +715,20 @@ impl ReadService {
         if method.starts_with("sync.") {
             return Self::query_sync(context, read, method, params);
         }
-        if method == "alerts.list" {
-            let answer = super::alerts::read_list(read, &context.tasks, params)?;
+        // These use one committed snapshot. Icon revisions are immutable,
+        // and installation in the browser is fenced by owner and revision.
+        let unowned = match method {
+            "alerts.list" => Some(super::alerts::read_list(read, &context.tasks, params)?),
+            "icon.list" => Some(super::icons::list(read)?),
+            "icon.read" => Some(super::icons::image_at(
+                read,
+                params["project_id"].as_str().unwrap_or_default(),
+                params["agent_id"].as_str(),
+                params["revision"].as_str().unwrap_or_default(),
+            )?),
+            _ => None,
+        };
+        if let Some(answer) = unowned {
             return Ok((answer, ReadFence::Unowned));
         }
         let fence = context
@@ -804,6 +950,53 @@ impl ReadContext {
         caller.generation == caller.thread_id
             && self.addresses.validate(&address).is_ok()
             && self.addresses.project_for(&address) == Some(caller.project_id.as_str())
+    }
+}
+
+fn event_view(
+    context: &ReadContextSlot,
+    facts: Option<&crate::changes::FactsSource>,
+    target: &crate::application_events::watch::Target,
+    connection: Option<ReadConnection>,
+) -> Option<crate::application_events::views::Snapshot> {
+    use crate::{
+        application_events::{views::Snapshot, watch::Target},
+        changes::FactsRequest,
+    };
+    let held = context.load_full()?;
+    if held.deleting_project {
+        return None;
+    }
+    match target {
+        Target::Agent { agent_id } => {
+            let owner = held.addresses.agent_owner(agent_id)?;
+            let records = facts?(&[FactsRequest {
+                entity_id: owner.into(),
+                state: true,
+                ..Default::default()
+            }]);
+            let row = records
+                .iter()
+                .find(|record| record.entity_id == owner && !record.withdrawn)?
+                .state
+                .as_ref()?;
+            (context.load_full()?.addresses.agent_owner(agent_id)? == owner)
+                .then(|| Snapshot::agent(agent_id, row))
+                .flatten()
+        }
+        Target::Task { task_id } => {
+            let params = serde_json::json!({"scope":{"kind":"task","task_id":task_id}});
+            let (response, fence) = connection?
+                .read(|read| ReadService::query_sync(&held, read, "sync.snapshot", &params))
+                .ok()?
+                .ok()?;
+            let ReadFence::Task(fence) = fence else {
+                return None;
+            };
+            context.load_full()?.tasks.validate_fence(&fence).ok()?;
+            Snapshot::task(&response)
+        }
+        _ => None,
     }
 }
 

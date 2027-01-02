@@ -22,18 +22,15 @@ impl GlobalProjection {
         let _layout_phase =
             crate::timing::phase_samples::phase("publication.incremental.layout_check");
         let projects = app.project_list_rows();
-        let accepted = self.layout.as_deref()?;
-        let current = Arc::new(Layout::capture_with_projects(
-            app,
-            Some(&projects),
-            Some(accepted),
-        ));
-        if accepted != current.as_ref() {
+        let accepted = self.layout.as_ref()?;
+        let current = Layout::capture_with_projects(app, Some(&projects), Some(accepted));
+        if accepted.as_ref() != &current {
             return None;
         }
+        drop(current);
         #[cfg(test)]
         drop(_layout_phase);
-        let (mut next, changes) = self.refresh_inputs(app, requested, current);
+        let (mut next, changes) = self.refresh_inputs(app, requested, Arc::clone(accepted));
         refresh_runs(app, &changes.dirty, &mut next.runs);
         refresh_winners(app, &changes.dirty, &mut next);
         refresh_workspaces(app, &mut next)?;

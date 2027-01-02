@@ -38,6 +38,7 @@ pub struct CallContext {
     reply_live: Liveness,
     read_live: Liveness,
     request_scoped: bool,
+    clear_app: bool,
     event_live: Liveness,
     scope: Option<u64>,
     terminal_interest: Option<Arc<TerminalInterest>>,
@@ -66,6 +67,15 @@ impl CallContext {
             .as_ref()
             .map(|family| format!("http-{family}"))
             .or_else(|| self.opening.client_hint().map(|hint| format!("rtc-{hint}")))
+    }
+
+    pub(crate) fn for_clear_app(mut self, clear_app: bool) -> Self {
+        self.clear_app = clear_app;
+        self
+    }
+
+    pub(crate) fn is_clear_app(&self) -> bool {
+        self.clear_app
     }
 
     pub(crate) fn verified_device(&self) -> Option<&str> {
@@ -216,6 +226,7 @@ impl CallContext {
             reply_live: Arc::new(|| true),
             read_live: Arc::new(|| true),
             request_scoped: false,
+            clear_app: false,
             event_live: Arc::new(|| true),
             scope: None,
             terminal_interest: None,
@@ -265,6 +276,7 @@ impl CallContext {
             reply_live: Arc::new(move || reply_live.is_live()),
             read_live: request.read_interest(),
             request_scoped: true,
+            clear_app: false,
             event_live: Arc::new(move || {
                 event_live.as_ref().is_some_and(|events| events.is_live())
                     && event_interest

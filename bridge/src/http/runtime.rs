@@ -44,11 +44,13 @@ use crate::{api::v1::voice_services, voice::VoiceSelection};
 mod admission;
 pub(super) mod assets;
 mod discovery;
+mod event_socket;
 mod opening_diagnostics;
 mod renewal;
 mod subscriptions;
 mod terminal;
 mod terminal_tickets;
+mod v2;
 mod voice_tickets;
 
 use opening_diagnostics::{OpeningTrace, RequestTimer, Stage};
@@ -216,6 +218,9 @@ struct HttpState {
     refusals: Arc<admission::Refusals>,
     discovery: Option<Arc<discovery::Discovery>>,
     terminal_tickets: Option<Arc<terminal_tickets::TerminalTickets>>,
+    event_tickets: Arc<event_socket::Tickets>,
+    #[cfg(test)]
+    event_watch_reply: Arc<Mutex<Option<Arc<event_socket::WatchReplyGate>>>>,
     voice: Option<Arc<VoiceMount>>,
     #[cfg(test)]
     output_observer: Arc<Mutex<Option<OutputObserver>>>,
@@ -444,6 +449,20 @@ impl HttpRuntime {
         let router = Router::new()
             .route("/.well-known/build-bridge", post(discovery::discover))
             .route("/v1/sessions", post(open_session))
+            .route(event_socket::TICKET_PATH, post(event_socket::issue))
+            .route(
+                event_socket::watches::CLIENT_PATH,
+                axum::routing::put(event_socket::watches::register),
+            )
+            .route(
+                event_socket::watches::WATCH_PATH,
+                axum::routing::put(event_socket::watches::put)
+                    .delete(event_socket::watches::delete),
+            )
+            .route(
+                super::listener::terminal_upgrade::EVENTS_PATH,
+                axum::routing::any(event_socket::upgrade),
+            )
             .route(assets::PATH, axum::routing::any(assets::get_asset))
             .route(
                 "/v1/sessions/{session_id}",
@@ -510,6 +529,9 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             refusals: Arc::default(),
             discovery: None,
             terminal_tickets: Some(Arc::default()),
+            event_tickets: Arc::default(),
+            #[cfg(test)]
+            event_watch_reply: Arc::default(),
             voice: None,
             #[cfg(test)]
             output_observer: Arc::new(Mutex::new(None)),
@@ -527,9 +549,13 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
 
 async fn resource_request(State(state): State<HttpState>, request: Request<Body>) -> Response {
     let mut timer = RequestTimer::start();
-    let response = resource_response(&state, request, &mut timer)
-        .await
-        .unwrap_or_else(|error| *error);
+    let response = if request.uri().path().starts_with("/v2/") || request.uri().path() == "/v2" {
+        v2::request(&state, request).await
+    } else {
+        resource_response(&state, request, &mut timer)
+            .await
+            .unwrap_or_else(|error| *error)
+    };
     timer.response(response.status());
     response
 }
@@ -709,13 +735,21 @@ fn resource_opening(
     session_id: &str,
     authority: &VerifiedAuthority,
 ) -> HttpResult<ResourceOpening> {
+    resume_resource_opening(state, session_id, authority)
+        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
+}
+
+fn resume_resource_opening(
+    state: &HttpState,
+    session_id: &str,
+    authority: &VerifiedAuthority,
+) -> Result<ResourceOpening, crate::execution::session::SessionError> {
+    use crate::execution::session::SessionError;
     let (budget, session, streams, generation, trace, voice_scope, legacy_voice) = {
         let openings = state.openings.lock().unwrap();
-        let opening = openings
-            .get(session_id)
-            .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        let opening = openings.get(session_id).ok_or(SessionError::Unauthorized)?;
         if opening.identity != authority.identity {
-            return Err(refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into());
+            return Err(SessionError::WrongCaller);
         }
         (
             opening.budget.clone(),
@@ -731,8 +765,7 @@ fn resource_opening(
     let (resumed, request_authorization) = state
         .execution
         .sessions()
-        .resume_with_request_authority(caller, session_id)
-        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        .resume_with_request_authority(caller, session_id)?;
     debug_assert!(resumed.opening().is(session.opening()));
     Ok(ResourceOpening {
         trace,
@@ -1259,7 +1292,7 @@ fn opening_body(
         .voice
         .as_ref()
         .filter(|_| authority.ensure_interactive_scope().is_ok());
-    let operation_ids = super::routes::manifest()
+    let mut operation_ids = super::routes::manifest()
         .operations
         .iter()
         .filter(|operation| {
@@ -1268,11 +1301,22 @@ fn opening_body(
         })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
+    if state.execution.offers_v2() {
+        operation_ids.extend(crate::api::v2::operations().map(|operation| operation.id));
+        if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
+            capabilities.extend(crate::api::v2::operations().map(|operation| json!(operation.id)));
+        }
+    }
     let mut transport = json!({
         "resource_manifest_version": super::routes::manifest().version,
         "operation_ids": operation_ids,
         "terminal": "webrtc",
         "durable_events": false,
+        "application_events": {
+            "version": 2,
+            "protocol": super::listener::terminal_upgrade::EVENTS_PROTOCOL,
+            "changed_data": state.execution.offers_v2(),
+        },
         "asset_stream": {"version": 1},
         "library_asset_stream": {"version": 1},
     });

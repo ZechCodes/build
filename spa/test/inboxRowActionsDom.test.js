@@ -336,6 +336,141 @@ describe("levels", () => {
   });
 });
 
+describe("Edit agent from the Inbox", () => {
+  const hello = { ...GREETING, api_version: "3.94.0", capabilities: [...GREETING.capabilities, "inbox.pin", "agent.rename"] };
+  const input = () => document.querySelector("#edit-agent-name");
+  const save = (value) => {
+    const field = input();
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.form.requestSubmit();
+  };
+
+  it("keeps Pin but hides Rename on 3.93 even if both methods were advertised", async () => {
+    await boot({ hello: { ...hello, api_version: "3.93.0" } });
+    await vi.waitFor(() => expect(button(AGENT_KEY, "pin")).toBeTruthy(), WAIT);
+    expect(button(AGENT_KEY, "rename")).toBeNull();
+  });
+
+  async function chooseProjectIcon() {
+    const { refreshIcons } = await import("../src/core/identityIcons.js");
+    const caps = [...hello.capabilities, "icons.v1", "icon.list", "icon.read", "icon.set"];
+    await boot({ hello: { ...hello, api_version: "3.95.0", capabilities: caps, events: ["icons.changed"] } });
+    const icon = { kind: "project", agent_id: AGENT, project_id: PROJECT, revision: "r1" };
+    answers["icon.list"] = async () => ({ icons: [icon] });
+    answers["icon.set"] = async () => ({ icon });
+    await refreshIcons(DEVICE, async () => ({ icons: [] }));
+    await vi.waitFor(() => expect(button(AGENT_KEY, "rename")?.getAttribute("aria-label")).toBe("Edit agent Menu agent"), WAIT);
+    await choose(AGENT_KEY, "rename");
+    await vi.waitFor(() => expect(document.querySelector("[data-icon-menu] button")).toBeTruthy());
+    document.querySelector("[data-icon-menu] button").click();
+    const items = [...document.querySelectorAll('[role="menuitemradio"]')];
+    items.find(node => node.textContent.includes("Project icon")).click();
+    expect(sent("icon.set")).toEqual([]);
+  }
+
+  it("saves an icon without making the automatic name permanent", async () => {
+    await chooseProjectIcon();
+    input().form.requestSubmit();
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+    expect(sent("agent.rename")).toEqual([]);
+    expect(sent("icon.set")).toEqual([{ project_id: PROJECT, agent_id: AGENT, kind: "project" }]);
+  });
+
+  it("keeps a refused icon draft and retries without resending a successful rename", async () => {
+    await chooseProjectIcon();
+    answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
+    const accepted = answers["icon.set"];
+    answers["icon.set"] = async () => { throw new Error("Try again"); };
+    save("New name");
+    await vi.waitFor(() => expect(input()?.form.textContent).toContain("Try again"), WAIT);
+    answers["icon.set"] = accepted;
+    input().form.requestSubmit();
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+    expect(sent("agent.rename")).toHaveLength(1);
+    expect(sent("icon.set")).toHaveLength(2);
+  });
+
+  it("renames a working agent on its own device without opening or moving the chat", async () => {
+    const agent = agentFact({ working: true, thread_id: "generation-1", inbox_pinned_at: at(-2 * HOUR) });
+    answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
+    await boot({ agent, hello });
+    expect(button(TASK_KEY, "rename")).toBeNull();
+    const group = groupOf(AGENT_KEY);
+    expect(group).toBe("pinned");
+    await choose(AGENT_KEY, "rename");
+    expect(input().value).toBe("Menu agent");
+    expect(document.querySelector("[data-icon-menu]")).toBeNull();
+    save("  Design   review ");
+    await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Design review"), WAIT);
+    expect(sent("agent.rename")).toEqual([{ entity_id: RUN, agent_id: AGENT, name: "Design review" }]);
+    expect(await cachedAgent()).toEqual({ ...agent, name: "Design review" });
+    expect(groupOf(AGENT_KEY)).toBe(group);
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+  });
+
+  it("renames a suspended workspace’s agent without resuming the checkout or sending a turn", async () => {
+    const agent = agentFact();
+    answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
+    await boot({ agent, hello, workspace: { status: "suspended" } });
+    await choose(AGENT_KEY, "rename");
+    save("Parked work");
+    await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Parked work"), WAIT);
+    expect(await cachedAgent()).toEqual({ ...agent, name: "Parked work" });
+    expect(sent("workspace.resume")).toEqual([]);
+    expect(sent("thread.post")).toEqual([]);
+    expect(sent("agent.start")).toEqual([]);
+  });
+
+  it("saves once and leaves a newer roster push in place", async () => {
+    let resolveSave;
+    answers["agent.rename"] = () => new Promise((resolve) => { resolveSave = resolve; });
+    await boot({ hello });
+    await choose(AGENT_KEY, "rename");
+    save("My choice");
+    input().form.requestSubmit();
+    await vi.waitFor(() => expect(resolveSave).toBeTypeOf("function"), WAIT);
+    const latest = agentFact({ name: "Latest choice", unread_count: 4 });
+    await landAgent(latest);
+    resolveSave({ agent_id: AGENT, name: "My choice" });
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+    expect(sent("agent.rename")).toHaveLength(1);
+    expect(await cachedAgent()).toEqual(latest);
+  });
+
+  it("keeps a refused name beside the problem and permits clearing an ended agent", async () => {
+    answers["agent.rename"] = async ({ agent_id, name }) => {
+      if (name) throw new Error("Another agent already has this name.");
+      return { agent_id, name: null };
+    };
+    await boot({ agent: agentFact({ ordinal: 4, state: "ended", ended_at: at(-HOUR) }), hello });
+    await choose(AGENT_KEY, "rename");
+    save("Q");
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+    expect(sent("agent.rename")).toEqual([]);
+    save("  Same  name ");
+    await vi.waitFor(() => expect(input().form.textContent).toContain("Another agent already"), WAIT);
+    expect(input().value).toBe("  Same  name ");
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+    expect((await cachedAgent()).name).toBe("Menu agent");
+    save("   ");
+    await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Agent 4"), WAIT);
+    expect(sent("agent.rename").at(-1).name).toBe("");
+  });
+
+  it("hides Rename on legacy devices and refuses a held editor across downgrade", async () => {
+    await boot({ hello });
+    await choose(AGENT_KEY, "rename");
+    greeting = OLDER;
+    await modules.connection.greetLiveBridge(modules.contexts.contextFor(DEVICE));
+    await vi.waitFor(() => expect(button(AGENT_KEY, "rename")).toBeNull(), WAIT);
+    save("New name");
+    await vi.waitFor(() => expect(input().form.textContent).toContain("Update"), WAIT);
+    expect(sent("agent.rename")).toEqual([]);
+    input().form.querySelector('button[type="button"]').click();
+  });
+});
+
 describe("Inbox pins", () => {
   const pinTime = "2026-09-24T11:49:01.123456789Z";
   const hello = { ...GREETING, api_version: "3.92.0", capabilities: [...GREETING.capabilities, "inbox.pin"] };

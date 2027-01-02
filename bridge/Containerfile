@@ -16,6 +16,7 @@ COPY . .
 # from /src/src/http/routes is /fixtures. bridge/tests/image_context.rs holds
 # every build-time read outside bridge/ to a copy like this one.
 COPY --from=fixtures api/http/ /fixtures/api/http/
+COPY --from=fixtures icons/emoji.txt /fixtures/icons/emoji.txt
 RUN cargo build --release --bin relay --bin build-bridge
 
 # --- relay: the opaque-envelope forwarder ---------------------------------
@@ -37,6 +38,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/build-bridge /usr/local/bin/build-bridge
+COPY licenses/ /usr/share/doc/build-bridge/licenses/
 COPY bridge-entrypoint.sh /usr/local/bin/bridge-entrypoint.sh
 RUN chmod +x /usr/local/bin/bridge-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/bridge-entrypoint.sh"]

@@ -317,10 +317,11 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "entities.rs::delete_run_retaining_inbox_messages -> inbox_retained_run_messages",
         "entities.rs::delete_run_retaining_inbox_messages -> thread_items",
         "entities.rs::migrate_agents_to_v6 -> agents",
+        "entities.rs::prune_attention_in -> attention",
         "entities.rs::retain_agent_message_times -> inbox_retained_run_messages",
         "entities.rs::save_archived_worktree -> archived_worktrees",
-        "entities.rs::save_attention -> attention",
-        "entities.rs::edit_owner_attention -> attention",
+        "entities.rs::save_attention_in -> attention",
+        "entities.rs::edit_owner_attention_in -> attention",
         "entities.rs::save_capture -> captures",
         "entities.rs::write_agents -> agents",
         "entities.rs::write_agents -> thread_items",
@@ -371,13 +372,41 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ),
         ("entities.rs::write_task", &["seed_device_owner"][..]),
         ("entities.rs::write_run", &["seed_device_owner"][..]),
-        ("entities.rs::save_attention", &["touch_device_owner"][..]),
+        ("entities.rs::save_attention", &["save_attention_in"][..]),
         (
-            "entities.rs::edit_owner_attention",
+            "entities.rs::save_attention_in",
             &["touch_device_owner"][..],
         ),
         (
+            "entities.rs::prune_attention_in",
+            &["touch_device_owner"][..],
+        ),
+        (
+            "entities.rs::edit_owner_attention_in",
+            &["touch_device_owner"][..],
+        ),
+        (
+            "entities.rs::edit_owner_attention",
+            &["edit_owner_attention_in", "prune_attention_in"][..],
+        ),
+        (
+            "entities.rs::retry_attention",
+            &[
+                "edit_owner_attention_in",
+                "prune_attention_in",
+                "save_attention_in",
+            ][..],
+        ),
+        (
             "entities.rs::save_seen_attention",
+            &["edit_owner_attention"][..],
+        ),
+        (
+            "entities.rs::save_device_seen_attention",
+            &["edit_owner_attention"][..],
+        ),
+        (
+            "entities.rs::save_owner_attention",
             &["edit_owner_attention"][..],
         ),
         (
@@ -535,7 +564,15 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ),
         (
             "writer.rs::try_transaction",
+            &["transaction_on_admitted"][..],
+        ),
+        (
+            "writer.rs::transaction_on_admitted",
             &["transaction_with_connection"][..],
+        ),
+        (
+            "writer.rs::transaction_then",
+            &["transaction_with_durability"][..],
         ),
     ] {
         assert_hooks(&hooks, owner, required);

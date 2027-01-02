@@ -1,3 +1,4 @@
+import { loadIcons } from "../core/iconStore.js";
 // Connection gate. Before the app can load we need a live, owned device.
 // Three entry states: onboarding (no devices yet), waiting (devices exist but
 // none online — auto-reconnect), connected (open an authenticated bridge connection and render).
@@ -168,7 +169,7 @@ async function paintFromCache(onCachePaint) {
   if (gatedDeviceId) return;
   const devices = await readCachedDevices({ clearMissing: true });
   if (!devices.length) return;
-  await restoreWriteOperations(App.devices);
+  await Promise.all([restoreWriteOperations(App.devices), loadIcons(App.devices.map(device => device.id))]);
   setGate(false);
   // The rail's rows, read off disk for every machine the list names — awaited,
   // so the shell and what is in it land in the same frame.

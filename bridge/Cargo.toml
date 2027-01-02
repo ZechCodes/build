@@ -22,6 +22,8 @@ async-trait = "0.1"
 arc-swap = "1.9.2"
 # Persistent observation input roots; owner updates copy only changed tree paths.
 imbl = { version = "=7.0.2", default-features = false }
+# Timed admission to the sole SQLite writer for overdue attention recovery.
+parking_lot = "0.12"
 git2 = "0.20"
 # Never used directly. The exact version keeps a lockfile update from choosing a
 # newer registry release over the patched copy below, which would map files
@@ -41,6 +43,8 @@ tokio-tungstenite = { version = "0.24", default-features = false, features = ["c
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 dryoc = "0.7"
 base64 = "0.22"
+# Browser icon uploads use a single raster format. See planning/v2/Icon PNG Dependency Review.md.
+png = "=0.18.1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 httpdate = "1"

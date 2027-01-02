@@ -23,12 +23,11 @@ pub(in crate::app) struct TaskReadContext {
     pub(super) snoozes: crate::snooze::SnoozeGate,
 }
 
-/// What an off-lock board move checks before its first save. A workspace
-/// never changes project, so the map only needs the rows it already has.
+/// What an off-lock board move checks before its first save.
 #[derive(Clone, Default)]
 pub(in crate::app) struct EditAdmission {
     archived: Arc<std::collections::HashSet<String>>,
-    workspace_projects: Arc<std::collections::HashMap<String, String>>,
+    workspaces: crate::workspace::WorkspaceRows,
 }
 
 #[derive(Clone)]
@@ -79,12 +78,7 @@ impl AppState {
                     .chain(parked)
                     .collect(),
             ),
-            workspace_projects: Arc::new(
-                self.workspaces
-                    .iter()
-                    .map(|row| (row.id.clone(), row.project_id.clone()))
-                    .collect(),
-            ),
+            workspaces: self.workspaces.snapshot_rows(),
         }
     }
 
@@ -155,9 +149,9 @@ impl TaskReadContext {
         project: &str,
     ) -> bool {
         self.edits
-            .workspace_projects
+            .workspaces
             .get(workspace)
-            .is_some_and(|owner| owner != project)
+            .is_some_and(|row| row.project_id != project)
     }
 
     pub(in crate::app) fn task_scope_owner(
@@ -367,6 +361,30 @@ impl TaskReadContext {
             project_id,
             project_path,
         })
+    }
+
+    pub(super) fn v2_project_scope<'a>(
+        &'a self,
+        read: &crate::store::ReadTransaction<'_>,
+        project_id: &str,
+    ) -> Result<(&'a str, TaskReadFence), crate::api::v2::Error> {
+        use crate::api::v2::Error;
+        let project = self.project_paths.get(project_id).ok_or(Error::NotFound)?;
+        if self.deleting.contains(project_id)
+            || self.deleting.contains(project)
+            || read
+                .project_deletion_pending(project_id)
+                .map_err(Error::store)?
+        {
+            return Err(Error::Unavailable);
+        }
+        Ok((
+            project,
+            TaskReadFence {
+                project_id: project_id.into(),
+                project_path: project.clone(),
+            },
+        ))
     }
 
     pub(in crate::app) fn has_project(&self, project_id: &str) -> bool {

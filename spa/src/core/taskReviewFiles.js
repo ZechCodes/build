@@ -93,10 +93,10 @@ const pagedPainter = (path, file, showSource, onRetry) => {
  * a path from Changes; refresh() retries the currently shown tree and file.
  */
 export function mountTaskReviewFiles(host, options) {
-  let { comments = [] } = options;
+  let { comments = [], identities = {} } = options;
   const { deviceId, projectId, taskId, workspaceId, snapshot, directory, callRpc, path, onComment, onReply, onBeforePaint, onPaint = () => {},
-    anchor, onSelectPath, identities, keepReadingPlace = (paint) => paint() } = {
-    path: "", onComment: null, anchor: null, onSelectPath: null, identities: {}, keepReadingPlace: (paint) => paint(), ...options,
+    anchor, onSelectPath, keepReadingPlace = (paint) => paint() } = {
+    path: "", onComment: null, anchor: null, onSelectPath: null, keepReadingPlace: (paint) => paint(), ...options,
   };
   const live = !directory.is_git;
   const identity = { deviceId, projectId, taskId, snapshot, directory };
@@ -497,7 +497,8 @@ export function mountTaskReviewFiles(host, options) {
     reveal,
     placeComposer: (row, anchor) => reviewComposerMatches(anchor, { snapshotId: snapshot.id, directoryId: directory.id, allowedCommits: ["", directory.head] })
       && anchor.path === selected && placeReviewComposer(preview, row, anchor),
-    updateComments(next) {
+    updateComments(next, names = identities) {
+      identities = names;
       comments = next || [];
       if (disposed) return;
       if (shownFile && !shownSource && showSourceFor(selected, shownFile)) paintFile(selected, shownFile);

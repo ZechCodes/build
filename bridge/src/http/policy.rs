@@ -21,7 +21,7 @@ const RESOURCE_METHODS: [Method; 5] = [
     Method::DELETE,
 ];
 
-const REQUEST_HEADERS: [&str; 13] = [
+const REQUEST_HEADERS: [&str; 14] = [
     "authorization",
     "content-type",
     "accept",
@@ -35,6 +35,7 @@ const REQUEST_HEADERS: [&str; 13] = [
     assets::LOCATOR,
     "range",
     "if-match",
+    "if-none-match",
 ];
 
 #[derive(Clone)]
@@ -80,6 +81,7 @@ impl HttpPolicy {
             .allow_headers(REQUEST_HEADERS.map(HeaderName::from_static))
             .expose_headers([
                 HeaderName::from_static("x-request-id"),
+                HeaderName::from_static("x-build-request-id"),
                 header::LOCATION,
                 header::RETRY_AFTER,
                 header::ETAG,
@@ -171,9 +173,14 @@ impl HttpPolicy {
                 .to_str()
                 .map_err(|_| (StatusCode::FORBIDDEN, "preflight_forbidden"))?;
             if names.split(',').any(|name| {
+                let name = name.trim();
+                if name.eq_ignore_ascii_case("if-none-match") {
+                    return method != Some("PUT")
+                        || !request.uri().path().starts_with("/v2/subscriptions/");
+                }
                 !REQUEST_HEADERS
                     .iter()
-                    .any(|allowed| name.trim().eq_ignore_ascii_case(allowed))
+                    .any(|allowed| name.eq_ignore_ascii_case(allowed))
             }) {
                 return Err((StatusCode::FORBIDDEN, "preflight_forbidden"));
             }

@@ -131,6 +131,48 @@ impl ExecutionService {
         self.submit_frame(sender, frame, WaitTimer::start()).await;
         Ok(call)
     }
+    pub(crate) fn event_views(&self) -> Option<crate::application_events::views::ReadView> {
+        self.dispatcher.handler().event_views()
+    }
+
+    pub(crate) fn event_bus(&self) -> Option<Arc<crate::changes::ChangeBus>> {
+        self.dispatcher.handler().event_bus()
+    }
+
+    pub(crate) fn event_agent_owner(&self, agent: &str) -> Option<String> {
+        self.dispatcher.handler().event_agent_owner(agent)
+    }
+
+    pub(crate) fn event_thread_owner(&self, thread: &str) -> Option<String> {
+        self.dispatcher.handler().event_thread_owner(thread)
+    }
+
+    pub(crate) fn offers_v2(&self) -> bool {
+        self.dispatcher.handler().offers_v2()
+    }
+
+    pub(crate) async fn submit_v2(
+        &self,
+        sender: CallContext,
+        matched: crate::api::v2::Matched,
+        id: crate::api::v2::RequestId,
+        complete: impl FnOnce(crate::api::v2::Response) + Send + Sync + 'static,
+    ) {
+        if sender.read_is_live() {
+            self.dispatcher
+                .dispatch_v2(
+                    sender,
+                    super::sql::V2Job {
+                        matched,
+                        id,
+                        complete: Box::new(complete),
+                    },
+                    WaitTimer::start(),
+                )
+                .await;
+        }
+    }
+
     pub(crate) async fn submit_frame(&self, sender: CallContext, frame: Frame, arrived: WaitTimer) {
         let method = frame.payload["method"]
             .as_str()

@@ -29,6 +29,28 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+pub(crate) enum AttentionRetryWrite {
+    Owner {
+        id: String,
+        record: Box<Attention>,
+    },
+    Prune {
+        live: HashSet<String>,
+        through: u64,
+    },
+    Bulk {
+        records: HashMap<String, Attention>,
+        live: HashSet<String>,
+        through: u64,
+    },
+}
+
+pub(crate) enum AttentionRetry<T> {
+    Busy,
+    NoWork,
+    Ready(T),
+}
+
 #[cfg(test)]
 thread_local! {
     static AGENT_READ_COUNTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
@@ -445,11 +467,37 @@ impl Store {
         seen: &Attention,
         reader: Option<&str>,
     ) -> Result<Attention, StoreError> {
-        self.edit_owner_attention(owner, seen, |next| {
+        self.edit_owner_attention(owner, seen, None, |next| {
             next.seen_state_at.clone_from(&seen.seen_state_at);
             if let Some(agent) = reader {
                 next.read_through(agent, seen.cursor_for(agent));
             }
+        })
+    }
+
+    /// Legacy Device-scoped seen retains its liveness sweep and publishes only
+    /// this owner's reported cursors.
+    pub(crate) fn save_device_seen_attention(
+        &self,
+        owner: &str,
+        seen: &Attention,
+        readers: &[(String, u64)],
+        live: &HashSet<String>,
+    ) -> Result<Attention, StoreError> {
+        self.edit_owner_attention(owner, seen, Some(live), |next| {
+            next.mark_seen(seen.seen_state_at.as_deref(), readers);
+        })
+    }
+
+    pub(crate) fn save_owner_attention(
+        &self,
+        owner: &str,
+        record: &Attention,
+    ) -> Result<Attention, StoreError> {
+        self.edit_owner_attention(owner, record, None, |next| {
+            let mut updated = record.clone();
+            updated.retain_newer_interaction(next);
+            *next = updated;
         })
     }
 
@@ -460,7 +508,7 @@ impl Store {
         owner: &str,
         observed: &Attention,
     ) -> Result<(), StoreError> {
-        self.edit_owner_attention(owner, observed, |next| {
+        self.edit_owner_attention(owner, observed, None, |next| {
             next.working_observed_at
                 .clone_from(&observed.working_observed_at);
             next.last_worked_at.clone_from(&observed.last_worked_at);
@@ -472,70 +520,205 @@ impl Store {
         &self,
         owner: &str,
         fallback: &Attention,
+        live: Option<&HashSet<String>>,
         edit: impl FnOnce(&mut Attention),
     ) -> Result<Attention, StoreError> {
-        self.in_transaction(|tx| {
-            let raw: Option<String> = tx
-                .query_row(
-                    "SELECT record FROM attention WHERE entity_id = ?1",
-                    [owner],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let previous: Option<Attention> = raw
-                .as_deref()
-                .and_then(|raw| serde_json::from_str(raw).ok());
-            let mut next = previous.as_ref().unwrap_or(fallback).clone();
-            edit(&mut next);
-            if previous.as_ref() != Some(&next) {
-                super::sync::touch_device_owner(tx, owner)?;
-                tx.execute(
-                    "INSERT INTO attention (entity_id, record) VALUES (?1, ?2) \
-                     ON CONFLICT(entity_id) DO UPDATE SET record = excluded.record",
-                    rusqlite::params![
-                        owner,
-                        serde_json::to_string(&next).expect("attention serializes")
-                    ],
-                )?;
-            }
-            Ok(next)
-        })
+        let retirement = live.map(|ids| (ids, self.terminal_attention_cutoff()));
+        self.writer.transaction_then(
+            |tx| {
+                if let Some(live) = live {
+                    Self::prune_attention_in(tx, live)?;
+                    if !live.contains(owner) {
+                        return Ok(fallback.clone());
+                    }
+                }
+                Self::edit_owner_attention_in(tx, owner, fallback, edit)
+            },
+            |_| {
+                if let Some((live, through)) = retirement {
+                    self.retire_terminal_attention(live, through);
+                }
+            },
+        )
     }
 
-    /// Persist the attention map, pruned to `live` — ids that no longer exist
-    /// (a deleted run, a removed worktree) drop out, so the table tracks the
-    /// world rather than growing forever.
+    fn edit_owner_attention_in(
+        tx: &rusqlite::Transaction<'_>,
+        owner: &str,
+        fallback: &Attention,
+        edit: impl FnOnce(&mut Attention),
+    ) -> Result<Attention, StoreError> {
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT record FROM attention WHERE entity_id = ?1",
+                [owner],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let previous: Option<Attention> = raw
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok());
+        let mut next = previous.as_ref().unwrap_or(fallback).clone();
+        edit(&mut next);
+        if previous.as_ref() != Some(&next) {
+            super::sync::touch_device_owner(tx, owner)?;
+            tx.execute(
+                "INSERT INTO attention (entity_id, record) VALUES (?1, ?2) \
+                 ON CONFLICT(entity_id) DO UPDATE SET record = excluded.record",
+                rusqlite::params![
+                    owner,
+                    serde_json::to_string(&next).expect("attention serializes")
+                ],
+            )?;
+        }
+        Ok(next)
+    }
+
+    fn prune_attention_in(
+        tx: &rusqlite::Transaction<'_>,
+        live: &HashSet<String>,
+    ) -> Result<(), StoreError> {
+        let ids = tx
+            .prepare("SELECT entity_id FROM attention")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in ids.iter().filter(|id| !live.contains(*id)) {
+            super::sync::touch_device_owner(tx, id)?;
+            tx.execute("DELETE FROM attention WHERE entity_id = ?1", [id])?;
+        }
+        Ok(())
+    }
+
+    /// Reconcile bulk recovery and retirement changes while preserving newer
+    /// terminal interactions and leaving unchanged rows alone.
     pub fn save_attention(
         &self,
         attention: &HashMap<String, Attention>,
         live: &HashSet<String>,
     ) -> Result<(), StoreError> {
-        self.in_transaction(|tx| {
-            // Invalidate delayed external terminal inserts before replacing
-            // the live map; the same writer lock orders both operations.
-            self.attention_map_epoch
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let previous = tx
-                .prepare("SELECT entity_id,record FROM attention")?
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<Result<HashMap<_, _>, _>>()?;
-            for id in changed_attention_owners(&previous, attention, live) {
-                super::sync::touch_device_owner(tx, &id)?;
-            }
-            tx.execute("DELETE FROM attention", [])?;
-            let mut insert =
-                tx.prepare("INSERT INTO attention (entity_id, record) VALUES (?1, ?2)")?;
-            for (id, record) in attention.iter().filter(|(id, _)| live.contains(*id)) {
-                insert.execute(rusqlite::params![
-                    id,
-                    serde_json::to_string(record).expect("attention always serializes")
-                ])?;
-            }
-            Ok(())
-        })
+        let through = self.terminal_attention_cutoff();
+        self.writer.transaction_then(
+            |tx| Self::save_attention_in(tx, attention, live),
+            |_| self.retire_terminal_attention(live, through),
+        )
     }
+
+    fn save_attention_in(
+        tx: &rusqlite::Transaction<'_>,
+        attention: &HashMap<String, Attention>,
+        live: &HashSet<String>,
+    ) -> Result<(), StoreError> {
+        let previous = tx
+            .prepare("SELECT entity_id,record FROM attention")?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<HashMap<_, _>, _>>()?;
+        for id in previous
+            .keys()
+            .filter(|id| !live.contains(*id) || !attention.contains_key(*id))
+        {
+            super::sync::touch_device_owner(tx, id)?;
+            tx.execute("DELETE FROM attention WHERE entity_id = ?1", [id])?;
+        }
+        let mut upsert = tx.prepare(
+            "INSERT INTO attention (entity_id, record) VALUES (?1, ?2) \
+         ON CONFLICT(entity_id) DO UPDATE SET record = excluded.record",
+        )?;
+        for (id, record) in attention.iter().filter(|(id, _)| live.contains(*id)) {
+            let stored = previous
+                .get(id)
+                .and_then(|raw| serde_json::from_str::<Attention>(raw).ok());
+            let mut next = record.clone();
+            if let Some(stored) = &stored {
+                next.retain_newer_interaction(stored);
+            }
+            if stored.as_ref() == Some(&next) {
+                continue;
+            }
+            super::sync::touch_device_owner(tx, id)?;
+            upsert.execute(rusqlite::params![
+                id,
+                serde_json::to_string(&next).expect("attention always serializes")
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Capture current work only after claiming the writer. The capture must
+    /// use a nonblocking app probe and release it before returning any input.
+    pub(crate) fn retry_attention<T>(
+        &self,
+        wait: std::time::Duration,
+        active: impl Fn() -> bool,
+        capture: impl FnOnce() -> AttentionRetry<(T, AttentionRetryWrite)>,
+        current: impl FnOnce(&T) -> bool,
+    ) -> Result<AttentionRetry<T>, StoreError> {
+        let connection = loop {
+            if !active() {
+                return Ok(AttentionRetry::NoWork);
+            }
+            if let Some(connection) = self.writer.connection_when_admitted(wait) {
+                break connection;
+            }
+            if wait.is_zero() {
+                return Ok(AttentionRetry::Busy);
+            }
+            // Keep competing for the writer across deadlines. Each deadline
+            // also gives shutdown a chance to cancel the queued attempt.
+        };
+        let (receipt, work) = match capture() {
+            AttentionRetry::Busy => return Ok(AttentionRetry::Busy),
+            AttentionRetry::NoWork => return Ok(AttentionRetry::NoWork),
+            AttentionRetry::Ready(value) => value,
+        };
+        let result = self.writer.transaction_on_admitted(
+            connection,
+            |tx| {
+                let retirement = match work {
+                    AttentionRetryWrite::Owner { id, record } => {
+                        Self::edit_owner_attention_in(tx, &id, &record, |next| {
+                            let mut updated = (*record).clone();
+                            updated.retain_newer_interaction(next);
+                            *next = updated;
+                        })?;
+                        None
+                    }
+                    AttentionRetryWrite::Prune { live, through } => {
+                        Self::prune_attention_in(tx, &live)?;
+                        Some((live, through))
+                    }
+                    AttentionRetryWrite::Bulk {
+                        records,
+                        live,
+                        through,
+                    } => {
+                        Self::save_attention_in(tx, &records, &live)?;
+                        Some((live, through))
+                    }
+                };
+                Ok((receipt, retirement))
+            },
+            |(receipt, _)| {
+                if !current(receipt) {
+                    return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
+                }
+                Ok(())
+            },
+            |(_, retirement)| {
+                if let Some((live, through)) = retirement {
+                    self.retire_terminal_attention(live, *through);
+                }
+            },
+        );
+        match result {
+            Err(StoreError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Ok(AttentionRetry::Busy)
+            }
+            result => Ok(AttentionRetry::Ready(result?.0)),
+        }
+    }
+
     /// Write one owner's agents and their conversations.
     ///
     /// The roster is replaced wholesale (an agent can be removed), but the
@@ -1141,6 +1324,10 @@ impl Store {
                 "DELETE FROM inbox_retained_messages WHERE project_id = ?1",
                 [project_id],
             )?;
+            tx.execute(
+                "DELETE FROM identity_icons WHERE project_id = ?1",
+                [project_id],
+            )?;
             super::sync::clear_device_project(tx, project_id)?;
             Ok(retired)
         })?;
@@ -1254,31 +1441,6 @@ impl Store {
         }
         std::fs::read_to_string(self.plan_docs_dir(plan_id).join(rel_path)).ok()
     }
-}
-
-/// Compare domain records so map serialization order cannot create false work.
-fn changed_attention_owners(
-    previous: &HashMap<String, String>,
-    attention: &HashMap<String, Attention>,
-    live: &HashSet<String>,
-) -> Vec<String> {
-    previous
-        .keys()
-        .chain(attention.keys())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .filter_map(|id| {
-            let current = attention.get(id).filter(|_| live.contains(id));
-            let unchanged = match (previous.get(id), current) {
-                (None, None) => true,
-                (Some(raw), Some(current)) => {
-                    serde_json::from_str::<Attention>(raw).is_ok_and(|old| old == *current)
-                }
-                _ => false,
-            };
-            (!unchanged).then(|| id.clone())
-        })
-        .collect()
 }
 
 pub(super) fn device_capture(record: &crate::capture::Capture) -> serde_json::Value {

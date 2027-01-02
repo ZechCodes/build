@@ -11,6 +11,7 @@
 pub mod clients;
 pub(crate) mod effects;
 pub mod v1;
+pub(crate) mod v2;
 pub mod writes;
 
 use serde_json::{json, Value};
@@ -132,7 +133,9 @@ use std::collections::BTreeSet;
 /// 3.91.0 adds workspace suspension and resume (#2196).
 /// 3.92.0 adds Inbox pins on agents and tasks (#948).
 /// 3.93.0 adds per-workspace automatic suspension settings (#2213).
-pub const API_VERSION: &str = "3.93.0";
+/// 3.94.0 lets the user choose an agent's name (#949).
+/// 3.95.0 adds optional project and agent icons (#950).
+pub const API_VERSION: &str = "3.95.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.
@@ -188,6 +191,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     // Since 3.56.0: last_message_at/ended_at on agent digests and
     // last_comment_at on task summaries (#1611).
     INBOX_MESSAGE_FACTS_CAPABILITY,
+    v1::icons::CAPABILITY,
     // Since 3.55.0: webhook settings (#1519), advertised once delivery is wired (#1520).
     v1::webhooks::WEBHOOKS_CAPABILITY,
     "tasks.asks",    // Since 3.51.0: pending ask comments and dismissal (#1464).

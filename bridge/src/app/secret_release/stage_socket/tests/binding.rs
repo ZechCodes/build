@@ -390,9 +390,10 @@ fn anchor(f: &Fixture, task: &str) -> Value {
         "path":"README.md","side":"new","line":1,"commit":head.to_string()})
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn task_secret_mcp_deferred_comment_rechecks_mcp_rotation_and_saved_generation() {
     use crate::app::mcp::AddressedSession;
+    let _clock = hold_socket_clock();
     for rotate in [true, false] {
         let mut f = Fixture::new();
         install_mcp(&mut f);

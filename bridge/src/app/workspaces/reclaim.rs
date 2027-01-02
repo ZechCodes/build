@@ -764,6 +764,11 @@ impl AppState {
     }
 
     #[cfg(test)]
+    pub(in crate::app) fn reserve_suspension_for_test(&mut self, workspace_id: &str) {
+        self.reserve_checkout_lifecycle(workspace_id, true);
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn release_workspace_reservation_for_test(&mut self, workspace_id: &str) {
         if let Some(lease) = self.workspace_claims.reclaim_lease(workspace_id) {
             self.release_reservation(workspace_id, &lease);

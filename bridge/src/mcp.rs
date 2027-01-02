@@ -1458,7 +1458,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_task",
-                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the Project Builder is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted unless you pass `level`. A task filed from something the user reported is not one they asked to follow. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
+                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the Project Builder is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted. Pass `level` only when the user has explicitly asked to be notified about this task. Asking for the work, reporting the problem or calling it urgent is not asking for notifications. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -4672,9 +4672,8 @@ mod tests {
                     "create_task",
                     text(&create["description"]),
                     &[
-                        REPORTED,
+                        TASK_NOTIFICATION_OPT_IN,
                         "post the ask in a comment with an ask alert after filing",
-                        "The task starts muted unless you pass level.",
                         "file a sub-task for that work",
                     ],
                 ),

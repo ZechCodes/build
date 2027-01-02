@@ -97,6 +97,29 @@ it("accepts a cloned current task snapshot after hydration", async () => {
   expect(owner.preview(incomplete, null)).toBe(3);
 });
 
+it("reads display notes only for watched tasks and previously displayed counts", async () => {
+  const { taskWatchIntentAddress } = await import("../src/core/taskReadOrder.js");
+  const onChange = vi.fn();
+  owner = createOwner({ scope, consumer: "tasks-pane", onChange });
+  const read = vi.spyOn(cache, "readCachedMany");
+  const finished = Array.from({ length: 30 }, (_, index) => ({
+    ...task, id: `finished-${index}`, status: "done", watched: false,
+  }));
+  const requestedNotes = () => read.mock.calls.at(-1)[0].filter(({ kind }) => kind === "tracker-task-reads");
+
+  await owner.updateTasks([...finished, task]);
+  expect(requestedNotes()).toEqual([taskWatchIntentAddress(scope, task.id)]);
+  owner.rendered(task, null, 3);
+
+  await owner.updateTasks([...finished, { ...task, watched: false }]);
+  expect(requestedNotes()).toEqual([taskWatchIntentAddress(scope, task.id)]);
+  expect(owner.preview({ ...task, watched: false }, null)).toBe(0);
+
+  const newlyWatched = { ...finished[0], watched: true };
+  await owner.updateTasks([newlyWatched, ...finished.slice(1), task]);
+  expect(requestedNotes()).toEqual([newlyWatched, task].map(({ id }) => taskWatchIntentAddress(scope, id)));
+});
+
 it("does not replace a retained display with a premature render while its note is hydrating", async () => {
   const tracker = await import("../src/core/trackerCache.js");
   const { captureTaskContentRead } = await import("../src/core/taskContentAuthority.js");

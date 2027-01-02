@@ -7,10 +7,10 @@ install order and the actual image gate expressions against job outcomes.
 
 import ast
 import json
-from pathlib import Path
 import re
+import tomllib
 import unittest
-
+from pathlib import Path
 
 WORKFLOW = Path(__file__).parent / "workflows" / "ci.yml"
 
@@ -155,6 +155,20 @@ class TransportWorkflow(unittest.TestCase):
         self.assertRegex(block, r"cargo test(?: --locked)? --test transport_vectors(?:\s|$)")
         self.assertRegex(block, r"cargo test(?: --locked)? --test interop_python(?:\s|$)")
         self.assertIn("--frozen", block)
+
+    def test_http_runtime_lock_includes_required_bridge_dependencies(self):
+        # The harness is a separate workspace. Its bridge entry omits dev
+        # dependencies, and Cargo qualifies ambiguous names with a version.
+        bridge = WORKFLOW.parents[2] / "bridge"
+        manifest = tomllib.loads((bridge / "Cargo.toml").read_text())
+        lock = tomllib.loads((bridge / "tests/http_runtime_harness/Cargo.lock").read_text())
+        package = next(p for p in lock["package"] if p["name"] == manifest["package"]["name"])
+        locked = {dep.split()[0] for dep in package["dependencies"]}
+        for name, spec in manifest["dependencies"].items():
+            options = spec if isinstance(spec, dict) else {}
+            if not options.get("optional"):
+                dependency = options.get("package", name)
+                self.assertIn(dependency, locked, f"Refresh HTTP runtime Cargo.lock for {dependency}")
 
     def test_http_runtime_harness_is_gated_and_runs_its_own_package(self):
         block = self.job("bridge-http-runtime")

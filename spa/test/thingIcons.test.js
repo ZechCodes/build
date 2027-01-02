@@ -161,7 +161,7 @@ const roster = [
   { id: WORKER, project_role: "worker", provider: "codex", name: "Astra" },
 ];
 const agentModels = Object.fromEntries(roster.map((agent) => [agent.id, agent]));
-const BADGE = Object.freeze({ key: "d/env-1", name: "Build" });
+const BADGE = Object.freeze({ key: "d/env-1", name: "Build", deviceId: "d", projectId: "p" });
 const contextWith = (projectBadge) => ({ projectName: "Build", projectBadge, identities: agentModels });
 const placeWith = (projectBadge) => ({ deviceId: "d", projectId: "p", projectName: "Build", projectBadge });
 
@@ -254,7 +254,7 @@ describe("a project's own agent", () => {
   it("wears the initial over a message it sends to another agent, as that agent's other senders do", () => {
     for (const id of [PIN, WORKER]) {
       const face = fragment(arrived(id)).querySelector(".chat-avatar");
-      expect([face.className, face.innerHTML]).toEqual(["thread-avatar chat-avatar is-project", agentModels[id].name[0]]);
+      expect([face.className, face.textContent]).toEqual(["thread-avatar chat-avatar is-project", agentModels[id].name[0]]);
     }
   });
 
@@ -271,7 +271,8 @@ describe("a project's own agent", () => {
 
   it("is told from the others by one helper", () => {
     const direct = srcJsFiles().filter((file) => /\bharnessIconHtml\(/.test(srcSourceOf(file)));
-    // Only the helper itself and pickers for providers can draw a logo directly.
-    expect(direct).toEqual(["core/agentRail.js", "core/harnessIcon.js", "core/projectAgentPicker.js"]);
+    // The "Harness icon" option previews the provider even when the current
+    // icon is a project badge, upload or emoji. Agent identities still use the helper.
+    expect(direct).toEqual(["core/agentRail.js", "core/harnessIcon.js", "core/iconPicker.js", "core/projectAgentPicker.js"]);
   });
 });

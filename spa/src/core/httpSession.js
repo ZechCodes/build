@@ -1,3 +1,4 @@
+import { TASK_LIST_V2, supportsHttpTaskListV2, taskReadRoute, v2Refusal } from "./taskListV2.js";
 import { createAssetStreams } from "./assetRequests.js";
 import { SPA_API_RANGE } from "./bridgeApi/index.js";
 import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
@@ -11,10 +12,13 @@ import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 import { voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 import { createSoleVoice } from "./voiceAgent/soleVoice.js";
 
+const iconOperations = [["icon_list", "icon.list"], ["icon_read", "icon.read"], ["icon_set", "icon.set"]];
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
 // Older bridges predate these operations.
 const legacyOptionalOperations = [
+  ...iconOperations.map(([id]) => id),
+  "agent_rename",
   "conversation_set_inbox_pin", "tasks_set_inbox_pin",
   "workspace_resume", "workspace_suspend", "workspace_set_auto_suspend",
   "connections_setup",
@@ -137,6 +141,16 @@ function assetAccess({ endpoint, opening, closeListeners }) {
   return { assets: { ...streams, nativeSave, library: opening.transport.library_asset_stream?.version === 1 } };
 }
 
+function applicationWatchStream(endpoint, opening, subscription, check) {
+  if (!["websocket", "sse-v2"].includes(subscription.kind) || typeof endpoint.requestV2 !== "function") return null;
+  return {
+    binding: subscription.binding, databaseId: subscription.databaseId, carriedData: subscription.carriedData,
+    request(path, method, body, options) {
+      check(); return endpoint.requestV2(opening, path, method, body, options);
+    },
+  };
+}
+
 const validHello = (data, opening) => data?.durable === false && data.recovery === "current_state_refresh"
   && data.opening_generation === opening.opening_generation && data.bridge_epoch === opening.greeting.bridge_epoch;
 
@@ -194,9 +208,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
     if (!hello) { lose(stagedFailure("protocol", "protocol")); throw httpFailure("protocol"); }
     if (["reset_required", "closing"].includes(event)) { lose(streamFailure(data)); return; }
-    if (!["changes", "operation", "event"].includes(event)) return;
-    if (!bridgeEpoch.accepts(data)) { lose(stagedFailure("stream_reset", "epoch")); return; }
-    publishWrite(data);
+    await takePush(event, data);
+  };
+  const takePush = async (event, data) => {
+    if (event !== "v2-event") {
+      if (!["changes", "operation", "event"].includes(event)) return;
+      if (!bridgeEpoch.accepts(data)) { lose(stagedFailure("stream_reset", "epoch")); return; }
+      publishWrite(data);
+    }
     for (const listener of [...pushListeners]) await listener(data);
   };
   const publishWrite = (frame) => {
@@ -222,6 +241,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       check();
     }
   };
+  const taskListV2 = supportsHttpTaskListV2(endpoint, opening);
   const wireCall = async (method, params = {}, options = {}) => {
     check();
     // Time the refresh and large-call queues separately from the first
@@ -229,12 +249,12 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const timing = syncDiagnostics.itemQueued(method, scopedSyncDiagnosticKind(method, params));
     try {
       await awaitRefresh(method, options);
-      const route = routes.request(method, params);
+      const { route, result } = taskReadRoute(method, params, taskListV2, routes);
       if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
       const heldOptions = optionsOf(options) || {};
-      const result = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
+      const response = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
       syncDiagnostics.itemSettled(timing, "reply");
-      return result;
+      return result(response);
     } catch (error) {
       syncDiagnostics.itemSettled(timing, error?.bridgeRefusal ? "reply" : error?.timedOut ? "path-timeout" : null);
       throw error;
@@ -257,6 +277,10 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
         syncDiagnostics.itemStart(timing);
         const frame = await endpoint.request(opening, route, { ...heldOptions, timeoutMs, signal: requestSignal, subscriptionId: subscription.binding });
         assertReplyCurrent();
+        if (route.operationId === TASK_LIST_V2) {
+          if (typeof frame?.code === "string" && frame.status >= 400) throw v2Refusal(frame);
+          return frame;
+        }
         if (requiresEpoch(frame) && !bridgeEpoch.accepts(frame)) { lose(stagedFailure("stream_reset", "epoch")); throw endedOpeningError(method, true); }
         if (typeof frame.error === "string") throw refusal(frame);
         if (frame.ok !== true) throw httpFailure("protocol", true);
@@ -271,6 +295,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
   };
 
+  const iconRoutes = iconOperations.every(([id, method]) => opening.transport.operation_ids.includes(id) && routes.has(method));
   const taskSecretRoute = opening.transport.operation_ids.includes(taskSecretDetailOperation);
   const managementRoutes = managementOperations.every(id => opening.transport.operation_ids.includes(id))
     && routes.has("secrets.inventory") && routes.has("secrets.edit");
@@ -293,8 +318,11 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const budget = greetingBudget(Object.hasOwn(held, "timeoutMs") ? held.timeoutMs : defaultTimeout(method));
     try {
       for (let attempt = 1; ; attempt += 1) {
-        const outcome = await wireCall(method, params, { ...held, timeoutMs: budget.attemptTimeout() })
-          .then((greeting) => ({ greeting }), (error) => ({ error }));
+        const options = { ...held, timeoutMs: budget.attemptTimeout() };
+        const greeting = watchStream
+          ? watchStream.request("/v2/session/client", "PUT", params, { ...options, binding: watchStream.binding })
+          : wireCall(method, params, options);
+        const outcome = await greeting.then((greeting) => ({ greeting }), (error) => ({ error }));
         if (!outcome.error) return outcome.greeting;
         const delay = transientGreetingFailure(outcome.error) ? budget.pauseBefore(attempt + 1) : -1;
         if (delay < 0) throw outcome.error;
@@ -319,12 +347,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     pause: pauseOrEnd,
   });
 
+  const watchStream = applicationWatchStream(endpoint, opening, subscription, check);
+
   return {
     deviceId: endpoint.identity.deviceId, sessionId: opening.session_id, transport: "http",
     ...terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListeners, wssOnly }),
     ...voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }),
     ...assetAccess({ endpoint, opening, closeListeners }),
-    bridgeEpoch, rawCall,
+    bridgeEpoch, rawCall, watchStream, taskListV2: () => taskListV2,
     allowRefresh: refreshRelease,
     onClose(fn) { if (closed) fn(); else closeListeners.add(fn); return () => closeListeners.delete(fn); },
     async call(method, params = {}, options = {}) {
@@ -335,7 +365,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return adapter.call(method, params, options);
     },
     installAdapter(selection, options) {
-      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes }) : null;
+      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes, iconRoutes }) : null;
       gateRelease(); return adapter;
     },
     adapter: () => adapter,

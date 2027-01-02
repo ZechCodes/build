@@ -29,6 +29,7 @@ function signatureOf(held) {
       [id, review?.snapshots?.map((snapshot) => [snapshot.number, snapshot.directories?.map((directory) => directory.id)])])]),
     held.workspaces.map((row) => [row.projectKey, row.workspaceId, row.name, row.directories]),
     held.projects.map((row) => [row.projectKey, row.name]),
+    [...held.projectAgents].map(([key, agent]) => [key, agent.name]),
     [...held.agents].map(([id, agent]) => [id, agent.workspace?.workspaceId, agent.name]),
     Object.entries(held.tasks).map(([key, list]) => [key, (list || []).map((task) => [task.id, task.number, task.title, task.updated_at])]),
   ]);

@@ -246,6 +246,7 @@ impl AppState {
             .forget_workspaces(&plan.workspace_ids);
         self.retain_environment_snapshot_observation(&plan.project_id);
         self.projects.remove(&plan.project_id);
+        self.schedule_attention_prune();
         self.board.diff_mut().remove_project(&plan.project_id);
         for id in &plan.workspace_ids {
             self.workspaces.forget_memory(id);
@@ -275,6 +276,7 @@ impl AppState {
             self.captures.remove(id);
             self.publish_capture_snapshot(id);
         }
+        self.notify_icons_changed();
         self.forget_session_owner(&plan.project_id);
         for id in &plan.workspace_ids {
             self.workspaces.forget_memory(id);

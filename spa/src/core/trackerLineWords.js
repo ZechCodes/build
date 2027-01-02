@@ -127,11 +127,14 @@ const shortAgentLabel = (agentId) => {
 /** An agent of a workspace: what the rest of the project calls it, or the
  *  four characters it wears where nothing can. */
 const agentName = (agentId, agentLabels, identities = {}) => {
+  // The roster reflects renames and clears. Saved identities still name
+  // agents whose workspace or conversation has since gone away.
+  if (agentLabels[agentId]) return agentLabels[agentId];
   const identity = identities[agentId];
   if (identity?.workspace_name) return workspaceAgentLabel(identity.workspace_name, identity, 1);
   if (identity?.name) return String(identity.name).trim();
   if (identity?.ordinal) return agentDisplayName(identity);
-  return agentLabels[agentId] || shortAgentLabel(agentId);
+  return shortAgentLabel(agentId);
 };
 
 const actorIdentities = (actor, identities) => {

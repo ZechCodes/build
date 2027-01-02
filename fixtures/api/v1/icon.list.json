@@ -1,0 +1,12 @@
+{
+  "method": "icon.list",
+  "since": "3.95.0",
+  "params": {},
+  "result": {
+    "icons": [
+      { "project_id": "proj-1", "kind": "emoji", "emoji": "🌱", "revision": "r1" },
+      { "project_id": "proj-1", "agent_id": "agent-2", "kind": "image", "revision": "r2" }
+    ]
+  },
+  "errors": ["unavailable", "internal"]
+}

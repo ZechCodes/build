@@ -76,7 +76,8 @@ it.each(views)("opens the silent coordinator and shows Tasks without a workspace
     await expect.poll(() => page.evaluate(() => location.hash), { timeout: 5000 })
       .toBe("#/device/flow-device/project/spring?agent=spring-pin");
 
-    const composer = page.locator("#agent-rail #railinput");
+    // The draft box also appears while the rail is still looking up the agent.
+    const composer = page.locator('#agent-rail #rail-panel[data-conversation="spring-owner:spring-pin:spring-thread"] #railinput');
     await composer.waitFor();
     expect(await page.locator("#agent-rail .rail-who-name").textContent()).toBe("Spring release Builder");
     expect(await composer.inputValue()).toBe("");

@@ -175,8 +175,32 @@ function extractModelOptIn(route, body) {
   return optIn;
 }
 
+export const TASK_LIST_V2 = "v2.tasks.list";
+const v2TaskFields = new Set([
+  "number", "state", "status", "label", "assignee", "exclude_assignee", "watched", "blocked", "held",
+  "undelivered", "unfinished", "attention_rule", "done_since", "workspace", "tracker", "review",
+  "exclude_review", "parent", "top_level", "later", "sort", "limit", "cursor",
+]);
+
+function taskListV2Route(params) {
+  exact(params, ["project", "query"]);
+  const project = parameterSegment(params.project);
+  if (!Array.isArray(params.query) || params.query.length > 800) fail("invalid_params");
+  const fields = new URLSearchParams();
+  for (const pair of params.query) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !v2TaskFields.has(pair[0])
+        || typeof pair[1] !== "string" || !pair[1].length || pair[1].length > 2048) fail("invalid_params");
+    fields.append(pair[0], pair[1]);
+  }
+  const search = fields.toString();
+  const path = `/v2/projects/${project}/tasks${search ? `?${search}` : ""}`;
+  if (path.length > 8192) fail("invalid_params");
+  return { path, method: "GET", maxBytes: 1024 * 1024, maxBody: 0, requiresEvents: false, v2: true };
+}
+
 export function buildRoute(manifest, operationId, params) {
   object(params);
+  if (operationId === TASK_LIST_V2) return taskListV2Route(params);
   const route = manifest?.operations?.find(
     (value) => value.operationId === operationId,
   );
@@ -211,6 +235,8 @@ export function buildRoute(manifest, operationId, params) {
 // Older bridges predate some operations, and some Openings withhold webhook,
 // alert or voice operations.
 const optionalOperations = new Set([
+  "icon_list", "icon_read", "icon_set",
+  "agent_rename",
   "conversation_set_inbox_pin", "tasks_set_inbox_pin",
   "workspace_resume", "workspace_suspend", "workspace_set_auto_suspend",
   "connections_setup",

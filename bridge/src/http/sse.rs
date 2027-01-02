@@ -25,7 +25,17 @@ pub enum DeliveryError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SseEvent(Arc<str>);
+pub struct SseEvent {
+    wire: Arc<str>,
+    changed: Option<Arc<Changed>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Changed {
+    watch: String,
+    resource: String,
+    link: Arc<str>,
+}
 
 impl SseEvent {
     pub fn json(name: &str, payload: &Value) -> Result<Self, DeliveryError> {
@@ -43,23 +53,47 @@ impl SseEvent {
         if encoded.len() > MAX_EVENT_BYTES {
             return Err(DeliveryError::TooLarge);
         }
-        Ok(Self(encoded.into()))
+        Ok(Self {
+            wire: encoded.into(),
+            changed: None,
+        })
+    }
+
+    pub(crate) fn changed(frame: crate::application_events::Frame) -> Result<Self, DeliveryError> {
+        let (watch, resource, text, link) =
+            frame.into_changed().ok_or(DeliveryError::Unsupported)?;
+        let wire = format!("event: v2-event\ndata: {text}\n\n");
+        if wire.len() > MAX_EVENT_BYTES {
+            return Err(DeliveryError::TooLarge);
+        }
+        let changed = Changed {
+            watch,
+            resource,
+            link: format!("event: v2-event\ndata: {link}\n\n").into(),
+        };
+        Ok(Self {
+            wire: wire.into(),
+            changed: Some(Arc::new(changed)),
+        })
     }
 
     pub fn heartbeat() -> Self {
-        Self(": keepalive\n\n".into())
+        Self {
+            wire: ": keepalive\n\n".into(),
+            changed: None,
+        }
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.wire
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.wire.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.wire.is_empty()
     }
 }
 
@@ -73,6 +107,20 @@ struct State {
 }
 
 impl State {
+    fn coalesce(&mut self, incoming: &Changed) -> bool {
+        let Some(old) = self.queue.iter_mut().find(|event| {
+            event
+                .changed
+                .as_ref()
+                .is_some_and(|key| key.watch == incoming.watch && key.resource == incoming.resource)
+        }) else {
+            return false;
+        };
+        self.bytes -= old.len() - incoming.link.len();
+        old.wire = incoming.link.clone();
+        true
+    }
+
     fn discard_queued(&mut self) {
         for event in self.queue.drain(..) {
             self.events -= 1;
@@ -110,6 +158,13 @@ impl SseSender {
         if state.closed {
             return Err(DeliveryError::Closed);
         }
+        if event
+            .changed
+            .as_ref()
+            .is_some_and(|key| state.coalesce(key))
+        {
+            return Ok(());
+        }
         if state.events >= MAX_QUEUED_EVENTS || state.bytes + event.len() > MAX_QUEUED_BYTES {
             state.closed = true;
             state.reset = true;
@@ -122,6 +177,22 @@ impl SseSender {
         state.queue.push_back(event);
         self.0.wake.notify_one();
         Ok(())
+    }
+
+    pub(crate) fn remove_watch(&self, watch: &str) {
+        let mut state = self.0.state.lock().unwrap();
+        let mut removed_events = 0;
+        let mut removed_bytes = 0;
+        state.queue.retain(|event| {
+            let keep = event.changed.as_ref().is_none_or(|key| key.watch != watch);
+            if !keep {
+                removed_events += 1;
+                removed_bytes += event.len();
+            }
+            keep
+        });
+        state.events -= removed_events;
+        state.bytes -= removed_bytes;
     }
 
     /// Expiry/revocation closes without emitting any queued application data.
@@ -209,4 +280,33 @@ fn reset_event() -> SseEvent {
         }),
     )
     .expect("fixed bounded reset event")
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn application_event_sse_coalesces_carried_data_to_one_link() {
+    use crate::application_events::{Delta, Frame};
+    use serde_json::json;
+
+    let (sender, mut receiver) = channel();
+    let data = json!({"items":[{"id":"message"}],"removed":[]});
+    let add = |before, after| {
+        let frame = Frame::changed(
+            "thread",
+            "/v2/threads/thread:a/messages",
+            Delta::complete(before, after, &data),
+        );
+        sender.try_send(SseEvent::changed(frame).unwrap()).unwrap();
+    };
+    add("one", "two");
+    let (_, first_bytes) = sender.buffered();
+    add("two", "three");
+    let (events, bytes) = sender.buffered();
+    assert_eq!(events, 1);
+    assert!(bytes < first_bytes);
+    let frame = receiver.next().await.unwrap();
+    assert_eq!(frame.as_str(), "event: v2-event\ndata: {\"type\":\"changed\",\"subscription\":\"thread\",\"resource\":\"/v2/threads/thread:a/messages\"}\n\n");
+    assert_eq!(sender.buffered(), (1, bytes));
+    drop(frame);
+    assert_eq!(sender.buffered(), (0, 0));
 }

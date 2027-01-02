@@ -197,6 +197,7 @@ pub(super) struct ClearChannel {
     role: ChannelRole,
     bound: Option<ClearBinding>,
     challenged: Option<Challenge>,
+    resource_v2: bool,
 }
 
 impl ClearChannel {
@@ -207,6 +208,7 @@ impl ClearChannel {
             role,
             bound: None,
             challenged: None,
+            resource_v2: false,
         }
     }
 
@@ -253,6 +255,7 @@ impl ClearChannel {
             .bind_clear(pending, envelope, self.bound.as_ref(), &self.riding.carrier)
             .map_err(|_| "bind_refused")?;
         self.bound = Some(bound);
+        self.resource_v2 = false;
         if self.role == ChannelRole::App {
             self.peer.app_bound.store(true, Ordering::SeqCst);
         }
@@ -279,13 +282,33 @@ impl ClearChannel {
         let binding = self.bound.as_mut().ok_or("payload_before_bind")?;
         let frame = binding.next(frame).map_err(|_| "payload_out_of_order")?;
         let closes = frame.frame_type == crate::transport::CLOSE_FRAME_TYPE;
+        if !closes && frame.payload["type"] == crate::api::v2::REQUEST_FRAMING_CAPABILITY {
+            if !self.resource_v2 {
+                return Err("resource_protocol_not_negotiated");
+            }
+            return self
+                .riding
+                .intake
+                .accept_clear_resource(binding, frame.payload, &self.riding.carrier)
+                .await
+                .map_err(|_| "resource_binding_ended");
+        }
+        let greeting = frame.payload["method"] == "session.hello";
+        let app = self.role == ChannelRole::App;
+        let offers = app
+            && greeting
+            && frame.payload["params"]["resource_protocol"]
+                == crate::api::v2::REQUEST_FRAMING_CAPABILITY
+            && self.riding.intake.execution().offers_v2();
         let accepted = self
             .riding
             .intake
-            .accept_clear(binding, frame, text, &self.riding.carrier)
+            .accept_clear(binding, frame, text, &self.riding.carrier, app)
             .await;
         if let Err(refused) = accepted {
             carrier::drop_frame_error(&refused);
+        } else if greeting {
+            self.resource_v2 = offers;
         }
         if closes {
             self.bound = None;

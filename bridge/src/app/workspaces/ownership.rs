@@ -66,7 +66,7 @@ impl ProjectionOwnership {
     pub(in crate::app) fn task_workspace(&self, owner: &str) -> Option<&str> {
         self.structure.task_workspace(owner)
     }
-    pub(in crate::app) fn task_paths(&self) -> &HashMap<PathBuf, String> {
+    pub(in crate::app) fn task_paths(&self) -> &Arc<HashMap<PathBuf, String>> {
         self.structure.task_paths()
     }
 }
@@ -79,18 +79,21 @@ impl AppState {
             })
     }
 
-    pub(in crate::app) fn capture_snapshot_ownership(&self) -> ProjectionOwnership {
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("publication.ownership_capture");
-        let accepted = self
-            .read_view
+    fn accepted_projection_structure(&self) -> Option<Arc<ProjectionStructure>> {
+        self.read_view
             .load()
             .global
             .as_ref()
             .and_then(|global| global.ownership_structure())
-            .cloned();
-        let structure = accepted
             .filter(|structure| structure.matches(self))
+            .cloned()
+    }
+
+    pub(in crate::app) fn capture_snapshot_ownership(&self) -> ProjectionOwnership {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.ownership_capture");
+        let structure = self
+            .accepted_projection_structure()
             .unwrap_or_else(|| Arc::new(ProjectionStructure::capture(self)));
         let rendering =
             super::projection_rendering::ProjectionRendering::new(Arc::clone(&structure.indexes));

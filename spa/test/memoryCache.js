@@ -67,6 +67,7 @@ export function subscribeCache(prefixAddress, listener) {
 }
 
 export const readCached = async (address) => records.get(recordKey(address));
+export const readCanonicalCached = readCached;
 
 export const readCachedMany = async (addresses) => addresses.map((address) => records.get(recordKey(address)));
 export const cachedWriteOf = (record) => record?.write;

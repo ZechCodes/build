@@ -20,6 +20,7 @@ pub(crate) struct DeviceSignals(Arc<Signals>);
 struct Signals {
     notify_throttle: Mutex<NotifyThrottle>,
     stall_sweep_wakeup: Arc<tokio::sync::Notify>,
+    attention_recovery_wakeup: Arc<tokio::sync::Notify>,
     review_verdict_poll_after: AtomicI64,
     dependency_reconciliation: Mutex<()>,
     lifecycle_settle_deferred: AtomicBool,
@@ -31,6 +32,7 @@ struct Signals {
 impl DeviceSignals {
     pub(crate) fn begin_shutdown(&self) {
         self.0.shutting_down.store(true, Ordering::Release);
+        self.nudge_attention_recovery();
     }
 
     pub(crate) fn is_shutting_down(&self) -> bool {
@@ -52,6 +54,14 @@ impl DeviceSignals {
 
     pub(crate) fn stall_sweep_wakeup(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.0.stall_sweep_wakeup)
+    }
+
+    pub(in crate::app) fn nudge_attention_recovery(&self) {
+        self.0.attention_recovery_wakeup.notify_one();
+    }
+
+    pub(in crate::app) fn attention_recovery_wakeup(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.0.attention_recovery_wakeup)
     }
 
     /// The last verdict delivery the poll has read past.

@@ -44,11 +44,11 @@ impl AppState {
         self.changes.note_kind(owner, crate::changes::Kind::State);
         self.changes.note_board_lists(Default::default());
         let store = self.store.clone()?;
-        let external_epoch =
-            crate::worktree::is_checkout_id(owner).then(|| store.terminal_attention_epoch());
+        let external_fence =
+            crate::worktree::is_checkout_id(owner).then(|| store.terminal_attention_fence(owner));
         Some(TerminalAttentionSave {
             store,
-            external_epoch,
+            external_fence,
             durable_owner: self.runs.contains_key(owner) || self.plans.contains_key(owner),
             owner: owner.to_owned(),
             last,
@@ -63,7 +63,7 @@ pub(in crate::app) struct TerminalAttentionSave {
     last: String,
     resume: Option<String>,
     durable_owner: bool,
-    external_epoch: Option<u64>,
+    external_fence: Option<crate::store::TerminalAttentionFence>,
 }
 
 impl TerminalAttentionSave {
@@ -77,7 +77,7 @@ impl TerminalAttentionSave {
                     &self.last,
                     self.resume.as_deref(),
                     self.durable_owner,
-                    self.external_epoch,
+                    self.external_fence.as_ref(),
                 ) {
                     eprintln!("terminal attention persist failed: {error}");
                 }

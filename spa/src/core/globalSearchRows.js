@@ -4,6 +4,8 @@
 import { deviceLineHtml, projectWithDeviceHtml } from "./deviceChip.js";
 import { ALL_TAB } from "./globalSearchModel.js";
 import { ICON_AGENT, ICON_PROJECT, ICON_TASK, ICON_WORKSPACE } from "./icons.js";
+import { agentIconHtml } from "./harnessIcon.js";
+import { projectMarkHtml } from "./environmentIdentity.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
 
@@ -33,11 +35,17 @@ function rowTextHtml(row, kind) {
       <span class="global-search-context">${deviceLineHtml(place)}</span>`;
 }
 
+function searchIcon({ kind, target }) {
+  if (kind === "agent" && target) return agentIconHtml(target, "robot");
+  if (kind === "project" && target) return projectMarkHtml(target, "folder");
+  return KINDS[kind].icon;
+}
+
 function rowHtml({ key, row }, active) {
   const kind = KINDS[row.kind];
   return `<a class="global-search-row${row.finished ? " is-finished" : ""}" role="option" tabindex="-1" id="${esc(optionId(key))}"
       data-search-row aria-selected="${active}" href="${esc(row.hash)}" title="${esc(row.name)}">
-    <span class="global-search-icon" aria-hidden="true">${kind.icon}</span>
+    <span class="global-search-icon" aria-hidden="true">${searchIcon(row)}</span>
     <span class="global-search-text">${rowTextHtml(row, kind)}</span>
     ${unreadBadgeHtml(row.unreadCount, row.name, placeOf(row))}<span class="global-search-status">${esc(row.status)}</span></a>`;
 }

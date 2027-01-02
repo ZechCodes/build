@@ -349,7 +349,9 @@ describe("kept review diff panes", () => {
     scroll.scrollLeft = 19;
     const calls = callRpc.mock.calls.length;
     const anchor = { snapshot_id: snapshot.id, directory_id: directory.id, path: "src/a.js", side: "new", line: 1 };
-    pane.updateComments([{ id: "kept-comment", body: "Fresh comment", anchor }]);
+    const comment = { id: "kept-comment", author: { kind: "agent", agent_id: "agent-1" }, body: "Fresh comment", anchor };
+    pane.updateComments([comment], { "agent-1": { name: "Scout" } });
+    expect(host.textContent).toContain("Scout");
     expect(host.textContent).toContain("Fresh comment");
     expect(host.querySelector("[data-review-path]")).toBe(section);
     expect(host.querySelector('tr[data-side="new"]')).toBe(sourceRow);

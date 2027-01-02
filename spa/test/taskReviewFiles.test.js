@@ -285,6 +285,8 @@ describe("task review Files", () => {
     const line = host.querySelector('tr[data-new-line="2"]');
     expect(line.classList.contains("task-review-anchor")).toBe(true);
     expect(line.nextElementSibling.textContent).toContain("Keep this line.");
+    view.updateComments([{ ...comments[0], author: { kind: "agent", agent_id: "agent-1" } }], { "agent-1": { name: "Scout" } });
+    expect(line.nextElementSibling.textContent).toContain("Scout");
     expect(host.querySelector("[data-review-comment-line], [data-review-file-comment]")).toBeNull();
     expect(await view.reveal(anchor)).toBe(true);
   });

@@ -547,9 +547,10 @@ export function mountTaskReviewChanges(host, { deviceId, projectId, taskId, snap
     reveal,
     placeComposer: (row, anchor) => reviewComposerMatches(anchor, state.context) && placeReviewComposer(host, row, anchor),
     selectPath: (name) => selectPath(name),
-    updateComments(rows) {
+    updateComments(rows, names = state.context.identities) {
       if (!alive) return;
       state.context.comments = rows;
+      state.context.identities = names;
       keepReadingPlace(() => {
         onBeforePaint?.();
         updateInlineThreads(host, state.context);

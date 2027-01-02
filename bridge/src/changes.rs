@@ -119,13 +119,14 @@ pub const CHANGES_EVENT: &str = "changes";
 /// The change events a browser session can be told about, announced in the
 /// `session.hello` greeting after capability filtering so a client knows what
 /// it may hear. `changes` is what a subscription delivers.
-pub const ANNOUNCED_EVENTS: [&str; 13] = [
+pub const ANNOUNCED_EVENTS: [&str; 14] = [
     CHANGES_EVENT,
     "bridge.restarting",
     "writes.confirmed",
     "writes.progress",
     "bridge.update_status",
     MODELS_CHANGED_EVENT,
+    ICONS_CHANGED_EVENT,
     "rtc.diagnostics",
     HARNESSES_CHANGED_EVENT,
     COMPACTION_CHANGED_EVENT,
@@ -139,6 +140,7 @@ pub const ANNOUNCED_EVENTS: [&str; 13] = [
 /// Known internal kinds remain available for explicit subscriptions and tests.
 pub(crate) fn event_is_advertised(name: &str, capabilities: &[&str]) -> bool {
     let required = match name {
+        ICONS_CHANGED_EVENT => crate::api::v1::icons::CAPABILITY,
         SECRETS_CHANGED_EVENT => "secrets.metadataEvents",
         "comment_reads" => "tasks.commentReads",
         WEBHOOKS_CHANGED_EVENT => crate::api::v1::webhooks::WEBHOOKS_CAPABILITY,
@@ -173,6 +175,9 @@ pub const COMPACTION_CHANGED_EVENT: &str = "compaction.changed";
 pub fn compaction_changed_payload(scope: &str, owner_id: Option<&str>) -> Value {
     json!({"type": COMPACTION_CHANGED_EVENT, "scope": scope, "owner_id": owner_id})
 }
+
+/// Device-wide invalidation. Clients refresh icon.list without any owner activity.
+pub const ICONS_CHANGED_EVENT: &str = "icons.changed";
 
 pub const SECRETS_CHANGED_EVENT: &str = "secrets.changed";
 
@@ -972,6 +977,7 @@ struct Subscription {
     spec: SubscriptionSpec,
     session: SessionSender,
     pending: BTreeMap<String, PendingItem>,
+    application: Option<crate::application_events::rtc::Projection>,
     collapsed: bool,
     created: Instant,
     last_flush: Option<Instant>,
@@ -1023,6 +1029,7 @@ impl Subscription {
             spec,
             session,
             pending: BTreeMap::new(),
+            application: None,
             collapsed: false,
             created: now,
             last_flush: None,
@@ -1435,6 +1442,7 @@ struct DueFrame {
     pending_since: Option<Instant>,
     session: SessionSender,
     subscription_id: String,
+    application: Option<crate::application_events::rtc::Projection>,
     priority: Priority,
     items: BTreeMap<String, PendingItem>,
     /// What this subscription has already sent for each agent of each entity
@@ -1773,6 +1781,7 @@ impl Due {
 /// waiting to reach them.
 pub struct ChangeBus {
     publication_clock: OnceLock<Arc<crate::timing::FrameClock>>,
+    pub(crate) rtc_events: crate::application_events::rtc::Bindings,
     /// Every live subscription, in the order it was made — the flush order
     /// within one priority. A session whose push fails loses all of its
     /// subscriptions: a sender that cannot send has no connection left.
@@ -1831,6 +1840,7 @@ impl ChangeBus {
         let (completed_test_cycles, _) = tokio::sync::watch::channel((0, true));
         Arc::new(ChangeBus {
             publication_clock: OnceLock::new(),
+            rtc_events: Default::default(),
             subscriptions: Mutex::new(Vec::new()),
             secret_publication_source: OnceLock::new(),
             captured_secret_changes: Mutex::default(),
@@ -1934,6 +1944,16 @@ impl ChangeBus {
         session: &SessionSender,
         sub: SubscriptionSpec,
     ) -> Result<SubscribeOutcome, crate::api::ApiError> {
+        self.subscribe_projection(session, sub, None, None)
+    }
+
+    pub(crate) fn subscribe_projection(
+        &self,
+        session: &SessionSender,
+        sub: SubscriptionSpec,
+        application: Option<crate::application_events::rtc::Projection>,
+        initial_thread: Option<(String, ThreadTip)>,
+    ) -> Result<SubscribeOutcome, crate::api::ApiError> {
         let watch = self.watch_state(&sub);
         let now = Instant::now();
         #[cfg(test)]
@@ -1953,11 +1973,17 @@ impl ChangeBus {
                 existing.rescope(&sub.scope);
                 existing.rekind(&sub.kinds);
                 existing.spec = sub;
+                existing.application = application;
                 existing.session = session.event_context();
             }
             None => {
                 check_subscription_capacity(&subscriptions, session, &sub.id)?;
-                subscriptions.push(Subscription::new(sub, session.event_context(), now));
+                let mut subscription = Subscription::new(sub, session.event_context(), now);
+                subscription.application = application;
+                if let Some((owner, tip)) = initial_thread {
+                    subscription.record_thread_tips(&owner, &[tip], now);
+                }
+                subscriptions.push(subscription);
             }
         }
         let holding = subscriptions
@@ -1968,6 +1994,27 @@ impl ChangeBus {
             self.wake.notify_one();
         }
         Ok(SubscribeOutcome { watch })
+    }
+
+    pub(crate) fn facts_reader(&self) -> Option<FactsSource> {
+        self.facts.clone()
+    }
+
+    pub(crate) fn initial_thread_tip(
+        &self,
+        owner: &str,
+        thread: &str,
+    ) -> Option<(String, ThreadTip)> {
+        let facts = self.facts.as_ref()?(&[FactsRequest {
+            entity_id: owner.to_owned(),
+            thread: true,
+            ..Default::default()
+        }]);
+        let tip = facts
+            .into_iter()
+            .flat_map(|entity| entity.threads)
+            .find(|tip| tip.thread_id.as_deref() == Some(thread))?;
+        Some((owner.to_owned(), tip))
     }
 
     /// Remove only resources captured by this exact opening and event binding.
@@ -2299,6 +2346,7 @@ impl ChangeBus {
                 pending_since,
                 session: sub.session.clone(),
                 subscription_id: sub.spec.id.clone(),
+                application: sub.application.clone(),
                 priority: sub.spec.priority,
                 items,
                 thread_after,
@@ -2338,6 +2386,13 @@ impl ChangeBus {
                 .map(move |payload| (frame, payload))
         }) {
             let carries_changes = payload["type"] == CHANGES_EVENT;
+            let payload = match &frame.application {
+                Some(application) => match application.prepare(&payload) {
+                    Some(payload) => payload,
+                    None => continue,
+                },
+                None => payload,
+            };
             let sent = frame
                 .session
                 .seal(payload)

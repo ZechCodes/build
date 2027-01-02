@@ -22,7 +22,7 @@ let received = 0;
 for (let attempt = 0; attempt < 4; attempt += 1) {
   assert.equal(await discovery.begin(origin), origin + "/app/?bridge_discovery=challenge");
   const grant = await discovery.complete("challenge");
-  const endpoint = createBrowserHttpEndpoint({ grant });
+  const endpoint = createBrowserHttpEndpoint({ grant, callerOrigin: "https://app.example" });
   if (attempt === 1) {
     await assert.rejects(openHttpSession({ endpoint, routes }));
     await delay(75); // Bounded exact-opening DELETE is an independent request.

@@ -10,6 +10,7 @@
 import "../styles/chatHead.css";
 import "../styles/chat.css";
 import { esc } from "./text.js";
+import { projectMarkHtml } from "./environmentIdentity.js";
 import { agentIconHtml } from "./harnessIcon.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
@@ -47,7 +48,7 @@ export const chatHeaderLayout = (context) => (context?.headerLayout?.() === "sin
 
 /** The project a hosted bar names, or null until its name is known. */
 export const chatHeadProject = (place) =>
-  (place.projectName ? { name: place.projectName, href: projectPageHref(place) } : null);
+  (place.projectName ? { name: place.projectName, href: projectPageHref(place), deviceId: place.deviceId, projectId: place.projectId } : null);
 
 /**
  * Everything a head says about where its conversation is, from what the rail
@@ -96,9 +97,10 @@ export const CHAT_HEAD_LINK = "data-chat-head-link";
 
 const goToLabel = (noun, name) => `Go to ${noun} ${name}`;
 
-function scopeHtml(scope) {
+function scopeHtml(scope, project) {
   if (!scope) return "";
-  const { icon, noun } = SCOPES[scope.kind];
+  const { noun } = SCOPES[scope.kind];
+  const icon = scope.kind === "project" && project ? projectMarkHtml(project, "folder") : SCOPES[scope.kind].icon;
   const label = esc(goToLabel(noun, scope.label));
   return `<a class="chat-head-scope" data-scope="${esc(scope.kind)}" ${CHAT_HEAD_LINK} href="${esc(scope.href)}"
     title="${label}" aria-label="${label}">${icon}<span>${esc(scope.label)}</span></a>`;
@@ -106,13 +108,13 @@ function scopeHtml(scope) {
 
 function whoHtml(head) {
   const said = TITLED[Boolean(head.heading?.text)](head);
-  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${agentIconHtml(head)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
+  return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${agentIconHtml(head)}${said.name}</span>${scopeHtml(head.scope, head.project)}</span></span>`;
 }
 
 /** Both chat headers link to the project. The agent bar also shows its icon. */
 export function chatProjectLinkHtml(project, { icon = false } = {}) {
   const label = esc(goToLabel("project", project.name));
-  const prefix = icon ? `<span aria-hidden="true">${ICON_PROJECT}</span>` : "";
+  const prefix = icon ? `<span aria-hidden="true">${projectMarkHtml(project, "folder")}</span>` : "";
   return `<a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}"
     title="${label}" aria-label="${label}">${prefix}<span>${esc(project.name)}</span></a>`;
 }

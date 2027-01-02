@@ -71,7 +71,7 @@ mod checks;
 pub(crate) mod chunk;
 mod clear;
 #[cfg(test)]
-mod clear_tests;
+pub(crate) mod clear_tests;
 pub(crate) mod client_hint;
 pub mod early_ice;
 mod mdns;

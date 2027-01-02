@@ -9811,34 +9811,18 @@ because Lucide has none and more squares blur at 14px.
 
 ### Project and agent icons
 
-An absent override keeps the existing presentation. On surfaces with provider
-logos the project's own agent (`core/projectPin.js`) follows the project's
-badge, and other agents follow their current provider. A provider reset does
-not change an explicit choice. The generic robot, folder, initials and strip
-patterns remain the defaults on surfaces that used them. A choice follows the
-identity everywhere. Creation controls and the provider picker still describe
-kinds of things. `agentIconHtml` in `core/harnessIcon.js` resolves an agent's
-choice. `identityBadgeHtml` in `core/environmentIdentity.js` resolves the
-project choice by device and project ID. The environment key determines only
-the colour of the default letters, shared by sibling projects. Custom images
-and system emoji occupy the original slot. Letter badges stay at least 16px.
-Where agents wear their provider's logo (Inbox rows, chat headers, message
-headings, task avatars and notices), the Project Builder, the one
-`core/projectPin.js` picks from the cached roster, wears its project's coloured,
-lettered badge instead. `agentIconHtml` in `core/harnessIcon.js` makes that
-choice, so a surface passes it `isProjectAgent` and `projectBadge` rather than
-choosing itself. The badge is `projectBadgeIdentity` in
-`core/environmentIdentity.js`, which the toolbar and the Inbox's project
-headings use too, so a project has the same letters and colour everywhere. While
-the cache cannot say which agent is the project's, or what the project is
-called, the logo stands. The provider the logo would have shown is in the
-badge's tooltip. A badge is never drawn under 16px, where its letters stop being
-readable: a smaller slot grows to fit it.
+The Project Builder, identified by `core/projectPin.js`, inherits the project
+badge. Other agents default to their current provider. With no custom choice,
+the Agents menu and search keep their robot, the strip keeps its initials
+or patterns, and an unknown provider keeps the neutral mark. The Project
+Builder's badge tooltip identifies its provider. Letter badges stay at least
+16px. Creation controls and the provider picker still use generic icons.
 
-Where agents wear the robot (the Agents menu, search, the update shade,
-settings), the Project Builder wears the robot too. The agent strip shows
-neither: there it wears its project's initial in a squared-off bubble. The
-project icon stands for projects, never for an agent.
+`agentIconHtml` in `core/harnessIcon.js` resolves each agent's choice, including
+live inheritance after a project edit or provider reset. The project badge in
+`core/environmentIdentity.js` uses the device and project IDs for overrides.
+Only the colour of the default letters is shared by sibling projects through
+their environment key. `test/thingIcons.test.js` checks the shared renderers.
 
 `icons.v1` is optional on both WebRTC and HTTPS. The app reads choices and
 opaque revisions with `icon.list` and requests missing image bytes separately

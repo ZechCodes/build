@@ -382,6 +382,7 @@ impl ChannelText {
                 OutboundEnvelope::SessionAccept {
                     session_id,
                     envelope,
+                    ..
                 },
             ) => Some(carrier::session_accept_message(&session_id, &envelope).to_string()),
             (

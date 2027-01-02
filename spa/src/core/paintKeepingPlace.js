@@ -216,7 +216,26 @@ function restoreReadingAnchor(scroller, held) {
 // for this landing. A live arrival uses the natural end instead.
 export const chatOpeningTop = (scroller, line) => unreadLineTop(scroller, line, true);
 
-export function unreadLineTop(scroller, line, opening = false) {
+// A whole unread page can fold into a single run and a reply. In that
+// case extra scroll range would hide the run and stop the older-page fill.
+// Keep the original distance to the composer as history and replies arrive.
+export function createRailOpeningTop() {
+  let folded;
+  let tailHeight;
+  return (scroller, line) => {
+    folded ??= line.matches(".thread-activity-run + .thread-unread-line, :has(~ .thread-activity-run)");
+    if (!folded) return chatOpeningTop(scroller, line);
+    line.toggleAttribute("data-folded-opening", true);
+    const { position, insetTop, scale } = linePosition(scroller, line);
+    const footer = (scroller.getBoundingClientRect().bottom - readingBottom(scroller)) / scale;
+    const end = scroller.scrollHeight - scroller.clientHeight;
+    tailHeight ??= scroller.scrollHeight - footer - position;
+    const offset = Math.max(insetTop, scroller.clientHeight - footer - tailHeight);
+    return Math.max(0, Math.min(position - offset, end));
+  };
+}
+
+function linePosition(scroller, line) {
   const viewport = scroller.getBoundingClientRect();
   // The rail can scale while it opens. Convert viewport coordinates back to
   // layout pixels before adding the distance to scrollTop.
@@ -225,8 +244,12 @@ export function unreadLineTop(scroller, line, opening = false) {
   const above = (line.getBoundingClientRect().top - viewport.top) / scale;
   const inset = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
   const clearance = Math.max(inset, (readingViewport(scroller).top - viewport.top) / scale);
-  const insetTop = clearance + LINE_HEADROOM_PX;
-  const wanted = scroller.scrollTop + above - insetTop;
+  return { position: scroller.scrollTop + above, insetTop: clearance + LINE_HEADROOM_PX, scale };
+}
+
+export function unreadLineTop(scroller, line, opening = false) {
+  const { position, insetTop } = linePosition(scroller, line);
+  const wanted = position - insetTop;
   if (opening) {
     // An expanded activity panel can reach beyond the first row. The
     // margin shrinks again as earlier history is added or the panel closes.

@@ -910,6 +910,9 @@
 .rail-body:has(> .review-thread) { --thread-rail-inset:var(--chat-inline-inset, 16px);
   padding-inline:var(--thread-rail-inset) 0; }
 .rail-body .review-thread { padding:0; }
+/* Keep a short folded tail against the composer while earlier pages fill
+   the space above it. Once the history overflows, it scrolls normally. */
+.rail-body:has([data-folded-opening]) { align-content:safe end; }
 .rail-body .thread-title { display:none; }
 .rail-body .thread-revision-view { margin-left:0; }
 /* The gap and `--thread-gap` are declared together, always: the task lines

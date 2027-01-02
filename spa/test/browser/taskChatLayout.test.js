@@ -458,3 +458,21 @@ it.each(taskScreens)("keeps a partial task chat off the tail until its first unr
     expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("Note 52.");
   }, viewport);
 }, 30_000);
+
+it.each(taskScreens)("shows the conversation around a folded unread task run at $width", async (viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const actions = Array.from({ length: 29 }, (_, index) =>
+      did(49 + index, { kind: "moved", payload: { from: "ready", to: "in_progress" } }));
+    const rows = [...timeline(), ...actions, said(78, { author: AGENT, body: "Ready to review." })];
+    await openChat(page, basePath, { record: { task: task({ watched: true, unread_count: 30 }), timeline: rows } });
+    await captureLayout(page, `task-folded-unread-${viewport.width}.png`);
+    const { scroll, unread } = await page.evaluate(boxes);
+    const prior = await page.locator(".task-chat-message").nth(-2).boundingBox();
+    const last = await page.locator(".task-chat-message").last().boundingBox();
+    expect(prior.y).toBeGreaterThanOrEqual(scroll.top);
+    expect(unread.top).toBeGreaterThanOrEqual(prior.y + prior.height);
+    expect(unread.bottom).toBeLessThan(last.y);
+    expect(last.y + last.height).toBeLessThanOrEqual(scroll.bottom);
+    expect(scroll.bottom - last.y - last.height).toBeLessThan(40);
+  }, viewport);
+}, 30_000);

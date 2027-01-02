@@ -27,7 +27,7 @@ import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
 
 import { setAttr, setData } from "../dom.js";
 import { AGENT_CAPABILITIES, AGENT_ROLES, modelForRole } from "./agentRoles.js";
-import { whenReaderSettles, wireReaderMotion } from "./paintKeepingPlace.js";
+import { createRailOpeningTop, whenReaderSettles, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
@@ -3579,6 +3579,7 @@ function mountRailOnContext(host, context, swap) {
       waitingForHistory,
       followUnread: true,
     });
+    if (landing.opening && !landing.arrival) landing.unreadTop = createRailOpeningTop();
     return { ...landing, fallbackToStart: waitingForHistory };
   };
 
@@ -3767,7 +3768,11 @@ function mountRailOnContext(host, context, swap) {
     if (chatLanding.active() && openingNeedsOlderPage()) {
       // As many pages as it takes: the read cursor is a place, and near.
       void readOlderItems(() => !openingNeedsOlderPage(), { limit: Infinity });
-    } else if (!openingVisit.fillAsked && timelineStopsShort()) {
+      return;
+    }
+    // Finish the forward read before deciding how much earlier context
+    // fits. A page made entirely of notices can precede a full page of replies.
+    if (!openingVisit.fillAsked && !threadCache.readWindow()?.catchingUpThrough && timelineStopsShort()) {
       openingVisit.fillAsked = true;
       void readOlderItems(() => !timelineStopsShort());
     }

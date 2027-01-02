@@ -100,6 +100,21 @@ it("keeps unchanged revision records while repairing an equal-revision snapshot 
   expect((await writer.readCursor()).cursor).toBe("replacement");
 });
 
+it.each([
+  ["stale", { operation: "invalidate", row: null }, {}, { incarnation: "incarnation", stale: true }],
+  ["incarnation", {}, { incarnation: "next-incarnation" }, { incarnation: "next-incarnation", stale: false }],
+])("writes a changed %s even when the task revision number is the same", async (_field, row, bridge, expected) => {
+  const writer = create();
+  const id = "task-1";
+  const revision = { deviceId, entityId: projectId, kind: "sync-task-revision", sub: id };
+  expect(await publish(writer, [record(id)], { snapshot: true })).toBe(true);
+  expect(await publish(writer, [record(id, "1", row)], {
+    expectedCursor: "opaque-cursor", response: response("updated-cursor", bridge),
+  })).toBe(true);
+  expect(await raw(revision)).toMatchObject({ revision: "1", ...expected });
+  expect((await writer.readCursor()).cursor).toBe("updated-cursor");
+});
+
 it("reads a snapshot's revisions in one bounded range instead of one request per task", async () => {
   const writer = create();
   const rows = Array.from({ length: 30 }, (_, index) => record(`task-${index + 100}`));

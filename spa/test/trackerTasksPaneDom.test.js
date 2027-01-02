@@ -744,6 +744,40 @@ it("starts reading the cached catalogue during startup without painting before t
   }
 });
 
+it("keeps the newer cached catalogue on screen when an older read finishes late", async () => {
+  const previous = task({ id: "same-task", title: "Older title", assignee: { kind: "user" } });
+  const latest = { ...previous, title: "Latest title", updated_at: "2026-08-22T10:00:00Z" };
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [previous], columns: columns() });
+
+  const original = trackerCache.readTasksCached;
+  let captured, finish;
+  const started = new Promise((resolve) => { captured = resolve; });
+  const held = new Promise((resolve) => { finish = resolve; });
+  const read = vi.spyOn(trackerCache, "readTasksCached").mockImplementationOnce(async (...args) => {
+    const older = await original(...args);
+    captured();
+    await held;
+    return older;
+  });
+  call = vi.fn(() => new Promise(() => {}));
+  try {
+    await mount({}, async () => {});
+    await started;
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [latest], columns: columns() });
+    const title = () => host.querySelector('[data-task="same-task"] .task-dashboard-title')?.textContent;
+    await vi.waitFor(() => expect(title()).toBe("Latest title"));
+    const row = host.querySelector('[data-task="same-task"]');
+
+    finish();
+    await flush();
+    expect(title()).toBe("Latest title");
+    expect(host.querySelector('[data-task="same-task"]')).toBe(row);
+  } finally {
+    finish();
+    read.mockRestore();
+  }
+});
+
 describe("the Dashboard", () => {
   const dashboardRows = (section) => [...host.querySelectorAll(`[data-dashboard-section="${section}"] .task-dashboard-row`)]
     .map((row) => row.dataset.task);

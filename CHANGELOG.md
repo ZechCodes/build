@@ -6,6 +6,10 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+- The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
+
 ## [0.2.18] - 2027-01-02
 
 Wire 3.93.0.

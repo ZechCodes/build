@@ -671,7 +671,7 @@ const sourceFingerprintParts = {
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
-  "core/connectionMenuRows.js": ["3f7a25cd", "daee060c", "6a735150", "d8421bbe", "c9d6705f", "37a7abe8", "661646e2", "564581a2"],
+  "core/connectionMenuRows.js": ["e9b70dc1", "8395dc84", "e4fd945e", "f6b4c723", "e6a0fda8", "2250d0eb", "7dc50acc", "f1893633"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],

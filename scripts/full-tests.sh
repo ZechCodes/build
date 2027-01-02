@@ -12,4 +12,8 @@ fi
 coordinator=$(mktemp)
 trap 'rm -f "$coordinator"' EXIT
 git show "$1:scripts/full_tests.py" > "$coordinator"
-nice -n 10 uv run --no-project --with pyyaml==6.0.3 python -I "$coordinator" "$@"
+# Leave no wrapper shell between a stop signal and the coordinator.
+exec 3< "$coordinator"
+rm -f "$coordinator"
+trap - EXIT
+exec nice -n 10 uv run --no-project --with pyyaml==6.0.3 python -I - "$@" <&3

@@ -4,6 +4,8 @@ import fcntl
 import json
 import os
 import re
+import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -87,10 +89,16 @@ def directory(variable, default):
 
 
 def validate_host(host, extra):
-    if host.keys() - {"ssh", "source", "path", "scratch"} - extra:
+    if host.keys() - {"ssh", "source", "path", "scratch", "min_free_gib"} - extra:
         raise ValueError("unknown remote host setting")
     if not re.fullmatch(r"[\w.][\w.@-]*", host["ssh"]):
         raise ValueError("expected an SSH alias")
+
+
+def require_positive(mapping, key):
+    value = mapping.get(key, 1)
+    if type(value) is not int or value < 1:
+        raise ValueError(f"{key} must be a positive integer")
 
 
 def settings():
@@ -99,7 +107,7 @@ def settings():
     if config.keys() - {"local", "remote", "macos", "timeout", "parallel", "spa_workers"}:
         raise ValueError(f"unknown setting in {path}")
     local = config.get("local", {})
-    if local.keys() - {"path", "scratch"}:
+    if local.keys() - {"path", "scratch", "min_free_gib"}:
         raise ValueError("unknown local host setting")
     hosts = dict.fromkeys(LINUX, local)
     for remote in config.get("remote", []):
@@ -111,44 +119,119 @@ def settings():
     if "macos" in config:
         validate_host(config["macos"], set())
         hosts.update(dict.fromkeys(MAC, config["macos"]))
+    for host in hosts.values():
+        require_positive(host, "min_free_gib")
     for key in ("timeout", "parallel", "spa_workers"):
-        if type(config.get(key, 1)) is not int or config.get(key, 1) < 1:
-            raise ValueError(f"{key} must be a positive integer")
+        require_positive(config, key)
     return config, hosts
+
+
+stopping = False
+
+
+def request_stop(signum, frame):
+    global stopping
+    stopping = True
 
 
 def execute(worker, task, log):
     host = task["host"]
-    command = ["python3", "-I", "-"]
+    # Keep stdin open as a lifetime signal. Only the bootstrap goes on the
+    # SSH command line. Config and the worker program travel over the pipe.
+    if "ssh" not in host:
+        task["source"] = str(Path.cwd())
+    program = worker + f"\nrun({task!r})\n"
+    command = ["python3", "-I", "-c", f"import sys; exec(sys.stdin.read({len(program)}))"]
     if "ssh" in host:
         command = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
-                   host["ssh"], *command]
-    else:
-        task["source"] = str(Path.cwd())
-    # No shell interpolation of config or workflow contents on the SSH command line.
-    program = worker + f"\nrun({task!r})\n"
-    result = subprocess.run(command, input=program, text=True, stdout=subprocess.PIPE,
-                            stderr=log, timeout=task["timeout"] + 90, check=True)
-    return result.stdout.strip()
+                   host["ssh"], shlex.join(command)]
+    deadline = time.monotonic() + task["timeout"] + 90
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=log, text=True, start_new_session=True) as process:
+        try:
+            process.stdin.write(program)
+            process.stdin.flush()
+            while process.poll() is None:
+                if stopping or time.monotonic() >= deadline:
+                    raise RuntimeError("stopped" if stopping else "worker connection timeout")
+                time.sleep(0.1)
+            if process.returncode:
+                raise RuntimeError(f"worker exited {process.returncode}")
+            return process.stdout.read().strip()
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=65)  # allow worker and container cleanup
+            except subprocess.TimeoutExpired:
+                process.kill()
 
 
-def run_tier(worker, task, state, resume):
+def preflight(worker, tasks):
+    by_host = {}
+    for task in tasks:
+        host = task["host"]
+        # Each host configuration can select a different scratch filesystem.
+        check = by_host.setdefault(id(host), {"host": host, "timeout": 30, "preflight": {}})
+        check["preflight"][task["tier"]] = "rust" in task["job"]
+    for check in by_host.values():
+        name = check["host"].get("ssh", "local")
+        if stopping:
+            raise SystemExit("Stopped before validation")
+        try:
+            if execute(worker, check, None) != "ready":
+                raise RuntimeError("no free-space confirmation")
+        except (RuntimeError, OSError) as error:
+            raise SystemExit(f"Preflight failed on {name}: {error}") from error
+
+
+def evidence(task, state):
     name = task["tier"]
-    log_path = state / f"{name}.log"
-    receipt = state / f"{name}.passed"
-    expected = f"{task['sha']} {name} {len(task['job']['steps'])}"
-    if resume and receipt.exists() and receipt.read_text() == expected and log_path.is_file():
-        return "reused"
+    return (state / f"{name}.log", state / f"{name}.passed",
+            f"{task['sha']} {name} {len(task['job']['steps'])}")
+
+
+def reusable(task, state):
+    log, receipt, expected = evidence(task, state)
+    return receipt.exists() and receipt.read_text() == expected and log.is_file()
+
+
+def run_tier(worker, task, state):
+    if stopping:
+        return "stopped"
+    log_path, receipt, expected = evidence(task, state)
     receipt.unlink(missing_ok=True)
     with log_path.open("w") as log:
         try:
             if execute(worker, task, log) != expected:
                 raise ValueError("worker did not confirm all steps for this SHA and tier")
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             print(error, file=log)
-            return "failed"
+            return "stopped" if stopping else "failed"
     receipt.write_text(expected)
     return "passed"
+
+
+def run_all(worker, jobs, hosts, config, args, state):
+    pending = {}
+    results = {}
+    for name, job in jobs.items():
+        task = {
+            "sha": args.sha, "tier": name, "job": job, "host": hosts[name],
+            "timeout": config.get("timeout", 5400), "spa_workers": config.get("spa_workers", 8),
+        }
+        if args.resume and reusable(task, state):
+            results[name] = "reused"
+            print(f"{name:22} reused", flush=True)
+        else:
+            pending[name] = task
+    preflight(worker, pending.values())
+    with ThreadPoolExecutor(max_workers=config.get("parallel", 6)) as pool:
+        futures = {pool.submit(run_tier, worker, task, state): name for name, task in pending.items()}
+        for future in as_completed(futures):
+            name = futures[future]
+            results[name] = future.result()
+            print(f"{name:22} {results[name]}", flush=True)
+    return results
 
 
 def validate(args, state):
@@ -159,19 +242,9 @@ def validate(args, state):
         raise ValueError("incomplete tier routing")
     print(f"{args.sha}  logs in {state}", flush=True)
     started = time.monotonic()
-    results = {}
-    with ThreadPoolExecutor(max_workers=config.get("parallel", 6)) as pool:
-        futures = {}
-        for name, job in jobs.items():
-            task = {
-                "sha": args.sha, "tier": name, "job": job, "host": hosts[name],
-                "timeout": config.get("timeout", 5400), "spa_workers": config.get("spa_workers", 8),
-            }
-            futures[pool.submit(run_tier, worker, task, state, args.resume)] = name
-        for future in as_completed(futures):
-            name = futures[future]
-            results[name] = future.result()
-            print(f"{name:22} {results[name]}", flush=True)
+    results = run_all(worker, jobs, hosts, config, args, state)
+    if stopping:
+        raise SystemExit("Stopped validation")
     print(f"{len(results)} tiers in {time.monotonic() - started:.0f}s")
     if results.keys() != jobs.keys() or not set(results.values()) <= {"passed", "reused"}:
         raise SystemExit("Incomplete validation. Fix the failures and rerun with --resume.")
@@ -184,6 +257,8 @@ def validate(args, state):
 
 
 def main():
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, request_stop)
     parser = argparse.ArgumentParser()
     parser.add_argument("sha")
     parser.add_argument("--resume", action="store_true")

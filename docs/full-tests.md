@@ -71,10 +71,39 @@ starts the web suite locally while the other Linux worker runs Rust and Docker.
   hosts. `spa_workers` sets Vitest workers. `timeout` is the per-tier deadline
   in seconds, including checkout and any wait for the heavy-build lock.
   Existing test timeouts stay in force. Policy hosts serialize heavy commands
-  and control Cargo jobs. Other hosts reuse per-tier Cargo targets under
-  `$XDG_CACHE_HOME/build/full-tests` (default `~/.cache/build/full-tests`).
+  and control Cargo jobs.
+
+## Disk and cache management
+
+Before starting any tier, the coordinator checks free space on every host
+with pending work. Allow 5 GiB on the scratch filesystem and 20 GiB on the
+Cargo cache filesystem for Rust tiers without a heavy-build policy. These
+are minimums, not size predictions. A host's optional positive integer
+`min_free_gib` replaces both defaults. Heavy-build hosts also enforce their
+own source and heavy-drive thresholds. A refusal names the computer and
+reports the available and required space. Free space there before retrying.
+
+Rust tiers take a per-tier lock across commits. The worker creates and removes
+a fresh checkout at the same private path under the scratch directory each
+time. Keep `scratch` stable because Cargo includes the source path in artifact
+names. Both modes disable incremental compilation and use line-table debug
+information for dev and test. The heavy-build policy selects its target with
+`BUILD_HEAVY_CHECKOUT_KEY=full-tests/<tier>`. Other hosts reuse targets under
+`$XDG_CACHE_HOME/build/full-tests/<tier>` (default `~/.cache/build/full-tests/<tier>`).
+
+The runner leaves existing cache contents intact. To reclaim artifacts from
+older random checkout paths, wait until all runs on that machine have stopped
+and clear only the affected tier's target directory. Its next build will also
+rebuild dependencies. If a hard stop leaves a scratch directory behind, check
+that the tier is idle before removing the abandoned directory named in the log.
 
 ## Failures and retries
+
+Use Ctrl-C or send SIGTERM to the launcher to stop the run. The coordinator
+stops scheduling checks and closes the input pipe to each worker, including
+over SSH. Workers watch for disconnects and timeouts. Linux workers adopt
+and reap descendants even when a build starts a separate session. Mac workers
+stop the child process tree. Wait for cleanup before restarting.
 
 Inspect the summary and private per-tier logs under
 `$XDG_STATE_HOME/build/full-tests/<sha>/` (default `~/.local/state/build/full-tests/<sha>/`).

@@ -1,9 +1,13 @@
 """Offline full-tests contracts. All tier programs, SSH and gh are fixtures."""
+import contextlib
+import fcntl
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -94,6 +98,7 @@ class EndToEnd(unittest.TestCase):
         self.env = dict(os.environ, XDG_STATE_HOME=str(self.root / "state"),
                         XDG_CONFIG_HOME=str(self.root / "config"),
                         PATH=f"{self.root}:{os.environ['PATH']}")
+        self.env.pop("BUILD_HEAVY_POLICY", None)
         self.fake("gh", 'echo "$@" >> "$(dirname "$0")/posted"')
         self.fake("ssh", "exit 0")
         self.posts = self.root / "posted"
@@ -130,6 +135,7 @@ test ! -f "{self.root}/fail-{name}"
                                 cwd=self.repo, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         self.assertEqual(self.posts.exists(), ok and "--no-publish" not in args)
+        return result
 
     def test_exact_checkout_resume_and_post(self):
         fail = self.root / "fail-spa"
@@ -144,11 +150,20 @@ test ! -f "{self.root}/fail-{name}"
                          "-f state=success -f context=build/local-tests -f description=Linux passed")
 
     def test_zero_exit_without_completion_is_not_success(self):
-        self.config.write_text(json.dumps({"macos": {"ssh": "fixture"}}))
+        self.fake("ssh", f"""shift 6
+if mkdir "{self.root}/preflight" 2>/dev/null; then exec sh -c "$1"; fi
+sh -c "$1" >/dev/null
+""")
+        remote = {"ssh": "fixture", "source": str(self.repo), "tiers": ["shell"]}
+        self.config.write_text(json.dumps({"remote": [remote]}))
         self.invoke()
+        self.assertIn("did not confirm", next((self.root / "state").rglob("shell.log")).read_text())
+
+    def fake_ssh(self):
+        self.fake("ssh", 'test "$6" = fixture || exit 2; shift 6; exec sh -c "$1"')
 
     def test_ssh_fetches_exact_commit_and_resume_rejects_wrong_receipt(self):
-        self.fake("ssh", 'test "$6" = fixture || exit 2; shift 6; exec "$@"')
+        self.fake_ssh()
         remote = {"ssh": "fixture", "source": str(self.repo), "tiers": ["landing"]}
         self.config.write_text(json.dumps({"remote": [remote]}))
         self.invoke("--no-publish", ok=True)
@@ -175,7 +190,7 @@ test ! -f "{self.root}/fail-{name}"
         gate = self.repo / "scripts/heavy-build.sh"
         gate.write_text("#!/bin/sh\nexit 0\n")
         gate.chmod(0o755)
-        (self.config.parent / "heavy-build.conf").touch()
+        self.heavy_policy()
         self.commit()
         self.invoke()
         self.assertIn("without completing", next((self.root / "state").rglob("web.log")).read_text())
@@ -184,6 +199,123 @@ test ! -f "{self.root}/fail-{name}"
         self.invoke("--no-publish", ok=True)
         self.sha = self.sha[:9]
         self.invoke()
+
+    def change_job(self, name, script, *, rust=False):
+        self.git("reset", "--hard", "-q")
+        self.git("clean", "-fdq")
+        steps = self.workflow["jobs"][name]["steps"]
+        steps[-1]["run"] = script
+        if rust:
+            steps.insert(0, {"uses": "dtolnay/rust-toolchain@fixture"})
+            self.fake("rustc", 'echo "rustc $RUSTUP_TOOLCHAIN"')
+        self.commit()
+
+    def heavy_policy(self):
+        (self.config.parent / "heavy-build.conf").write_text(
+            f"HEAVY_ROOT={self.root}\nHEAVY_FS_UUID=fixture\nHEAVY_MIN_FREE_GIB=1\n"
+            "SOURCE_MIN_FREE_GIB=1\nHEAVY_LOCK_WAIT_SECONDS=5\n"
+        )
+
+    def test_heavy_build_uses_stable_source_and_target(self):
+        self.heavy_policy()
+        self.fake("findmnt", """echo 'UUID="fixture"'""")
+        self.git("reset", "--hard", "-q")
+        self.git("clean", "-fdq")
+        shutil.copy(ROOT / "scripts/heavy-build.sh", self.repo / "scripts")
+        self.commit()
+        self.check_cargo_paths(self.root / "cargo-target/full-tests/bridge")
+
+    def test_stable_clean_cargo_checkout_and_profiles(self):
+        self.env["XDG_CACHE_HOME"] = str(self.root / "cache")
+        self.env["UV_CACHE_DIR"] = subprocess.check_output(["uv", "cache", "dir"], text=True).strip()
+        self.check_cargo_paths(self.root / "cache/build/full-tests/bridge")
+
+    def check_cargo_paths(self, expected_target):
+        self.change_job("bridge", f"""
+test ! -e leftover
+touch leftover
+echo "$PWD $CARGO_TARGET_DIR $CARGO_INCREMENTAL $CARGO_PROFILE_DEV_DEBUG $CARGO_PROFILE_TEST_DEBUG" >> "{self.root}/paths"
+""", rust=True)
+        self.config.write_text(json.dumps({"local": {"scratch": str(self.root), "min_free_gib": 1}}))
+        self.invoke("--no-publish", ok=True)
+        self.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "next")
+        self.sha = self.git("rev-parse", "HEAD")
+        self.invoke("--no-publish", ok=True)
+        first, second = (self.root / "paths").read_text().splitlines()
+        self.assertEqual(first, second)
+        self.assertTrue(first.endswith(f" {expected_target} 0 line-tables-only line-tables-only"), first)
+        self.assertFalse(Path(first.split()[0]).exists())
+
+    def test_stable_checkout_is_exclusive(self):
+        self.change_job("bridge", "exit 0", rust=True)
+        self.config.write_text(json.dumps({"local": {"scratch": str(self.root), "min_free_gib": 1},
+                                          "timeout": 2}))
+        parent = self.root / f"full-tests-{os.getuid()}"
+        parent.mkdir(mode=0o700)
+        with (parent / "bridge.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.invoke()
+            self.assertIn("timeout", next((self.root / "state").rglob("bridge.log")).read_text())
+            self.assertFalse((parent / "bridge").exists())
+        self.invoke("--resume", ok=True)
+
+    def test_low_space_stops_all_hosts_before_checks(self):
+        self.fake_ssh()
+        remote = {"ssh": "fixture", "source": str(self.repo), "tiers": ["shell"],
+                  "min_free_gib": 999999999}
+        self.config.write_text(json.dumps({"remote": [remote]}))
+        result = self.invoke()
+        self.assertFalse((self.root / "ran").exists())
+        self.assertIn("fixture", result.stderr)
+        self.assertIn("GiB free", result.stderr)
+
+    def detached_child(self):
+        self.change_job("spa", f"""python3 - <<'END'
+import subprocess, sys
+subprocess.run([sys.executable, "-c", '''
+import fcntl, os, time
+with open("{self.root}/lock", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    open("{self.root}/pid", "w").write(str(os.getpid()))
+    time.sleep(25)
+'''], start_new_session=True, check=True)
+END
+""")
+
+    def check_child_stopped(self):
+        pid = int((self.root / "pid").read_text())
+        try:
+            with (self.root / "lock").open() as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    def test_timeout_reaps_new_session(self):
+        self.detached_child()
+        self.config.write_text('{"timeout": 2}')
+        self.invoke()
+        self.check_child_stopped()
+
+    def test_stop_over_ssh_reaps_new_session(self):
+        self.detached_child()
+        self.fake_ssh()
+        remote = {"ssh": "fixture", "source": str(self.repo), "tiers": ["spa"]}
+        self.config.write_text(json.dumps({"remote": [remote], "parallel": 1}))
+        with subprocess.Popen(["scripts/full-tests.sh", self.sha], cwd=self.repo, env=self.env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+            for _ in range(150):
+                if (self.root / "pid").exists() or process.poll() is not None:
+                    break
+                time.sleep(0.05)
+            process.terminate()
+            self.assertNotEqual(process.wait(timeout=12), 0)
+            self.assertTrue((self.root / "pid").exists(), process.stderr.read())
+        self.check_child_stopped()
+        self.assertFalse((self.root / "ran").exists())
+        self.assertFalse(self.posts.exists())
 
     def test_timeout(self):
         self.git("reset", "--hard", "-q")

@@ -1,27 +1,107 @@
 """Standalone worker sent to python3 over stdin. stdout is reserved for completion."""
+import ctypes
+import fcntl
 import os
 import platform
 import re
+import select
 import shlex
+import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
+stopped = False
 
-def command(args, limit, *, capture=False, **kwargs):
+
+def request_stop(signum, frame):
+    global stopped
+    stopped = True
+
+
+def check_stop(limit):
+    # The coordinator never writes again after the one-line bootstrap.
+    # EOF also covers a lost SSH connection or a killed coordinator.
+    if stopped or select.select([sys.stdin], [], [], 0)[0]:
+        raise InterruptedError("coordinator stopped or disconnected")
+    if time.monotonic() >= limit:
+        raise TimeoutError("tier timeout")
+
+
+def supervise():
+    for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, request_stop)
+    if sys.platform == "linux":
+        # Cargo started by Vitest calls setsid. Adopt every orphan from this
+        # worker, including grandchildren whose immediate parent already quit.
+        pr_set_child_subreaper = 36
+        if ctypes.CDLL(None).prctl(pr_set_child_subreaper, 1, 0, 0, 0):
+            raise RuntimeError("cannot supervise orphaned worker processes")
+
+
+def reap_descendants():
+    # Single-threaded worker. Kill only our own unreaped children. Each time
+    # one exits its remaining children become ours, regardless of session.
+    children = Path(f"/proc/self/task/{os.getpid()}/children")
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if not pid:
+            for child in children.read_text().split():
+                with suppress(ProcessLookupError):
+                    os.kill(int(child), signal.SIGKILL)
+            time.sleep(0.02)
+
+
+def stop_tree(pid):
+    # macOS has no child subreaper. Freeze each parent before walking down
+    # the tree so it cannot fork between enumeration and shutdown.
+    with suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            table = subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True)
+            for row in table.splitlines():
+                child, parent = map(int, row.split())
+                if parent == pid:
+                    stop_tree(child)
+        finally:
+            os.kill(pid, signal.SIGKILL)
+
+
+def command(args, limit, *, capture=False, cleanup=False, **kwargs):
+    if not cleanup:
+        check_stop(limit)
     output = subprocess.PIPE if capture else sys.stderr
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, text=True,
                           start_new_session=True, **kwargs) as process:
         try:
-            value, _ = process.communicate(timeout=max(0, limit - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            print("tier timeout", file=sys.stderr)
-            os.killpg(process.pid, signal.SIGKILL)
-            raise
+            while True:
+                try:
+                    value, _ = process.communicate(timeout=0.25)
+                    break
+                except subprocess.TimeoutExpired:
+                    if not cleanup:
+                        check_stop(limit)
+                    elif time.monotonic() >= limit:
+                        raise
+        finally:
+            if process.poll() is None:
+                if sys.platform == "linux":
+                    process.kill()
+                else:
+                    stop_tree(process.pid)
+                process.wait()
+            if sys.platform == "linux":
+                reap_descendants()
         if process.returncode:
             raise RuntimeError(f"{args[0]} exited {process.returncode}")
         return value.strip() if capture else None
@@ -111,6 +191,71 @@ def start_database(service, name, limit):
     raise RuntimeError("disposable postgres did not become healthy")
 
 
+def policy_path():
+    path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return Path(os.environ.get("BUILD_HEAVY_POLICY", path / "build/heavy-build.conf"))
+
+
+def cargo_cache():
+    parent = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return parent / "build/full-tests"
+
+
+def require_space(path, minimum):
+    free = shutil.disk_usage(path).free / (1024 ** 3)
+    if free < minimum:
+        raise RuntimeError(f"{free:.1f} GiB free at {path}, need {minimum} GiB")
+
+
+def preflight(host, tiers):
+    minimum = host.get("min_free_gib", 5)
+    scratch = Path(host.get("scratch", tempfile.gettempdir()))
+    rust = any(tiers.values())
+    policy = policy_path()
+    if policy.exists() and (rust or set(tiers) & {"web", "web-e2e"}):
+        values = dict(line.strip().split("=", 1) for line in policy.read_text().splitlines()
+                      if "=" in line and not line.lstrip().startswith("#"))
+        minimum = max(minimum, int(values["SOURCE_MIN_FREE_GIB"]))
+        require_space(values["HEAVY_ROOT"], max(int(values["HEAVY_MIN_FREE_GIB"]),
+                                                host.get("min_free_gib", 1)))
+    elif rust:
+        cache = cargo_cache()
+        cache.mkdir(parents=True, exist_ok=True)
+        require_space(cache, host.get("min_free_gib", 20))
+    require_space(scratch, minimum)
+
+
+@contextmanager
+def workspace(task, limit):
+    scratch = task["host"].get("scratch")
+    if "rust" not in task["job"]:
+        with tempfile.TemporaryDirectory(dir=scratch, prefix="full-tests-") as tmp:
+            yield Path(tmp).resolve()
+        return
+
+    # Cargo includes the absolute source path in artifact identities even
+    # with a fixed target directory. Serialize this tier across commits.
+    root = Path(scratch or tempfile.gettempdir()).resolve() / f"full-tests-{os.getuid()}"
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError(f"expected private scratch directory {root}")
+    work = root / task["tier"]
+    with work.with_suffix(".lock").open("a") as lock:
+        while True:
+            check_stop(limit)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.25)
+        work.mkdir(mode=0o700)
+        try:
+            yield work
+        finally:
+            shutil.rmtree(work)
+
+
 def run_checks(task, repo, limit):
     job = task["job"]
     name = "full-tests-" + uuid.uuid4().hex
@@ -126,15 +271,15 @@ def run_checks(task, repo, limit):
         if "postgres" in job:
             start_database(job["postgres"], name, limit)
         args = ["bash", "-c", steps(task)]
-        policy = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "build/heavy-build.conf"
-        if Path(os.environ.get("BUILD_HEAVY_POLICY", policy)).exists() and (
+        if policy_path().exists() and (
                 "rust" in job or task["tier"] in {"web", "web-e2e"}):
             os.environ["BUILD_HEAVY_CHECKOUT_KEY"] = "full-tests/" + task["tier"]
             args = ["scripts/heavy-build.sh", *args]
         else:
             if "rust" in job:
-                cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-                os.environ["CARGO_TARGET_DIR"] = str(cache / "build/full-tests" / task["tier"])
+                os.environ.update(CARGO_TARGET_DIR=str(cargo_cache() / task["tier"]),
+                                  CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="line-tables-only",
+                                  CARGO_PROFILE_TEST_DEBUG="line-tables-only")
             args = ["nice", "-n", "10", *args]
         command(args, limit, cwd=repo)
         if not (repo.parent / "completed").is_file():
@@ -145,10 +290,18 @@ def run_checks(task, repo, limit):
         raise
     finally:
         if cleanup:
-            command(cleanup, time.monotonic() + 45, cwd=repo)
+            command(cleanup, time.monotonic() + 45, cleanup=True, cwd=repo)
 
 
 def run(task):
+    if "preflight" in task:
+        try:
+            preflight(task["host"], task["preflight"])
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            sys.exit(f"{socket.gethostname()} disk preflight: {error}")
+        print("ready")
+        return
+    supervise()
     limit = time.monotonic() + task["timeout"]
     tier = task["tier"]
     expected = "Darwin" if tier.endswith("-macos") else "Linux"
@@ -159,15 +312,16 @@ def run(task):
     # out of the test environment. Only run reviewed commits on trusted hosts.
     for key in list(os.environ):
         if key not in {"HOME", "USER", "PATH", "LANG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-                       "BUILD_HEAVY_POLICY", "CHROMIUM_PATH", "RUSTUP_HOME", "CARGO_HOME"}:
+                       "BUILD_HEAVY_POLICY", "CHROMIUM_PATH", "RUSTUP_HOME", "CARGO_HOME", "TMPDIR"}:
             del os.environ[key]
     if "path" in host:
         os.environ["PATH"] = host["path"] + os.pathsep + os.environ["PATH"]
     os.environ.update(CI="true", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
                       GITHUB_SHA=task["sha"])
-    with tempfile.TemporaryDirectory(dir=host.get("scratch"), prefix="full-tests-") as scratch:
-        repo = Path(scratch).resolve() / "build"
+    with workspace(task, limit) as scratch:
+        repo = scratch / "build"
         os.environ["RUNNER_TEMP"] = str(repo.parent)
         checkout(task, repo, limit)
         run_checks(task, repo, limit)
+    check_stop(limit)
     print(task["sha"], tier, len(task["job"]["steps"]))

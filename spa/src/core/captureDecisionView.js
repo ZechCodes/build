@@ -18,7 +18,7 @@ import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { creationDevice, deviceFeedView } from "./deviceContexts.js";
 import { confirmAction, isConfirmOpen } from "./confirm.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { branchOptions } from "./compose.js";
 import { esc, messageOf } from "./text.js";
 import { deviceCall } from "./inboxDevices.js";
@@ -69,6 +69,7 @@ const deviceOfCapture = (feed, captureId) =>
  * the cadence), `dispose` stops it caring about anything that lands later.
  */
 export function mountCaptureDecision(host, captureId) {
+  const notifyError = spaceErrorNotice();
   let record = null; // the capture last read from the local cache
   let paintedFrom = null; // what the host currently stands on
   let disposed = false;

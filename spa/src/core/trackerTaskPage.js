@@ -23,7 +23,7 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { messageOf } from "./text.js";
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { tasksPushKinds } from "./trackerPush.js";
-import { notifyError } from "./notify.js";
+import { noticeInThisSpace, spaceErrorNotice } from "./spaceNotices.js";
 import {
   captureTaskDetailRead,
   taskAddress,
@@ -194,6 +194,8 @@ export function focusTaskComment(host, commentId, { scroll = true } = {}) {
 }
 
 export function mountTaskPage(host, options) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
+  const notifyError = spaceErrorNotice();
   const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged() {
     reviewPage?.archiveChanged?.();
     paint();
@@ -1658,7 +1660,7 @@ export function mountTaskPage(host, options) {
       // Watch and unwatch share the mutation fence. The committed toggle
       // determines which verb to send.
       void wrapTaskMutationCall(state.deviceId, "tasks.watch", () =>
-        dispatchTaskWatchPress(authority).catch((error) => notifyCommandFailure(
+        dispatchTaskWatchPress(authority).catch((error) => reportFailure(
           error, "Could not change whether you are watching this task", "This bridge does not support watching tasks.",
         )));
     };

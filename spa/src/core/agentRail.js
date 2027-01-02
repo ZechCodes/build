@@ -92,7 +92,8 @@ import { catalogForProvider, creatableCatalog, effortLevels, effortSupported, ma
 import { markSeen } from "./inboxView.js";
 import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProgress, unreadPageCursor } from "./chatReadReporter.js";
 import { onReaderReturns } from "./readerPresence.js";
-import { notifyError, notifySuccess } from "./notify.js";
+import { notifySuccess } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
 import { deviceCatalog, followDeviceCatalog, modelPickerOpened } from "./inboxDevices.js";
@@ -1150,6 +1151,7 @@ const hostSeamOf = (context) => ({
 /** The rail standing on ONE of its contexts. `swap` is how it moves to the
  *  other, and is null for a rail that has only one. */
 function mountRailOnContext(host, context, swap) {
+  const notifyError = spaceErrorNotice();
   // Stood up once the rail's own painters exist (below); until then a panel
   // paint has no limit to say anything about.
   let usageLimitBanner = { sync() {}, dispose() {} };

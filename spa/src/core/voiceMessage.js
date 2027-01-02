@@ -12,7 +12,7 @@ import { composerExpansionOf } from "./composerExpansion.js";
 import { paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
 import { primaryAction } from "./composerAction.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { addToDraft, recordingTextFor } from "./recordingText.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
 import { releaseVoiceRecorder, voiceRecorderFor } from "./voiceRecordings.js";
@@ -57,6 +57,7 @@ export function mountVoiceMessage(root, {
   key, deviceId, inputId, noun, availability: canListen = () => NOBODY_LISTENS, upload, deliver = null, tray, queued = () => false, onChange,
   words = MESSAGE_WORDS, recorder: given, suspended = () => false,
 }) {
+  const notifyError = spaceErrorNotice();
   const recorder = given || voiceRecorderFor(key);
   const field = root.querySelector(`#${inputId}`);
   const text = recordingTextFor(recorder);

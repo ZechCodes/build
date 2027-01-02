@@ -1,6 +1,6 @@
 // A notice can live beyond the page that posted it. A press can also settle
 // after its page is gone, with project names in the result or error details.
-import { dismissAllNotices } from "./notify.js";
+import { dismissAllNotices, notifyError } from "./notify.js";
 import { subscribeSpaceView } from "./spaceView.js";
 
 let generation = 0;
@@ -17,3 +17,5 @@ export function noticeInThisSpace(post) {
     if (generation === started) return post(...args);
   };
 }
+
+export const spaceErrorNotice = () => noticeInThisSpace(notifyError);

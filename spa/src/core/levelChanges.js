@@ -12,6 +12,7 @@ import { captureAgentRow, patchAgentIfUnwritten } from "./agentRowRecord.js";
 import { levelOf } from "./attentionLevel.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { scopeFor } from "./cacheScope.js";
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { verbCall } from "./inboxDevices.js";
 import { captureTaskAction, dispatchTaskAction } from "./taskActionDispatch.js";
@@ -71,13 +72,14 @@ async function sendTaskLevel(place, level) {
  * said in a notice.
  */
 export async function pickLevel(place, level) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
   const key = keyOf(place), pick = { level };
   picks.set(key, pick);
   announce(place);
   try {
     await (place.taskId ? sendTaskLevel : sendAgentLevel)(place, level);
   } catch (error) {
-    notifyCommandFailure(error, FAILURE, UNSUPPORTED);
+    reportFailure(error, FAILURE, UNSUPPORTED);
   } finally {
     if (picks.get(key) === pick) picks.delete(key);
     announce(place);

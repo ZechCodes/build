@@ -4,6 +4,7 @@ import { captureAgentRow, patchAgentIfUnwritten } from "./agentRowRecord.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { scopeFor } from "./cacheScope.js";
 import { bridgeAdapter } from "./changeEvents.js";
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { deviceMethodSupport, onDeviceMethodSupportChanged } from "./deviceMethodSupport.js";
 import { verbCall } from "./inboxDevices.js";
@@ -42,6 +43,7 @@ async function pinTask(place, pinned, call) {
 }
 
 export function setInboxPin(place, pinned) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
   const scope = scopeFor(place.deviceId);
   const verb = pinned ? "pin" : "unpin";
   const send = verbCall(place, `${verb} this`);
@@ -56,7 +58,7 @@ export function setInboxPin(place, pinned) {
       const record = await (place.taskId ? pinTask : pinAgent)(place, pinned, call, scope);
       return scope.active() ? record : null;
     } catch (error) {
-      notifyCommandFailure(error, `Could not ${verb} this`, UNSUPPORTED);
+      reportFailure(error, `Could not ${verb} this`, UNSUPPORTED);
     }
   });
 }

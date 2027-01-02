@@ -28,7 +28,7 @@ import { RECONNECTING_MESSAGE, attachConnectionOverlay, attachTransportLabel, wh
 import { el } from "../dom.js";
 import { esc } from "./text.js";
 import { hide, motionHooks, motionSettled, reveal } from "./motion.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { keepPressOnMovedButton } from "./movedButtonPress.js";
 import { patchElement } from "./domPatch.js";
 import { patchList } from "./patchList.js";
@@ -161,6 +161,7 @@ export function consoleHeadHtml(size) {
  * and never the server PTYs.
  */
 export function mountConsole(host, context) {
+  const notifyError = spaceErrorNotice();
   if (!host) return { dispose() {}, toggle() {}, size: () => "collapsed" };
   if (context.kind === "project") { takeConsoleTerminal(); return mountProjectConsole(host, context); }
   const cacheScope = context.cacheScope;

@@ -6,6 +6,7 @@ import { writeAlerts, readAlertRecord } from "../src/core/alertCache.js";
 import { alertOutcomeHtml } from "../src/core/alertOutcome.js";
 import { answerRows } from "../src/core/alertReplies.js";
 import { heldAlert, onAlertsChanged, openAlertsOn, snoozedAlertsOn } from "../src/core/alertStore.js";
+import { wireDownloadChip } from "../src/core/attachmentDownload.js";
 import { appIconCount } from "../src/core/appIconBadge.js";
 import { alertsOnDevices } from "../src/core/attentionBubble.js";
 import { alertsFor } from "../src/core/voiceAgent/alertRequests.js";
@@ -109,4 +110,17 @@ it("drops an active completion and the next one in its queue on a space change",
   expect(document.body.textContent).not.toContain("Private");
   mounted.dispose();
   host.remove();
+});
+
+it("drops attachment names and details from a failed download after a switch", async () => {
+  const chip = document.createElement("button");
+  chip.dataset.attachmentPath = "/p";
+  chip.dataset.attachmentName = "Private.txt";
+  const read = Promise.withResolvers();
+  wireDownloadChip(chip, { active: () => true, read: () => read.promise });
+  const saving = chip.onclick();
+  switchProject("private");
+  read.reject(new Error("Private directory"));
+  await saving;
+  expect(document.body.innerHTML).not.toContain("Private");
 });

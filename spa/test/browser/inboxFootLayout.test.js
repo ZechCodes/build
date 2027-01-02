@@ -84,6 +84,7 @@ for (const size of LAYOUTS) {
       await captureLayout(page, `inbox-end-${size.layout}.png`);
       const list = await page.evaluate(readEnd);
       expect(list).toMatchObject({ last: "space-bar", above: "inbox-list", gap: 0 });
+      expect((await page.locator(".space-bar").boundingBox()).height).toBe(size.layout === "phone" ? 40 : 30);
       expect(list.toRail).toBeCloseTo(0, 0);
       expect(list.headingGap).toBeCloseTo(0, 0);
       await setCaptures(page, true);

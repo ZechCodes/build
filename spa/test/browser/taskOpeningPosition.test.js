@@ -35,7 +35,7 @@ async function loadShell(page, basePath) {
   await loadChatOverviewModules(page, basePath, taskOpeningModules);
 }
 
-async function seedTask({ unread, partial = false, review = false, firstVisit = false, longBody = false, forty = false, paged = false }) {
+async function seedTask({ unread, partial = false, review = false, firstVisit = false, longBody = false, forty = false, paged = false, unwatched = false }) {
   const { cache, tracker, reviews, reviewReads } = window.__layoutModules;
   const deviceId = "task-opening-device", projectId = "task-opening-project", taskId = "task-opening";
   const now = new Date().toISOString();
@@ -50,6 +50,7 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
     if (!firstVisit) task.read_through = unread ? "tc-10" : "tc-40";
     task.unread_count = unread ? (firstVisit ? 40 : 30) : 0;
   }
+  if (unwatched) { task.watched = false; delete task.unread_count; }
   if (review) task.review_summary = { status: "open", version: 1 };
   const author = { kind: "agent", agent_id: "task-opening-agent" };
   const rolloutNotes = [
@@ -90,7 +91,9 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
       timeline.find((row) => row.id === "tc-08").body += "\n\n```js\n" + "const value = 1;\n".repeat(42) + "```";
     }
     timeline.push({ ...comment(index), ...(body ? { body } : {}), ...(own ? { author: { kind: "user" } } : {}) });
-    await tracker.writeTaskRecord(deviceId, projectId, taskId, { task, timeline });
+    // A sync leaves the watch of a press still waiting for its answer alone.
+    const held = unwatched && (await cache.readCached(tracker.taskAddress(deviceId, projectId, taskId))).value.task;
+    await tracker.writeTaskRecord(deviceId, projectId, taskId, { task: held || task, timeline });
   };
 }
 
@@ -818,6 +821,29 @@ it("changes one jump button in place when an agent comment arrives below the rea
     await page.evaluate(() => window.__confirmTaskRead("tc-42"));
     await jump.waitFor();
     expect(await jump.evaluate((node) => node === window.__jump)).toBe(true);
+  }, phone);
+}, 30_000);
+
+it("counts only comments from after the press while Watch waits for its answer", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { forty: true, unwatched: true });
+    await page.evaluate(acknowledgeTaskRead); // leaves tasks.watch unanswered
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator(row(40)).waitFor({ state: "attached" });
+    await frames(page);
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop -= 600; });
+    await page.getByRole("button", { name: "Jump to bottom" }).waitFor();
+    await page.evaluate(() => window.__publishTaskRows(41, false));
+    await page.locator(row(41)).waitFor({ state: "attached" });
+    await page.locator("#task-pane .rail-watch").evaluate((button) => button.click());
+    await page.locator('#task-pane .rail-watch[aria-pressed="true"]').waitFor({ state: "attached" });
+    await frames(page);
+    expect(await page.getByRole("button", { name: /Jump to unread/ }).count()).toBe(0);
+    await page.evaluate(() => window.__publishTaskRows(42, false));
+    await page.getByRole("button", { name: "Jump to unread (1)" }).waitFor();
+    expect((await readingPosition(page, 42)).next).toBe("comment-tc-42");
   }, phone);
 }, 30_000);
 

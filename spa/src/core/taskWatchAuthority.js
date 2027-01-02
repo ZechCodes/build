@@ -11,6 +11,7 @@ export { taskWatchControlAddress };
 import { TASK_WATCH_CACHE, TASK_FAMILY_CACHE } from "./taskWatchFacts.js";
 import { TRACKER_TASKS_KIND, TRACKER_TASKS_QUERY_KIND, TRACKER_TASKS_PAGE_KIND } from "./trackerCache.js";
 import { summaryAddress } from "./taskSummaryCache.js";
+import { newestTimelineMark } from "./taskTimelineWindow.js";
 export { TASK_WATCH_CACHE, TASK_FAMILY_CACHE };
 const catalogueAddress = ({ deviceId, projectId }) => ({ deviceId, entityId: projectId, kind: "tracker-tasks" });
 const detailAddress = ({ deviceId, projectId }, taskId) => ({ deviceId, entityId: projectId, kind: "tracker-task", sub: taskId });
@@ -146,6 +147,9 @@ function pageWatchWrites(owner, previous, catalogue, replicas, catalogueKey, add
   const values = replicas.map((record) => record?.value), detail = values[0]?.task;
   if (detail?.id !== owner.taskId) return null;
   owner.watched = detail.watched !== true;
+  // The bridge counts a new watch from the moment it starts. Until it answers,
+  // the newest entry known at the press stands in for that moment.
+  owner.startsAfter = owner.watched ? newestTimelineMark(values[0]) : null;
   const hasPrevious = samePageWatchLifetime(owner, previous);
   owner.priorWatch = hasPrevious ? previous.priorWatch
     : priorPageWatch(owner.taskId, [catalogueKey, ...addresses], [catalogue, ...values]);
@@ -208,6 +212,7 @@ function paintWatchTask(task, owner) {
   const next = retireTaskWatchFacts(withTaskWatchIntent({ ...task, watched: owner.watched }, watchIntentBinding(owner)));
   for (const field of watchCounters) delete next[field];
   if (owner.paintReplicas) delete next.watch_started_after;
+  if (owner.startsAfter) next.watch_started_after = owner.startsAfter;
   return next;
 }
 

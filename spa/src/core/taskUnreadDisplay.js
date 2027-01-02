@@ -4,7 +4,7 @@ import { readCachedMany, mergeCachedRecordsTogether, recordWriteOf, subscribeCac
 import { taskWatchIntentAddress, TASK_CONTENT_GENERATION_ADDRESS, taskContentScopeAddress,
   taskWatchControlAddress, TASK_READS_KIND } from "./taskReadOrder.js";
 import { randomToken } from "./idbRecords.js";
-import { taskSpeaksUp, taskUnreadCount, taskUnreadDisplayCount } from "./taskUnread.js";
+import { startingWatch, taskSpeaksUp, taskUnreadCount, taskUnreadDisplayCount } from "./taskUnread.js";
 import { timelineNeedsCounters } from "./taskTimelineWindow.js";
 import { changedSince } from "./trackerModel.js";
 import { TASK_FAMILY_CACHE, TASK_WATCH_CACHE, hasTaskWatchSnapshot } from "./taskWatchFacts.js";
@@ -101,7 +101,7 @@ const scopedTask = (scope, task) => nonempty(task?.id)
 const listedTask = (record, id) => record?.value?.tasks?.find((task) => task.id === id);
 const sameSelection = (left, right) => same([left?.total, left?.lineage, left?.origin], [right?.total, right?.lineage, right?.origin]);
 const noteSlot = (record, consumer) => record?.value?.[DISPLAY]?.[consumer];
-const canRecord = (task, detail, total, previous) => taskSpeaksUp(task)
+const canRecord = (task, detail, total, previous) => taskSpeaksUp(task) && !startingWatch(task)
   && !unknownTotal(task, detail, previous) && Boolean(sourceOrigin(task, detail)) && count(total);
 const shouldWrite = (slot, selected, context) => validLifetime(context)
   && !sameSelection(slot, selected);
@@ -122,6 +122,9 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
 
   const usable = () => !disposed && active();
   const previousOf = (task) => {
+    // What the previous watch left unread is no stand-in for a new watch's
+    // missing count, but is kept: a refused press can put that watch back.
+    if (startingWatch(task)) return undefined;
     const previous = states.get(task.id);
     if (endedAssociation(previous, task, context, scope)) return undefined;
     return previous?.retired ? undefined : previous;

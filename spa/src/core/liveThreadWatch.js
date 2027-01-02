@@ -147,12 +147,12 @@ class ThreadWatch {
     const covered = held?.deliveredSequence || 0;
     const count = sameProgress(previous, pending, covered) ? previous.count + 1 : 1;
     this.historyFailures = { fence: pending.historyFence, covered, count };
-    if (count >= HISTORY_FAILURE_LIMIT) await this.switchToNewest(pending);
+    if (this.newestWaiting && count >= HISTORY_FAILURE_LIMIT) await this.switchToNewest(pending);
   }
 
   noteNewestChange() {
     if (!this.definition.changedSince) return;
-    this.newestWaiting = true;
+    this.newestWaiting = Symbol();
     this.scheduleProgressCheck(0);
   }
 
@@ -185,9 +185,17 @@ class ThreadWatch {
 
   async switchToNewest(pending) {
     if (this.switchingNewest || !this.stands()) return;
+    const waiting = this.newestWaiting;
     this.switchingNewest = true;
     try {
       const { data, cursor } = await this.readPages(null, null);
+      if (!data.items.some((item) => item.author === "agent" && sequence(item.position) > pending.deferredThrough)) {
+        if (this.newestWaiting === waiting) {
+          this.newestWaiting = false;
+          this.newestProgress = undefined;
+        }
+        return;
+      }
       const changed = await this.write((held) => {
         if (!this.stands() || !samePendingWindow(this.savedView(held), pending)) return null;
         return this.patch(held, data, cursor, true, true);

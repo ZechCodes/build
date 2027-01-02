@@ -417,6 +417,7 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
   let release = false;
   let newest = 226;
   let refusals = 0;
+  let newestReads = 0;
   let watchId;
   let emit;
   const bounds = { thread_id: "a", thread_generation_revision: 1 };
@@ -440,6 +441,7 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
   const request = async (path, method) => {
     if (method === "PUT") { watchId = path.split("/").at(-1); return { read: resource }; }
     if (method !== "GET") return null;
+    if (path === resource) newestReads += 1;
     const items = path.includes("changed_since=") ? [] : range(newest - 49, newest);
     return { items, change_cursor: `c${newest}`, next_cursor: "older", thread_generation_revision: 1 };
   };
@@ -461,6 +463,11 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
     expect(await view.ready).toBe(true);
     await pendingPage.promise;
     expect((await readCached(address)).value.deliveredSequence).toBe(62);
+    if (mode === "held") {
+      await emit({ type: "changed", resource, subscription: watchId });
+      await vi.waitFor(() => expect(newestReads).toBe(2), { timeout: 4500 });
+      expect((await readCached(address)).value.deliveredSequence).toBe(62);
+    }
     newest = 227;
     const change = emit({ type: "changed", resource, subscription: watchId, before: "c226", after: "c227", data: { items: range(227, 227) } });
     await vi.waitFor(async () => {

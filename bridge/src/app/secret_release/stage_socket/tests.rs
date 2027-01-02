@@ -176,6 +176,18 @@ fn new_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+// A blocking task prevents Tokio's paused clock from auto-advancing while
+// capacity and authorization tests wait for socket I/O and SQLite commits.
+// Drop the sender at test exit. A wall-clock bound lets protocol timers
+// fire if the peer never replies.
+fn hold_socket_clock() -> std::sync::mpsc::Sender<()> {
+    let (hold, released) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || {
+        let _ = released.recv_timeout(Duration::from_secs(30));
+    });
+    hold
+}
+
 fn connect(plane: &Arc<Plane>) -> BufReader<UnixStream> {
     let (server, client) = UnixStream::pair().unwrap();
     let permits = plane.admit().unwrap();
@@ -450,8 +462,9 @@ async fn private_agent_stage_three_ready_jobs_and_fourth_connection_leave_legacy
     listener.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn private_agent_stage_three_partial_headers_leave_legacy_get_capacity() {
+    let _clock = hold_socket_clock();
     let f = Fixture::new();
     let thread = f.thread_secret();
     let mut slow = [connect(&f.plane), connect(&f.plane), connect(&f.plane)];
@@ -629,8 +642,9 @@ async fn private_agent_stage_live_quota_races_across_generations() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn private_agent_stage_retained_quota_counts_attached_and_leaves_thread_headroom() {
+    let _clock = hold_socket_clock();
     let f = Fixture::new();
     seed_quota(&f, 799, true);
     race_last_slot(&f).await;

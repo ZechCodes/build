@@ -340,13 +340,16 @@ fn retry_lookup_releases_the_mutex_even_while_the_sql_writer_is_occupied() {
     let state = Arc::clone(&fixture.state);
     let store = state.lock().unwrap().require_store().unwrap().clone();
     let occupied = store.writer_for_test();
-    let (signal, lookup) = mpsc::channel();
+    // The receipt can use a reader even while the writer is busy. Park it
+    // at the lookup so it cannot reacquire the app lock before our probe.
+    let (gate, lookup) = OffLockGate::new();
     let post = std::thread::spawn(move || {
-        save_probe::on_lookup(move || signal.send(()).unwrap());
+        save_probe::on_lookup(move || gate.arrive());
         scoped_post(&state, "operation-writer-busy").unwrap()
     });
-    lookup.recv_timeout(WATCHDOG).unwrap();
+    lookup.wait_for_arrival();
     let available = fixture.state.try_project_read("proj-1").is_ok();
+    lookup.release();
     drop(occupied);
     post.join().unwrap();
     assert!(available, "receipt read queued for SQL under the app lock");

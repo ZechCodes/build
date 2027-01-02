@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["34048d22", "e1680c50", "650fa0ff", "5f16c150", "db5b0ab4", "67f64d34", "ba99a147", "ae8914d7"],
+  "core/agentRail.js": ["c6224b3e", "f5c828ad", "621d890f", "58c98998", "836cd8db", "5076ac86", "99f3cfc7", "91d342b2"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -938,7 +938,7 @@ const sourceFingerprintParts = {
   // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
   // #568: compares the project's badge before repainting; RPC calls are unchanged.
   // #692: interleave cached answers for display. The only forwarded call is still tasks.attachment.
-  "core/taskChatTranscript.js": ["df8f6760", "eddc2f82", "b88b27d8", "1d175940", "e970afb7", "02291236", "80d1a0ea", "af0297ce"],
+  "core/taskChatTranscript.js": ["704d0062", "a8f84efd", "eae96460", "1dfad90a", "1b0d4f96", "81fddbe2", "ed84f2f8", "8a75a22c"],
   // #701: Reopen uses the existing versioned review repository. Status opens Task info.
   "core/taskCommentStatus.js": ["b1333806", "dcadba97", "97cdfaf3", "ebc6d9b5", "a2ac287c", "12e7e05b", "a23efb2e", "899dcca4"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.

@@ -289,6 +289,7 @@ fn v2_task_history_measures_long_open_queries_rows_bytes_and_latency() {
         })
         .collect::<Vec<_>>();
     seed_long_task_history(store, &task, &comments);
+    app.initialize_read_context();
     let pool = store.read_pool();
     let reads = app.read_service();
     let v2 = |target: &str, connection| {
@@ -352,7 +353,7 @@ fn v2_task_history_measures_long_open_queries_rows_bytes_and_latency() {
 fn observe_history_read(
     pool: &crate::store::ReadPool,
     name: &str,
-    operation: impl FnOnce(crate::store::ReadConnection) -> Value,
+    operation: impl Fn(crate::store::ReadConnection) -> Value,
 ) -> Value {
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
     use std::cell::Cell;
@@ -377,14 +378,15 @@ fn observe_history_read(
         Some(trace),
     );
     COUNTS.set((0, 0));
+    drop(operation(connection));
+    let (queries, rows) = COUNTS.get();
+    let connection = pool.try_acquire().unwrap();
+    connection.trace_for_test(TraceEventCodes::empty(), None);
+
     let started = std::time::Instant::now();
     let answer = operation(connection);
     let bytes = serde_json::to_vec(&answer).unwrap().len();
     let micros = started.elapsed().as_micros();
-    let (queries, rows) = COUNTS.get();
-    pool.try_acquire()
-        .unwrap()
-        .trace_for_test(TraceEventCodes::empty(), None);
     eprintln!("{name}: {queries} SQL queries, {rows} result rows, {bytes} bytes, {micros} us");
     if name.starts_with("v2 ") || name == "v1 paged" {
         assert!(rows < 300, "bounded read returned {rows} rows from SQLite");

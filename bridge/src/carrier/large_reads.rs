@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 
-const LARGE_REPLY_SLOTS: usize = 2;
+const LARGE_REPLY_SLOTS: usize = 1;
 const MAX_WAITING: usize = 32;
 const MAX_WAITING_BYTES: usize = 16 * 1024 * 1024;
 const SMALL_BODY_BYTES: u64 = 64 * 1024;

@@ -114,17 +114,12 @@ async fn legacy_middle_page_waits_off_intake_and_resumes_after_one_reply_drains(
     let mut file = page(first, 1, 0);
     drop(sent);
 
-    // Hold two unrelated replies at the writer boundary.
+    // Hold the only large reply slot at the writer boundary.
     wire.request(2, "fs.read", range("other.txt", 0, PAGE_BYTES))
         .await;
     assert_eq!(testing::within_patience(observed.recv()).await.0, 2);
-    let (reply, one) = wire.read().await;
+    let (reply, held) = wire.read().await;
     assert_eq!(reply["id"], 2);
-    wire.request(3, "fs.read", range("other.txt", PAGE_BYTES, PAGE_BYTES))
-        .await;
-    assert_eq!(testing::within_patience(observed.recv()).await.0, 3);
-    let (reply, two) = wire.read().await;
-    assert_eq!(reply["id"], 3);
     assert_eq!(wire.reads().slots.available_permits(), 0);
 
     wire.request(4, "fs.read", range("legacy.txt", PAGE_BYTES, PAGE_BYTES))
@@ -149,7 +144,7 @@ async fn legacy_middle_page_waits_off_intake_and_resumes_after_one_reply_drains(
     assert!(observed.try_recv().is_err());
 
     let released = Instant::now();
-    drop(one);
+    drop(held);
     let (id, started_at) = testing::within_patience(observed.recv()).await;
     assert_eq!(id, 4);
     assert!(started_at >= released);
@@ -166,12 +161,11 @@ async fn legacy_middle_page_waits_off_intake_and_resumes_after_one_reply_drains(
     assert_eq!(testing::within_patience(observed.recv()).await.0, 7);
     file.extend(page(wire.read().await.0, 7, 2 * PAGE_BYTES));
     assert_eq!(file, expected);
-    drop(two);
-    assert_eq!(wire.reads().slots.available_permits(), 2);
+    assert_eq!(wire.reads().slots.available_permits(), 1);
 }
 
 #[tokio::test]
-async fn pending_count_is_bounded_and_retirement_recovers_both_reply_slots() {
+async fn pending_count_is_bounded_and_retirement_recovers_the_reply_slot() {
     let (started, mut observed) = mpsc::unbounded_channel();
     let handler = FrameHandler::new(FrameClock::new(), move |_, frame, _| {
         if let Some(id) = frame.payload["id"].as_u64() {
@@ -181,20 +175,16 @@ async fn pending_count_is_bounded_and_retirement_recovers_both_reply_slots() {
         Value::Null
     });
     let mut wire = AppWire::open(handler);
-    let mut in_flight = Vec::new();
-    for id in 1..=2 {
-        wire.request(id, "fs.read", range("legacy.txt", 0, PAGE_BYTES))
-            .await;
-        assert_eq!(testing::within_patience(observed.recv()).await, id);
-        let (reply, held) = wire.read().await;
-        assert_eq!(reply["id"], id);
-        in_flight.push(held);
-    }
-    for id in 3..=2 + MAX_WAITING as u64 {
+    wire.request(1, "fs.read", range("legacy.txt", 0, PAGE_BYTES))
+        .await;
+    assert_eq!(testing::within_patience(observed.recv()).await, 1);
+    let (reply, in_flight) = wire.read().await;
+    assert_eq!(reply["id"], 1);
+    for id in 2..=1 + MAX_WAITING as u64 {
         wire.request(id, "fs.read", range("legacy.txt", 0, PAGE_BYTES))
             .await;
     }
-    let refused = 3 + MAX_WAITING as u64;
+    let refused = 2 + MAX_WAITING as u64;
     wire.request(refused, "fs.read", range("legacy.txt", 0, PAGE_BYTES))
         .await;
     let (reply, _) = wire.read().await;
@@ -207,7 +197,7 @@ async fn pending_count_is_bounded_and_retirement_recovers_both_reply_slots() {
         .await
         .unwrap();
     drop(in_flight);
-    assert_eq!(wire.reads().slots.available_permits(), 2);
+    assert_eq!(wire.reads().slots.available_permits(), 1);
     assert!(observed.try_recv().is_err());
 }
 

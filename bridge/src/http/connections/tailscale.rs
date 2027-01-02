@@ -182,7 +182,7 @@ fn cli_error(bytes: &[u8]) -> &'static str {
 // A timeout or cancellation drops the child. Never surface CLI text, the
 // machine inventory or any certificate output to logs or the caller.
 async fn run(binary: &Path, args: &[&str], limit: Duration) -> Result<Zeroizing<Vec<u8>>> {
-    let mut command = Command::new(binary);
+    let mut command = Command::from(crate::core_dump::command(binary));
     command
         .args(args)
         .kill_on_drop(true)

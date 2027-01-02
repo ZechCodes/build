@@ -575,7 +575,7 @@ describe("the cursors", () => {
     script["thread.page"] = () => ({ items: [{ id: "m-2", data: { sequence: 8 } }], has_more: false });
     await boot([branchItem({ agents: [{ id: "ag-1" }] })]);
     expect(paramsOf("thread.page")).toEqual([
-      { entity_id: "run-1", agent_id: "ag-1", after_sequence: 7, newest: true, limit: sync.LATEST_THREAD_ITEMS },
+      { entity_id: "run-1", agent_id: "ag-1", after_sequence: 7, limit: sync.LATEST_THREAD_ITEMS },
     ]);
     const record = await read("run-1", "thread", "ag-1");
     expect(record.value.items.map((one) => one.id)).toEqual(["m-1", "m-2"]);
@@ -584,34 +584,26 @@ describe("the cursors", () => {
     expect(record.value.olderItemsRemain).toBe(true);
   });
 
-  it("replaces a stale warm window with only the newest hundred after a gap", async () => {
+  it("extends a warm window over multiple pages without dropping context", async () => {
+    const items = Array.from({ length: 151 }, (_, index) => ({ id: `m-${index + 7}`, data: { sequence: index + 7 } }));
     await cache.writeCached(
       { deviceId: "dev-1", entityId: "run-1", kind: "thread", sub: "ag-1" },
-      { items: [{ id: "m-7", data: { sequence: 7 } }], deliveredSequence: 7, olderItemsRemain: false },
+      { items: items.slice(0, 1), deliveredSequence: 7, olderItemsRemain: false },
     );
-    const items = Array.from({ length: 100 }, (_, index) => ({
-      id: `m-${index + 58}`,
-      data: { sequence: index + 58 },
-    }));
-    script["thread.page"] = () => ({
-      items,
-      has_more: true,
+    script["thread.page"] = ({ after_sequence, limit }) => ({
+      items: items.filter((item) => item.data.sequence > after_sequence).slice(0, limit),
+      has_more: after_sequence + limit < 157,
       thread_total: 157,
       thread_last_sequence: 157,
     });
 
     await boot([branchItem({ agents: [{ id: "ag-1" }] })]);
 
-    expect(paramsOf("thread.page")).toEqual([
-      { entity_id: "run-1", agent_id: "ag-1", after_sequence: 7, newest: true, limit: sync.LATEST_THREAD_ITEMS },
-    ]);
+    expect(paramsOf("thread.page")).toEqual([7, 107].map((after_sequence) => ({
+      entity_id: "run-1", agent_id: "ag-1", after_sequence, limit: sync.LATEST_THREAD_ITEMS,
+    })));
     const record = await read("run-1", "thread", "ag-1");
-    expect(record.value.items.map((one) => one.data.sequence)).toEqual(
-      Array.from({ length: 100 }, (_, index) => index + 58),
-    );
-    expect(record.value.deliveredSequence).toBe(157);
-    expect(record.value.knownTotalItems).toBe(157);
-    expect(record.value.olderItemsRemain).toBe(true);
+    expect(record.value).toMatchObject({ items, deliveredSequence: 157, knownTotalItems: 157, olderItemsRemain: false });
   });
 
   it("keeps the legacy forward-page append path when newest is omitted", () => {
@@ -748,7 +740,7 @@ describe("the cursors", () => {
     // a resync costs a cursor rather than the conversation again.
     expect(paramsOf("thread.page").filter((params) => params.entity_id === "run-proj")).toEqual([
       { entity_id: "run-proj", agent_id: "project-01M2", limit: 100 },
-      { entity_id: "run-proj", agent_id: "project-01M2", after_sequence: 4, newest: true, limit: 100 },
+      { entity_id: "run-proj", agent_id: "project-01M2", after_sequence: 4, limit: 100 },
     ]);
   });
 

@@ -1,7 +1,7 @@
 // The one read-and-merge path for a conversation window.
 //
 // The ordered cache pass and a surface opening a cold conversation both come
-// through here. That keeps the latest-window request, gap handling and cache
+// through here. That keeps the first-page request, gap handling and cache
 // write identical; the surface only gives a cold read foreground priority.
 //
 // # What a forward read cannot see (#120)
@@ -93,40 +93,81 @@ export const threadDismissalsParam = (deviceId) =>
 /** Dismissed rows in the selection still mark its floor. A forward page
  * can also carry mutations to earlier rows. Those merge into held copies
  * separately and must not extend the page's coverage. */
-export function threadPageWithDismissals(page, after = 0) {
+export function threadPageWithDismissals(page, after = null) {
   if (!page?.dismissed_items?.length) return page;
-  const floor = Math.max(after + 1, page.oldest_sequence || 0);
-  const selected = page.dismissed_items.filter((item) => isDismissedPost(item) && item.data.sequence >= floor);
+  const floor = Math.max((after ?? 0) + 1, page.oldest_sequence || 0);
+  // A dismissal delta spans the entire snapshot, even when a forward page
+  // only ships its beginning. Never mistake a later tombstone for coverage.
+  const ceiling = after !== null && page.has_more ? forwardCut(page) : Infinity;
+  const selected = page.dismissed_items.filter((item) => isDismissedPost(item)
+    && item.data.sequence >= floor && item.data.sequence <= ceiling);
   return selected.length ? { ...page, items: mergeThreadItems(page.items, selected) } : page;
 }
 
 const requestForwardPage = (request, held, after) => requestThreadPage(request, {
   ...threadPageParams(request.entityId, request.agentId || "", after),
   ...threadGenerationParam(threadIdFor(request, held)),
-}, !after);
+}, !holdsAWindow(held));
 
-/** One conversation, read forward from the sequence the cache holds — or the
- *  latest page where it holds none — and its recent items read again where
- *  that read says one of them changed. */
+// A completely dismissed selection still certifies its oldest creation.
+const forwardCut = (page) => highestCreationSequence(page.items) || Number(page.oldest_sequence || 0);
+const delivered = (held) => Number(held?.deliveredSequence || 0);
+
+/** A cold conversation with no known unread boundary still starts at the
+ * latest page. Otherwise ask for the oldest creations past the cursor,
+ * committing every page before asking for more. Zero is a real read cursor. */
 export async function syncThreadWindow(request) {
   if (!validThreadRequest(request)) return false;
   const target = threadTarget(request);
   const held = (await readCached(target))?.value;
-  if (!requestIsActive(request) || !threadIdsAgree(request.threadId, held?.thread_id)) return false;
-  const after = Number(held?.deliveredSequence || 0);
-  const response = await requestForwardPage(request, held, after);
-  return response ? commitForwardPage(request, target, held, after, response) : false;
-}
-
-async function commitForwardPage(request, target, held, after, { page, lean }) {
-  if (!requestIsActive(request) || !repairGenerationMatches(request, held, page)) return false;
-  if (after > 0 && page.dismissals_truncated === true) return refreshTruncatedDismissals(request, target, page);
-  const owed = changedUnderCursor(page, after, lean) ? Number(page.thread_last_sequence) : 0;
-  await mergeCachedAtomically(target, (current) =>
-    mergedThreadPage(request, current, page, after, owed, lean));
+  if (!threadIdsAgree(request.threadId, held?.thread_id)) return false;
+  const complete = await walkThreadPages(request, target, held);
+  if (!complete || !requestIsActive(request)) return false;
   await repairRecentItems(request, target);
   return true;
 }
+
+async function walkThreadPages(request, target, held) {
+  while (requestIsActive(request)) {
+    const step = await nextThreadPage(request, held);
+    if (!step) return false;
+    const { page, progress } = step;
+    if (needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page);
+    const committed = await mergeCachedAtomically(target, (current) =>
+      mergedThreadPage(request, current, page, progress), { reportCommit: true });
+    if (!committed) return false;
+    if (!progress.more) return true;
+    held = (await readCached(target))?.value;
+    if (!coversPage(held, step)) return false;
+    if (!held.catchingUpThrough) return true;
+  }
+  return false;
+}
+
+const coversPage = (held, { page, progress }) => held
+  && !differentThreadGeneration(held, page) && delivered(held) >= progress.through;
+
+async function nextThreadPage(request, held) {
+  const after = delivered(held) || (request.unreadAfter ?? null);
+  const response = await requestForwardPage(request, held, after);
+  if (!response || !repairGenerationMatches(request, held, response.page)) return null;
+  const { page, lean } = response;
+  const progress = pageProgress(page, after, lean, holdsAWindow(held));
+  return progress && { page, progress };
+}
+
+function pageProgress(page, after, lean, warm) {
+  const more = after !== null && page.has_more === true;
+  const through = more ? forwardCut(page) : Number(page.thread_last_sequence || 0);
+  if (more && through <= after) return null;
+  const debt = warm && changedUnderCursor(page, after, lean, through) ? through : 0;
+  return { after, through, more, debt };
+}
+
+// A fresh walk has already discarded stale copies. A very large backlog
+// can exceed the dismissal delta bound for many consecutive pages.
+const needsDismissalRefresh = (held, page) => page.dismissals_truncated === true
+  && holdsAWindow(held) && !held.catchingUpThrough;
 
 async function refreshTruncatedDismissals(request, target, page) {
   let dropped = false;
@@ -161,14 +202,13 @@ function owingRepair(current, next, owed) {
  * carries every item made past the cursor. So a value past the cursor that no
  * item on it wears was taken by a change to an item under the cursor. An item
  * changed twice leaves its first value unworn too, which costs a read and
- * never misses one. A page that skipped a gap replaced the window whole, and
- * a window that was never held has nothing to repair.
+ * never misses one. On a partial page count only values through its cut.
  */
-function changedUnderCursor(page, after, lean) {
-  if (!after || after < threadHistoryStart(page) || pageSkipsWindow(page, lean)) return false;
+function changedUnderCursor(page, after, lean, through) {
+  if (!after || after < threadHistoryStart(page)) return false;
   const omitted = lean ? omittedNewActivity(page, after) : 0;
-  const worn = valuesWornPast([...(page.items || []), ...(page.dismissed_items || [])], after);
-  return Number(page.thread_last_sequence || 0) - after > worn.size + omitted;
+  const worn = valuesWornPast([...(page.items || []), ...(page.dismissed_items || [])], after, through);
+  return through - after > worn.size + omitted;
 }
 
 /** A wholly new run's census accounts for creations intentionally omitted
@@ -182,11 +222,11 @@ const omittedNewActivity = (page, after) =>
   }, 0);
 
 /** Every counter value past the cursor that an item wears. */
-function valuesWornPast(items, after) {
+function valuesWornPast(items, after, through) {
   const worn = new Set();
   for (const item of items || []) {
     for (const value of [item?.data?.sequence, item?.data?.updated_sequence]) {
-      if (Number(value) > after) worn.add(Number(value));
+      if (Number(value) > after && Number(value) <= through) worn.add(Number(value));
     }
   }
   return worn;
@@ -371,7 +411,7 @@ function newerCopies(heldItems, arrived) {
 export const threadPageParams = (entityId, agentId, after) => ({
   entity_id: entityId,
   ...(agentId ? { agent_id: agentId } : {}),
-  ...(after ? { after_sequence: after, newest: true } : {}),
+  ...(after != null ? { after_sequence: after } : {}),
   limit: LATEST_THREAD_ITEMS,
 });
 
@@ -457,11 +497,12 @@ const highestCreationSequence = (items) =>
 
 
 const threadIdFor = (request, held) => request.threadId || held?.thread_id;
-function mergedThreadPage(request, current, page, after, owed, lean) {
+function mergedThreadPage(request, current, page, progress) {
   if (!requestIsActive(request) || differentThreadGeneration(current, page)) return null;
-  const next = mergeForwardPage(current, page, after, lean);
-  const dismissed = trimThreadHistory(withDismissals(next || current, page), page);
-  return owingRepair(current, forwardCoveredWindow(current, dismissed || next, page), owed);
+  const next = progress.after === null ? mergeLatestPage(current, page) : mergeForwardPage(current, page, progress);
+  if (!next) return null;
+  const dismissed = withDismissals(next, page);
+  return owingRepair(current, dismissed ? trimThreadHistory(dismissed, page) : next, progress.debt);
 }
 
 function firstWireSequence(window) {
@@ -472,18 +513,48 @@ function firstWireSequence(window) {
 // Newest paging may omit a whole middle span. Check the returned coverage
 // against the window at commit time: a reply from before that window belongs
 // behind its Earlier cursor. Overlapping pages can still extend the window.
-function mergeForwardPage(current, page, after, lean) {
-  const through = Number(current?.deliveredSequence || 0);
+function mergeLatestPage(current, page) {
+  if (current?.catchingUpThrough) return null;
   const pageEnd = Number(page.thread_last_sequence || highestCreationSequence(page.items));
-  if (pageEnd && pageEnd + 1 < firstWireSequence(current)) {
-    return threadHistoryStart(page) > Number(current.historyStartSequence || 0)
-      ? trimThreadHistory(current, page) : null;
+  if (pageEnd && pageEnd + 1 < firstWireSequence(current)) return trimThreadHistory(current, page);
+  const start = page.has_more ? threadPageFloor(page.items, page.activity_digests) : 1;
+  const next = threadWindow(current, page, { newest: start > delivered(current) + 1 });
+  const joined = retainNewerPageMetadata(current, next, pageEnd);
+  if (!joined) return null;
+  return { ...joined, deliveredSequence: Math.max(delivered(joined), pageEnd) };
+}
+
+// A latest-only cold read may have won the race. If its tail is still
+// separated from the first unread page, rebuild from the latter instead of
+// permanently joining the two across a gap. Keep in-flight sends and fences.
+function forwardBase(current, through) {
+  if (!through || through + 1 >= firstWireSequence(current)) return current;
+  return { ...current, items: current.items.filter(isProvisionalItem), deliveredSequence: 0, activityDigests: [] };
+}
+
+function mergeForwardPage(current, page, { after, through, more }) {
+  const base = forwardBase(current, through);
+  if (holdsAWindow(base) && after > delivered(base)) return null;
+  const merged = threadWindow(base, page);
+  const joined = retainNewerPageMetadata(base, merged, through);
+  if (!joined) return null;
+  return forwardCoverage(base, joined, page, { after, through, more });
+}
+
+function forwardCoverage(base, joined, page, { after, through, more }) {
+  // Neither a mutation's updated_sequence nor the snapshot high-water
+  // authorizes skipping creations still on the next page.
+  const deliveredSequence = Math.max(delivered(base), through, more ? 0 : delivered(joined),
+    Number(joined.historyStartSequence || 0) - 1);
+  const goal = Math.max(Number(base?.catchingUpThrough || 0), more ? Number(page.thread_last_sequence || through + 1) : 0);
+  const next = { ...joined, deliveredSequence };
+  if (!holdsAWindow(base)) {
+    next.forwardFrom = after;
+    next.olderItemsRemain = after >= (joined.historyStartSequence || 1);
   }
-  const cut = pageSkipsWindow(page, lean);
-  const start = cut ? threadPageFloor(page.items, page.activity_digests) : after + 1;
-  if (start > through + 1) return threadWindow(current, { ...page, has_more: true }, { newest: true });
-  const joined = threadWindow(current, page);
-  return retainNewerPageMetadata(current, joined, pageEnd);
+  if (goal > deliveredSequence) next.catchingUpThrough = goal;
+  else delete next.catchingUpThrough;
+  return next;
 }
 
 function retainNewerPageMetadata(current, joined, pageEnd) {
@@ -509,16 +580,4 @@ function withDismissedItems(window, dismissedItems) {
   const matching = dismissedItems.filter((item) => isDismissedPost(item) && (keys.has(threadItemKey(item))
     || keys.has(provisionalItemKey(item.data.operation_id))));
   return matching.length ? { ...window, items: mergeThreadItems(window.items, matching) } : null;
-}
-
-/** Only the forward RPC owns creation coverage. Its newest window reaches
- * the snapshot's tail (replacing an omitted message span where necessary),
- * so its counter also covers in-place changes with no newly created row.
- * A later repair response must never supply this cursor: it may already see
- * new messages that the forward request did not read. */
-function forwardCoveredWindow(current, next, page) {
-  const window = next || current;
-  const through = Number(page.thread_last_sequence || 0);
-  if (!holdsAWindow(window) || through <= Number(window.deliveredSequence || 0)) return next;
-  return { ...window, deliveredSequence: through };
 }

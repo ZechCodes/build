@@ -407,7 +407,7 @@ export function createThreadCache() {
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
-        userMarks: saved.userMarks };
+        userMarks: saved.userMarks, forwardFrom: saved.forwardFrom, catchingUpThrough: saved.catchingUpThrough };
       return true;
     },
   };

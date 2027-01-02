@@ -77,6 +77,7 @@ import { FEED_COLLECTIONS, liveFeedSnapshot, stampProject, stampRow, stampWorksp
 import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
+import { agentReadCursor } from "./chatReadReporter.js";
 import { createThreadCatchups } from "./threadCatchups.js";
 import { acknowledgeThreadCoverage, syncThreadWindow, threadWindow } from "./threadSync.js";
 import { replaceSessionList, sessionListObservation, updateSessionSummary } from "./sessionListCache.js";
@@ -1774,8 +1775,13 @@ const diffRecord = (held, diff, row) => {
  *  showing yesterday's tree for ever. */
 const staleDiffRecord = (held) => (!held || held.stale ? null : { ...held, stale: true });
 
-/** One conversation, read forward from the sequence the cache holds — or the
- *  latest capability-sized page where it holds none. */
+// A visible catch-up can start before roster hydration or from a push tip
+// carrying only the address. Use the same boundary as the opening rail.
+function unreadCursor(context, mounted, agent) {
+  const cursor = mounted ? visibleSyncThread(context.deviceId)?.unreadAfter : null;
+  return cursor ?? agent.unreadAfter ?? (agent.unread_count ? agentReadCursor(agent) : null);
+}
+
 async function syncThread(context, entityId, agent, priority) {
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
   const mounted = threadReadIsVisible(context, target);
@@ -1784,6 +1790,7 @@ async function syncThread(context, entityId, agent, priority) {
   return syncThreadWindow({
     deviceId: context.deviceId,
     session: mounted ? context.session : null,
+    unreadAfter: unreadCursor(context, mounted, agent),
     opening,
     call: (method, params, envelope) => callWhileActive(reader, method, params, envelope, target),
     active: reader.active,
@@ -1804,7 +1811,7 @@ export async function warmInboxThread(row, wanted) {
   if (!holdingLock || !context?.session) return;
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, conversationId || agentId);
   const active = () => context.active() && wanted() && !threadReadIsVisible(context, target);
-  const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
+  const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId, unreadAfter: row.unreadAfter };
   while (active()) {
     const pass = passInFlight(deviceId);
     if (pass) { await pass; continue; }

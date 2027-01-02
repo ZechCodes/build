@@ -1029,12 +1029,7 @@ async fn application_event_ten_live_sockets_isolate_a_stalled_reader() {
         "all nine peers answered while the tenth writer was pending"
     );
     drop(slow);
-    for client in live {
-        let TestEventStream::Socket(mut socket) = client else {
-            panic!("expected WebSocket");
-        };
-        let _ = socket.close(None).await;
-    }
+    drop(live);
     server.stop().await;
 }
 

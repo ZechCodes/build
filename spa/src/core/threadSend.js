@@ -41,7 +41,8 @@ export const provisionalMessageEntry = (messageKey, message, operationId) => ({
   data: {
     role: "user",
     sequence: messageKey,
-    ...(operationId ? { operation_id: operationId } : {}),
+    // Not from the bridge, so a receipt's number on it reads nothing (#2248).
+    ...(operationId ? { operation_id: operationId, provisional: true } : {}),
     body: message.body || "",
     attachments: message.attachments || [],
     ...(message.reply_to ? { reply_to: message.reply_to } : {}),

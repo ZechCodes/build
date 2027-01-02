@@ -6292,6 +6292,36 @@ describe("creating an agent, before the daemon has answered for it", () => {
     expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "no conversation");
   });
 
+  it("moves the read position only once the sent message has come from the bridge (#2248)", async () => {
+    payload = agentless();
+    await mount();
+    // The agent said something first. This tab has neither the message nor its count.
+    const created = agent({ id: "ag-2", ordinal: 2, read_through_sequence: 0 });
+    const answer = bridge.call;
+    bridge.call = vi.fn(async (method, params) => {
+      if (method === "agent.add") return { entity_id: "run-3", agent: created };
+      if (method !== "thread.post") return answer(method, params);
+      calls.push({ method, params });
+      return { posted_sequence: 3 };
+    });
+    await press("start here");
+    await called(refreshFeed);
+    // Naming itself redraws the chat, now with the number from the receipt.
+    await pushRow(branchRow({ agents: [{ ...created, name: "Planner" }] }));
+    await waitForRailPaint(() => expect(timeline().querySelector('[data-sequence="3"]')?.textContent).toContain("start here"));
+    timeline().closest("#rail-body").dispatchEvent(new Event("scroll"));
+    await flush();
+    expect(markSeen).not.toHaveBeenCalled();
+
+    await pushRailThreadItems("run-3", "ag-2", [
+      { type: "message", data: { sequence: 2, role: "agent", body: "Ready when you are" } },
+      { type: "message", data: { sequence: 3, role: "user", body: "start here" } },
+    ]);
+    await vi.waitFor(() => expect(markSeen).toHaveBeenCalled());
+    expect(timeline().textContent).toContain("Ready when you are");
+    expect(markSeen.mock.calls.map(([, , from, through]) => [from, through])).toEqual([[2, 3]]);
+  });
+
   it("posts a message typed before the agent existed to the agent that now does", async () => {
     payload = agentless();
     const answer = bridge.call;

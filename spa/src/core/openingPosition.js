@@ -1,7 +1,7 @@
 // A visit owns its opening position even when it reuses a mounted scroller.
 // Pair it with paintKeepingPlace and followConversation, which supplies the
 // placement callback through onLand.
-import { chatOpeningTop, isAtBottom, readerIsMoving, whenReaderSettles, writeScrollTop } from "./paintKeepingPlace.js";
+import { chatOpeningTop, createChatOpeningTop, isAtBottom, readerIsMoving, whenReaderSettles, writeScrollTop } from "./paintKeepingPlace.js";
 
 // The activity layer is a sibling, outside the observed transcript. When
 // its inset changes, give the held landing first claim on the new geometry.
@@ -222,7 +222,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
       if (opening) generation += 1;
       const ticket = generation;
       return {
-        opening, arrival, unreadTop: arrival ? undefined : chatOpeningTop,
+        opening, arrival, unreadTop: arrival ? undefined : createChatOpeningTop(),
         canLand: () => {
           if (disposed || abandoned || generation !== ticket) return false;
           if (moved()) takeOver();

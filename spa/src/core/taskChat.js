@@ -75,7 +75,7 @@ import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { createTaskReplyNavigation, commentReplyIndex } from "./taskCommentReplies.js";
-import { walkOlderPages, WALK } from "./olderPageWalk.js";
+import { OLDER_PAGES_PER_ASK, walkOlderPages, WALK } from "./olderPageWalk.js";
 import { onAlertsChanged } from "./alertStore.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
 import { taskChatSession } from "./taskChatSession.js";
@@ -188,10 +188,17 @@ export function mountTaskChat(host, options) {
     reads, body: message, readOnly, catalog: options.catalog, refreshCatalog: options.refreshCatalog,
     navigate: (to) => options.navigate?.(to), onChange: () => { paintIdentity(context()); composer.sync(); },
   });
+  // Finding the boundary takes priority. Once it is visible, only a
+  // bounded number of context pages may be needed above a folded run.
+  let fillPages = 0;
   const openingHistory = createTaskOpeningHistory(state, {
     selection: () => openingSelection,
-    eligible: () => shown() && !visit.first() && visit.pending(),
-    read: (cursor) => reads.readOlder(cursor, { quiet: true }),
+    eligible: () => shown() && !visit.first() && (visit.pending()
+      || (state.cursor && fillPages < OLDER_PAGES_PER_ASK && transcript.needsFoldedHistory())),
+    read(cursor) {
+      if (!visit.pending()) fillPages += 1;
+      return reads.readOlder(cursor, { quiet: true });
+    },
   });
   const readMarks = createTaskChatReadMarks(state, {
     scroller: transcript.scroller, timeline: () => timeline(state.readRows),

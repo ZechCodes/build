@@ -9,7 +9,7 @@ import { bridgeCapabilities } from "./changeEvents.js";
 import { mergeCachedAtomically, readCanonicalCached, recordWriteOf } from "./localCache.js";
 import { contextFor, whenGreeted } from "./deviceContexts.js";
 import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "./sessionRpc.js";
-import { attachTaskTimelineAnchors, mergeTaskTimeline, sameTimelineAskCoverage, taskTimelineFields } from "./taskTimelineWindow.js";
+import { attachTaskTimelineAnchors, mergeTaskTimeline, sameTimelineAskCoverage, taskTimelineFields, taskTimelineOrderKey } from "./taskTimelineWindow.js";
 export { mergeTaskTimeline } from "./taskTimelineWindow.js";
 
 export function taskDetailReadParams(deviceId, taskId, before = null) {
@@ -127,9 +127,8 @@ function pageComments(held, answer) {
   return preserveCommentReads(copyCommentSecrets(answer.timeline, cached), cached);
 }
 
-const historyKey = (entry) => `${entry.created_at || entry.at || ""}\0${entry.id}\0${entry.type}`;
 const compareHistory = (left, right) => {
-  const a = historyKey(left), b = historyKey(right);
+  const a = taskTimelineOrderKey(left), b = taskTimelineOrderKey(right);
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
@@ -140,7 +139,7 @@ export async function renewTaskTimelineCursor(address, before, options) {
   const head = taskDetailRecord(request.answer);
   const renewed = await mergeCachedAtomically(address, (held) => {
     if (!request.accept() || !held?.task || held.next_cursor !== before) return null;
-    const history = mergeTaskTimeline({ ...held, next_cursor: null, has_more: true }, { ...head, task: held.task });
+    const history = mergeTaskTimeline(held, { ...head, task: held.task }, { renew: true });
     const next = { ...held };
     for (const field of Object.keys(taskTimelineFields(held))) delete next[field];
     return { ...next, ...taskTimelineFields(history) };
@@ -158,14 +157,24 @@ function addOlderRows(held, older, answer) {
   return timeline;
 }
 
+function confirmRetainedHistory(next, held, older) {
+  const boundary = older.length ? taskTimelineOrderKey(older[0]) : held.timeline_retained_before;
+  const prefix = next.has_more ? held.timeline.filter((row) => taskTimelineOrderKey(row) < boundary) : [];
+  const suffix = held.timeline.filter((row) => taskTimelineOrderKey(row) >= held.timeline_retained_before);
+  next.timeline = addOlderRows({ timeline: suffix }, [...prefix, ...older], { timeline: older });
+  if (prefix.length) next.timeline_retained_before = boundary;
+  else delete next.timeline_retained_before;
+}
+
 export function prependTaskTimeline(address, before, answer, accept = () => true) {
   return mergeCachedAtomically(address, (held) => {
     if (!accept() || !held?.task || held.next_cursor !== before || !validPage(address, answer) || !sameGeneration(held, answer)) return null;
     const older = pageComments(held, answer);
-    const timeline = addOlderRows(held, older, answer);
-    const next = { ...held, timeline, has_more: answer.has_more === true, next_cursor: answer.next_cursor || null };
+    const next = { ...held, has_more: answer.has_more === true, next_cursor: answer.next_cursor || null };
+    if (held.timeline_retained_before) confirmRetainedHistory(next, held, older);
+    else next.timeline = addOlderRows(held, older, answer);
     next.timeline_identities = { ...answer.task.identities, ...answer.timeline_identities, ...held.timeline_identities, ...held.task.identities };
-    return attachTaskTimelineAnchors(next, held.timeline_anchor_pages);
+    return attachTaskTimelineAnchors(next, held.timeline_anchor_pages, { inheritCursor: !held.timeline_retained_before });
   });
 }
 

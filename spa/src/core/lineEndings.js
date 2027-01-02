@@ -21,6 +21,16 @@ export function withEndings(text, endings) {
 
 const breaksIn = (text, from, to) => endingsOf(text.slice(from, to)).length;
 
+/** A lone CR right before an LF would read back as one break, so it becomes CRLF. */
+function separateBreaks(text, endings) {
+  if (!endings.includes("\r")) return endings;
+  let at = -1;
+  return endings.map((ending, index) => {
+    at = text.indexOf("\n", at + 1);
+    return ending === "\r" && endings[index + 1] === "\n" && text[at + 1] === "\n" ? "\r\n" : ending;
+  });
+}
+
 /** The endings after an edit from `before` to `after`. Breaks outside the edit
  *  keep theirs and new ones are `common`. An edit leaves the caret at its end,
  *  which tells which of several identical lines was removed or added. */
@@ -33,5 +43,5 @@ export function editedEndings(endings, { before, after, caret, common }) {
   const kept = breaksIn(before, 0, head);
   const removed = breaksIn(before, head, before.length - tail);
   const added = breaksIn(after, head, after.length - tail);
-  return [...endings.slice(0, kept), ...Array(added).fill(common), ...endings.slice(kept + removed)];
+  return separateBreaks(after, [...endings.slice(0, kept), ...Array(added).fill(common), ...endings.slice(kept + removed)]);
 }

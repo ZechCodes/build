@@ -124,6 +124,7 @@ export function createFileViewerState({ file, text: source }) {
   let text = editorText(source);
   let textEndings = endingsOf(source);
   const common = commonEnding(textEndings);
+  const plain = textEndings.every((ending) => ending === "\n"); // nothing to keep track of
   let value = text;
   let endings = textEndings;
   let selection = { start: 0, end: 0 };
@@ -143,7 +144,7 @@ export function createFileViewerState({ file, text: source }) {
     edit(next, nextSelection = selection) {
       // Back at the baseline, by undo or by hand, its own endings are back too.
       if (next === text) endings = textEndings;
-      else if (next !== value) endings = editedEndings(endings, { before: value, after: next, caret: nextSelection.end, common });
+      else if (!plain && next !== value) endings = editedEndings(endings, { before: value, after: next, caret: nextSelection.end, common });
       value = next;
       selection = nextSelection;
     },
@@ -158,7 +159,7 @@ export function createFileViewerState({ file, text: source }) {
       if (submitted) return null;
       submitted = { value, endings, revision: file.revision };
       error = null;
-      return { value: mark + withEndings(value, endings), revision: file.revision };
+      return { value: mark + (plain ? value : withEndings(value, endings)), revision: file.revision };
     },
     saveSucceeded(written) {
       if (!submitted) return;

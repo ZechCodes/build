@@ -272,6 +272,23 @@ it.each([
   });
 });
 
+it.each([
+  { name: "Enter", before: "a\rb\rc\n", caret: 5, key: "Enter", after: "a\rb\rc\r\n\n" },
+  { name: "Delete", before: "a\rb\nc", caret: 2, key: "Delete", after: "a\r\n\nc" },
+])("saves every break shown when a lone CR lands before an LF ($name)", async ({ before, caret, key, after }) => {
+  const path = "lone.txt";
+  server.files.set(path, textVersion("lone", before));
+  await withFiles({ worker: false }, async (page) => {
+    await openFile(page, path);
+    await page.getByRole("tab", { name: "Edit", exact: true }).click();
+    await page.locator(".file-editor").evaluate((field, caret) => field.setSelectionRange(caret, caret), caret);
+    await page.keyboard.press(key);
+    await page.locator(".file-save").click();
+    await page.locator(".file-dirty").waitFor({ state: "hidden" });
+    expect(writes).toEqual([{ path, bytes: Buffer.from(after) }]);
+  });
+});
+
 it("keeps mixed endings attached to the surviving lines across two saves", async () => {
   const path = "mixed.txt";
   server.files.set(path, textVersion("mixed", "start\r\nsame\nsame\r\nfinish"));

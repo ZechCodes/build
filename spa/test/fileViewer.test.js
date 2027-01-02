@@ -165,6 +165,15 @@ describe("the file's own line endings", () => {
     expect(saved(state)).toBe(expected);
   });
 
+  it.each([
+    { name: "a new break", text: "a\rb\rc\n", next: "a\nb\nc\n\n", caret: 6, expected: "a\rb\rc\r\n\n" },
+    { name: "a removal", text: "a\rb\nc", next: "a\n\nc", caret: 2, expected: "a\r\n\nc" },
+  ])("keeps both breaks when a lone CR lands before an LF ($name)", ({ text, next, caret, expected }) => {
+    const state = open(text);
+    state.edit(next, at(caret));
+    expect(saved(state)).toBe(expected);
+  });
+
   it("brings the original endings back when a removal is undone", () => {
     const state = open("a\r\nb\nc\r\n");
     state.edit("", at(0));

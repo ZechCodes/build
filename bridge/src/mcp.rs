@@ -2303,10 +2303,7 @@ impl DoneServer {
                     Ok(id) => id,
                     Err(message) => return refused(id, message),
                 };
-                let Some(enabled) = params
-                    .and_then(|params| params.get("enabled"))
-                    .and_then(Value::as_bool)
-                else {
+                let Some(enabled) = optional_flag(params, "enabled") else {
                     return refused(id, "enabled must be a boolean.");
                 };
                 acted(
@@ -5625,6 +5622,42 @@ mod tests {
             Some(BridgeAction::MessageWorkspaceAgent { ref workspace_id, agent_id: None, ref body })
                 if workspace_id == "ws-1" && body == "start on the rail"
         ));
+    }
+
+    #[test]
+    fn set_workspace_auto_suspend_reads_booleans_from_tool_arguments() {
+        for enabled in [true, false] {
+            let args = json!({"workspace_id":"ws-1", "enabled":enabled});
+            let handled = project_call("set_workspace_auto_suspend", &args.to_string());
+            assert!(
+                matches!(
+                    handled.action,
+                    Some(BridgeAction::SetWorkspaceAutoSuspend {
+                        ref workspace_id,
+                        enabled: parsed,
+                    }) if workspace_id == "ws-1" && parsed == enabled
+                ),
+                "enabled={enabled}: {:?}",
+                handled.reply
+            );
+        }
+    }
+
+    #[test]
+    fn set_workspace_auto_suspend_refuses_missing_or_non_boolean_arguments() {
+        for args in [
+            r#"{"workspace_id":"ws-1"}"#,
+            r#"{"workspace_id":"ws-1","enabled":"false"}"#,
+        ] {
+            let handled = project_call("set_workspace_auto_suspend", args);
+            assert!(handled.action.is_none(), "{args}");
+            let reply = parse(&handled.reply.unwrap());
+            assert_eq!(reply["result"]["isError"], true, "{args}");
+            assert_eq!(
+                reply["result"]["content"][0]["text"], "enabled must be a boolean.",
+                "{args}"
+            );
+        }
     }
 
     /// No write names a project. A project id in the arguments is not a field

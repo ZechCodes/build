@@ -719,6 +719,31 @@ describe("painting before the bridge is asked", () => {
   });
 });
 
+it("starts reading the cached catalogue during startup without painting before the saved rule", async () => {
+  const held = task({ id: "warm-task", title: "Ready from cache", assignee: { kind: "user" } });
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
+  const rules = await import("../src/core/needsYouRule.js");
+  let release;
+  const pendingRule = new Promise((resolve) => { release = resolve; });
+  const readRule = vi.spyOn(rules, "readNeedsYouRule").mockReturnValue(pendingRule);
+  const readList = vi.spyOn(trackerCache, "readTasksCached");
+  call = vi.fn(() => new Promise(() => {}));
+
+  try {
+    await mount({}, async () => {});
+    await flush();
+    expect(readRule).toHaveBeenCalled();
+    expect(readList).toHaveBeenCalledWith("dev-1", "proj-1");
+    expect(host.querySelector(".task-dashboard-row")).toBeNull();
+    release(true);
+    await vi.waitFor(() => expect(host.querySelector('[data-task="warm-task"]')?.textContent).toContain("Ready from cache"));
+  } finally {
+    release(true);
+    readRule.mockRestore();
+    readList.mockRestore();
+  }
+});
+
 describe("the Dashboard", () => {
   const dashboardRows = (section) => [...host.querySelectorAll(`[data-dashboard-section="${section}"] .task-dashboard-row`)]
     .map((row) => row.dataset.task);

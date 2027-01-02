@@ -631,9 +631,12 @@ export function mountTasksPane(host, options) {
 
   /** What the cache holds, painted before anything is asked. A project never
    *  opened on this device holds nothing, and the tab simply waits. */
+  let startupReady;
+  let catalogueRead = 0;
   async function paintFromCache() {
-    const cached = await readTasksCached(state.deviceId, state.projectId);
-    if (state.disposed || !cached) return;
+    const serial = ++catalogueRead;
+    const [cached] = await Promise.all([readTasksCached(state.deviceId, state.projectId), startupReady]);
+    if (state.disposed || serial !== catalogueRead || !cached) return;
     const { at, value: record } = cached;
     state.unscoped = sortTasks(record.tasks);
     state.all = kept(state.unscoped);
@@ -644,7 +647,7 @@ export function mountTasksPane(host, options) {
       state.displayAddress = tasksAddress(state.deviceId, state.projectId);
     }
     await hydrateUnreadTasks();
-    if (state.disposed) return;
+    if (state.disposed || serial !== catalogueRead) return;
     syncTaskDetails();
     reads.seen(at); // this list is as old as the cache's stamp, not as old as now
     paint();
@@ -971,13 +974,17 @@ export function mountTasksPane(host, options) {
 
   // ---- lifecycle -----------------------------------------------------------
 
-  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready,
-    loadAlerts([state.deviceId]), loadAlertDrafts([state.deviceId])]).then(() => {
+  startupReady = Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready,
+    loadAlerts([state.deviceId]), loadAlertDrafts([state.deviceId])]);
+  // Start the complete cached catalogue read while the view restores its
+  // settings. Paint it only once the settings that classify it are ready.
+  const firstCatalogue = paintFromCache();
+  void startupReady.then(() => {
     if (state.disposed) return;
     paint();
     watchQuery();
     void paintUserSession();
-    void Promise.all([paintFromCache(), paintColumnsFromCache(false)]).then(refreshLegacyList);
+    void Promise.all([firstCatalogue, paintColumnsFromCache(false)]).then(refreshLegacyList);
   });
   function refreshLegacyList() {
     if (state.disposed) return;

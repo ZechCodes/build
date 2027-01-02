@@ -1,10 +1,13 @@
-import { isProvisionalItem, latestItemSequence, mergeThreadItems } from "./thread.js";
+import { isProvisionalItem, latestItemSequence, mergeThreadItems, threadPageFloor } from "./thread.js";
 import { trimThreadHistory } from "./threadRetention.js";
 
 const isCursor = (value) => typeof value === "string" && value.length > 0 && value.length <= 1024;
 const sequence = (value) => Number(value);
 const MAX_RECOVERY_PAGES = 128;
 const HISTORY_RETRY_MS = 750;
+const HISTORY_FAILURE_LIMIT = 3;
+const NEWEST_WAIT_MS = 2_000;
+const PROGRESS_CHECK_MS = 200;
 
 /** One active thread view owns a saved message cursor in the same cache
  * record as its rows. The old watch remains until the caller retires it. */
@@ -54,6 +57,7 @@ class ThreadWatch {
 
   accept(event) {
     if (!this.stands() || event?.type !== "changed" || event.subscription !== this.id || !threadResourceMatches(event.resource, this.resource)) return;
+    this.noteNewestChange();
     if (this.recovering) { this.dirty = true; return; }
     this.serial = this.serial.then(async () => {
       if (!this.stands()) return;
@@ -85,8 +89,8 @@ class ThreadWatch {
   async recover() {
     const held = await this.current();
     if (this.savedView(held)?.deferredThrough !== undefined) {
-      await this.repairFullHistory();
-      return this.savedView(await this.current())?.deferredThrough === undefined;
+      this.startHistoryRepair();
+      return false;
     }
     const before = this.storedCursor(held);
     const { data, cursor, reset } = await this.readRecovery(before);
@@ -100,7 +104,7 @@ class ThreadWatch {
       if (this.storedCursor(await this.current()) === before) throw new Error("Could not save the application view");
       this.dirty = true;
     }
-    if (applied && this.definition.changedSince) await this.repairFullHistory();
+    if (applied && this.definition.changedSince) this.startHistoryRepair();
     return true;
   }
 
@@ -113,20 +117,89 @@ class ThreadWatch {
     return saved?.databaseId === this.watch.databaseId && saved.resource === this.resource ? saved : null;
   }
 
+  startHistoryRepair() {
+    if (!this.historyReading && !this.historyTimer) void this.repairFullHistory().catch((error) => this.fail(error));
+  }
+
   async repairFullHistory() {
     if (!this.stands()) return;
-    if (this.historyReading) { this.retryFullHistory(); return; }
     this.historyReading = true;
     try {
       const pending = this.savedView(await this.current());
       if (!pending?.pendingTail || !this.stands()) return;
-      if (!await this.bootstrap() || !await this.clearHistoryRepair(pending)) {
-        this.retryFullHistory();
-      } else if (pending.deferredThrough !== undefined) {
-        this.resumeAfterFullHistory();
+      const latest = pending.deferredThrough === undefined;
+      if (await this.bootstrap({ latest }) && await this.clearHistoryRepair(pending)) {
+        this.historyFailures = undefined;
+        if (!latest) this.resumeAfterFullHistory();
+        return;
       }
+      if (!latest) await this.handleHistoryFailure(pending);
+      this.retryFullHistory();
     } finally {
       this.historyReading = false;
+    }
+  }
+
+  async handleHistoryFailure(pending) {
+    const held = await this.current();
+    if (!this.stands() || this.savedView(held)?.historyFence !== pending.historyFence) return;
+    const previous = this.historyFailures;
+    const covered = held?.deliveredSequence || 0;
+    const count = sameProgress(previous, pending, covered) ? previous.count + 1 : 1;
+    this.historyFailures = { fence: pending.historyFence, covered, count };
+    if (count >= HISTORY_FAILURE_LIMIT) await this.switchToNewest(pending);
+  }
+
+  noteNewestChange() {
+    if (!this.definition.changedSince) return;
+    this.newestWaiting = true;
+    this.scheduleProgressCheck(0);
+  }
+
+  scheduleProgressCheck(delay) {
+    if (!this.stands() || !this.newestWaiting || this.progressTimer !== undefined) return;
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = undefined;
+      void this.checkNewestProgress().catch((error) => this.fail(error));
+    }, delay);
+  }
+
+  async checkNewestProgress() {
+    const held = await this.current();
+    const pending = this.savedView(held);
+    if (!this.stands()) return;
+    if (pending?.deferredThrough === undefined) {
+      if (this.recovering) this.scheduleProgressCheck(PROGRESS_CHECK_MS);
+      else this.newestWaiting = false;
+      return;
+    }
+    const covered = held?.deliveredSequence || 0;
+    const now = performance.now();
+    if (!sameProgress(this.newestProgress, pending, covered)) {
+      this.newestProgress = { fence: pending.historyFence, covered, at: now };
+    } else if (now - this.newestProgress.at >= NEWEST_WAIT_MS) {
+      await this.switchToNewest(pending);
+    }
+    this.scheduleProgressCheck(PROGRESS_CHECK_MS);
+  }
+
+  async switchToNewest(pending) {
+    if (this.switchingNewest || !this.stands()) return;
+    this.switchingNewest = true;
+    try {
+      const { data, cursor } = await this.readPages(null, null);
+      const changed = await this.write((held) => {
+        if (!this.stands() || !samePendingWindow(this.savedView(held), pending)) return null;
+        return this.patch(held, data, cursor, true, true);
+      });
+      if (!changed) return;
+      this.newestWaiting = false;
+      this.historyFailures = undefined;
+      this.resumeAfterFullHistory();
+    } catch (error) {
+      if (permissionRefused(error)) throw error;
+    } finally {
+      this.switchingNewest = false;
     }
   }
 
@@ -150,7 +223,7 @@ class ThreadWatch {
     if (!this.stands() || this.historyTimer) return;
     this.historyTimer = setTimeout(() => {
       this.historyTimer = undefined;
-      void this.repairFullHistory().catch((error) => this.fail(error));
+      this.startHistoryRepair();
     }, HISTORY_RETRY_MS);
   }
 
@@ -179,26 +252,26 @@ class ThreadWatch {
     }
   }
 
-  async readPages(before) {
+  async readPages(before, unreadAfter = this.unreadAfter) {
     const data = { items: [], removed: [] };
-    let query = before && `changed_since=${encodeURIComponent(before)}`;
+    let query = before ? `?changed_since=${encodeURIComponent(before)}` : "";
     for (let i = 0; i < MAX_RECOVERY_PAGES && this.stands(); i += 1) {
-      const page = await this.watch.request(this.resource + (query ? `?${query}` : ""), "GET", undefined, { signal: this.abort.signal });
+      const page = await this.watch.request(this.resource + query, "GET", undefined, { signal: this.abort.signal });
       if (!validChanges(page)) throw new Error("Unexpected message page");
       data.items.push(...page.items);
       data.removed.push(...(page.removed || []));
       if (isCursor(page.change_cursor)) {
-        return { data: before ? data : { ...data, tail: freshTail(page, this.unreadAfter) }, cursor: page.change_cursor };
+        return { data: before ? data : { ...data, tail: freshTail(page, unreadAfter) }, cursor: page.change_cursor };
       }
       if (!isCursor(page.next_cursor)) throw new Error("Missing message continuation");
-      query = `cursor=${encodeURIComponent(page.next_cursor)}`;
+      query = `?cursor=${encodeURIComponent(page.next_cursor)}`;
     }
     throw new Error("Thread recovery exceeded its page limit");
   }
 
   fail(error) {
     if (this.stands()) {
-      if ([401, 403].includes(error?.httpStatus)) void this.clear();
+      if (permissionRefused(error)) void this.clear();
       else this.onFailure?.();
     }
     this.dispose();
@@ -212,6 +285,7 @@ class ThreadWatch {
     if (this.abort.signal.aborted) return;
     this.abort.abort();
     clearTimeout(this.historyTimer);
+    clearTimeout(this.progressTimer);
     this.unlisten();
     this.remove();
   }
@@ -223,8 +297,12 @@ function threadResourceMatches(resource, expected) {
   catch { return false; }
 }
 
+const permissionRefused = (error) => [401, 403].includes(error?.httpStatus);
+const sameProgress = (previous, pending, covered) => previous?.fence === pending.historyFence && previous?.covered === covered;
+const samePendingWindow = (view, pending) => view && view.pendingTail === pending.pendingTail && view.historyFence === pending.historyFence;
+
 function finishedHistory(held, view, pending) {
-  return view?.pendingTail === pending.pendingTail && view.historyFence === pending.historyFence
+  return samePendingWindow(view, pending)
     && (view.deferredThrough === undefined || Number(held?.deliveredSequence || 0) >= view.deferredThrough);
 }
 
@@ -292,13 +370,21 @@ function threadPatch(held, data, { threadId, databaseId, replace, snapshot, stag
 
 function stageThreadTail(held, threadId, databaseId, tail) {
   const sequenceHeld = Number(held?.deliveredSequence || 0);
-  if (sequenceHeld > 0 && sequenceHeld >= (tail.unreadAfter ?? 0) && sameTailGeneration(held, databaseId, tail.bounds)) {
+  if (sequenceHeld > 0 && sequenceHeld >= (tail.unreadAfter ?? 0) && sameTailGeneration(held, databaseId, tail.bounds)
+      && coversUnreadStart(held, tail.unreadAfter)) {
     return trimThreadHistory(held, { thread_id: threadId, history_start_sequence: tail.bounds.historyStartSequence });
   }
   return {
     ...held, thread_id: threadId, items: (held?.items || []).filter(isProvisionalItem),
     ...replaceThreadBounds(tail.bounds),
   };
+}
+
+function coversUnreadStart(held, unreadAfter) {
+  if (!Number.isFinite(unreadAfter)) return true;
+  const first = threadPageFloor((held.items || []).filter((item) => !isProvisionalItem(item)), held.activityDigests);
+  const lower = Number.isFinite(held.forwardFrom) ? held.forwardFrom + 1 : first;
+  return lower <= Math.max(unreadAfter + 1, Number(held.historyStartSequence || 0));
 }
 
 function sameTailGeneration(held, databaseId, bounds) {

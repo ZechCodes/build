@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { followThreadEvents } from "../src/core/liveThreadWatch.js";
 import { deleteCached, mergeCachedAtomically, readCached, writeCached } from "../src/core/localCache.js";
 import { followProjectedView } from "../src/core/liveProjectedView.js";
-import { createThreadCache, provisionalThreadItem } from "../src/core/thread.js";
+import { createThreadCache, provisionalThreadItem, threadHtml } from "../src/core/thread.js";
 import { syncThreadWindow, threadWindow } from "../src/core/threadSync.js";
 
 function fixture(read, initial = null, databaseId = "db") {
@@ -244,6 +244,8 @@ it.each([
   });
   try {
     expect(await view.ready).toBe(true);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    if (failure === "quota") await vi.waitFor(() => expect(refused).toBe(true));
     expect(call.mock.calls[0][1]).not.toHaveProperty("after_sequence");
     const pending = (await readCached(address)).value;
     expect(pending.v2Messages).toMatchObject({ cursor: "messages", pendingTail: "messages" });
@@ -316,7 +318,7 @@ it.each([
   });
   try {
     expect(await view.ready).toBe(true);
-    expect(refused).toBe(true);
+    await vi.waitFor(() => expect(refused).toBe(true));
     const pending = (await readCached(address)).value;
     expect(pending.v2Messages).toMatchObject({ cursor: "through-226", deferredThrough: 226 });
     expect(pending.items.map(({ data }) => data.sequence)).toEqual(positions(expired || prefix ? 1 : unreadAfter + 1, cut));
@@ -366,6 +368,7 @@ it("rejects a delayed legacy forward page from before a fresh v2 window", async 
   });
   try {
     expect(await view.ready).toBe(true);
+    await vi.waitFor(async () => expect((await readCached(address)).value.v2Messages.pendingTail).toBeUndefined());
     const fresh = (await readCached(address)).value;
     delayed.resolve({ ...record, items: rows(101, 150), thread_last_sequence: 150 });
     expect(await stale).toBe(false);
@@ -380,6 +383,116 @@ it("rejects a delayed legacy forward page from before a fresh v2 window", async 
     await deleteCached([address]);
   }
 });
+
+it.each([12, 0])("does not certify first unread at %i from a cached newest-only page", async (unreadAfter) => {
+  const address = { deviceId: "cached-tail", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  const saved = Array.from({ length: 50 }, (_, i) => ({ type: "message", data: { id: `m${177 + i}`, sequence: 177 + i, role: "agent" } }));
+  await writeCached(address, { thread_id: "a", thread_generation_revision: 1, deliveredSequence: 226,
+    items: saved, olderItemsRemain: true });
+  const request = async (_path, method) => method === "PUT" ? { read: resource }
+    : { items: saved.map(({ data }) => message(data.id, data.sequence)), change_cursor: "newest", thread_generation_revision: 1 };
+  const call = vi.fn(async () => ({ thread_id: "a", thread_generation_revision: 1,
+    items: [{ type: "message", data: { sequence: unreadAfter + 1, role: "agent", body: "First unread" } }], thread_last_sequence: 226 }));
+  const live = followProjectedView({
+    session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
+    address, threadId: "a", unreadAfter, active: () => true,
+    bootstrap: () => syncThreadWindow({ ...address, agentId: "a", threadId: "a", unreadAfter, call }),
+  });
+  try {
+    expect(await live.ready).toBe(true);
+    await vi.waitFor(() => expect(call).toHaveBeenCalled());
+    expect(call.mock.calls[0][1].after_sequence).toBe(unreadAfter);
+  } finally {
+    live.dispose();
+    await deleteCached([address]);
+  }
+});
+
+it.each(["held", "refused"])("paints the latest reply while an earlier page is %s", async (mode) => {
+  const address = { deviceId: "stalled-walk", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  const delayed = Promise.withResolvers();
+  const pendingPage = Promise.withResolvers();
+  let release = false;
+  let newest = 226;
+  let refusals = 0;
+  let watchId;
+  let emit;
+  const bounds = { thread_id: "a", thread_generation_revision: 1 };
+  const latestBody = "A reply after the stalled unread page";
+  const range = (first, last) => Array.from({ length: last - first + 1 }, (_, i) => {
+    const position = first + i;
+    return message(`m${position}`, position, position === 227 ? latestBody : `Reply ${position}`);
+  });
+  const page = (first, last) => ({ ...bounds, items: range(first, last).map(({ id, position, body }) => ({
+    type: "message", data: { id, sequence: Number(position), body, role: "agent" },
+  })), oldest_sequence: first, has_more: first === 178 || last < newest, thread_last_sequence: newest });
+  const read = vi.fn(async (_method, params) => {
+    if (params.after_sequence === 12) return page(13, 62);
+    if (params.after_sequence === 62) {
+      pendingPage.resolve();
+      if (mode === "held") await delayed.promise;
+      return page(63, 112);
+    }
+    return release ? page(178, 227) : null;
+  });
+  const request = async (path, method) => {
+    if (method === "PUT") { watchId = path.split("/").at(-1); return { read: resource }; }
+    if (method !== "GET") return null;
+    const items = path.includes("changed_since=") ? [] : range(newest - 49, newest);
+    return { items, change_cursor: `c${newest}`, next_cursor: "older", thread_generation_revision: 1 };
+  };
+  const put = IDBObjectStore.prototype.put;
+  const fault = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(record, key) {
+    if (mode === "refused" && !release && record?.value?.deliveredSequence === 112) {
+      refusals += 1;
+      throw new DOMException("Unread page refused", "QuotaExceededError");
+    }
+    return put.call(this, record, key);
+  });
+  const view = followProjectedView({
+    session: { onPush: (listener) => { emit = listener; return () => {}; },
+      watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
+    address, threadId: "a", unreadAfter: 12, active: () => true,
+    bootstrap: ({ latest }) => syncThreadWindow({ ...address, agentId: "a", threadId: "a", unreadAfter: latest ? null : 12, call: read }),
+  });
+  try {
+    expect(await view.ready).toBe(true);
+    await pendingPage.promise;
+    expect((await readCached(address)).value.deliveredSequence).toBe(62);
+    newest = 227;
+    const change = emit({ type: "changed", resource, subscription: watchId, before: "c226", after: "c227", data: { items: range(227, 227) } });
+    await vi.waitFor(async () => {
+      const held = (await readCached(address)).value;
+      expect(held.v2Messages.cursor).toBe("c227");
+      expect(threadHtml(held)).toContain(latestBody);
+    }, { timeout: 4500 });
+    expect(release).toBe(false);
+    if (mode === "refused") expect(refusals).toBe(3);
+    const window = (await readCached(address)).value;
+    const pager = createThreadCache();
+    pager.seedWindow(window);
+    expect(pager.hasOlderItems()).toBe(true);
+    expect(pager.olderPageParam()).toEqual({ before_sequence: 178 });
+    expect(window.items.map(({ data }) => data.sequence)).toEqual(range(178, 227).map(({ position }) => Number(position)));
+    release = true;
+    delayed.resolve();
+    await change;
+    await vi.waitFor(async () => {
+      const held = (await readCached(address)).value;
+      expect(held.v2Messages.pendingTail).toBeUndefined();
+      expect(held.deliveredSequence).toBe(227);
+      expect(held.items.filter(({ data }) => data.id === "m227")).toHaveLength(1);
+    }, { timeout: 3500 });
+  } finally {
+    release = true;
+    delayed.resolve();
+    view.dispose();
+    fault.mockRestore();
+    await deleteCached([address]);
+  }
+}, 12_000);
 
 it.each(["task", "agent"])("commits an exact %s view delta without requesting its resource again", async (topic) => {
   const resource = topic === "task" ? "/v2/tasks/view/timeline?include=task" : "/v2/agents/view";

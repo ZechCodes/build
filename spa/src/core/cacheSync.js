@@ -1934,7 +1934,8 @@ function startVisibleChat(context) {
     const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
     const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
     const unreadAfter = unreadCursor(context, true, agent);
-    const read = () => syncThread({ ...context, active }, entityId, agent, "foreground", unreadAfter).catch(() => false);
+    const read = ({ latest = false } = {}) =>
+      syncThread({ ...context, active }, entityId, agent, "foreground", latest ? null : unreadAfter).catch(() => false);
     const live = liveVisibleThread(context, entityId, agent, active, read, unreadAfter);
     retireVisibleChat(previous, live);
     const page = live ? live.ready.then((ok) => ok || (active() && read())) : read();

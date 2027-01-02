@@ -1,13 +1,18 @@
-import { esc } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_SEARCH } from "./icons.js";
 
 const PAGE_SIZE = 84;
 const displayName = keywords => keywords.split(" | ", 1)[0];
 const tile = ([emoji, keywords], active, focusable) => {
-  const name = esc(displayName(keywords));
-  return `<button type="button" data-emoji="${esc(emoji)}" aria-label="${name}" title="${name}"
-    aria-pressed="${emoji === active}" tabindex="${focusable ? 0 : -1}">${esc(emoji)}</button>`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.emoji = emoji;
+  button.title = displayName(keywords);
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-pressed", String(emoji === active));
+  button.tabIndex = focusable ? 0 : -1;
+  button.textContent = emoji;
+  return button;
 };
 
 function matches(catalog, input) {
@@ -59,7 +64,7 @@ export function mountIconEmoji(host, { current, changed, failed }) {
     const start = grid.childElementCount;
     const chunk = results.slice(start, start + PAGE_SIZE);
     if (!chunk.length) return;
-    grid.insertAdjacentHTML("beforeend", chunk.map((row, i) => tile(row, active, start + i === 0)).join(""));
+    grid.append(...chunk.map((row, i) => tile(row, active, start + i === 0)));
   };
   const refresh = () => {
     if (!catalog) return;

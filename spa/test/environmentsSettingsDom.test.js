@@ -211,7 +211,9 @@ it("keeps identity badges in the settings environment and project glyph slots", 
   const card = document.querySelector('[data-environment]');
   for (const [selector,kind,name] of [["h3", "environment",environment().name],[".pname","project",project.name]]) {
     const svg = card.querySelector(selector).firstElementChild;
-    expect(svg.outerHTML).toBe(identityBadgeHtml({key:"laptop/env-1",name},kind));
+    const badge = { key: "laptop/env-1", name };
+    const owner = kind === "project" ? { deviceId: "laptop", projectId: project.project_id } : {};
+    expect(svg.outerHTML).toBe(identityBadgeHtml({ ...badge, ...owner }, kind));
     expect(svg.textContent).toBe("");
     expect(card.querySelector(selector).textContent.trim().startsWith(name)).toBe(true);
   }

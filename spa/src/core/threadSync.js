@@ -27,10 +27,8 @@ import {
   latestItemSequence,
   mergeThreadItems,
   provisionalItemKey,
-  sameThreadWindow,
   threadItemKey,
   threadPageFloor,
-  threadWindowCoverage,
   windowFromThreadPayload,
 } from "./thread.js";
 import { digestCovering, mergeActivityDigests } from "./activityDigest.js";
@@ -67,10 +65,7 @@ function readThreadPage(request, params) {
   if (!request.session) return load(requestPriorityFields(priority));
   const key = rpcReadKey({
     deviceId: request.deviceId, requestScope: request.session, repository: request.opening,
-    method: "thread.page", params: [
-      threadTarget(request).sub, coverageBySession.get(request.session), params,
-      ...(request.coverage?.fence ? [request.coverage] : []),
-    ],
+    method: "thread.page", params: [threadTarget(request).sub, coverageBySession.get(request.session), params],
   });
   return coordinatedRead({ key, priority, load, active: () => requestIsActive(request) });
 }
@@ -130,54 +125,66 @@ export async function syncThreadWindow(request) {
   const complete = await walkThreadPages(request, target, held);
   if (!complete || !requestIsActive(request)) return false;
   await repairRecentItems(request, target);
-  return true;
+  return !request.revalidate || revalidateHeldWindow(request, target);
+}
+
+/** A lost change cursor requires current copies of the retained window.
+ * Use ordinary forward pages and let them update only rows already held. */
+async function revalidateHeldWindow(request, target) {
+  const held = (await readCached(target))?.value;
+  const floor = firstWireSequence(held);
+  return !floor || revalidateThreadSpan(request, target, held, floor, highestCreationSequence(held.items));
+}
+
+async function revalidateThreadSpan(request, target, held, floor, through) {
+  let after = floor - 1;
+  while (after < through && requestIsActive(request)) {
+    const response = await requestForwardPage(request, held, { after });
+    if (!response || !repairGenerationMatches(request, held, response.page)) return false;
+    const { page } = response;
+    if (!await commitRevalidatedCopies(request, target, page, floor)) return false;
+    if (!page.has_more) return true;
+    const next = forwardCut(page);
+    if (next <= after) return false;
+    after = next;
+  }
+  return after >= through;
+}
+
+async function commitRevalidatedCopies(request, target, page, floor) {
+  let sameWindow = false;
+  const committed = await mergeCachedAtomically(target, (current) => {
+    sameWindow = requestIsActive(request) && !differentThreadGeneration(current, page)
+      && firstWireSequence(current) >= floor && !current.catchingUpThrough;
+    return sameWindow ? repairedThreadWindow(current, page) : null;
+  }, { reportCommit: true });
+  return sameWindow && committed;
 }
 
 async function walkThreadPages(request, target, held) {
   while (requestIsActive(request)) {
-    const coverage = threadWindowCoverage(held);
-    const step = await nextThreadPage({ ...request, coverage }, held);
+    const step = await nextThreadPage(request, held);
     if (!step) return false;
     const { page, progress } = step;
-    if (!progress.more && needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page, coverage);
-    if (!await commitThreadPage(request, target, held, step, coverage)) return false;
+    if (!progress.more && needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page);
+    const committed = await mergeCachedAtomically(target, (current) =>
+      mergedThreadPage(request, current, page, progress), { reportCommit: true });
+    if (!committed) return false;
     if (!progress.more) return true;
     held = (await readCached(target))?.value;
-    if (!coversPage(held, step, coverage.fence)) return false;
+    if (!coversPage(held, step)) return false;
     if (!held.catchingUpThrough) return true;
   }
   return false;
 }
 
-async function commitThreadPage(request, target, held, { page, progress }, coverage) {
-  let sameWindow = false;
-  // A pending repair needs an actual write. A superseded read cannot
-  // borrow a successful no-op transaction from the replacement window.
-  const committed = await mergeCachedAtomically(target, (current) => {
-    sameWindow = sameThreadWindow(current, coverage);
-    if (!sameWindow) return null;
-    const next = mergedThreadPage(request, current, page, progress);
-    if (!next || progress.after !== null || next.v2Messages?.historyMode !== "newest" || !next.v2Messages.pendingTail) return next;
-    const { pendingTail: _pendingTail, deferredThrough: _deferredThrough, ...view } = next.v2Messages;
-    return { ...next, v2Messages: view };
-  }, { reportCommit: !held?.v2Messages?.pendingTail });
-  return committed && sameWindow;
-}
-
-const coversPage = (held, { page, progress }, fence) => held && held.v2Messages?.historyFence === fence
+const coversPage = (held, { page, progress }) => held
   && !differentThreadGeneration(held, page) && delivered(held) >= progress.through;
 
 // A known read chat can take a single newest page. An address-only
 // push has no such evidence, and a partial walk must keep its prefix.
 function pageSelection(held, unreadAfter) {
   const through = delivered(held);
-  const view = held?.v2Messages;
-  if (view?.historyMode === "newest") return { after: through || null, newest: Boolean(through) };
-  if (view?.historyMode === "unread" && view.pendingTail) return { after: through || (unreadAfter ?? null) };
-  return legacyPageSelection(held, unreadAfter, through);
-}
-
-function legacyPageSelection(held, unreadAfter, through) {
   if (!through) return { after: unreadAfter ?? null };
   if (unreadAfter > through + LATEST_THREAD_ITEMS) return { after: unreadAfter, restart: true };
   return { after: through, newest: unreadAfter === null && !held.catchingUpThrough };
@@ -207,12 +214,11 @@ function pageProgress(page, { after, newest, restart }, lean, append) {
 const needsDismissalRefresh = (held, page) => page.dismissals_truncated === true
   && holdsAWindow(held) && !held.catchingUpThrough;
 
-async function refreshTruncatedDismissals(request, target, page, coverage) {
+async function refreshTruncatedDismissals(request, target, page) {
   let dropped = false;
   const committed = await mergeCachedAtomically(target, (current) => {
     dropped = false;
     if (!requestIsActive(request) || !current || differentThreadGeneration(current, page)) return null;
-    if (!sameThreadWindow(current, coverage)) return null;
     if (delivered(current) > snapshotEnd(page)) return null;
     dropped = true;
     return discardStaleWindow(current, page);
@@ -286,9 +292,7 @@ async function repairRecentItems(request, target) {
   if (floor === null || !requestIsActive(request)) return;
   const page = await recentRepairPage(request, held, floor);
   if (!page || !requestIsActive(request)) return;
-  const coverage = threadWindowCoverage(held);
-  await mergeCachedAtomically(target, (current) =>
-    requestIsActive(request) && sameThreadWindow(current, coverage) ? repairedThreadWindow(current, page) : null);
+  await mergeCachedAtomically(target, (current) => requestIsActive(request) ? repairedThreadWindow(current, page) : null);
 }
 
 async function recentRepairPage(request, held, floor) {
@@ -485,10 +489,9 @@ export function threadWindow(held, page, { newest = false, lean = false } = {}) 
 
 /** What the record knows about the conversation above its window, which a page
  *  replacing the window does not make untrue. */
-const carriedBeyondTheWindow = ({ historyStartSequence, userMarks, v2Messages }) => ({
+const carriedBeyondTheWindow = ({ historyStartSequence, userMarks }) => ({
   ...(historyStartSequence ? { historyStartSequence } : {}),
   ...(userMarks ? { userMarks } : {}),
-  ...(v2Messages ? { v2Messages } : {}),
 });
 
 /** A newest message-budget cut starts at a message. A leading folded run
@@ -552,7 +555,8 @@ function mergedThreadPage(request, current, page, progress) {
 }
 
 function firstWireSequence(window) {
-  return threadWindowCoverage(window).floor || 0;
+  const first = window?.items?.find((item) => !isProvisionalItem(item));
+  return first ? threadPageFloor([first], window.activityDigests) : 0;
 }
 
 // Newest paging may omit a whole middle span. Check the returned coverage

@@ -610,7 +610,7 @@ const sourceFingerprintParts = {
   "core/agentRail.js": ["c6224b3e", "f5c828ad", "621d890f", "58c98998", "836cd8db", "5076ac86", "99f3cfc7", "91d342b2"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
-  "core/agentRailContext.js": ["cf74b358", "5276e1bd", "198479e7", "b1034ddd", "d9a15e39", "4eea383e", "6f237cde", "f73fe256"],
+  "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
   "core/agentRolesPanel.js": ["98b787da", "e36500e8", "e7b81703", "fb69fd36", "d8047c72", "db6be7a1", "849b6d3a", "d6e7f6aa"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["555c2aef", "fa2a3f77", "8f26a8b3", "d77a88a3", "802f5e9d", "ae4585ab", "a9a0623b", "413bb4ec"],
@@ -644,7 +644,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["937319aa", "69e91b94", "db807ad2", "b6317e85", "77b77b93", "94701c03", "aec271e9", "b2d520ca"],
+  "core/cacheSync.js": ["a35a4219", "346120ae", "d571f8b1", "33908cd3", "e3c9df0a", "fa39b279", "4dc1c993", "584c4de4"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -998,7 +998,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["4dd513b4", "4f9f2d2d", "e3b0a486", "1316f6b8", "eb8f1a23", "445f6ca2", "02397fab", "aa6edcd3"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
-  "core/threadSync.js": ["aca164a6", "b669bd88", "e48787a0", "534745c7", "9f3a49c4", "97c66cbb", "c06fe0a7", "ef71e60e"],
+  "core/threadSync.js": ["672c7d51", "e3c6d11f", "c92859a2", "7e75845f", "0838ed12", "9803fdaa", "10dcc1f5", "2a0c0676"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -1269,9 +1269,10 @@ const sourceFingerprintParts = {
   // #2240 binds negotiated event delivery and catch-up to named v2 resources.
   "core/httpApplicationSocket.js": ["eb7bd6c5", "03dfa579", "7ab7fbd8", "28a03838", "ec9ba0c3", "e81c3fc5", "f7b0bb30", "541fee33"],
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
-  "core/liveProjectedView.js": ["78511be5", "b3831b93", "6dccae2a", "2f4e5c48", "6237f6bf", "e2141e6a", "9562934b", "67598482"],
+  "core/liveProjectedView.js": ["957671c7", "10ae42ad", "d4df9620", "6934cdd3", "b9091c55", "50e4406d", "5bcce178", "3ece3f32"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["13903a9d", "116d1a93", "ac6a2b4f", "1f4549cc", "ac0479fb", "94fc6fe9", "e5e527a8", "ce26004e"],
+  "core/liveThreadWatch.js": ["b1df8d1d", "2ab1c0e4", "2a00e515", "656a7370", "b3a634fa", "89211fb3", "eb385763", "21aae65c"],
+  "core/liveThreadWatch.js": ["46e08595", "626782a8", "fe27e6c3", "9e2b3053", "10087123", "1b586c66", "864b0457", "f76a84c9"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)
@@ -1283,8 +1284,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 const dynamicSites = {
   // #2240 places the opaque upgrade ticket in the WebSocket handshake.
   "core/httpApplicationSocket.js": ['producer `ticket.${ticket}`'],
-  // #2240 reads the same authorized message resource for cursor recovery and the newest page after a stalled unread walk.
-  "core/liveThreadWatch.js": ["readPages ( before )", "this . readPages ( before )", "this . readPages ( null )", "this . readPages ( null )"],
+  // #2240 reads changed_since and continuations on the watched thread message resource.
+  "core/liveThreadWatch.js": ["readPages ( before )", "this . readPages ( before )"],
   // #746 selects tasks.attach or thread.attach. fileUploadRpc sends the same four Files upload methods.
   "core/attachmentUpload.js": ["call ( method )", "fileUploadRpc ( context )"],
   // #556: machineCall binds one device; its callers name literal transcription methods.

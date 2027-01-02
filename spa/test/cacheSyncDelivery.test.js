@@ -9,7 +9,7 @@
 // frame at the real router, and reads the cache afterwards.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { announced, called, passesSettled } from "./waits.js";
 
 const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
@@ -41,6 +41,7 @@ vi.mock("../src/core/scopedSyncRuntime.js", async (original) => ({
 const contexts = new Map();
 const stateListeners = new Set();
 vi.mock("../src/core/deviceContexts.js", () => ({
+  canAnswer: (context) => Boolean(context?.active()),
   contextFor: (deviceId) => contexts.get(deviceId) || null,
   liveContexts: () => [...contexts.values()],
   onDeviceStateChanged: (fn) => {
@@ -138,6 +139,126 @@ afterEach(() => {
   sync.stopCacheSync();
   changeEvents.resetChangeEvents();
 });
+
+it.each([2240, 87, 6103])("keeps the v1 window through shuffled event takeovers with seed %i", async (seed) => {
+  const deviceId = "dev-1";
+  const identity = { deviceId, entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1", threadId: "thread-1" };
+  const address = { deviceId, entityId: identity.entityId, kind: "thread", sub: identity.conversationId };
+  const resource = "/v2/threads/thread-1/messages";
+  const shape = { thread_id: identity.threadId, thread_generation_revision: 1 };
+  const history = Array.from({ length: 40 }, (_, i) => ({ position: i + 1, version: i + 1, body: `Reply ${i + 1}` }));
+  const message = ({ position, version, body }) => ({ type: "message", data: { id: `m${position}`, sequence: position,
+    updated_sequence: version, role: "agent", body } });
+  const wire = ({ position, version, body }) => ({ id: `m${position}`, position: String(position), updated_position: String(version), author: "agent", body });
+  const expected = () => `c${head}`;
+  const current = async () => (await cache.readCached(address)).value;
+  const random = (size) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % size;
+  };
+  let head = 40;
+  let readPosition = 12;
+  let subscription;
+  let emit;
+  let expired = false;
+  let refuseCursor = null;
+  let refused = 0;
+  let reported = [];
+  const observed = new Set();
+  bridge.call = vi.fn(async (method, params) => {
+    if (method === "session.hello") return { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true };
+    if (method === "thread.page") {
+      const selected = history.filter(({ position }) => position > (params.after_sequence ?? 0));
+      return { ...shape, items: selected.map(message), thread_last_sequence: head, has_more: false };
+    }
+    if (method === "entity.seen") {
+      const { read_from_sequence: floor, read_through_sequence: through } = params;
+      reported.push({ floor, through });
+      if (!history.some(({ position }) => position > readPosition && position < floor)) readPosition = through;
+    }
+    return answer(method, params);
+  });
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  await boot();
+  const [{ registerSyncThread }, { syncThreadWindow }, { followProjectedView }, { threadHtml, createThreadCache }, { markSeen }] = await Promise.all([
+    import("../src/core/syncVisibleScopes.js"), import("../src/core/threadSync.js"), import("../src/core/liveProjectedView.js"),
+    import("../src/core/thread.js"), import("../src/core/inboxSeen.js"),
+  ]);
+  const stop = registerSyncThread(() => identity);
+  await recoverySettled();
+  await cache.writeCached(address, { ...shape, items: history.slice(24).map(message), deliveredSequence: head, olderItemsRemain: true });
+  const put = IDBObjectStore.prototype.put;
+  const fault = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(record, key) {
+    if (refuseCursor && record?.value?.v2Messages?.cursor === refuseCursor) {
+      refuseCursor = null;
+      refused += 1;
+      throw new DOMException("Refused v2 takeover write", "QuotaExceededError");
+    }
+    return put.call(this, record, key);
+  });
+  const view = followProjectedView({
+    session: { onPush(listener) { emit = listener; return () => {}; }, watchStream: { binding: "b", databaseId: "db", carriedData: true,
+      async request(path, method) {
+        if (method === "PUT") { subscription = path.split("/").at(-1); return { read: resource }; }
+        if (method !== "GET") return null;
+        const since = new URL(path, "https://fixture.invalid").searchParams.get("changed_since");
+        if (since && expired) { expired = false; throw Object.assign(new Error("Expired"), { httpStatus: 410 }); }
+        return { ...shape, items: (since ? history.filter(({ version }) => version > Number(since.slice(1))) : history.slice(-1)).map(wire),
+          change_cursor: expected() };
+      } },
+    }, address, threadId: identity.threadId, active: () => true,
+    bootstrap: (options) => syncThreadWindow({ ...identity, ...options, address, call: bridge.call }),
+  });
+  const changed = (fields = {}) => emit({ ...fields, type: "changed", resource, subscription });
+  const assertWindow = async () => {
+    const held = await current();
+    const panel = document.createElement("div");
+    panel.innerHTML = threadHtml(held);
+    const visible = [...panel.querySelectorAll(".thread-items > [data-sequence]")].map((row) => Number(row.dataset.sequence));
+    const pager = createThreadCache();
+    pager.seedWindow(held);
+    const floor = pager.windowFloorSequence();
+    const through = visible.at(-1);
+    expect(floor).toBe(25);
+    expect(visible).toEqual(history.map(({ position }) => position).filter((position) => position >= floor && position <= through));
+    for (const position of visible) observed.add(position);
+    await markSeen(identity.entityId, identity.agentId, floor, through, identity.threadId, deviceId);
+    expect(reported.at(-1)).toEqual({ floor, through });
+    expect(history.every(({ position }) => position <= 12 || position > readPosition || observed.has(position))).toBe(true);
+  };
+  const reply = () => { const row = { position: ++head, version: head, body: `Reply ${head}` }; history.push(row); return row; };
+  const waitForCursor = () => vi.waitFor(async () => expect((await current()).v2Messages?.cursor).toBe(expected()), { timeout: 3000 });
+  const operations = [
+    async () => { const prior = (await current()).v2Messages.cursor; const item = reply();
+      await changed({ before: prior, after: expected(), data: { items: [wire(item)] } }); },
+    async () => { const row = history[random(11) + 12]; row.version = ++head; row.body = "Edited below the visible floor"; await changed(); },
+    async () => { const prior = (await current()).deliveredSequence; const row = reply();
+      await flush([{ entity_id: identity.entityId, thread: [{ agent_id: identity.agentId, conversation_id: identity.conversationId,
+        ...shape, since_sequence: prior, last_sequence: head, items: [message(row)],
+      }] }], "s-thread");
+      expect((await current()).deliveredSequence).toBe(head);
+      await changed(); },
+    async () => { expired = true; reply(); await changed(); },
+    async () => { reply(); refuseCursor = expected(); await changed(); },
+  ];
+  try {
+    expect(await view.ready).toBe(true);
+    const order = [...operations.keys(), ...Array.from({ length: 5 }, () => random(operations.length))];
+    while (order.length) {
+      const operation = order.splice(random(order.length), 1)[0];
+      await operations[operation]();
+      await waitForCursor();
+      await assertWindow();
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(reported).toHaveLength(10);
+    expect(readPosition).toBe(12);
+  } finally {
+    view.dispose();
+    fault.mockRestore();
+    stop();
+  }
+}, 30_000);
 
 describe("a flush arriving at the real subscriptions", () => {
   it.each(["webrtc", "http"])("delivers every routed source's terminal pushes and keeps the mounted thread live over %s", async (transport) => {
@@ -1352,36 +1473,6 @@ it.each(["cold", "warm", "held opening", "remounted"])("repairs a quiet %s chat 
     ack.resolve();
     sendOpeningReply.resolve();
     sendRepairReply.resolve();
-    stop();
-  }
-});
-
-it("does not widen a live newest window with an older legacy carried edit", async () => {
-  const deviceId = "dev-1";
-  const identity = { deviceId, entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1", threadId: "thread-1" };
-  const address = { deviceId, entityId: identity.entityId, kind: "thread", sub: identity.conversationId };
-  const message = (sequence, updated = sequence) => ({ type: "message", data: {
-    id: `m${sequence}`, sequence, updated_sequence: updated, role: "agent", body: `Reply ${sequence}`,
-  } });
-  bridge.call = vi.fn(async (method, params) => method === "session.hello"
-    ? { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true } : answer(method, params));
-  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
-  await boot();
-  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
-  const stop = registerSyncThread(() => identity);
-  try {
-    await recoverySettled();
-    const rows = Array.from({ length: 50 }, (_, i) => message(178 + i));
-    await cache.writeCached(address, { thread_id: identity.threadId, items: rows, deliveredSequence: 227, olderItemsRemain: true,
-      v2Messages: { databaseId: "db", resource: "/v2/threads/thread-1/messages", cursor: "c227", historyMode: "newest", historyFence: "window" } });
-    await flush([{ entity_id: identity.entityId, thread: [{ agent_id: identity.agentId, conversation_id: identity.conversationId,
-      thread_id: identity.threadId, since_sequence: 227, last_sequence: 229, items: [message(13, 228), message(229)],
-    }] }], "s-thread");
-    const held = (await cache.readCached(address)).value;
-    expect(held.items).toEqual([...rows, message(229)]);
-    expect(held.deliveredSequence).toBe(229);
-    expect(held.olderItemsRemain).toBe(true);
-  } finally {
     stop();
   }
 });

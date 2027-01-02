@@ -74,7 +74,7 @@ import { cacheableEntityIds, inboxEntries, isFinishedState, routedEntityId } fro
 import { cachedRouteEntityId } from "./cachedRows.js";
 import { entityIdOf } from "./entityId.js";
 import { FEED_COLLECTIONS, liveFeedSnapshot, stampProject, stampRow, stampWorkspace, workspaceSummaries } from "./feedMerge.js";
-import { sameThreadWindow, THREAD_RECORD_KIND, threadWindowCoverage } from "./thread.js";
+import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
 import { unreadPageCursor } from "./chatReadReporter.js";
@@ -1786,7 +1786,7 @@ function unreadCursor(context, mounted, agent) {
   return cursor !== undefined ? cursor : visible;
 }
 
-async function syncThread(context, entityId, agent, priority, fixedUnreadAfter) {
+async function syncThread(context, entityId, agent, priority) {
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
   const mounted = threadReadIsVisible(context, target);
   const opening = context.session?.bridgeEpoch?.current()?.opening;
@@ -1794,7 +1794,8 @@ async function syncThread(context, entityId, agent, priority, fixedUnreadAfter) 
   return syncThreadWindow({
     deviceId: context.deviceId,
     session: mounted ? context.session : null,
-    unreadAfter: fixedUnreadAfter === undefined ? unreadCursor(context, mounted, agent) : fixedUnreadAfter,
+    unreadAfter: unreadCursor(context, mounted, agent),
+    revalidate: context.revalidateThread,
     opening,
     call: (method, params, envelope) => callWhileActive(reader, method, params, envelope, target),
     active: reader.active,
@@ -1933,9 +1934,13 @@ function startVisibleChat(context) {
     const { entityId, agentId, conversationId, threadId } = captured.identity;
     const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
     const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
-    const unreadAfter = unreadCursor(context, true, agent);
-    const read = () => syncThread({ ...context, active }, entityId, agent, "foreground", unreadAfter).catch(() => false);
-    const live = liveVisibleThread(context, entityId, agent, active, read, unreadAfter);
+    const read = ({ revalidate = false, active: takeover = active } = {}) =>
+      syncThread({ ...context, active: () => active() && takeover(), revalidateThread: revalidate }, entityId, agent, "foreground").catch(() => false);
+    const bootstrap = (options) => {
+      acknowledgeThreadCoverage(context.session);
+      return read(options);
+    };
+    const live = liveVisibleThread(context, entityId, agent, active, bootstrap);
     retireVisibleChat(previous, live);
     const page = live ? live.ready.then((ok) => ok || (active() && read())) : read();
     let release;
@@ -1958,12 +1963,12 @@ function retireVisibleChat(previous, replacement) {
   else previous.dispose();
 }
 
-function liveVisibleThread(context, entityId, agent, active, bootstrap, unreadAfter) {
+function liveVisibleThread(context, entityId, agent, active, bootstrap) {
   const session = context.session;
   const watch = session.watchStream;
   if (!agent.thread_id || !watch?.carriedData) return null;
   const address = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
-  const live = followProjectedView({ session, address, threadId: agent.thread_id, active, bootstrap, unreadAfter });
+  const live = followProjectedView({ session, address, threadId: agent.thread_id, active, bootstrap });
   const status = followProjectedView({
     session, address: addressOf(context, entityId, "row"), active,
     definition: {
@@ -2634,7 +2639,6 @@ const legacyGenerationCanAdopt = (held) => !held?.retired_thread_ids?.length
   && Number(held?.thread_generation_revision || 0) <= 1;
 
 const canAppendThreadTip = (tip, held) => Boolean(held && tipRunsOnFromRecord(tip, held)
-  && !(held.v2Messages?.historyMode === "newest" && held.v2Messages.pendingTail)
   && (tip.thread_id || legacyGenerationCanAdopt(held)));
 
 const tipGenerationMismatch = (tip, held) =>
@@ -2660,23 +2664,15 @@ async function writeThreadTipBody(context, entityId, tip, sub) {
   // inside one transaction so the floor and page publish together.
   // A cold latest-only window can have been replaced with the first
   // unread page since admission. Recheck adjacency at commit as well.
-  const coverage = threadWindowCoverage(held);
   const page = carriedThreadPage(tip, held, items);
   let gap = false;
   await mergeCachedAtomically(address, (current) => {
     if (!context.active() || tipGenerationMismatch(tip, current)) return null;
-    gap = !sameThreadWindow(current, coverage) || !canAppendThreadTip(tip, current);
+    gap = !canAppendThreadTip(tip, current);
     const trimmed = trimmedThreadTip(current, tip);
-    return gap ? trimmed : appendThreadTip(trimmed, page, coverage);
+    return gap ? trimmed : threadWindow(trimmed, page);
   });
   if (gap) await deferThreadCatchup(context, entityId, tip, sub, held);
-}
-
-function appendThreadTip(held, page, coverage) {
-  if (!coverage.fence) return threadWindow(held, page);
-  const floor = threadWindowCoverage(held).floor ?? 0;
-  const items = page.items.filter((item) => Number(item.data?.sequence) >= floor);
-  return items.length ? threadWindow(held, { ...page, items }) : held;
 }
 
 // A trim can advance independently of the item counter.

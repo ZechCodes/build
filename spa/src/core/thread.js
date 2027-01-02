@@ -405,7 +405,7 @@ export function createThreadCache() {
       }
       accumulatedItems = [...saved.items];
       olderItemsRemain = !!saved.olderItemsRemain;
-      deliveredSequence = saved.deliveredSequence ?? highestCursorSequence(accumulatedItems);
+      deliveredSequence = saved.deliveredSequence || highestCursorSequence(accumulatedItems);
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
@@ -423,30 +423,6 @@ export function threadPageFloor(items = [], digests = []) {
   const digest = first?.type === "event" && activityMetaOf(first.data)
     ? digestCovering(digests, sequence) : null;
   return digest ? digest.from_sequence : sequence;
-}
-
-/** Creation positions bound the visible rows. The delivery cursor can also include edits and activity. */
-export function threadWindowCoverage(window) {
-  const { items = [], v2Messages = {}, activityDigests, thread_id: threadId,
-    thread_generation_revision: generation = 0, deliveredSequence = 0 } = window || {};
-  const first = items.find((item) => !isProvisionalItem(item));
-  const last = items.findLast((item) => !isProvisionalItem(item));
-  return {
-    threadId,
-    generation,
-    fence: v2Messages.historyFence,
-    mode: v2Messages.historyMode,
-    floor: first && threadPageFloor([first], activityDigests),
-    last: Number(last?.data?.sequence || 0),
-    through: Number(deliveredSequence),
-  };
-}
-
-export function sameThreadWindow(window, expected, strict = Boolean(expected.fence)) {
-  const current = threadWindowCoverage(window);
-  if (current.fence !== expected.fence || current.mode !== expected.mode) return false;
-  return !strict || (current.threadId === expected.threadId && current.generation === expected.generation && current.floor === expected.floor
-    && current.last === expected.last && current.through === expected.through);
 }
 
 /** A bare thread payload (a first page fetched out of band, with no cache in

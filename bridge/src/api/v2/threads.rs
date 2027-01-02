@@ -166,11 +166,14 @@ impl Identity<'_> {
 pub(crate) struct Message<'a> {
     pub(crate) id: &'a str,
     pub(crate) position: String,
+    pub(crate) updated_position: String,
     pub(crate) author: MessageRole,
     pub(crate) body: &'a str,
     pub(crate) created_at: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) delivery: Option<MessageDeliveryStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) operation_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) seen_at: Option<&'a str>,
 }
@@ -197,10 +200,12 @@ impl<'a> Changes<'a> {
                 items.push(Message {
                     id: &message.id,
                     position: message.sequence.to_string(),
+                    updated_position: row.latest_sequence().to_string(),
                     author: message.role,
                     body: &message.body,
                     created_at: &message.created_at,
                     delivery: message.delivery_status,
+                    operation_id: message.operation_id.as_deref(),
                     seen_at: message.seen_at.as_deref(),
                 });
             }

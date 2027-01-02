@@ -736,3 +736,214 @@ async fn application_event_watch_accepts_browser_preflight_and_honors_create_pre
     drop(socket);
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn application_event_agent_change_is_buffered_before_http_put_replies() {
+    use crate::app::{AppMutex, AppState};
+    use crate::http::listener::terminal_upgrade::{EVENTS_PATH, EVENTS_PROTOCOL};
+    use futures_util::StreamExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = crate::git_fixture::init_repo_named(&root, "repo");
+    let context =
+        crate::harness::HarnessContext::resolved(root.join("mcp.sock"), root.clone()).unwrap();
+    let mut app = AppState::new_unrooted_configured(root.join("worktrees"), "main", true, context)
+        .with_task_store(root.join("store"))
+        .unwrap();
+    let project = app.add_project(repo, "main".into());
+    let conversation = app
+        .project_ensure_conversation(&json!({"project_id":project}))
+        .unwrap();
+    let owner = case_text(&conversation["entity_id"]);
+    let agents = app.agent_list(&json!({"entity_id":owner})).unwrap();
+    let agent = case_text(&agents["agents"][0]["id"]);
+    assert_ne!(owner, agent);
+    let bus = app.changes();
+    let server = Server::start(AppState::handler(Arc::new(AppMutex::new(app)))).await;
+    let opening = server.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (_, reply) = server
+        .json(
+            "POST",
+            "/v2/event-tickets",
+            "writer",
+            session,
+            json!({"changed_data":true}),
+        )
+        .await;
+    let ticket = case_text(&reply["ticket"]);
+    let mut headers = server.handshake(ticket);
+    headers.insert(
+        header::SEC_WEBSOCKET_PROTOCOL,
+        format!("{EVENTS_PROTOCOL}, ticket.{ticket}")
+            .parse()
+            .unwrap(),
+    );
+    let mut io = server.connect().await;
+    write_request(&mut io, EVENTS_PATH, &headers).await;
+    assert_eq!(status(&read_head(&mut io).await), 101);
+    let mut socket = WebSocketStream::from_raw_socket(io, Role::Client, None).await;
+    let hello = timeout(TIMEOUT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let hello: Value = serde_json::from_str(hello.as_str()).unwrap();
+    let binding = case_text(&hello["binding"]);
+    let (status, _) = server
+        .json_with_binding(
+            "PUT",
+            "/v2/session/client",
+            "writer",
+            session,
+            Some(binding),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200);
+
+    let gate = Arc::new(crate::http::runtime::event_socket::WatchReplyGate::default());
+    *server.state.event_watch_reply.lock().unwrap() = Some(gate.clone());
+    let put = server.json_with_binding(
+        "PUT",
+        "/v2/subscriptions/agent",
+        "writer",
+        session,
+        Some(binding),
+        json!({"topic":"agent","agent_id":agent}),
+    );
+    tokio::pin!(put);
+    let installed = timeout(TIMEOUT, gate.installed.notified());
+    tokio::select! {
+        result = installed => result.unwrap(),
+        answer = &mut put => panic!("watch answered without holding the PUT: {answer:?}"),
+    };
+    bus.note_kind(owner, crate::changes::Kind::State);
+    bus.flush();
+    let changed = timeout(TIMEOUT, async {
+        while let Some(message) = socket.next().await {
+            let text = message.unwrap().into_text().unwrap();
+            let value: Value = serde_json::from_str(text.as_str()).unwrap();
+            if value["type"] == "changed" {
+                return value;
+            }
+        }
+        panic!("socket ended without a change");
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed["subscription"], "agent");
+    gate.release.notify_one();
+    let (code, _) = timeout(TIMEOUT, put).await.unwrap();
+    assert_eq!(code, 201);
+    drop(socket);
+}
+
+#[tokio::test]
+async fn application_event_rebinding_replaces_sse_and_websocket_in_one_slot() {
+    use crate::http::listener::terminal_upgrade::{EVENTS_PATH, EVENTS_PROTOCOL};
+    use futures_util::StreamExt;
+
+    let server = Server::start(fake_handler()).await;
+    let opening = server.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (_, prior) = server
+        .json(
+            "POST",
+            "/v1/subscriptions",
+            "writer",
+            session,
+            json!({"kind":"application"}),
+        )
+        .await;
+    let prior = case_text(&prior["subscription_id"]);
+    let mut sse = server.connect().await;
+    let path = format!("/v1/subscriptions/{prior}/events");
+    let headers = HeaderMap::from_iter([
+        (
+            header::HOST,
+            format!("localhost:{}", server.port).parse().unwrap(),
+        ),
+        (header::ORIGIN, origin().parse().unwrap()),
+        (header::AUTHORIZATION, "Bearer writer".parse().unwrap()),
+        (
+            axum::http::HeaderName::from_static("x-build-session"),
+            session.parse().unwrap(),
+        ),
+    ]);
+    write_request(&mut sse, &path, &headers).await;
+    assert_eq!(status(&read_head(&mut sse).await), 200);
+    let streams = server
+        .state
+        .openings
+        .lock()
+        .unwrap()
+        .get(session)
+        .unwrap()
+        .streams
+        .clone();
+    let old = streams.binding(Some(prior)).unwrap().binding;
+    assert!(old.is_live());
+    assert!(old
+        .events()
+        .push(json!({"type":"event","body":"x".repeat(128 * 1024)}))
+        .is_ok());
+
+    let (code, ticket) = server
+        .json_with_binding(
+            "POST",
+            "/v2/event-tickets",
+            "writer",
+            session,
+            Some(prior),
+            json!({}),
+        )
+        .await;
+    assert_eq!(code, 201, "{ticket}");
+    let ticket = case_text(&ticket["ticket"]);
+    let mut headers = server.handshake(ticket);
+    headers.insert(
+        header::SEC_WEBSOCKET_PROTOCOL,
+        format!("{EVENTS_PROTOCOL}, ticket.{ticket}")
+            .parse()
+            .unwrap(),
+    );
+    let mut io = server.connect().await;
+    write_request(&mut io, EVENTS_PATH, &headers).await;
+    assert_eq!(status(&read_head(&mut io).await), 101);
+    let mut socket = WebSocketStream::from_raw_socket(io, Role::Client, None).await;
+    let hello = timeout(TIMEOUT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let hello: Value = serde_json::from_str(hello.as_str()).unwrap();
+    assert!(!old.is_live());
+    assert!(old
+        .events()
+        .push(json!({"type":"event","body":"retired"}))
+        .is_err());
+    let binding = case_text(&hello["binding"]);
+    let (code, _) = server
+        .json_with_binding(
+            "POST",
+            "/v1/subscriptions",
+            "writer",
+            session,
+            Some(binding),
+            json!({"kind":"application"}),
+        )
+        .await;
+    assert_eq!(code, 201);
+    assert!(timeout(TIMEOUT, socket.next())
+        .await
+        .unwrap()
+        .is_none_or(|message| message.is_err() || message.unwrap().is_close()));
+    drop(sse);
+    server.stop().await;
+}

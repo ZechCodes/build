@@ -12,7 +12,7 @@ use crate::{
     application_events::watch::{valid_id, Install, Target, WatchError},
     execution::{
         session::{DeliveryError, EncodedEvent, EventBinding, ReplySink},
-        Invocation,
+        CallContext, Invocation,
     },
     http::{listener::OutputAuthority, stream_slot::StreamError},
 };
@@ -172,7 +172,7 @@ impl Client {
         {
             Ok(Install::New(token)) => {
                 client
-                    .install(state, id, target.subscribe(&token, entity.as_deref()))
+                    .install(state, id, &target, &token, entity.as_deref())
                     .await?;
                 StatusCode::CREATED
             }
@@ -182,6 +182,14 @@ impl Client {
             }
             Err(WatchError::Full) => return Err(overloaded()),
         };
+        #[cfg(test)]
+        {
+            let gate = state.event_watch_reply.lock().unwrap().clone();
+            if let Some(gate) = gate {
+                gate.installed.notify_one();
+                gate.release.notified().await;
+            }
+        }
         let mut response = client.json(status, &json!({"id": id, "read": target.resource()}));
         response.headers_mut().insert(
             header::LOCATION,
@@ -192,20 +200,85 @@ impl Client {
         Ok(response)
     }
 
-    async fn install(&self, state: &HttpState, id: &str, params: Value) -> HttpResult<()> {
+    async fn install(
+        &self,
+        state: &HttpState,
+        id: &str,
+        target: &Target,
+        token: &str,
+        entity: Option<&str>,
+    ) -> HttpResult<()> {
         let mut registration = Registration {
             socket: &self.socket,
             binding: &self.binding,
             settled: false,
         };
-        let result = self.call(state, "changes.subscribe", &params).await;
+        let result = self.subscribe(state, id, target, token, entity).await;
         if result.is_ok() {
             self.socket.watches.confirm(id);
         } else {
-            self.socket.watches.remove(id, &self.socket.queue);
+            self.socket.remove_watch(id);
         }
         registration.settled = true;
-        result.map(|_| ())
+        result
+    }
+
+    async fn subscribe(
+        &self,
+        state: &HttpState,
+        id: &str,
+        target: &Target,
+        token: &str,
+        entity: Option<&str>,
+    ) -> HttpResult<()> {
+        let args = target.subscribe(token, entity);
+        let Some(bus) = state.execution.event_bus() else {
+            return self
+                .call(state, "changes.subscribe", &args)
+                .await
+                .map(|_| ());
+        };
+        let source = bus.clone();
+        let event_target = target.clone();
+        let entity = entity.map(str::to_owned);
+        let database = self.socket.database.clone();
+        let read = state.execution.event_views();
+        let watch = id.to_owned();
+        let (projection, tip) = tokio::task::spawn_blocking(move || {
+            let tip = match (&event_target, entity.as_deref()) {
+                (Target::Thread { thread_id, .. }, Some(owner)) => {
+                    source.initial_thread_tip(owner, thread_id)
+                }
+                _ => None,
+            };
+            let projection = crate::application_events::rtc::Projection::new(
+                watch,
+                event_target,
+                entity,
+                database,
+                read,
+            );
+            (projection, tip)
+        })
+        .await
+        .map_err(|_| unavailable())?;
+        let spec = serde_json::from_value(args).map_err(|_| invalid())?;
+        let spec = crate::api::v1::changes::prepare_subscription(spec).map_err(api_refusal)?;
+        let sink = Arc::new(WatchReply(std::sync::Mutex::new(None)));
+        let context = state
+            .execution
+            .sessions()
+            .request_authorized(
+                &self.opening.session,
+                sink,
+                Some(&self.binding),
+                self.opening.authorization.clone(),
+            )
+            .map_err(|_| unauthorized())?;
+        let sender = CallContext::from_request(&context);
+        bus.subscribe_projection(&sender, spec, Some(projection), tip)
+            .map_err(api_refusal)?;
+        Ok(())
     }
 
     async fn delete(state: &HttpState, id: &str, request: Request<Body>) -> HttpResult<Response> {
@@ -223,7 +296,7 @@ impl Client {
             .opening
             .session
             .opening()
-            .while_open(|| client.socket.watches.remove(id, &client.socket.queue))
+            .while_open(|| client.socket.remove_watch(id))
             .flatten();
         if let Some(token) = token {
             let mut registration = Registration {

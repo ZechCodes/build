@@ -80,10 +80,8 @@ fn removed_watch_ids_are_not_reused_and_late_bus_events_are_ignored() {
     };
     watches.confirm("agent");
     assert!(queue.push(Frame::changed("agent", "/v2/agents/agent", None)));
-    assert_eq!(
-        watches.remove("agent", &queue).as_deref(),
-        Some(token.as_str())
-    );
+    assert_eq!(watches.remove("agent").as_deref(), Some(token.as_str()));
+    queue.remove_watch("agent");
     assert!(matches!(
         watches.begin("agent", target, Some("owner".into())),
         Err(WatchError::Conflict)

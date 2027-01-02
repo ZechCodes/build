@@ -131,6 +131,14 @@ impl ExecutionService {
         self.submit_frame(sender, frame, WaitTimer::start()).await;
         Ok(call)
     }
+    pub(crate) fn event_views(&self) -> Option<crate::application_events::views::ReadView> {
+        self.dispatcher.handler().event_views()
+    }
+
+    pub(crate) fn event_bus(&self) -> Option<Arc<crate::changes::ChangeBus>> {
+        self.dispatcher.handler().event_bus()
+    }
+
     pub(crate) fn event_agent_owner(&self, agent: &str) -> Option<String> {
         self.dispatcher.handler().event_agent_owner(agent)
     }

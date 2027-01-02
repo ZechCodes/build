@@ -412,3 +412,9 @@ async fn v2_task_list_measures_encoded_bytes_and_latency_on_2200_tasks() {
     );
     assert!(v2_bytes.len() < legacy_bytes.len());
 }
+
+#[tokio::test]
+async fn application_event_rtc_watch_uses_the_bound_app_channel() {
+    let fixture = Fixture::with_tasks(1).await;
+    crate::rtc::clear_tests::application_event_rtc_watch(fixture.intake, &fixture.project).await;
+}

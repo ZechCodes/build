@@ -126,6 +126,14 @@ impl<T: RetireBinding> StreamSlot<T> {
         }
     }
 
+    pub fn close_when(&self, applies: impl FnOnce(&T) -> bool) {
+        if let Some(issued) = self.0.lock().unwrap().as_mut() {
+            if issued.binding.as_ref().is_some_and(applies) {
+                retire_issued(issued);
+            }
+        }
+    }
+
     pub fn release(&self, handle: &str) {
         let _ = self.delete(handle);
     }

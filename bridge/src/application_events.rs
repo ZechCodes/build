@@ -10,7 +10,9 @@ use serde::Serialize;
 use serde_json::{value::RawValue, Value};
 use tokio::sync::Notify;
 
+pub(crate) mod rtc;
 mod thread_data;
+pub(crate) mod views;
 pub(crate) mod watch;
 
 const MAX_DATA_BYTES: usize = 16 * 1024;
@@ -107,6 +109,35 @@ impl Frame {
             change: Some(key),
             text,
         }
+    }
+
+    pub(crate) fn from_event(payload: &Value, text: String) -> Self {
+        let change = (|| {
+            if payload["type"] != "changed" {
+                return None;
+            }
+            Some(ChangeKey {
+                watch: payload["subscription"].as_str()?.to_owned(),
+                resource: payload["resource"].as_str()?.to_owned(),
+            })
+        })();
+        match change {
+            Some(change) => Self {
+                change: Some(change),
+                text,
+            },
+            None => Self::control(text),
+        }
+    }
+
+    pub(crate) fn into_changed(self) -> Option<(String, String, String, String)> {
+        let key = self.change?;
+        let link = key.link();
+        Some((key.watch, key.resource, self.text, link))
+    }
+
+    pub(crate) fn into_payload(self) -> Value {
+        serde_json::from_str(&self.text).expect("application events are encoded JSON")
     }
 
     pub(crate) fn control(text: String) -> Self {

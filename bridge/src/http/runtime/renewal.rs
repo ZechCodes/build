@@ -124,7 +124,7 @@ async fn renewed(
         .get::<OutputAuthority>()
         .cloned()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    let (mounted, generation, voice_scope, legacy_voice, credential) = {
+    let (mounted, generation, voice_scope, legacy_voice, credential, streams) = {
         let openings = state.openings.lock().unwrap();
         match openings.get(session_id) {
             Some(opening)
@@ -138,11 +138,19 @@ async fn renewed(
                     opening.voice_scope.clone(),
                     opening.legacy_voice.clone(),
                     opening.credential.clone(),
+                    opening.streams.clone(),
                 )
             }
             _ => return Err(refusal(StatusCode::NOT_FOUND, "not_found").into()),
         }
     };
+    if verified
+        .as_ref()
+        .is_some_and(|authority| authority.ensure_scope("bridge:read").is_err())
+    {
+        streams.close_when(|stream| stream.event_socket().is_some());
+        return Err(auth_refusal(AuthError::ForbiddenScope).into());
+    }
     let (session, authority) =
         install(state, &mounted, &voice_scope, &credential, verified, bearer)?;
     let greeting = state

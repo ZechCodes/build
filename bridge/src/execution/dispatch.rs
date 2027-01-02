@@ -440,6 +440,14 @@ impl FrameHandler {
         self
     }
 
+    pub(crate) fn event_views(&self) -> Option<crate::application_events::views::ReadView> {
+        Some(self.v2_reads.as_ref()?.event_views())
+    }
+
+    pub(crate) fn event_bus(&self) -> Option<Arc<crate::changes::ChangeBus>> {
+        Some(self.v2_reads.as_ref()?.event_bus.clone())
+    }
+
     pub(crate) fn event_agent_owner(&self, agent: &str) -> Option<String> {
         self.v2_reads.as_ref()?.event_agent_owner(agent)
     }

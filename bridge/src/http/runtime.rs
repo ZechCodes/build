@@ -219,6 +219,8 @@ struct HttpState {
     discovery: Option<Arc<discovery::Discovery>>,
     terminal_tickets: Option<Arc<terminal_tickets::TerminalTickets>>,
     event_tickets: Arc<event_socket::Tickets>,
+    #[cfg(test)]
+    event_watch_reply: Arc<Mutex<Option<Arc<event_socket::WatchReplyGate>>>>,
     voice: Option<Arc<VoiceMount>>,
     #[cfg(test)]
     output_observer: Arc<Mutex<Option<OutputObserver>>>,
@@ -528,6 +530,8 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             discovery: None,
             terminal_tickets: Some(Arc::default()),
             event_tickets: Arc::default(),
+            #[cfg(test)]
+            event_watch_reply: Arc::default(),
             voice: None,
             #[cfg(test)]
             output_observer: Arc::new(Mutex::new(None)),

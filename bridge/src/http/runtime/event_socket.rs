@@ -35,7 +35,7 @@ use crate::{
             OutputAuthority,
         },
         policy,
-        sse::{MAX_QUEUED_BYTES, MAX_QUEUED_EVENTS},
+        sse::{SseEvent, SseSender, MAX_QUEUED_BYTES, MAX_QUEUED_EVENTS},
         stream_slot::StreamError,
     },
 };
@@ -46,6 +46,13 @@ use super::{
     HttpResult, HttpState,
 };
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct WatchReplyGate {
+    pub(super) installed: tokio::sync::Notify,
+    pub(super) release: tokio::sync::Notify,
+}
+
 mod tickets;
 pub(super) mod watches;
 pub(super) use tickets::Tickets;
@@ -54,11 +61,10 @@ pub(super) const TICKET_PATH: &str = tickets::PATH;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_EVENT_BYTES: usize = 64 * 1024;
 const RESET: &str = r#"{"type":"reset","reason":"slow_reader"}"#;
 
 pub(super) struct EventSocket {
-    queue: Arc<Queue>,
+    output: EventOutput,
     database: Option<String>,
     watches: Watches,
     registered: AtomicBool,
@@ -66,28 +72,108 @@ pub(super) struct EventSocket {
     active_watch: Mutex<Option<String>>,
 }
 
+enum EventOutput {
+    WebSocket(Arc<Queue>),
+    Sse(SseSender),
+}
+
 impl EventSocket {
+    fn new(output: EventOutput, database: Option<String>) -> Arc<Self> {
+        Arc::new(Self {
+            output,
+            database,
+            watches: Watches::default(),
+            registered: AtomicBool::new(false),
+            mutations: tokio::sync::Mutex::new(()),
+            active_watch: Mutex::new(None),
+        })
+    }
+
+    pub(super) fn sse(sender: SseSender, database: String) -> Arc<Self> {
+        Self::new(EventOutput::Sse(sender), Some(database))
+    }
+
+    #[cfg(test)]
+    pub(super) fn sse_buffered(&self) -> (usize, usize) {
+        match &self.output {
+            EventOutput::Sse(sender) => sender.buffered(),
+            EventOutput::WebSocket(_) => (0, 0),
+        }
+    }
+
+    fn remove_watch(&self, id: &str) -> Option<String> {
+        let token = self.watches.remove(id)?;
+        match &self.output {
+            EventOutput::WebSocket(queue) => queue.remove_watch(id),
+            EventOutput::Sse(sender) => sender.remove_watch(id),
+        }
+        Some(token)
+    }
+
     pub(super) fn close(&self) {
-        self.queue.close();
+        match &self.output {
+            EventOutput::WebSocket(queue) => queue.close(),
+            EventOutput::Sse(sender) => sender.close(),
+        }
+    }
+
+    fn accepts(&self, payload: &serde_json::Value) -> bool {
+        payload["subscription"]
+            .as_str()
+            .is_some_and(|id| self.watches.contains(id))
+    }
+
+    fn send_sse(&self, sender: &SseSender, event: &EncodedEvent) -> Result<(), DeliveryError> {
+        let mut sent = Ok(());
+        if event.payload()["type"] == "changed" {
+            if !self.accepts(event.payload()) {
+                return Ok(());
+            }
+            let text =
+                std::str::from_utf8(event.bytes()).map_err(|_| DeliveryError::InvalidPayload)?;
+            sent = SseEvent::changed(Frame::from_event(event.payload(), text.to_owned()))
+                .and_then(|frame| sender.try_send(frame));
+        } else if !self
+            .watches
+            .route(event.payload(), self.database.as_deref(), |frame| {
+                sent = SseEvent::changed(frame).and_then(|frame| sender.try_send(frame));
+            })
+        {
+            sent =
+                SseEvent::json("event", event.payload()).and_then(|frame| sender.try_send(frame));
+        }
+        if sent.is_err_and(|error| error != crate::http::sse::DeliveryError::Full) {
+            sender.close();
+        }
+        sent.map_err(super::subscriptions::delivery_error)
     }
 }
 
 impl EventSink for EventSocket {
     fn try_send(&self, event: EncodedEvent) -> Result<(), DeliveryError> {
-        // Keep the binding live through its terminal reset frame. Overflow
-        // closes admission to the queue immediately and the writer retires it.
+        let EventOutput::WebSocket(queue) = &self.output else {
+            let EventOutput::Sse(sender) = &self.output else {
+                unreachable!()
+            };
+            return self.send_sse(sender, &event);
+        };
         if self
             .watches
-            .publish_with_data(event.payload(), &self.queue, self.database.as_deref())
+            .publish_with_data(event.payload(), queue, self.database.as_deref())
         {
             return Ok(());
         }
-        if event.bytes().len() > MAX_EVENT_BYTES {
-            self.queue.reset();
+        if event.payload()["type"] == "changed" && !self.accepts(event.payload()) {
+            return Ok(());
+        }
+        // Keep the binding live through its terminal reset frame. Overflow
+        // closes admission to the queue immediately and the writer retires it.
+        if event.bytes().len() > MAX_QUEUED_BYTES {
+            queue.reset();
         } else {
             let text =
                 std::str::from_utf8(event.bytes()).map_err(|_| DeliveryError::InvalidPayload)?;
-            self.queue.push(Frame::control(text.to_owned()));
+            queue.push(Frame::from_event(event.payload(), text.to_owned()));
         }
         Ok(())
     }
@@ -168,14 +254,10 @@ impl SocketBinding {
             "changed_data": carried_data,
         })
         .to_string();
-        let socket = Arc::new(EventSocket {
-            queue,
-            database: database.filter(|_| carried_data).map(str::to_owned),
-            watches: Watches::default(),
-            registered: AtomicBool::new(false),
-            mutations: tokio::sync::Mutex::new(()),
-            active_watch: Mutex::new(None),
-        });
+        let socket = EventSocket::new(
+            EventOutput::WebSocket(queue),
+            database.filter(|_| carried_data).map(str::to_owned),
+        );
         let sessions = state.execution.sessions();
         let stream = ticket
             .streams
@@ -231,6 +313,9 @@ impl SocketBinding {
     }
 
     async fn serve(self, wire: &mut TerminalSocket) {
+        let EventOutput::WebSocket(queue) = &self.socket.output else {
+            return;
+        };
         if !send(wire, &self.hello).await {
             return;
         }
@@ -243,7 +328,7 @@ impl SocketBinding {
             }
             let next = tokio::select! {
                 _ = checks.tick() => continue,
-                frame = self.socket.queue.next() => Next::Queued(frame),
+                frame = queue.next() => Next::Queued(frame),
                 _ = heartbeat.tick.tick() => Next::Ping,
                 content = wire.next() => Next::Incoming(content.and_then(Result::ok)),
             };

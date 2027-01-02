@@ -2,6 +2,7 @@
 //! before using the matched declaration to admit application work.
 
 mod error;
+mod event_views;
 mod request;
 mod route;
 pub(crate) mod rtc;
@@ -27,6 +28,7 @@ pub(crate) enum Execution {
 pub(crate) enum Input {
     ListTasks(tasks::ListTasks),
     ListMessages(threads::ListMessages),
+    EventView(crate::application_events::watch::Target),
 }
 
 type Handler = fn(
@@ -46,7 +48,11 @@ pub(crate) struct Operation {
     pub parse: fn(BTreeMap<&'static str, String>, Query) -> Result<Input, Error>,
 }
 
-const FAMILIES: &[&[Operation]] = &[tasks::OPERATIONS, threads::OPERATIONS];
+const FAMILIES: &[&[Operation]] = &[
+    tasks::OPERATIONS,
+    threads::OPERATIONS,
+    event_views::OPERATIONS,
+];
 
 pub(crate) fn operations() -> impl Iterator<Item = &'static Operation> {
     FAMILIES.iter().flat_map(|family| family.iter())

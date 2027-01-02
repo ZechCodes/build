@@ -22,7 +22,7 @@ use crate::{
 };
 
 use super::super::{
-    auth_refusal, bearer, body_refusal, grant_expiry, refusal, resource_opening,
+    auth_refusal, bearer, body_refusal, grant_expiry, resource_opening,
     resource_session_id,
     subscriptions::{stream_refusal, subscription_header, Streams},
     HttpResult, HttpState, VerifiedAuthority, LIFECYCLE_BYTES,

@@ -84,6 +84,26 @@ impl Target {
         json!({"subscription_id": token, "scope": scope, "kinds": [kind]})
     }
 
+    pub(crate) fn frame(
+        &self,
+        id: &str,
+        entity: Option<&str>,
+        database: Option<&str>,
+        payload: &Value,
+    ) -> Option<Frame> {
+        let item = payload["items"]
+            .as_array()?
+            .iter()
+            .find(|item| self.changed(item, entity))?;
+        let data = database.and_then(|database| self.delta(database, item));
+        Some(Frame::changed(
+            id,
+            &self.resource(),
+            data.as_ref()
+                .and_then(super::thread_data::ThreadData::delta),
+        ))
+    }
+
     fn delta(&self, database: &str, item: &Value) -> Option<super::thread_data::ThreadData> {
         let Self::Thread { thread_id, .. } = self else {
             return None;
@@ -183,10 +203,9 @@ impl Watches {
         }
     }
 
-    pub(crate) fn remove(&self, id: &str, queue: &Queue) -> Option<String> {
+    pub(crate) fn remove(&self, id: &str) -> Option<String> {
         let mut watches = self.0.lock().unwrap();
         let watch = watches.get_mut(id)?.take()?;
-        queue.remove_watch(id);
         Some(watch.token)
     }
 
@@ -207,6 +226,17 @@ impl Watches {
         queue: &Queue,
         database: Option<&str>,
     ) -> bool {
+        self.route(payload, database, |frame| {
+            queue.push(frame);
+        })
+    }
+
+    pub(crate) fn route(
+        &self,
+        payload: &Value,
+        database: Option<&str>,
+        publish: impl FnOnce(Frame),
+    ) -> bool {
         let Some(token) = payload["subscription_id"]
             .as_str()
             .filter(|id| id.starts_with(PREFIX))
@@ -222,18 +252,11 @@ impl Watches {
             .filter_map(|(id, watch)| Some((id, watch.as_ref()?)))
             .find(|(_, watch)| watch.token == token)
         {
-            if let Some(item) = payload["items"].as_array().and_then(|items| {
-                items
-                    .iter()
-                    .find(|item| watch.target.changed(item, watch.entity.as_deref()))
-            }) {
-                let data = database.and_then(|database| watch.target.delta(database, item));
-                queue.push(Frame::changed(
-                    id,
-                    &watch.target.resource(),
-                    data.as_ref()
-                        .and_then(super::thread_data::ThreadData::delta),
-                ));
+            if let Some(frame) = watch
+                .target
+                .frame(id, watch.entity.as_deref(), database, payload)
+            {
+                publish(frame);
             }
         }
         true

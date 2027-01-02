@@ -1,14 +1,8 @@
 name: CI and deploy
 
-# Each production image builds after its tier checks and is pushed by commit
-# SHA. Both :latest publication and rollout wait for all validation to pass.
-#
-# It runs on a merge to main and on nothing else. There is no `pull_request`
-# trigger: every commit already passes the local gates (fmt, clippy, the test
-# suites, semgrep, gitleaks) before it is made, so a run per PR push repeated
-# that work — a cold Rust build inside Docker, twice — and then the merge ran
-# it all a third time on the identical tree. The gate is the merge: a red main
-# deploys nothing and is fixed forward. Releases are release.yml, on tags.
+# Main pushes require full local validation of this commit plus any remaining
+# platform checks. Dispatch runs every suite here without a local status.
+# Only validated main builds can publish images or roll out changed tiers.
 
 on:
   push:
@@ -28,7 +22,7 @@ env:
   RUST_VERSION: "1.101.0"
   REGISTRY: ghcr.io/zechcodes
 
-# Every job below names a concurrency group, and none of them is the workflow's.
+# Concurrency groups belong to individual jobs, never the workflow.
 # A merge that lands while the previous merge is still checking cancels that
 # run's checks and image builds — nothing built from the older tree was ever
 # going to deploy — and the older run's rollouts, seeing no image, skip. A
@@ -38,9 +32,42 @@ env:
 # cancelled the rollout along with the rest.
 
 jobs:
-  # Which tiers production is behind on. Everything below is gated on this,
-  # for one reason that matters more than the wasted minutes: the deploy step
-  # re-pins BOTH manifests to the new commit SHA, and the relay's Deployment is
+  local-tests:
+    name: Local full tests
+    if: ${{ github.event_name == 'push' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-local-tests
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      statuses: read
+    outputs:
+      mode: ${{ steps.status.outputs.mode }}
+    steps:
+      - name: Verify local coverage for this commit
+        id: status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Combined status lists the latest state per context, newest first.
+        # Ignore unrelated contexts and never search past a bad result.
+        run: |
+          set -euo pipefail
+          mode=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status?per_page=100" |
+            jq -esr --arg sha "$GITHUB_SHA" '
+              if length == 0 or any(.[]; .sha != $sha or (.statuses | type) != "array")
+              then error("Invalid combined status or wrong commit") else . end
+              | [.[] | .statuses[] | select(.context == "build/local-tests")][0]
+              | if . == null then error("Missing build/local-tests")
+                elif has("sha") and .sha != $sha then error("Wrong build/local-tests commit")
+                elif .state != "success" then error("build/local-tests did not succeed")
+                elif .description == "Linux passed" then "linux"
+                elif .description == "Linux and macOS passed" then "linux-macos"
+                else error("Unknown build/local-tests coverage") end')
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  # Build only the tiers where production is behind. Rollout re-pins each
+  # manifest to the new commit SHA, and the relay's Deployment is
   # `strategy: Recreate` (a single in-memory broker — see deploy/k8s/relay.yaml).
   # So an unfiltered rollout tore down every device and browser WebSocket to
   # ship a stylesheet, which is exactly what splitting the relay out as the
@@ -102,11 +129,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-bridge
       cancel-in-progress: true
-    needs: [changes]
-    # Every bridge change, not only the relay's sources: the relay tier moves
-    # only when the relay image would differ (.github/relay-sources), and a
-    # bridge-only change still has to pass these.
-    if: ${{ needs.changes.outputs.bridge == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -171,8 +194,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-bridge-http-runtime
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.bridge == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -206,9 +228,8 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-bridge-macos
       cancel-in-progress: true
-    needs: [changes]
-    # Dispatch also checks workflow-only revisions on a branch.
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.bridge == 'true') }}
+    needs: [local-tests]
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs['local-tests'].outputs.mode == 'linux') }}
     runs-on: macos-15
     defaults:
       run:
@@ -238,8 +259,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-interop
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.bridge == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -262,8 +282,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-transport
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.transport == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -311,8 +330,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-web
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.e2e == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -329,8 +347,8 @@ jobs:
       - name: Test
         working-directory: web
         run: npm test
-      # This job also runs for every bridge change. Keep the embedded Pi
-      # extension's executable and type contracts beside its Rust carrier gate.
+      # Keep the embedded Pi extension's executable and type contracts
+      # beside its Rust carrier gate.
       - name: Install locked bridge extension test tools
         run: nice -n 10 npm ci --prefix bridge/tests/fixtures --ignore-scripts --no-audit --no-fund
       - name: Pi extension lifecycle tests
@@ -343,11 +361,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-web-e2e
       cancel-in-progress: true
-    needs: [changes]
-    # Exercises the whole stack, so it runs for the app, the relay or any
-    # bridge change (and for its own harness) — but not for a docs- or
-    # workflow-only push, which ships nothing.
-    if: ${{ needs.changes.outputs.e2e == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -369,8 +383,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-spa
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.app == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -425,15 +438,12 @@ jobs:
   # The landing page's own gate. `npm test` BUILDS the Astro document and then
   # reads it back (landing/test/), so this job is both the build proof and the
   # page's contract — a page that no longer compiles cannot reach the app image.
-  # Gated on `app` like `spa`: skriftapp/Containerfile builds landing/ into the
-  # same image, which is why `landing/` is one of the app tier's paths.
   landing:
     name: Landing page tests
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-landing
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.app == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -466,8 +476,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-scripts
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.scripts == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -479,6 +488,13 @@ jobs:
         run: scripts/test-install-desktop.sh
       - name: Heavy-build gate behaviour
         run: scripts/test-heavy-build.sh
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.13.4"
+      - name: Local runner contracts
+        run: scripts/test-full-tests.sh
+
   # The API tier's own gate, the mirror of `spa` above: ruff (correctness plus
   # the C901 complexity cap) and the pytest suite. The app image ships spa/ AND
   # skriftapp/ together, so both halves have to be green before it builds — the
@@ -488,8 +504,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-skriftapp
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.app == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -512,8 +527,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-skriftapp-postgres
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.postgres == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -583,8 +597,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-shell
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.shell == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -595,6 +608,7 @@ jobs:
 
   buildctl:
     name: Build environment CLI
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-buildctl
       cancel-in-progress: true
@@ -619,12 +633,22 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-desktop-${{ matrix.os }}
       cancel-in-progress: true
-    needs: [changes]
-    if: ${{ needs.changes.outputs.desktop == 'true' }}
+    needs: [local-tests]
+    # The status job is intentionally skipped on dispatch.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","macos-15","windows-latest"]'
+              || needs['local-tests'].outputs.mode == 'linux' && '["macos-15","windows-latest"]'
+              || '["windows-latest"]') }}
+    # Each runner sets a distinct output so one successful leg cannot stand
+    # in for another, even if the matrix aggregate says success.
+    outputs:
+      Windows: ${{ steps.record.outputs.Windows }}
+      macOS: ${{ steps.record.outputs.macOS }}
+      Linux: ${{ steps.record.outputs.Linux }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -637,10 +661,17 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - name: Build an unsigned local application
+        id: build
         working-directory: .
         run: node scripts/build-desktop.mjs --dir
       - name: Test
+        id: test
         run: npm test
+      - name: Record desktop success
+        id: record
+        if: ${{ steps.build.outcome == 'success' && steps.test.outcome == 'success' }}
+        shell: bash
+        run: echo "$RUNNER_OS=success" >> "$GITHUB_OUTPUT"
 
   secrets:
     name: Secret scan
@@ -661,48 +692,74 @@ jobs:
           # drags in the archived v1 branch (minified libsodium false positives).
           ./gitleaks git --no-banner --redact --verbose --log-opts="--full-history HEAD" .
 
-  # ---- production rollout ----
-  #
-  # Each image job builds only when its tier moved, and no check above may have
-  # failed. The conditions spell that out rather than leaning on the default
-  # `success()`, because a gated check that was SKIPPED must not read as a
-  # failure — while a real failure must still build nothing. `secrets` is
-  # ungated, so it is the one that has to have actually succeeded.
+  validation:
+    name: All production validation
+    needs: [changes, bridge, bridge-macos, bridge-http-runtime, interop, transport, web, web-e2e, spa, landing, scripts, skriftapp, skriftapp-postgres, shell, buildctl, desktop, secrets, local-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require complete coverage for this event
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
 
-  # Gated on the app's OWN checks, and on the Rust checks only while a bridge
-  # change is owed. Bridge-only merges deploy nothing, so the app's tag is what
-  # changed-tiers.sh judges owed bridge checks from: shipping the app past a
-  # bridge commit whose `bridge` or `interop` run was cancelled or red would
-  # forgive it (#251). Both are skipped at once when no bridge change is owed,
-  # so a stylesheet does not wait on them. `web-e2e` is deliberately NOT a
-  # need: it runs on every app push anyway (the stack at HEAD, bridge
-  # included), so nothing it covers is forgiven, and a need is waited for even
-  # when its result is not read — every stylesheet would sit ~10 minutes.
+          jobs = json.loads(os.environ["JOB_RESULTS"])
+          linux = {
+              "bridge", "bridge-http-runtime", "interop", "transport", "web", "web-e2e", "spa",
+              "landing", "scripts", "skriftapp", "skriftapp-postgres", "shell", "buildctl",
+          }
+          expected = linux | {"changes", "local-tests", "bridge-macos", "desktop", "secrets"}
+          if jobs.keys() != expected:
+              raise SystemExit(f"Unexpected or missing validation jobs: {jobs.keys() ^ expected}")
+
+          event = os.environ["GITHUB_EVENT_NAME"]
+          if event == "workflow_dispatch":
+              skipped = {"local-tests"}
+              platforms = {"Windows", "macOS", "Linux"}
+          elif event == "push":
+              mode = jobs["local-tests"].get("outputs", {}).get("mode")
+              if mode not in ("linux", "linux-macos"):
+                  raise SystemExit("Missing or unknown local test coverage")
+              skipped = set(linux)
+              platforms = {"Windows"}
+              if mode == "linux":
+                  platforms.add("macOS")
+              else:
+                  skipped.add("bridge-macos")
+          else:
+              raise SystemExit(f"Unexpected event: {event}")
+
+          errors = []
+          for name, job in jobs.items():
+              required = "skipped" if name in skipped else "success"
+              if job.get("result") != required:
+                  errors.append(f"{name}: expected {required}, got {job.get('result')}")
+          for system in platforms:
+              if jobs["desktop"].get("outputs", {}).get(system) != "success":
+                  errors.append(f"Missing desktop success for {system}")
+          if errors:
+              raise SystemExit("\n".join(errors))
+          PY
+
+  # ---- production rollout ----
+  # Explicit success checks let intentional skips upstream of validation pass
+  # without relaxing the main, cancellation or changed-tier guards.
   build-app:
     name: build-app image (skriftapp)
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-build-app
       cancel-in-progress: true
-    needs: [changes, spa, landing, skriftapp, scripts, shell, buildctl, bridge, bridge-macos, bridge-http-runtime, interop, transport, secrets]
+    needs: [changes, validation]
     if: >-
       ${{ !cancelled()
           && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
           && github.ref == 'refs/heads/main'
-          && needs.changes.outputs.app == 'true'
-          && (needs.changes.outputs.transport != 'true'
-              || needs.transport.result == 'success')
-          && (needs.changes.outputs.bridge != 'true'
-              || (needs.bridge.result == 'success'
-                  && needs['bridge-macos'].result == 'success'
-                  && needs['bridge-http-runtime'].result == 'success'
-                  && needs.interop.result == 'success'))
-          && needs.spa.result == 'success'
-          && needs.landing.result == 'success'
-          && needs.skriftapp.result == 'success'
-          && (needs.scripts.result == 'success' || needs.scripts.result == 'skipped')
-          && (needs.shell.result == 'success' || needs.shell.result == 'skipped')
-          && needs.buildctl.result == 'success'
-          && needs.secrets.result == 'success' }}
+          && needs.validation.result == 'success'
+          && needs.changes.result == 'success'
+          && needs.changes.outputs.app == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -738,22 +795,14 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-build-relay
       cancel-in-progress: true
-    needs: [changes, bridge, bridge-macos, bridge-http-runtime, interop, transport, web, web-e2e, buildctl, secrets]
+    needs: [changes, validation]
     if: >-
       ${{ !cancelled()
           && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
           && github.ref == 'refs/heads/main'
-          && needs.changes.outputs.relay == 'true'
-          && (needs.changes.outputs.transport != 'true'
-              || needs.transport.result == 'success')
-          && needs.bridge.result == 'success'
-          && needs['bridge-macos'].result == 'success'
-          && needs['bridge-http-runtime'].result == 'success'
-          && needs.interop.result == 'success'
-          && needs.web.result == 'success'
-          && needs['web-e2e'].result == 'success'
-          && needs.buildctl.result == 'success'
-          && needs.secrets.result == 'success' }}
+          && needs.validation.result == 'success'
+          && needs.changes.result == 'success'
+          && needs.changes.outputs.relay == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -783,20 +832,6 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/build-relay:${{ github.sha }}
 
-  # Wait for the full validation graph, including unrelated tiers. Path-filtered
-  # suites may skip; failures or cancellations block publication and rollout.
-  validation:
-    name: All production validation
-    needs: [changes, bridge, bridge-macos, bridge-http-runtime, interop, transport, web, web-e2e, spa, landing, scripts, skriftapp, skriftapp-postgres, shell, buildctl, desktop, secrets]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require successful validation or filtered skips
-        env:
-          JOB_RESULTS: ${{ toJSON(needs) }}
-        run: |
-          jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' <<< "$JOB_RESULTS"
-
   # Retag the exact image from this run. Each publisher runs only when its
   # image build and validation succeed, independently of the other tier.
   publish-app-latest:
@@ -805,6 +840,12 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-publish-app-latest
       cancel-in-progress: false
     needs: [build-app, validation]
+    if: >-
+      ${{ !cancelled()
+          && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main'
+          && needs.validation.result == 'success'
+          && needs['build-app'].result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -829,6 +870,12 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-publish-relay-latest
       cancel-in-progress: false
     needs: [build-relay, validation]
+    if: >-
+      ${{ !cancelled()
+          && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          && github.ref == 'refs/heads/main'
+          && needs.validation.result == 'success'
+          && needs['build-relay'].result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       packages: write

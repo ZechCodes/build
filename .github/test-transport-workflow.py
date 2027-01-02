@@ -16,7 +16,7 @@ WORKFLOW = Path(__file__).parent / "workflows" / "ci.yml"
 
 
 def job_blocks(source):
-    headers = list(re.finditer(r"^  ([a-z][a-z0-9-]*):\s*$", source, re.M))
+    headers = list(re.finditer(r"^  ([a-z][a-z0-9-]*):\s*$", source, re.MULTILINE))
     return {
         header[1]: source[header.end():headers[index + 1].start()
                           if index + 1 < len(headers) else len(source)]
@@ -25,7 +25,7 @@ def job_blocks(source):
 
 
 def job_condition(block):
-    match = re.search(r"^    if: (.+?)(?=\n    [a-z]|\Z)", block, re.M | re.S)
+    match = re.search(r"^    if: (.+?)(?=\n    [a-z]|\Z)", block, re.MULTILINE | re.DOTALL)
     if not match:
         raise AssertionError("job needs an explicit condition")
     value = match[1].strip()
@@ -37,7 +37,7 @@ def job_condition(block):
 
 
 def evaluate_condition(expression, context, cancelled=False):
-    """Interpret the limited boolean grammar used by image jobs; never eval."""
+    """Interpret CI conditions and the desktop matrix expression without eval."""
     expression = expression.replace("&&", " and ").replace("||", " or ")
     expression = re.sub(r"!(?!=)", " not ", expression)
     tree = ast.parse(" ".join(expression.split()), mode="eval")
@@ -53,29 +53,39 @@ def evaluate_condition(expression, context, cancelled=False):
             return visit(node.value)[visit(node.slice)]
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             return not visit(node.operand)
-        if isinstance(node, ast.BoolOp):
-            values = [bool(visit(value)) for value in node.values]
-            if isinstance(node.op, ast.And):
-                return all(values)
-            if isinstance(node.op, ast.Or):
-                return any(values)
-        if isinstance(node, ast.Compare) and len(node.ops) == 1:
-            left, right = visit(node.left), visit(node.comparators[0])
-            if isinstance(node.ops[0], ast.Eq):
-                return left == right
-            if isinstance(node.ops[0], ast.NotEq):
-                return left != right
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == "cancelled" and not node.args
-                and not node.keywords):
-            return cancelled
-        raise AssertionError(f"unsupported expression node: {ast.dump(node)}")
+        return evaluate_operation(node, visit, cancelled)
 
-    return bool(visit(tree.body))
+    return visit(tree.body)
+
+
+def evaluate_operation(node, visit, cancelled):
+    # GitHub returns the selected operand for && and ||, including the
+    # JSON string passed to fromJSON in a matrix expression.
+    if isinstance(node, ast.BoolOp):
+        for operand in node.values:
+            value = visit(operand)
+            if bool(value) == isinstance(node.op, ast.Or):
+                return value
+        return value
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "fromJSON" and len(node.args) == 1
+            and not node.keywords):
+        return json.loads(visit(node.args[0]))
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        left, right = visit(node.left), visit(node.comparators[0])
+        if isinstance(node.ops[0], ast.Eq):
+            return left == right
+        if isinstance(node.ops[0], ast.NotEq):
+            return left != right
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "cancelled" and not node.args
+            and not node.keywords):
+        return cancelled
+    raise AssertionError(f"unsupported expression node: {ast.dump(node)}")
 
 
 def needs(block):
-    match = re.search(r"^    needs: \[([^\]]+)\]$", block, re.M)
+    match = re.search(r"^    needs: \[([^\]]+)\]$", block, re.MULTILINE)
     if not match:
         raise AssertionError("expected an explicit needs list")
     return [value.strip() for value in match[1].split(",")]
@@ -125,10 +135,10 @@ class TransportWorkflow(unittest.TestCase):
         pins = {}
         for path in sorted(WORKFLOW.parent.glob("*.yml")):
             source = path.read_text()
-            steps = re.findall(r"^( +)uses: dtolnay/rust-toolchain@.*\n((?:\1.*\n)*)", source, re.M)
+            steps = re.findall(r"^( +)uses: dtolnay/rust-toolchain@.*\n((?:\1.*\n)*)", source, re.MULTILINE)
             if not steps:
                 continue
-            pin = re.search(r'^  RUST_VERSION: "(\d+\.\d+\.\d+)"$', source, re.M)
+            pin = re.search(r'^  RUST_VERSION: "(\d+\.\d+\.\d+)"$', source, re.MULTILINE)
             self.assertIsNotNone(pin, f"{path.name} must pin an exact Rust release")
             pins[path.name] = pin[1]
             self.assertEqual(len(steps), source.count("dtolnay/rust-toolchain@"), path.name)
@@ -137,14 +147,8 @@ class TransportWorkflow(unittest.TestCase):
         self.assertLessEqual({"ci.yml", "release.yml", "timing.yml"}, pins.keys())
         self.assertEqual(len(set(pins.values())), 1, pins)
 
-    def test_transport_job_is_gated_and_runs_every_binding(self):
+    def test_transport_job_runs_every_binding(self):
         block = self.job("transport")
-        self.assertEqual(needs(block), ["changes"])
-        expression = job_condition(block)
-        for owed in ("true", "false"):
-            with self.subTest(owed=owed):
-                context = {"needs": {"changes": {"outputs": {"transport": owed}}}}
-                self.assertEqual(evaluate_condition(expression, context), owed == "true")
         self.assertRegex(block, r'version: [\'"]0\.13\.4[\'"]')
         self.assert_node_pins(block)
         self.assertIn("npm ci --prefix transport/js --ignore-scripts", block)
@@ -170,14 +174,8 @@ class TransportWorkflow(unittest.TestCase):
                 dependency = options.get("package", name)
                 self.assertIn(dependency, locked, f"Refresh HTTP runtime Cargo.lock for {dependency}")
 
-    def test_http_runtime_harness_is_gated_and_runs_its_own_package(self):
+    def test_http_runtime_harness_runs_its_own_package(self):
         block = self.job("bridge-http-runtime")
-        self.assertEqual(needs(block), ["changes"])
-        expression = job_condition(block)
-        for owed in ("true", "false"):
-            with self.subTest(owed=owed):
-                context = {"needs": {"changes": {"outputs": {"bridge": owed}}}}
-                self.assertEqual(evaluate_condition(expression, context), owed == "true")
         self.assertNotIn("continue-on-error", block)
         self.assertNotIn("\n    defaults:", block, "manifest paths are relative to the repository root")
         manifest = "bridge/tests/http_runtime_harness/Cargo.toml"
@@ -188,27 +186,20 @@ class TransportWorkflow(unittest.TestCase):
         ):
             self.assertRegex(block, rf"run: nice -n 10 {re.escape(command)}(?:\n|$)")
 
-    def test_http_runtime_harness_blocks_production_when_bridge_is_owed(self):
-        harness = "bridge-http-runtime"
-        self.assertIn(harness, needs(self.job("validation")))
-        for name in ("build-app", "build-relay"):
-            block = self.job(name)
-            self.assertIn(harness, needs(block))
-            expression = job_condition(block)
-            for result in ("success", "failure", "cancelled", "skipped"):
-                with self.subTest(job=name, result=result):
-                    context = self.image_context(block, "false", "skipped")
-                    context["needs"]["changes"]["outputs"]["bridge"] = "true"
-                    context["needs"][harness]["result"] = result
-                    self.assertEqual(evaluate_condition(expression, context), result == "success")
-        block = self.job("build-app")
-        context = self.image_context(block, "false", "skipped")
-        context["needs"][harness]["result"] = "skipped"
-        self.assertTrue(evaluate_condition(job_condition(block), context))
+    def test_full_suites_run_on_every_dispatch_and_only_on_dispatch(self):
+        for name in ("bridge", "bridge-http-runtime", "interop", "transport", "web", "web-e2e",
+                     "spa", "landing", "scripts", "skriftapp", "skriftapp-postgres", "shell", "buildctl"):
+            with self.subTest(job=name):
+                block = self.job(name)
+                self.assertNotIn("\n    needs:", block)
+                self.assertIn(name, needs(self.job("validation")))
+                for event in ("push", "workflow_dispatch"):
+                    context = {"github": {"event_name": event}}
+                    self.assertEqual(evaluate_condition(job_condition(block), context),
+                                     event == "workflow_dispatch")
 
     def test_existing_bridge_interop_remains(self):
         block = self.job("interop")
-        self.assertIn("needs.changes.outputs.bridge == 'true'", job_condition(block))
         self.assertIn("cargo test --test interop_python -- --nocapture", block)
 
     def test_spa_install_order_and_tests(self):
@@ -220,13 +211,7 @@ class TransportWorkflow(unittest.TestCase):
     def test_web_install_order_and_tests(self):
         self.assert_consumer_install("web", "web", "npm ci")
         block = self.job("web")
-        expression = job_condition(block)
-        for owed in ("true", "false"):
-            context = {"needs": {"changes": {"outputs": {"e2e": owed}}}}
-            self.assertEqual(evaluate_condition(expression, context), owed == "true")
         self.assertRegex(block, r"working-directory: web\n\s+run: npm test(?:\s|$)")
-        self.assertIn("web", needs(self.job("build-relay")))
-        self.assertIn("needs.web.result == 'success'", job_condition(self.job("build-relay")))
 
     def test_web_requires_bridge_extension_tests_and_locked_typecheck(self):
         block = self.job("web")
@@ -248,49 +233,38 @@ class TransportWorkflow(unittest.TestCase):
         self.assertEqual(package["scripts"]["test:compaction"], "node --test pi-compaction-extension.test.mjs pi-default-extension.test.mjs")
         self.assertEqual(package["scripts"]["typecheck:compaction"], "node check-pi-compaction-types.mjs node_modules/typescript/bin/tsc node_modules/@types")
 
-    def image_context(self, block, owed, result):
-        return {
-            "github": {"event_name": "push", "ref": "refs/heads/main"},
-            "needs": {
-                **{name: {"result": "success"} for name in needs(block)},
-                "changes": {"outputs": {"app": "true", "relay": "true",
-                                         "bridge": "false", "transport": owed}},
-                "transport": {"result": result},
-            },
-        }
-
-    def test_actual_image_gates_reject_failed_cancelled_and_skipped_transport(self):
-        for name in ("build-app", "build-relay"):
-            block = self.job(name)
-            self.assertIn("transport", needs(block))
-            expression = job_condition(block)
-            for result in ("success", "failure", "cancelled", "skipped", ""):
-                with self.subTest(job=name, owed=True, result=result):
-                    context = self.image_context(block, "true", result)
-                    self.assertEqual(evaluate_condition(expression, context), result == "success")
-            for result in ("success", "skipped"):
-                with self.subTest(job=name, owed=False, result=result):
-                    context = self.image_context(block, "false", result)
-                    self.assertTrue(evaluate_condition(expression, context))
-            with self.subTest(job=name, workflow_cancelled=True):
-                context = self.image_context(block, "true", "success")
-                self.assertFalse(evaluate_condition(expression, context, cancelled=True))
-
-    def test_app_keeps_owed_bridge_and_interop_guard(self):
-        block = self.job("build-app")
-        expression = job_condition(block)
-        for job in ("bridge", "bridge-macos", "interop"):
-            self.assertIn(job, needs(block))
-            for result in ("failure", "cancelled", "skipped"):
-                with self.subTest(job=job, result=result):
-                    context = self.image_context(block, "true", "success")
-                    context["needs"]["changes"]["outputs"]["bridge"] = "true"
-                    context["needs"][job]["result"] = result
+    def test_images_publishers_and_deployments_require_direct_success(self):
+        for tier in ("app", "relay"):
+            build = f"build-{tier}"
+            for name in (build, f"publish-{tier}-latest", f"deploy-{tier}"):
+                block = self.job(name)
+                expression = job_condition(block)
+                self.assertIn("!cancelled()", expression)
+                required = {"validation", "changes" if name == build else build}
+                dependencies = required | ({"changes"} if name.startswith("deploy-") else set())
+                self.assertEqual(dependencies, set(needs(block)))
+                for event in ("push", "workflow_dispatch"):
+                    jobs = {job: {"result": "success"} for job in needs(block)}
+                    if "changes" in jobs:
+                        jobs["changes"]["outputs"] = {tier: "true"}
+                    github = {"event_name": event, "ref": "refs/heads/main"}
+                    context = {"github": github, "needs": jobs}
+                    self.assertTrue(evaluate_condition(expression, context), name)
+                    self.assertFalse(evaluate_condition(expression, context, cancelled=True))
+                    for job in required:
+                        for result in ("failure", "cancelled", "skipped", "error", ""):
+                            with self.subTest(job=name, need=job, result=result):
+                                jobs[job]["result"] = result
+                                self.assertFalse(evaluate_condition(expression, context))
+                        jobs[job]["result"] = "success"
+                    github["ref"] = "refs/heads/dev"
                     self.assertFalse(evaluate_condition(expression, context))
-        context = self.image_context(block, "false", "skipped")
-        for job in ("bridge", "bridge-macos", "interop"):
-            context["needs"][job]["result"] = "skipped"
-        self.assertTrue(evaluate_condition(expression, context))
+                    github.update(ref="refs/heads/main", event_name="pull_request")
+                    self.assertFalse(evaluate_condition(expression, context))
+                    if name == build:
+                        github["event_name"] = event
+                        jobs["changes"]["outputs"][tier] = "false"
+                        self.assertFalse(evaluate_condition(expression, context))
 
 
 if __name__ == "__main__":

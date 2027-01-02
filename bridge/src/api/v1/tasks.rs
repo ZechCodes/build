@@ -1267,7 +1267,8 @@ pub struct TaskSubtaskCounts {
 }
 
 /// Since 3.44.0 (`tasks.relationshipProgress`). Each nonempty relation has
-/// exact done/total counts and states for at most 50 tasks, by number.
+/// exact done/total counts and states for at most 50 tasks: sub-tasks
+/// unfinished first, then by number, and the others by number.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TaskRelationshipProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]

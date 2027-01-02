@@ -6,6 +6,14 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+### Changed
+
+- When a task has more sub-tasks than fit on one line, its **Tasks** progress
+  now takes a line each for done, in progress or in review, and waiting, so
+  unfinished work stays in view (#1069).
+
 ## [0.2.18] - 2027-01-02
 
 Wire 3.96.0.

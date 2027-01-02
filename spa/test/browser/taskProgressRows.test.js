@@ -13,7 +13,8 @@ afterAll(() => session?.close());
 const rowBoxes = (page) => page.locator(".task-progress").evaluateAll((rows) => rows.map((row) => {
   const box = (name) => row.querySelector(name).getBoundingClientRect();
   const label = row.querySelector(".task-progress-label");
-  const drawn = [...row.querySelectorAll(".task-progress-dash")].map((dash) => dash.getBoundingClientRect()).filter((dash) => dash.width);
+  const clip = box(".task-progress-fit");
+  const drawn = [...row.querySelectorAll(".task-progress-dash")].map((dash) => dash.getBoundingClientRect()).filter((dash) => dash.top < clip.bottom);
   const overflow = box(".task-progress-overflow");
   const room = box(".task-progress-dashes");
   return {
@@ -29,28 +30,49 @@ const rowBoxes = (page) => page.locator(".task-progress").evaluateAll((rows) => 
 
 const columnsOf = (rows, key) => new Set(rows.map((row) => Math.round(row[key] * 10)));
 
-/** What each row's mark reads: generated content, so only the snapshot has it,
- *  with the plus and the counter as two texts. */
+/** What each mark in view reads: generated content, so only the snapshot has it,
+ *  with the plus and the counter as two texts. A mark with no room has no width. */
 async function overflowMarks(page) {
   const client = await page.context().newCDPSession(page);
   const { documents, strings } = await client.send("DOMSnapshot.captureSnapshot", { computedStyles: [] });
   await client.detach();
   const texts = documents[0].layout.text.map((index) => strings[index]);
-  return texts.flatMap((text, index) => text === "+" ? [`+${texts[index + 1]}`] : []);
+  const marks = texts.flatMap((text, index) => text === "+" ? [`+${texts[index + 1]}`] : []);
+  const shown = await page.locator(".task-progress-overflow").evaluateAll((all) => all.map((mark) => mark.getBoundingClientRect().width > 0));
+  expect(marks).toHaveLength(shown.length);
+  return marks.filter((_mark, index) => shown[index]);
 }
 
-describe.each([320, 390, 1280])("on the dashboard at %ipx", (width) => {
-  it("lines the three rows up, on one line each with whole labels", async () => {
+/** The sub-task row's lines: what each draws, and where. */
+const lineBoxes = (page) => page.locator('[data-progress-kind="subtasks"] .task-progress-line').evaluateAll((lines) => lines.map((line) => {
+  const clip = line.querySelector(".task-progress-fit").getBoundingClientRect();
+  const dashes = [...line.querySelectorAll(".task-progress-dash")].filter((dash) => dash.getBoundingClientRect().top < clip.bottom);
+  const row = line.closest(".task-progress");
+  const middle = (element) => { const box = element.getBoundingClientRect(); return box.top + box.height / 2; };
+  return {
+    states: [...new Set(dashes.map((dash) => dash.dataset.progressState))], drawn: dashes.length,
+    total: Number(line.style.getPropertyValue("--line-total")), middle: middle(dashes[0]),
+    level: ["icon", "count", "label"].map((part) => Math.abs(middle(row.querySelector(`.task-progress-${part}`)) - middle(dashes[0]))),
+    marked: line.querySelector(".task-progress-overflow").getBoundingClientRect().width > 0,
+    right: Math.max(...dashes.map((dash) => dash.getBoundingClientRect().right)), room: line.closest("[role=progressbar]").getBoundingClientRect().right,
+  };
+}));
+const linesDown = (lines) => new Set(lines.map((line) => Math.round(line.middle))).size;
+
+// Its 21 sub-tasks are one line from 390px. At 320px they take one a status.
+describe.each([[320, 3], [390, 1], [1280, 1]])("on the dashboard at %ipx", (width, subtaskLines) => {
+  it("lines the three rows up, with whole labels and a line each where all fits", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountProgress(page, basePath, { tasks: [progressTask(1, "Mixed rows", MIXED)] });
       const rows = await rowBoxes(page);
       expect(rows).toHaveLength(3);
       for (const key of ["icon", "count", "dashes", "labelEnd"]) expect(columnsOf(rows, key).size, key).toBe(1);
-      for (const row of rows) {
+      expect(linesDown(await lineBoxes(page))).toBe(subtaskLines);
+      for (const [index, row] of rows.entries()) {
         expect(row).toMatchObject({ labelWhole: true, lines: 1 });
         expect(row.narrowest).toBeGreaterThanOrEqual(4);
         expect(row.last).toBeLessThanOrEqual(row.room + 0.5);
-        expect(row.height).toBeLessThan(20);
+        expect(row.height).toBeLessThan(index === 1 ? 20 * subtaskLines : 20);
       }
     }, { width, height: 800 });
   });
@@ -60,7 +82,7 @@ it("draws every dash that fits and counts the rest, at any width", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const totals = [5, 15, 49, 50, 63, 999];
     await mountProgress(page, basePath, {
-      tasks: totals.map((total) => progressTask(total, `${total} tasks`, { subtasks: progressOf({ done: 1, open: total - 1 }) })) });
+      tasks: totals.map((total) => progressTask(total, `${total} tasks`, { dependents: progressOf({ done: 1, open: total - 1 }) })) });
     const totalsDrawn = await page.locator(".task-progress-count").evaluateAll((counts) => counts.map((one) => Number(one.textContent.split("/")[1])));
     expect([...totalsDrawn].sort((a, b) => a - b)).toEqual(totals);
     const everShort = new Set();
@@ -82,6 +104,68 @@ it("draws every dash that fits and counts the rest, at any width", async () => {
     expect((await rowBoxes(page)).map((row) => row.drawn)).toEqual(totalsDrawn.map((total) => Math.min(total, 50)));
   }, { width: 1280, height: 900 });
 }, 60_000);
+
+describe("sub-tasks that do not fit one line", () => {
+  const LONG = progressOf({ in_progress: 2, done: 58 });
+  const mount = (page, basePath, subtasks) => mountProgress(page, basePath, { tasks: [progressTask(1, "Long", { ...MIXED, subtasks })] });
+  const marksOf = (lines) => lines.filter((line) => line.marked).map((line) => `+${line.total - line.drawn}`);
+
+  it.each([
+    ["58 of 60", LONG, ["done", "under-way"]],
+    ["all three statuses", progressOf({ done: 30, in_progress: 10, in_review: 5, open: 35 }), ["done", "under-way", "not-started"]],
+    ["only waiting", progressOf({ open: 70 }), ["not-started"]],
+    ["over 50 in two statuses", progressOf({ in_progress: 50, open: 60, done: 120 }), ["done", "under-way", "unknown"]],
+  ])("give %s a line each, level with the row and counted exactly", async (_case, subtasks, expected) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mount(page, basePath, subtasks);
+      const lines = await lineBoxes(page);
+      expect(lines.map((line) => line.states[0])).toEqual(expected);
+      expect(linesDown(lines)).toBe(expected.length);
+      for (const distance of lines[0].level) expect(distance).toBeLessThanOrEqual(1);
+      for (const line of lines) {
+        expect(line.marked).toBe(line.drawn < line.total);
+        expect(line.right).toBeLessThanOrEqual(line.room + 0.5);
+      }
+      expect(await overflowMarks(page)).toEqual(marksOf(lines));
+      const others = await page.locator('.task-progress:not([data-progress-kind="subtasks"])').evaluateAll((rows) => rows.map((row) => row.clientHeight));
+      for (const height of others) expect(height).toBeLessThan(20);
+    }, { width: 390, height: 800 });
+  });
+
+  it("become one line at exactly the width that holds every dash", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mount(page, basePath, LONG);
+      const whole = 60 * 6 - 2;
+      const at = async (width) => {
+        await page.locator('[data-progress-kind="subtasks"] [role=progressbar]').evaluate((bar, px) => { bar.style.width = `${px}px`; }, width);
+        return lineBoxes(page);
+      };
+      for (const width of [whole, whole + 0.5, whole + 200]) {
+        const lines = await at(width);
+        expect(linesDown(lines), `${width}px`).toBe(1);
+        expect(lines.map((line) => [line.drawn, line.marked]), `${width}px`).toEqual([[58, false], [2, false]]);
+      }
+      for (const width of [whole - 0.05, whole - 1, 346, 345]) expect(linesDown(await at(width)), `${width}px`).toBe(2);
+      // 58 dashes fit from 346px. One pixel less leaves room for the mark and 52.
+      expect((await at(346)).map((line) => [line.drawn, line.marked])).toEqual([[58, false], [2, false]]);
+      expect((await at(345)).map((line) => [line.drawn, line.marked])).toEqual([[52, true], [2, false]]);
+      expect(await overflowMarks(page)).toEqual(["+6"]);
+    }, { width: 1280, height: 800 });
+  });
+
+  it("count exactly at every width", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await mount(page, basePath, progressOf({ done: 90, in_progress: 20, open: 30 }));
+      for (let width = 100; width < 620; width += 7.3) {
+        await page.locator('[data-progress-kind="subtasks"] [role=progressbar]').evaluate((bar, px) => { bar.style.width = `${px}px`; }, width);
+        const lines = await lineBoxes(page);
+        const where = `${width}px`;
+        for (const line of lines) expect(line.marked, where).toBe(line.drawn < line.total);
+        expect(await overflowMarks(page), where).toEqual(marksOf(lines));
+      }
+    }, { width: 1280, height: 800 });
+  });
+});
 
 it("pulses every dash in step, those drawn later included", async () => {
   await session.withPage(async ({ page, basePath }) => {

@@ -211,6 +211,7 @@ it.each([
   const address = { deviceId: "activity-fixture", entityId: "owner", kind: "thread", sub: "a" };
   const resource = "/v2/threads/a/messages";
   await writeCached(address, { thread_id: "a", deliveredSequence: reopened ? 0 : 9,
+    ...(reopened ? {} : { catchingUpThrough: 20, forwardFrom: 8 }),
     v2Messages: reopened ? { databaseId: "db", resource, cursor: "messages", pendingTail: "messages" }
       : { databaseId: "db", resource, cursor: "expired" } });
   const request = async (path, method) => {
@@ -234,7 +235,9 @@ it.each([
     }
     return put.call(this, record, key);
   });
-  const sync = () => syncThreadWindow({ deviceId: address.deviceId, entityId: address.entityId, agentId: address.sub, threadId: "a", call });
+  const sync = () => syncThreadWindow({
+    deviceId: address.deviceId, entityId: address.entityId, agentId: address.sub, threadId: "a", unreadAfter: 12, call,
+  });
   const view = followProjectedView({
     session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
     address, threadId: "a", active: () => true, bootstrap: sync,
@@ -244,6 +247,8 @@ it.each([
     expect(call.mock.calls[0][1]).not.toHaveProperty("after_sequence");
     const pending = (await readCached(address)).value;
     expect(pending.v2Messages).toMatchObject({ cursor: "messages", pendingTail: "messages" });
+    expect(pending.catchingUpThrough).toBeUndefined();
+    expect(pending.forwardFrom).toBeUndefined();
     expect(pending.items.some(({ data }) => data.sequence === 11)).toBe(false);
     expect(refused).toBe(failure === "quota");
     await vi.waitFor(async () => {

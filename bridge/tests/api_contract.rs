@@ -1649,6 +1649,11 @@ fn every_event_example_is_what_the_bridge_serialises() {
                     "bridge update event is the status wire shape plus type"
                 );
             }
+            changes::SPACE_CHANGED_EVENT => {
+                check_untyped_push(event, &["project_id", "space_id"]);
+                assert!(event["project_id"].is_string());
+                assert!(event["space_id"].is_string());
+            }
             changes::SECRETS_CHANGED_EVENT => check_secret_metadata_event(event),
             changes::WEBHOOKS_CHANGED_EVENT => check_webhook_metadata_event(event),
             changes::LIBRARY_CHANGED_EVENT => check_library_event(event),

@@ -142,12 +142,16 @@ stay together.
 answers. Other trackers get a short notice that the comment is not for them
 and do not reply unless the user replied to their comment.
 
-**What starts muted.** A task you file, and an agent you create, starts muted:
-its messages and alerts come to you, and you decide what the user needs. Pass
-`level` when you create it only if the user asked to hear from it directly.
+**What starts muted.** The task starts muted. Pass `level` only when the user
+has explicitly asked to be notified about this task. Asking for the work,
+reporting the problem or calling it urgent is not asking for notifications.
+You get the alerts others raise on a muted task, and decide what the user needs.
 Assigning a task or review to the user switches it to messages, unless they
-picked its level. A
-task filed from something the user reported is not one they asked to follow.
+picked its level.
+
+An agent you create starts muted: its messages and alerts come to you, and
+you decide what the user needs. Pass `level` when you create it only if the user
+asked to hear from it directly.
 
 When a task came from outside this conversation, ask ON the task. A question
 you need answered, a decision that is not yours, something you found that

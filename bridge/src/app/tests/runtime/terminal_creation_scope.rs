@@ -59,6 +59,19 @@ impl Fixture {
         std::thread::spawn(move || call(&handler, "term.create", json!({"workspace_id":workspace})))
     }
 
+    fn hello_during_probe(
+        &self,
+        held: OffLockGateHandle,
+    ) -> Result<Value, std::sync::mpsc::RecvTimeoutError> {
+        held.wait_for_arrival();
+        // The worker takes the app lock before dispatch, even when the
+        // greeting itself can use a snapshot. Keep the probe parked until then.
+        let reply = frame_on_a_thread(&self.state, "qa", "session.hello", json!({}))
+            .recv_timeout(Duration::from_secs(30));
+        held.release();
+        reply
+    }
+
     fn close(&self, created: &Value) {
         if created["ok"] != true {
             return;
@@ -148,19 +161,9 @@ async fn terminal_creation_physical_scope_probe_releases_the_app_lock() {
     let (gate, held) = OffLockGate::new();
     f.state.set_terminal_create_scope_probe_gate(gate);
     let creating = f.create();
-    held.wait_for_arrival();
-    let (sent, received) = std::sync::mpsc::channel();
-    let concurrent = {
-        let handler = f.handler.clone();
-        std::thread::spawn(move || {
-            let _ = sent.send(call(&handler, "session.hello", json!({})));
-        })
-    };
-    let reply = received.recv_timeout(Duration::from_millis(100));
-    held.release();
+    let reply = f.hello_during_probe(held);
     let created = creating.join().unwrap();
     f.close(&created);
-    concurrent.join().unwrap();
     assert_eq!(created["ok"], true, "{created}");
     assert_eq!(
         reply.expect("physical scope resolution held the app mutex")["ok"],
@@ -203,16 +206,7 @@ async fn terminal_creation_discovers_unregistered_external_workspace_offlock() {
             )
         })
     };
-    held.wait_for_arrival();
-    let (sent, received) = std::sync::mpsc::channel();
-    let concurrent = {
-        let handler = f.handler.clone();
-        std::thread::spawn(move || {
-            let _ = sent.send(call(&handler, "session.hello", json!({})));
-        })
-    };
-    let reply = received.recv_timeout(Duration::from_millis(100));
-    held.release();
+    let reply = f.hello_during_probe(held);
     let created = creating.join().unwrap();
     let actual_root = if created["ok"] == true {
         let app = f.state.lock().unwrap();
@@ -237,7 +231,6 @@ async fn terminal_creation_discovers_unregistered_external_workspace_offlock() {
     let listed =
         observations.prepare(req("term.list", json!({"workspace_id":workspace_id})), None)();
     f.close(&created);
-    concurrent.join().unwrap();
     assert_eq!(
         created["ok"], true,
         "a valid Git worktree must remain addressable before legacy adoption: {created}"

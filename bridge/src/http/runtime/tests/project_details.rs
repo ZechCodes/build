@@ -700,7 +700,7 @@ async fn v2_task_timeline_uses_the_live_view_sync_cursor() {
         .collect();
     assert_eq!(operations, [TASK_TIMELINE_CAPABILITY]);
 
-    let read_view = fixture.state.lock().unwrap().read_service().event_views();
+    let read_view = fixture.intake.execution().event_views().unwrap();
     let snapshot = read_view(&Target::Task { task_id }).unwrap().response();
     let page = fixture.v2_answer("GET", &target, true, 200).await;
     assert_eq!(page["timeline_order"], "newest_first");

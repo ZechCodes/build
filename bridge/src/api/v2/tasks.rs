@@ -226,13 +226,13 @@ impl ListTasks {
         let cursor = query.one("cursor")?;
         let filters = Filters::parse(&mut query)?;
         query.check_empty()?;
-        Ok(Input::ListTasks(Self {
+        Ok(Input::ListTasks(Box::new(Self {
             project,
             filters,
             sort,
             limit,
             cursor,
-        }))
+        })))
     }
 }
 

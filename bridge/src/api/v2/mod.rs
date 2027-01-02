@@ -27,7 +27,7 @@ pub(crate) enum Execution {
 }
 
 pub(crate) enum Input {
-    ListTasks(tasks::ListTasks),
+    ListTasks(Box<tasks::ListTasks>),
     GetTask(String),
     TaskHistory(tasks::TaskHistory),
 }

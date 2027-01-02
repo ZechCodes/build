@@ -1506,7 +1506,7 @@ mod tests {
         let t = Templates::default();
         for (name, template) in templates_with_the_task_tools(&t) {
             for rule in [
-                REPORTED,
+                TASK_NOTIFICATION_OPT_IN,
                 ON_A_TASK,
                 TASK_COMMENT_EVENTS,
                 REPLY_THERE,

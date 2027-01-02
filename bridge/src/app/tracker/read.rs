@@ -46,6 +46,13 @@ impl TaskReadFence {
     pub(in crate::app) fn project_id(&self) -> &str {
         &self.project_id
     }
+
+    pub(in crate::app) fn deletion_pending(
+        &self,
+        addresses: &std::collections::HashSet<String>,
+    ) -> bool {
+        addresses.contains(&self.project_id) || addresses.contains(&self.project_path)
+    }
 }
 
 impl AppState {

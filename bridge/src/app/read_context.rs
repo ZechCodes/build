@@ -640,7 +640,7 @@ impl ReadService {
             .read(|read| project(&context.tasks, read))
             .map_err(Error::store)??;
         let current = self.context.load_full().ok_or(Error::Unavailable)?;
-        if current.deleting_project {
+        if current.deleting_project || fence.deletion_pending(&current.deletion_addresses) {
             return Err(Error::Unavailable);
         }
         current
@@ -1041,6 +1041,111 @@ fn event_view(
             Snapshot::task(&response)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod v2_task_fence_tests {
+    use super::*;
+    use crate::api::v2::{match_request, Input, RequestId, Response};
+    use axum::http::{header::IF_NONE_MATCH, HeaderMap, StatusCode};
+
+    #[test]
+    fn v2_task_reads_refuse_either_published_deletion_address_after_sql() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = crate::git_fixture::init_repo_named(home.path(), "repo");
+        let context = crate::harness::HarnessContext::resolved(
+            home.path().join("mcp.sock"),
+            home.path().to_path_buf(),
+        )
+        .unwrap();
+        let mut app =
+            AppState::new_unrooted_configured(home.path().join("worktrees"), "main", true, context)
+                .with_task_store(home.path().join("store"))
+                .unwrap();
+        let project = app.add_project(repo, "main".into());
+        let key = app.project(&project).unwrap().project_key.clone();
+        let store = app.attached_store_for_test().unwrap();
+        let [task]: [crate::tracker::Task; 1] = store
+            .seed_tracker_tasks_for_test([crate::tracker::Task::drafted(
+                &key,
+                "guarded task",
+                crate::tracker::Actor::User,
+                "2027-01-01T00:00:00Z",
+            )])
+            .unwrap()
+            .try_into()
+            .unwrap();
+        app.initialize_read_context();
+        let reads = app.read_service();
+        let pool = store.read_pool();
+        let mut db = rusqlite::Connection::open(home.path().join("store/build.db")).unwrap();
+        let reference = crate::store::secrets::task_detail_testing::seed_bindings(
+            &mut db,
+            crate::store::secrets::TaskSecretOwner {
+                project_id: &project,
+                task_id: &task.id,
+                comment_id: None,
+            },
+            1,
+        )
+        .remove(0);
+        let target = format!("/v2/tasks/{}", task.id);
+        let history_target = format!("{target}/timeline?include=task,secret_refs");
+        let id = RequestId::new(Some("fence")).unwrap();
+        let baseline = reads
+            .v2_task_detail(Input::GetTask(task.id.clone()), pool.try_acquire())
+            .unwrap();
+        let baseline = Response::ok(&id, baseline).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(IF_NONE_MATCH, baseline.headers["etag"].parse().unwrap());
+
+        let attempt = |path: &str, address: &String| {
+            let mut matched = match_request("GET", path).unwrap();
+            matched.read_headers(&headers).unwrap();
+            let receipt = reads.v2_task_read(pool.try_acquire(), |tasks, read| {
+                let projection = match matched.input {
+                    Input::GetTask(id) => tasks.v2_detail(read, &id)?,
+                    Input::TaskHistory(request) => {
+                        let page = tasks.v2_history(
+                            read,
+                            &request,
+                            crate::execution::session::DEVICE_PRINCIPAL,
+                        )?;
+                        assert_eq!(page.0["task"]["secrets"][0]["secret_id"], reference);
+                        page
+                    }
+                    _ => panic!("expected a task detail or history read"),
+                };
+                app.update_read_overlay(|current| {
+                    let mut next = current.clone();
+                    next.deletion_addresses.insert(address.clone());
+                    next
+                });
+                Ok(projection)
+            });
+            let response = receipt
+                .and_then(|value| Response::ok(&id, value))
+                .map(|value| value.conditional(matched.if_none_match.as_ref()))
+                .unwrap_or_else(|error| error.respond(&id));
+            app.update_read_overlay(|current| {
+                let mut next = current.clone();
+                next.deletion_addresses.clear();
+                next
+            });
+            (
+                response.status,
+                response.body["code"].as_str().map(str::to_owned),
+            )
+        };
+        let result = [
+            attempt(&target, &project),
+            attempt(&history_target, &project),
+            attempt(&target, &key),
+            attempt(&history_target, &key),
+        ];
+        let refused = (StatusCode::SERVICE_UNAVAILABLE, Some("unavailable".into()));
+        assert_eq!(result, std::array::from_fn(|_| refused.clone()));
     }
 }
 

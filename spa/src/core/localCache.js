@@ -163,7 +163,9 @@ export function readCachedOutcome(address) {
 // Sync publication and task panes can read hundreds of sibling records.
 // Batch only these bounded families, preserving the transaction and the
 // original positions, including absent keys and duplicate guards.
-const batchKinds = new Set(["sync-device-record", "tracker-summary", "tracker-summary-identity", "tracker-task", "tracker-task-reads"]);
+const batchKinds = new Set([
+  "sync-device-record", "sync-task-revision", "tracker-summary", "tracker-summary-identity", "tracker-task", "tracker-task-reads",
+]);
 const MIN_BATCH = 12;
 
 function readBatchedKeys(store, keys, records, complete) {

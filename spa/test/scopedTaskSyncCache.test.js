@@ -100,6 +100,25 @@ it("keeps unchanged revision records while repairing an equal-revision snapshot 
   expect((await writer.readCursor()).cursor).toBe("replacement");
 });
 
+it("reads a snapshot's revisions in one bounded range instead of one request per task", async () => {
+  const writer = create();
+  const rows = Array.from({ length: 30 }, (_, index) => record(`task-${index + 100}`));
+  await publish(writer, rows, { snapshot: true });
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const getAllKeys = vi.spyOn(IDBObjectStore.prototype, "getAllKeys");
+  try {
+    expect(await publish(writer, rows, {
+      snapshot: true, expectedCursor: "opaque-cursor", response: response("replacement"),
+    })).toBe(true);
+    expect(get.mock.calls.filter(([key]) => String(key).includes("|sync-task-revision|"))).toHaveLength(0);
+    expect(getAllKeys.mock.calls.filter(([range]) => String(range.lower).includes("|sync-task-revision|"))).toHaveLength(1);
+    expect(await ids()).toHaveLength(rows.length);
+  } finally {
+    get.mockRestore();
+    getAllKeys.mockRestore();
+  }
+});
+
 it("rolls back rows and membership when cursor persistence fails; reread applies once", async () => {
   const writer = create();
   await publish(writer, [record("task-1")], { snapshot: true });

@@ -1,8 +1,9 @@
 // UI projection only. The device cache and sync engine always retain all projects.
 // Index by device first because project ids repeat across bridges.
-import { splitDeviceKey } from "./deviceKey.js";
+import { notifyEach } from "./notifyEach.js";
+import { deviceKey, splitDeviceKey } from "./deviceKey.js";
 import { FEED_COLLECTIONS } from "./feedMerge.js";
-import { projectSpaceId, readSpaces, subscribeSpaces, supportsSpaces } from "./spaces.js";
+import { openSpace, projectSpaceId, readSpaces, subscribeSpaces, supportsSpaces } from "./spaces.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
 
 const devices = new Map();
@@ -111,9 +112,31 @@ export function spaceStillCurrent() {
   return () => generation === starting;
 }
 
+// A push can beat the save response, and a paced feed read can follow it.
+// Only the window that submitted General has this intent. Commit the switch
+// when the new membership is installed, before painting either projection.
+let move = null;
+export function followProjectMove(deviceId, projectId, target, current) {
+  const intent = { deviceId, projectId, target, current };
+  move = intent;
+  return () => { if (move === intent) move = null; };
+}
+
+function followAssignment(deviceId, membership) {
+  if (move?.deviceId !== deviceId || membership.get(move.projectId) !== move.target) return false;
+  if (!move.current()) return false;
+  move.following = deviceKey(deviceId, move.projectId);
+  openSpace(move.target);
+  return true;
+}
+
 function publish(event) {
-  if (event.switched || event.removed) generation += 1;
-  for (const listener of [...listeners]) listener(event);
+  if (event.switched || event.removed) {
+    generation += 1;
+    if (event.switched && move?.following) event.movedProject = move.following;
+    move = null;
+  }
+  notifyEach(listeners, event);
 }
 
 export function watchSpaceSelection(redraw) {
@@ -147,7 +170,12 @@ export function registerSpaceProjects(deviceId, projects, workspaces = [], rows 
     prior.retry?.();
     return;
   }
+  publishAssignments(deviceId, prior, membership, only);
+}
+
+function publishAssignments(deviceId, prior, membership, only) {
   const removed = lostVisibleProject(prior, membership);
+  if (removed && followAssignment(deviceId, membership)) return;
   publish({ switched: false, removed, deviceId: only === defaultOnly() ? deviceId : undefined });
 }
 

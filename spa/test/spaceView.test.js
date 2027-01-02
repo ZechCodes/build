@@ -130,3 +130,21 @@ it("keeps missing owners visible only when the account has no other known space"
   state.spaces.push({id:"empty"});
   expect(projectVisible("new","gone")).toBe(false);
 });
+
+it("delivers the new space to the router and feed even if a prior listener throws", () => {
+  const redraw = vi.fn();
+  const stop = watchSpaceSelection(redraw);
+  const broken = subscribeSpaceView(() => { throw new Error("Broken observer"); });
+  const router = vi.fn();
+  const off = subscribeSpaceView(router);
+  try {
+    openSpace("alternate");
+    expect(router).toHaveBeenCalledWith(expect.objectContaining({ switched: true }));
+    expect(redraw).toHaveBeenCalledOnce();
+  } finally {
+    off();
+    broken();
+    stop();
+    openSpace("default");
+  }
+});

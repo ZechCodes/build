@@ -641,17 +641,16 @@ const chosenOn = (message, live, key, threadState) => {
 
 /// The actions the agent suggested taking in answer to its message.
 ///
-/// `live` is the whole of whether they can be pressed: an offer is answerable
-/// only while it is the last thing said and nothing has been chosen on it, so
-/// anything said afterwards — by either side — leaves it dim exactly as it
-/// stands. A choice already made keeps its chips marked, because that mark is
-/// the conversation's only record of what the reader pressed.
-function optionsHtml(message, live, key, threadState) {
+/// An offer closes when it is answered or a later message overtakes it.
+/// Sending also disables the controls, but leaves the offer available to
+/// retry if the send fails.
+function optionsHtml(message, spoken, key, threadState) {
   const options = message.options || [];
   if (!options.length) return "";
   const answered = (message.selected_options || []).length > 0;
-  const shut = answered || !live;
-  const chosen = chosenOn(message, live, key, threadState);
+  const closed = answered || !spoken;
+  const shut = closed || threadState.isSending(key);
+  const chosen = chosenOn(message, !shut, key, threadState);
   const chips = options
     .map(
       (option) => `<button type="button" class="thread-option${chosen.has(option.id) ? " chosen" : ""}"
@@ -666,7 +665,7 @@ function optionsHtml(message, live, key, threadState) {
   const send = answered
     ? ""
     : `<button type="button" class="thread-options-send"${shut || !chosen.size ? " disabled" : ""}>Send</button>`;
-  return `<div class="thread-options" data-message="${esc(message.id || "")}" data-offer="${esc(key)}">
+  return `<div class="thread-options" data-message="${esc(message.id || "")}" data-offer="${esc(key)}" data-offer-closed="${closed}">
     <div class="thread-option-list">${chips}</div>
     ${send}
   </div>`;
@@ -958,7 +957,7 @@ function messageReplyHtml(message, context) {
 function messageParts(message, agentLabel, context) {
   const written = String(message.body || "");
   const actions = messageActionsHtml(message, context, written);
-  const { live, offer, threadState } = context;
+  const { spoken, offer, threadState } = context;
   const body = bodyBeyondTask(written, message.from_task);
   // `done` is message metadata, not a presentation type: on a thread written
   // before outcomes were message statuses it flags the send that followed the
@@ -977,7 +976,7 @@ function messageParts(message, agentLabel, context) {
       ${body ? `<div class="thread-body markdown"${drawsAlert(message.alert)}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
       ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
-      ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}
+      ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, spoken, offer, threadState)}
       ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
     `;
   return { written, actions, card };
@@ -2156,13 +2155,12 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
     () => answerRowHtml(answer, { tag: "div", now: view.now }))];
   const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now } = view;
   const offer = offerKey(threadId, message.id);
-  const live = spoken && !threadState.isSending(offer);
   const event = view.taskEvents.events.get(item);
   const { notice, aliases, agentSequences } = event || {};
   const compact = compactAgentMessage(item, view.detail);
   const context = {
     ...view.replies,
-    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases, compact,
+    spoken, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases, compact,
   };
   const activity = compact || isStatusLine(message, notice) ? statusLineActivity(message, context) : undefined;
   return [withLazyHtml({ key: rowKey(message, index), item, agentSequences, activity }, () => compact
@@ -2938,6 +2936,10 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
     const chips = [...group.querySelectorAll(".thread-option")];
     const send = group.querySelector(".thread-options-send");
     const picked = () => chips.filter((chip) => chip.classList.contains("chosen")).map((chip) => chip.dataset.optionId);
+    const markPicked = (chip, chosen) => {
+      chip.classList.toggle("chosen", chosen);
+      chip.setAttribute("aria-pressed", String(chosen));
+    };
     const shut = (closed) => {
       chips.forEach((chip) => {
         chip.disabled = closed;
@@ -2946,16 +2948,20 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
     };
     const finish = (accepted) => {
       if (!threadState.finishSending(key, accepted) || accepted) return;
-      if (repaint) repaint();
-      else shut(false);
+      // The last rendered markup may already describe the idle offer, so a
+      // repaint can skip the row and leave its temporary disabled state.
+      if (root.contains(group) && group.dataset.offer === key && group.dataset.offerClosed !== "true") {
+        const chosen = threadState.choice(key);
+        chips.forEach((chip) => markPicked(chip, chosen.has(chip.dataset.optionId)));
+        shut(false);
+      }
+      repaint?.();
     };
 
     chips.forEach((chip) => {
       chip.onclick = () => {
         if (chip.disabled) return;
-        const chosen = !chip.classList.contains("chosen");
-        chip.classList.toggle("chosen", chosen);
-        chip.setAttribute("aria-pressed", String(chosen));
+        markPicked(chip, !chip.classList.contains("chosen"));
         // Remembered outside the markup, so the next repaint of the
         // conversation draws the selection back rather than clearing it.
         threadState.choose(key, picked());
@@ -2964,15 +2970,18 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
     });
 
     if (!send) return;
-    send.onclick = () => {
+    send.onclick = async () => {
       const optionIds = picked();
       if (!optionIds.length || send.disabled) return;
       threadState.beginSending(key);
       shut(true);
-      Promise.resolve(submit({ messageId, optionIds })).then(
-        (accepted) => finish(accepted !== false),
-        () => finish(false),
-      );
+      let accepted;
+      try {
+        accepted = await submit({ messageId, optionIds });
+      } catch {
+        accepted = false;
+      }
+      finish(accepted !== false);
     };
   });
 }

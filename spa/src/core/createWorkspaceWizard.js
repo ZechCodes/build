@@ -1,3 +1,4 @@
+import { projectVisible, spaceDraftKey } from "./spaceView.js";
 import { closeFolderBrowser, folderDraftError, wireFolderDrafts } from './createWorkspaceFolders.js';
 import { initialEnvironmentDraft, draftEnvironmentTarget, environmentDraftError, wireEnvironmentDraft, refusalDraftPage } from './createWorkspaceEnvironmentDraft.js';
 import { creationSupportForMethod, creationMethodForTarget } from './writeOperationProgress.js';
@@ -79,13 +80,18 @@ function retainedCreationAttempts(snapshot,options) {
     .sort((left,right)=>(right.localOrder ?? right.createdAt ?? 0)-(left.localOrder ?? left.createdAt ?? 0));
 }
 const wizardDraftAddress=options=>uiAddress({deviceId:options.deviceId,entityId:options.projectId || options.environmentId,
-  view:options.projectOnly ? 'create-project':'create-workspace',kind:'draft'});
+  view:options.projectOnly ? 'create-project':'create-workspace',kind:'draft',sub:spaceDraftKey()});
 function openLegacySurface(options,savedDraft) {
   const target=!options.projectId && savedDraft?.target?.kind === 'project' ? savedDraft.target:null;
   return openCreateWorkspaceLegacy({...options,...(target ? {projectId:target.id,deviceId:target.deviceId,projectName:target.name}:{}),
     name:savedDraft?.name || '',isolation:savedDraft?.isolation || '',onClose:()=>{void deleteDraft(wizardDraftAddress(options));}});
 }
+function draftVisible(draft) {
+  const target = draft?.target;
+  return target?.kind !== "project" || projectVisible(target.deviceId, target.id);
+}
 function openCreationSurface(options,snapshot,savedDraft) {
+  if (!draftVisible(savedDraft)) savedDraft = null;
   if(supportsWorkspaceWizard(snapshot,options))return mountCreateWorkspaceWizard(options,snapshot,null,savedDraft);
   const [attempt]=retainedCreationAttempts(snapshot,options);
   if(attempt)return mountCreateWorkspaceWizard(options,snapshot,attempt);
@@ -159,7 +165,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(['failed','result_expired'].includes(attempt.state))await showProgress(attempt.operationId);
   }
   function restoreDraft(value) {
-    if(!value || detached || submitting) return;
+    if(!value || detached || submitting || !draftVisible(value)) return;
     const current=draftOf(state);
     const changes=Object.fromEntries(Object.entries(value).filter(([key,next])=>JSON.stringify(next)!==JSON.stringify(current[key])));
     if(!Object.keys(changes).length)return;

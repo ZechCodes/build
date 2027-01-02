@@ -1,3 +1,4 @@
+import { projectKeyVisible, spaceDraftKey } from "./spaceView.js";
 // The inbox's create modal: a new agent or a new task, in a project chosen
 // here, or a project made here on the way.
 //
@@ -48,7 +49,7 @@ const NEW_PROJECT = "__new__";
 const START_OVER_UNSAVED = "Build couldn’t start over because it couldn’t save the change. Your draft is still here. Try again.";
 const OTHER_DRAFT_KEPT = "Started over. This newer draft was saved in another tab.";
 
-const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", sub: kind });
+const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", sub: spaceDraftKey(kind) });
 
 const newCreationId = () => globalThis.crypto.randomUUID();
 
@@ -342,7 +343,7 @@ export function openInboxCreate(kind, options = {}) {
   const preferredProject = () => (record.recovered || record.workspaceRequest
     ? record.projectKey : options.projectKey || record.projectKey) || "";
 
-  const ready = slot.ready.then((value) => spec.opening(value, lists)).then((value) => {
+  const ready = slot.ready.then((value) => spec.opening(projectKeyVisible(value?.projectKey) ? value : null, lists)).then((value) => {
     if (state.done) return;
     take(value);
     const preferred = preferredProject();

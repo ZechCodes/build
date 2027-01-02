@@ -945,7 +945,7 @@ const sourceFingerprintParts = {
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
   // #2172: a whole preview comes over one asset GET where the session has it; tasks.attachment pages are unchanged.
-  "core/taskAttachmentBodies.js": ["93b3b6d1", "d804b822", "2b54d6e6", "ddd6d529", "59b95ac7", "0c540f81", "bd02945c", "0547fdf0"],
+  "core/taskAttachmentBodies.js": ["b6988573", "68fde4c4", "80de8f39", "142fb640", "bb7edb14", "630ddfb3", "2d5b866e", "3b243111"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -969,7 +969,7 @@ const sourceFingerprintParts = {
   "core/taskReviewControls.js": ["c9609d6d", "752a0a47", "62b312b1", "7e5094a2", "ef4d139b", "026648d4", "bd80c2ea", "e40e267b"],
   "core/taskReviewDelivery.js": ["09ee9aff", "b389e1c5", "78bc1b0b", "44cda5ed", "e7157cc0", "1a76d810", "7213dbc7", "6cff05b2"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
-  "core/taskReviewFiles.js": ["7e22b818", "86455c0a", "5a68e81a", "690a08e0", "9b5cab4f", "9f57f792", "370e6003", "35f41d30"],
+  "core/taskReviewFiles.js": ["bb920dcb", "9cd5d301", "d154e438", "f422f472", "a4ab4eba", "287f5863", "d2663805", "e6fe5971"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["63276a55", "a57d155f", "9c0fce9d", "efe1ee25", "3066ae71", "16266fac", "1558a42b", "46022b6b"],
@@ -986,7 +986,7 @@ const sourceFingerprintParts = {
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
   // #2172: a whole preview comes over one asset GET where the session has it; thread.attachment pages are unchanged.
-  "core/threadAttachmentPages.js": ["2f4afeab", "159dd05a", "6e6322f9", "3ae2fe5b", "b1fd3988", "d89eb264", "7ebc263e", "90dff6a4"],
+  "core/threadAttachmentPages.js": ["4dd513b4", "4f9f2d2d", "e3b0a486", "1316f6b8", "eb8f1a23", "445f6ca2", "02397fab", "aa6edcd3"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
   "core/threadSync.js": ["e1d6a46a", "1f4c6abd", "38a9d5c8", "5d66ffc3", "c0967935", "bad50fde", "17416276", "499143a5"],

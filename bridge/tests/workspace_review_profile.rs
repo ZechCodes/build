@@ -283,6 +283,9 @@ fn workspace_review_stage_profile() {
     std::env::set_var("HOME", home);
     std::env::set_var("PATH", private_path(&root));
     std::env::set_var("SHELL", "/bin/sh");
+    std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
+    std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+    std::env::remove_var("GIT_TRACE2_PARENT_SID");
     let counts = std::env::var_os("WORKSPACE_REVIEW_PROFILE_COUNTS").is_some();
     let profile = Profile {
         counts,

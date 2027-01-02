@@ -48,6 +48,7 @@ labels!(Stage {
     Fetch => "fetch",
     BasePin => "base_pin",
     Checkout => "checkout",
+    CheckoutCreationLock => "checkout_creation_lock",
     DirectoryCopy => "directory_copy",
     ManifestSave => "manifest_save",
     WorkspaceRecord => "workspace_record",

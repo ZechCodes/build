@@ -2053,6 +2053,37 @@ can still deliver events. See the
 [lifecycle contract](planning/v2/bridge-http-905/PROPOSAL.md) and
 [#977 acceptance evidence](scripts/bridge-http-qualification/CROSS_TRANSPORT.md).
 
+### Application events v2
+
+An Opening can advertise `application_events.version: 2`. The browser uses
+`POST /v2/event-tickets` and offers `build.events.v2` plus `ticket.<opaque>`
+when upgrading `/v2/events`. The upgrade echoes the public protocol and sends
+`hello` first. Ticket redemption compares the last Application handle and
+installs the binding through the same slot used by SSE. The listener checks
+that binding and the Opening's authority at each write and flush.
+
+The browser registers through `/v2/session/client` and installs a watch with
+`PUT /v2/subscriptions/{id}`. ChangeBus installs the interest before the reply.
+The client accepts notifications from a pending watch and starts recovery
+once the registration succeeds. A conditional repeat returns `412`. To
+change interests, a client installs another ID and retires the old one after
+refreshing the new view.
+
+Negotiated RTC app channels carry the same change objects and the same v2
+resource requests. Browser SSE fallback offers `text/event-stream;
+build-events=2` on the existing physical stream. A browser upgrade failure
+only selects SSE after an authenticated check confirms the Opening still has
+access and no upgrade binding was installed. An established stream loss
+starts a new Opening.
+
+Complete task heads, selected agent status and thread changes can carry the
+GET representation, removals and a cursor pair. Bodies over 16 KiB become
+links. HTTP events charge the encoded frame to the per-Opening budget through
+handoff. Two pending changes for one watch and resource coalesce to a link.
+Recovery reads the thread change index by `updated_sequence`, independently
+of history pages by message position. The app merges carried data and the
+after cursor in one cache transaction when its saved cursor matches before.
+
 ### HTTP ingress admission
 
 The HTTP verifier caches bearer digests and short-lived hosted evidence. It

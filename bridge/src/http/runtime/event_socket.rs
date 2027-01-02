@@ -430,9 +430,9 @@ struct Heartbeat {
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum HeartbeatMessage<'a> {
-    Ping { nonce: &'a str },
-    Pong { nonce: &'a str },
+enum HeartbeatMessage {
+    Ping { nonce: String },
+    Pong { nonce: String },
 }
 
 impl Heartbeat {
@@ -460,7 +460,7 @@ impl Heartbeat {
             HeartbeatMessage::Ping { nonce } if !nonce.is_empty() && nonce.len() <= 128 => {
                 Ok(Some(json!({"type": "pong", "nonce": nonce}).to_string()))
             }
-            HeartbeatMessage::Pong { nonce } if self.pending.as_deref() == Some(nonce) => {
+            HeartbeatMessage::Pong { nonce } if self.pending.as_deref() == Some(nonce.as_str()) => {
                 self.pending = None;
                 Ok(None)
             }

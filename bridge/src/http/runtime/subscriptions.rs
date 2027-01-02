@@ -404,6 +404,7 @@ fn event_response(
         deadline.clone(),
         opening.session.opening().clone(),
     )));
+    super::observe_output(state, &opening.output);
     let timing = opening.output.stream_timing();
     let streams = opening.streams.clone();
     let session = opening.session.clone();

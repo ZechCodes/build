@@ -141,7 +141,7 @@ function rtcApplicationStream(greeting, carrier, active, rpc) {
     if (!active()) return Promise.reject(new Error("The application binding ended"));
     const headers = { "x-build-subscription": hello.binding };
     if (options.createOnly) headers["if-none-match"] = "*";
-    return rpc.call("application.events", {}, { carrier, resource: { path, method, body, headers }, signal: options.signal, timeoutMs: 12000 });
+    return rpc.call("application events", {}, { carrier, resource: { path, method, body, headers }, signal: options.signal, timeoutMs: 12000 });
   };
   return {
     binding: hello.binding, databaseId: hello.database_id, carriedData: hello.changed_data === true,

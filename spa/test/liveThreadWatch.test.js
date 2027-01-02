@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { followThreadEvents } from "../src/core/liveThreadWatch.js";
 
-function fixture(read, initial = null) {
+function fixture(read, initial = null, databaseId = "db") {
   let saved = initial;
   let listener;
-  const watch = { binding: "b", databaseId: "db", carriedData: true, request: vi.fn(read) };
+  const watch = { binding: "b", databaseId, carriedData: true, request: vi.fn(read) };
   const live = followThreadEvents({
     watch, threadId: "thread:a", active: () => true, bootstrap: () => true,
     subscribe: (accept) => { listener = accept; return () => { listener = undefined; }; },
@@ -55,6 +55,57 @@ it("replays from the committed cursor and replaces the stale history after expir
   expect(requests.map(([path]) => path)).toEqual(["/v2/threads/thread%3Aa/messages?changed_since=saved", "/v2/threads/thread%3Aa/messages"]);
   expect(result.saved().items.map(({ data }) => data.id)).toEqual(["new"]);
   expect(result.saved().v2Messages.cursor).toBe("fresh");
+  result.live.dispose();
+});
+
+it.each([60, 3600])("reinstalls after %i seconds away and merges a paged edit exactly once", async (seconds) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const now = Date.now();
+    const initial = fixture(async (_path, method) => method === "PUT"
+      ? { read: "/v2/threads/thread:a/messages" }
+      : { items: [message("old", 1), message("keep", 2)], change_cursor: "before-sleep" });
+    await initial.live.ready;
+    initial.live.dispose();
+    vi.setSystemTime(now + seconds * 1_000);
+
+    const resumed = fixture(async (path, method) => {
+      if (method === "PUT") return { read: "/v2/threads/thread:a/messages" };
+      if (path.includes("changed_since=before-sleep")) {
+        return { items: [{ ...message("old", 1, "edited while away"), updated_position: "3" }], next_cursor: "page-2" };
+      }
+      return { items: [message("new", 4)], change_cursor: "caught-up" };
+    }, initial.saved());
+    expect(await resumed.live.ready).toBe(true);
+    const requests = resumed.watch.request.mock.calls.map(([path, method]) => [method, path]);
+    expect(requests).toEqual([
+      ["PUT", `/v2/subscriptions/${resumed.live.id}`],
+      ["GET", "/v2/threads/thread%3Aa/messages?changed_since=before-sleep"],
+      ["GET", "/v2/threads/thread%3Aa/messages?cursor=page-2"],
+    ]);
+    expect(resumed.saved().items.map(({ data }) => [data.id, data.sequence, data.body])).toEqual([
+      ["old", 1, "edited while away"], ["keep", 2, "reply"], ["new", 4, "reply"],
+    ]);
+    expect(resumed.saved().v2Messages.cursor).toBe("caught-up");
+    resumed.live.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reads a fresh tail after a bridge database change", async () => {
+  const result = fixture(async (_path, method) => method === "PUT"
+    ? { read: "/v2/threads/thread:a/messages" }
+    : { items: [message("fresh", 1)], change_cursor: "new-database-tail" }, {
+    thread_id: "thread:a",
+    items: [{ type: "message", data: { id: "stale", sequence: 1 } }],
+    v2Messages: { databaseId: "db", resource: "/v2/threads/thread%3Aa/messages", cursor: "old-database-tail" },
+  }, "new-database");
+  expect(await result.live.ready).toBe(true);
+  expect(result.watch.request.mock.calls.filter(([, method]) => method === "GET").map(([path]) => path))
+    .toEqual(["/v2/threads/thread%3Aa/messages"]);
+  expect(result.saved().items.map(({ data }) => data.id)).toEqual(["fresh"]);
+  expect(result.saved().v2Messages).toMatchObject({ databaseId: "new-database", cursor: "new-database-tail" });
   result.live.dispose();
 });
 

@@ -174,15 +174,14 @@ impl Binding {
         let status = match installed {
             Ok(Install::Existing) => StatusCode::OK,
             Ok(Install::New(token)) => {
-                self.subscribe(
-                    execution,
-                    bus,
-                    sender,
-                    request.watch,
-                    &token,
-                    entity,
+                let projection = Projection::new(
+                    request.watch.into(),
                     target.clone(),
-                )?;
+                    entity,
+                    self.carried_data.then(|| self.database.clone()),
+                    execution.event_views(),
+                );
+                self.subscribe(bus, sender, &token, projection)?;
                 StatusCode::CREATED
             }
             Err(WatchError::Conflict) => return Err(Error::WatchConflict),
@@ -201,41 +200,33 @@ impl Binding {
 
     fn subscribe(
         &self,
-        execution: &ExecutionService,
         bus: &ChangeBus,
         sender: &CallContext,
-        id: &str,
         token: &str,
-        entity: Option<String>,
-        target: Target,
+        projection: Projection,
     ) -> Result<(), Error> {
+        let target = &projection.target;
+        let entity = projection.entity.as_deref();
         let spec: SubscriptionSpec<KindNames> =
-            serde_json::from_value(target.subscribe(token, entity.as_deref()))
-                .map_err(|_| Error::Internal)?;
+            serde_json::from_value(target.subscribe(token, entity)).map_err(|_| Error::Internal)?;
         let spec = crate::api::v1::changes::prepare_subscription(spec)
             .map_err(|_| Error::InvalidRequest)?;
-        let tip = match (&target, entity.as_deref()) {
+        let tip = match (target, entity) {
             (Target::Thread { thread_id, .. }, Some(owner)) => {
                 bus.initial_thread_tip(owner, thread_id)
             }
             _ => None,
         };
-        let projection = Projection::new(
-            id.into(),
-            target,
-            entity,
-            self.carried_data.then(|| self.database.clone()),
-            execution.event_views(),
-        );
+        let id = projection.id.clone();
         if let Err(error) = bus.subscribe_projection(sender, spec, Some(projection), tip) {
-            self.watches.remove(id);
+            self.watches.remove(&id);
             return Err(if error.code() == "busy" {
                 Error::Overloaded
             } else {
                 Error::StreamReplaced
             });
         }
-        self.watches.confirm(id);
+        self.watches.confirm(&id);
         Ok(())
     }
 }

@@ -26,9 +26,15 @@ export function rtcResourceResult(frame, id) {
   }
   if (emptyResourceReply(meta.status, body)) return null;
   const answer = JSON.parse(body);
-  if (meta.status >= 400) throw Object.assign(v2Refusal(answer), { httpStatus: meta.status });
+  if (meta.status >= 400) throw resourceRefusal(answer, meta.status);
   if (![200, 201].includes(meta.status)) throw new Error("Invalid v2 resource reply");
   return answer;
 }
 
 const emptyResourceReply = (status, body) => status === 204 && body === "";
+
+function resourceRefusal(answer, status) {
+  const error = v2Refusal(answer);
+  error.httpStatus = Number(status);
+  return error;
+}

@@ -564,17 +564,21 @@ async fn application_event_ticket_is_single_use_and_replacement_retires_old_sock
     let fixture = Server::start(fake_handler()).await;
     let opening = fixture.opening().await;
     let session = case_text(&opening["session_id"]);
-    let issue = |predecessor| async {
-        fixture
-            .json_with_binding(
-                "POST",
-                "/v2/event-tickets",
-                "writer",
-                session,
-                predecessor,
-                json!({}),
-            )
-            .await
+    let issue = |predecessor: Option<&str>| {
+        let fixture = &fixture;
+        let predecessor = predecessor.map(str::to_owned);
+        async move {
+            fixture
+                .json_with_binding(
+                    "POST",
+                    "/v2/event-tickets",
+                    "writer",
+                    session,
+                    predecessor.as_deref(),
+                    json!({}),
+                )
+                .await
+        }
     };
     let dial = |ticket: String| {
         let fixture = &fixture;
@@ -627,7 +631,7 @@ async fn application_event_ticket_is_single_use_and_replacement_retires_old_sock
     assert_eq!(issue(None).await.0, 409);
 
     old.send(tokio_tungstenite::tungstenite::Message::Text(
-        r#"{"type":"ping","nonce":"client-probe"}"#.into(),
+        r#"{"type":"ping","nonce":"client\u002dprobe"}"#.into(),
     ))
     .await
     .unwrap();
@@ -860,7 +864,21 @@ async fn application_event_rebinding_replaces_sse_and_websocket_in_one_slot() {
         )
         .await;
     let prior = case_text(&prior["subscription_id"]);
-    let mut sse = server.connect().await;
+    let (observed, mut output) = tokio::sync::mpsc::unbounded_channel();
+    *server.state.output_observer.lock().unwrap() = Some(Arc::new(move |authority| {
+        let _ = observed.send(authority);
+    }));
+    let tcp = tokio::net::TcpSocket::new_v4().unwrap();
+    tcp.set_recv_buffer_size(4096).unwrap();
+    let tcp = tcp
+        .connect(([127, 0, 0, 1], server.port).into())
+        .await
+        .unwrap();
+    let mut sse = server
+        .client
+        .connect("localhost".try_into().unwrap(), tcp)
+        .await
+        .unwrap();
     let path = format!("/v1/subscriptions/{prior}/events");
     let headers = HeaderMap::from_iter([
         (
@@ -885,12 +903,28 @@ async fn application_event_rebinding_replaces_sse_and_websocket_in_one_slot() {
         .unwrap()
         .streams
         .clone();
-    let old = streams.binding(Some(prior)).unwrap().binding;
+    let old_stream = streams.binding(Some(prior)).unwrap();
+    let old = &old_stream.binding;
+    let output = timeout(TIMEOUT, output.recv()).await.unwrap().unwrap();
     assert!(old.is_live());
-    assert!(old
-        .events()
-        .push(json!({"type":"event","body":"x".repeat(128 * 1024)}))
-        .is_ok());
+    let payload = json!({"type":"event","body":"x".repeat(256 * 1024)});
+    for _ in 0..32 {
+        if output.has_pending_write() {
+            break;
+        }
+        assert!(old.events().push(payload.clone()).is_ok());
+        timeout(TIMEOUT, async {
+            while old_stream.queued().0 > 0 && !output.has_pending_write() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert!(
+        output.has_pending_write(),
+        "the old SSE writer must be blocked"
+    );
 
     let (code, ticket) = server
         .json_with_binding(
@@ -924,6 +958,13 @@ async fn application_event_rebinding_replaces_sse_and_websocket_in_one_slot() {
         .unwrap();
     let hello: Value = serde_json::from_str(hello.as_str()).unwrap();
     assert!(!old.is_live());
+    timeout(TIMEOUT, async {
+        while output.has_pending_write() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the old write ends without reader progress");
     assert!(old
         .events()
         .push(json!({"type":"event","body":"retired"}))

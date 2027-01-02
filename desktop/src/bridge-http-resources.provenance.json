@@ -9,5 +9,6 @@
     "sha256": "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85"
   },
   "v2Operations": ["v2.tasks.list"],
+  "bridgeV2Operations": ["v2.tasks.list", "v2.threads.messages", "v2.tasks.timeline.live", "v2.agents.status"],
   "scope": "#2213 adds the optional switch that keeps a workspace out of automatic suspension."
 }

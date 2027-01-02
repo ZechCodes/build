@@ -452,6 +452,7 @@ impl FrameHandler {
         connection: Option<crate::store::ReadConnection>,
     ) -> crate::api::v2::Response {
         use crate::api::v2::{Error, Response};
+        let condition = matched.if_none_match;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::timing::synchronous(|| {
                 let _timer = queued.start(matched.operation.id);
@@ -462,6 +463,7 @@ impl FrameHandler {
         .unwrap_or(Err(Error::Internal));
         result
             .and_then(|body| Response::ok(id, body))
+            .map(|response| response.conditional(condition.as_ref()))
             .unwrap_or_else(|error| error.respond(id))
     }
 

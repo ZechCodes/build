@@ -55,6 +55,7 @@ pub(crate) struct ReadService {
     admission: Option<Arc<crate::update::AdmissionGate>>,
     writer: Option<crate::store::StoreWriter>,
     device_ready: bool,
+    task_secret_refs: bool,
 }
 
 impl ReadContext {
@@ -474,6 +475,7 @@ impl AppState {
             admission: self.update_admission(),
             writer: self.store.as_ref().map(crate::store::Store::writer),
             device_ready: self.snapshot_projection_initialized(),
+            task_secret_refs: self.secret_service().is_some(),
         }
     }
 }
@@ -531,7 +533,55 @@ impl ReadService {
         connection: Option<ReadConnection>,
     ) -> Result<Value, crate::api::v2::Error> {
         use crate::api::v2::{Error, Input};
-        let Input::ListTasks(list) = input;
+        let Input::ListTasks(list) = input else {
+            return Err(Error::Internal);
+        };
+        self.v2_task_read(connection, |tasks, read| {
+            let (page, fence) =
+                tasks.v2_list(read, &list, crate::execution::session::DEVICE_PRINCIPAL)?;
+            let page = serde_json::to_value(page).map_err(|_| Error::Internal)?;
+            Ok((page, fence))
+        })
+    }
+
+    pub(crate) fn v2_task_detail(
+        &self,
+        input: crate::api::v2::Input,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::{Error, Input};
+        let Input::GetTask(task_id) = input else {
+            return Err(Error::Internal);
+        };
+        self.v2_task_read(connection, |tasks, read| tasks.v2_detail(read, &task_id))
+    }
+
+    pub(crate) fn v2_task_history(
+        &self,
+        input: crate::api::v2::Input,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::{Error, Input};
+        let Input::TaskHistory(request) = input else {
+            return Err(Error::Internal);
+        };
+        if request.view.include_secret_refs && !self.task_secret_refs {
+            return Err(Error::Forbidden);
+        }
+        self.v2_task_read(connection, |tasks, read| {
+            tasks.v2_history(read, &request, crate::execution::session::DEVICE_PRINCIPAL)
+        })
+    }
+
+    fn v2_task_read(
+        &self,
+        connection: Option<ReadConnection>,
+        project: impl FnOnce(
+            &TaskReadContext,
+            &ReadTransaction<'_>,
+        ) -> Result<(Value, TaskReadFence), crate::api::v2::Error>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::Error;
         let _lease = self
             .admission
             .as_ref()
@@ -543,11 +593,7 @@ impl ReadService {
         }
         let mut connection = connection.ok_or(Error::Unavailable)?;
         let (page, fence) = connection
-            .read(|read| {
-                context
-                    .tasks
-                    .v2_list(read, &list, crate::execution::session::DEVICE_PRINCIPAL)
-            })
+            .read(|read| project(&context.tasks, read))
             .map_err(Error::store)??;
         let current = self.context.load_full().ok_or(Error::Unavailable)?;
         if current.deleting_project {
@@ -557,7 +603,7 @@ impl ReadService {
             .tasks
             .validate_fence(&fence)
             .map_err(|_| Error::NotFound)?;
-        serde_json::to_value(page).map_err(|_| Error::Internal)
+        Ok(page)
     }
 
     fn read(

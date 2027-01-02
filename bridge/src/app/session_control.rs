@@ -440,7 +440,8 @@ impl Lane {
             && self.services.store.is_some()
         {
             if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
-                capabilities.extend([json!(v2), json!(crate::api::v2::TASK_LIST_CAPABILITY)]);
+                capabilities.push(json!(v2));
+                capabilities.extend(crate::api::v2::operations().map(|op| json!(op.id)));
             }
         }
         self.services

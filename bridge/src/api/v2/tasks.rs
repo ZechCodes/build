@@ -1,19 +1,154 @@
 //! Task collection contract. Repeated values are canonicalized as a set.
 
-use super::{Error, Execution, Input, Operation, Query, TASK_LIST_CAPABILITY};
+use super::{
+    Error, Execution, Input, Operation, Query, TASK_COMMENTS_CAPABILITY, TASK_DETAIL_CAPABILITY,
+    TASK_LIST_CAPABILITY, TASK_TIMELINE_CAPABILITY,
+};
+use crate::store::sync::{TASK_TIMELINE_DEFAULT_LIMIT, TASK_TIMELINE_MAX_LIMIT};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub(super) const OPERATIONS: &[Operation] = &[Operation {
-    id: TASK_LIST_CAPABILITY,
-    method: "GET",
-    path: "/v2/projects/{project}/tasks",
-    scope: "bridge:read",
-    execution: Execution::SqlRead,
-    response_max_bytes: 1_048_576,
-    parse: ListTasks::parse,
-    handle: crate::app::read_context::ReadService::v2_task_list,
-}];
+pub(super) const OPERATIONS: &[Operation] = &[
+    Operation {
+        id: TASK_LIST_CAPABILITY,
+        method: "GET",
+        path: "/v2/projects/{project}/tasks",
+        scope: "bridge:read",
+        execution: Execution::SqlRead,
+        response_max_bytes: 1_048_576,
+        parse: ListTasks::parse,
+        handle: crate::app::read_context::ReadService::v2_task_list,
+    },
+    Operation {
+        id: TASK_DETAIL_CAPABILITY,
+        method: "GET",
+        path: "/v2/tasks/{task}",
+        scope: "bridge:read",
+        execution: Execution::SqlRead,
+        response_max_bytes: 1_048_576,
+        parse: task_detail,
+        handle: crate::app::read_context::ReadService::v2_task_detail,
+    },
+    Operation {
+        id: TASK_TIMELINE_CAPABILITY,
+        method: "GET",
+        path: "/v2/tasks/{task}/timeline",
+        scope: "bridge:read",
+        execution: Execution::SqlRead,
+        response_max_bytes: 1_048_576,
+        parse: task_timeline,
+        handle: crate::app::read_context::ReadService::v2_task_history,
+    },
+    Operation {
+        id: TASK_COMMENTS_CAPABILITY,
+        method: "GET",
+        path: "/v2/tasks/{task}/comments",
+        scope: "bridge:read",
+        execution: Execution::SqlRead,
+        response_max_bytes: 1_048_576,
+        parse: task_comments,
+        handle: crate::app::read_context::ReadService::v2_task_history,
+    },
+];
+
+fn task_detail(path: BTreeMap<&'static str, String>, query: Query) -> Result<Input, Error> {
+    query.check_empty()?;
+    Ok(Input::GetTask(task_id(path)?))
+}
+
+fn task_id(mut path: BTreeMap<&'static str, String>) -> Result<String, Error> {
+    id(path.remove("task").ok_or(Error::InvalidTarget)?).map_err(|_| Error::InvalidTarget)
+}
+
+fn task_timeline(path: BTreeMap<&'static str, String>, query: Query) -> Result<Input, Error> {
+    TaskHistory::parse(task_id(path)?, query, HistoryCollection::Timeline)
+}
+
+fn task_comments(path: BTreeMap<&'static str, String>, query: Query) -> Result<Input, Error> {
+    TaskHistory::parse(task_id(path)?, query, HistoryCollection::Comments)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum HistoryCollection {
+    Timeline,
+    Comments,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct HistoryView {
+    pub collection: HistoryCollection,
+    pub include_task: bool,
+    pub include_secret_refs: bool,
+}
+
+pub(crate) enum HistoryStart {
+    Newest,
+    After(String),
+    Anchor(String),
+    Cursor(String),
+}
+
+pub(crate) struct TaskHistory {
+    pub task: String,
+    pub view: HistoryView,
+    pub start: HistoryStart,
+    pub limit: usize,
+}
+
+impl TaskHistory {
+    fn parse(
+        task: String,
+        mut query: Query,
+        collection: HistoryCollection,
+    ) -> Result<Input, Error> {
+        let mut view = HistoryView {
+            collection,
+            include_task: false,
+            include_secret_refs: false,
+        };
+        if let Some(fields) = query.one("include")? {
+            for field in fields.split(',') {
+                match field {
+                    "task" if collection == HistoryCollection::Timeline && !view.include_task => {
+                        view.include_task = true;
+                    }
+                    "secret_refs" if !view.include_secret_refs => view.include_secret_refs = true,
+                    _ => return Err(Error::InvalidQuery),
+                }
+            }
+        }
+        let start = match (
+            query.one("after")?,
+            query.one("anchor")?,
+            query.one("cursor")?,
+        ) {
+            (None, None, None) => HistoryStart::Newest,
+            (Some(after), None, None) => HistoryStart::After(id(after)?),
+            (None, Some(anchor), None) => HistoryStart::Anchor(id(anchor)?),
+            (None, None, Some(cursor)) if cursor.len() <= 2048 => HistoryStart::Cursor(cursor),
+            (None, None, Some(_)) => return Err(Error::InvalidCursor),
+            _ => return Err(Error::InvalidQuery),
+        };
+        let limit = query
+            .one("limit")?
+            .map(|limit| {
+                limit
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|limit| (1..=TASK_TIMELINE_MAX_LIMIT).contains(limit))
+                    .ok_or(Error::InvalidQuery)
+            })
+            .transpose()?
+            .unwrap_or(TASK_TIMELINE_DEFAULT_LIMIT);
+        query.check_empty()?;
+        Ok(Input::TaskHistory(Self {
+            task,
+            view,
+            start,
+            limit,
+        }))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

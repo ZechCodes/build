@@ -67,7 +67,7 @@ fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
         return Err(Error::InvalidRequest);
     }
     let mut matched = super::match_request(&meta.method, &meta.path)?;
-    matched.priority = super::request_priority(&meta.headers.0)?;
+    matched.read_headers(&meta.headers.0)?;
     validate_body(matched.operation.method, body.len())?;
     Ok(matched)
 }
@@ -122,7 +122,11 @@ pub(crate) async fn accept_with_scope(
 }
 
 pub(crate) fn output(wire_id: &str, response: Response) -> Value {
-    let body = response.body.to_string();
+    let body = if response.has_body() {
+        response.body.to_string()
+    } else {
+        String::new()
+    };
     let meta =
         json!({"status":response.status.as_u16(),"headers":response.headers,"length":body.len()});
     json!({"id": wire_id, "resource": format!("{meta}\n{body}")})

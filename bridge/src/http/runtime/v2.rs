@@ -41,7 +41,7 @@ async fn execute(
         return Err(Error::InvalidTarget);
     }
     let mut matched = v2::match_request(request.method().as_str(), target)?;
-    matched.priority = v2::request_priority(request.headers())?;
+    matched.read_headers(request.headers())?;
     authority
         .ensure_scope(matched.operation.scope)
         .map_err(auth_error)?;
@@ -158,8 +158,11 @@ fn fenced(
     if !context.is_live() {
         return Err(Error::Unauthorized);
     }
-    let bytes =
-        super::super::body::encode_json(&response.body, max_bytes).map_err(|_| Error::Internal)?;
+    let bytes = if response.has_body() {
+        super::super::body::encode_json(&response.body, max_bytes).map_err(|_| Error::Internal)?
+    } else {
+        Vec::new()
+    };
     let cancellation = context.cancellation();
     let authorization = context.authorization();
     let ticket = output.bind(

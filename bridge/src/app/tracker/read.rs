@@ -393,6 +393,20 @@ impl TaskReadContext {
         ))
     }
 
+    pub(super) fn v2_member_scope(
+        &self,
+        read: &crate::store::ReadTransaction<'_>,
+        task_id: &str,
+    ) -> Result<TaskReadFence, crate::api::v2::Error> {
+        use crate::api::v2::Error;
+        let (path, _) = read
+            .task_project_authority(task_id)
+            .map_err(Error::store)?
+            .ok_or(Error::NotFound)?;
+        let project = self.project_ids.get(&path).ok_or(Error::NotFound)?;
+        self.v2_project_scope(read, project).map(|(_, fence)| fence)
+    }
+
     pub(in crate::app) fn has_project(&self, project_id: &str) -> bool {
         self.project_paths.contains_key(project_id)
     }

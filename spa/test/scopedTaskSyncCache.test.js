@@ -63,6 +63,25 @@ it("publishes a complete snapshot membership and its opaque cursor together", as
   expect((await raw(summaries.summaryAddress(place, "task-1"))).task.id).toBe("task-1");
 });
 
+it("applies summary coverage once per snapshot row while retaining stale detail", async () => {
+  const tracker = await import("../src/core/trackerCache.js");
+  const detail = tracker.taskAddress(deviceId, projectId, "task-1");
+  await cache.writeCached(detail, { task: task("task-1", { body: "Cached body" }), timeline: [] });
+
+  const authority = await import("../src/core/taskContentAuthority.js");
+  const observe = vi.spyOn(authority, "observeTaskContent");
+  try {
+    const writer = create();
+    expect(await publish(writer, [record("task-1"), record("task-2")], { snapshot: true })).toBe(true);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(await raw(detail)).toMatchObject({ task: { body: "Cached body" }, stale: true });
+    expect(await raw(tracker.taskAddress(deviceId, projectId, "task-2"))).toBeUndefined();
+    expect(await ids()).toEqual(["task-2", "task-1"]);
+  } finally {
+    observe.mockRestore();
+  }
+});
+
 it("rolls back rows and membership when cursor persistence fails; reread applies once", async () => {
   const writer = create();
   await publish(writer, [record("task-1")], { snapshot: true });

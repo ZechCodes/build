@@ -25,7 +25,13 @@ fn repo_with_origin(root: &Path, files: usize) -> PathBuf {
         commit(&upstream);
     }
     git(root, &["clone", "--quiet", "repo", "source"]);
-    root.join("source")
+    let source = root.join("source");
+    git(&source, &["config", "--local", "user.name", "Fixture"]);
+    git(
+        &source,
+        &["config", "--local", "user.email", "fixture@example.test"],
+    );
+    source
 }
 
 fn commit(path: &Path) {

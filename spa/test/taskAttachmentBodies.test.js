@@ -6,6 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { base64OfBytes } from "../src/core/base64.js";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 
+vi.mock("../src/core/deviceContexts.js", async (importOriginal) => ({
+  ...await importOriginal(),
+  contextFor: vi.fn(),
+}));
+
 let bodies, localCache, thresholds;
 
 const b64 = (text) => btoa(text);
@@ -61,6 +66,27 @@ describe("reading attachment byte pages", () => {
 });
 
 describe("a task page's attachment bodies", () => {
+  it("reads the first part of a large task document from its asset stream", async () => {
+    const { contextFor } = await import("../src/core/deviceContexts.js");
+    const signal = new AbortController().signal;
+    const bytes = new Uint8Array([97, 98, 99]);
+    const open = vi.fn(async () => ({
+      mime: "application/octet-stream", size: 2_097_152, length: bytes.length,
+      stream: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }),
+    }));
+    vi.mocked(contextFor).mockReturnValueOnce({ session: { assets: { open } } });
+    const call = vi.fn(() => { throw new Error("unexpected attachment RPC"); });
+    const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    try {
+      const body = await loader.load("/store/long.txt", { firstPart: true, signal });
+      expect(open).toHaveBeenCalledWith({ kind: "task_attachment", task_id: "task-1", path: "/store/long.txt" },
+        { range: { start: 0, end: 1_048_576 }, signal });
+      expect(body).toMatchObject({ pages: ["YWJj"], size: 2_097_152, partial: true });
+      expect(call).not.toHaveBeenCalled();
+      expect(await localCache.readCached(address("/store/long.txt"))).toBeUndefined();
+    } finally { loader.dispose(); }
+  });
+
   it("returns distinct byte pages and gives every range background priority", async () => {
     const whole = "0123456789";
     const call = vi.fn(async (_method, params) => {

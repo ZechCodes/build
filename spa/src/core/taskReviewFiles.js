@@ -1,8 +1,10 @@
 // The task review's read-only Files browser. Git reads come from the saved
 // head; plain folders are expressly live and use the saved directory's ID.
 import "./taskReviewFiles.css";
-import { cacheFileBody } from "./cacheLifetime.js";
+import { assetOpener, fileAsset } from "./assetStream.js";
+import { cacheFileBody, FILE_MAX_BYTES } from "./cacheLifetime.js";
 import { pageFromAnswer } from "./bodyPages.js";
+import { fileAssetPage } from "./fileAssetPages.js";
 import { mountFileTree } from "./fileTree.js";
 import { chooseFilePushKind, directoryPageParams, fileTouchedByHint, normalizedDirectoryHint } from "./directoryPages.js";
 import { directoryWatchSpec } from "./directoryWatcher.js";
@@ -104,6 +106,8 @@ export function mountTaskReviewFiles(host, options) {
   let selected = null;
   let fileSerial = 0;
   let fileRead = 0;
+  let selection = new AbortController();
+  let refresh = new AbortController();
   let unwatchFile = null;
   let paged = null;
   let selectedAnchor = anchor;
@@ -181,9 +185,23 @@ export function mountTaskReviewFiles(host, options) {
       ? callRpc("fs.read", liveParams(workspaceId, directory, name, range))
       : callRpc("tasks.review.diff", readParams(taskId, snapshot, directory, "blob", name, range));
   };
-  const pageReader = (name, mime) => async (offset, bytes) => {
-    const raw = isMediaPath(name) && fileBodyReading(mime) === "media";
+  const openLiveAsset = (name) => live && !sourceUnavailable
+    ? assetOpener(deviceId, fileAsset(liveParams(workspaceId, directory, name), name))
+    : null;
+  const pageReader = (name, file, signal, open = openLiveAsset(name)) => async (offset, bytes) => {
+    if (open) return fileAssetPage(open, { offset, bytes, version: file.of, signal });
+    const raw = isMediaPath(name) && fileBodyReading(file.mime) === "media";
     return pageFromAnswer(await readFile(name, { offset, bytes, ...(raw ? { raw: true } : {}) }), "content_b64");
+  };
+  const readFileStart = async (name, open, signal) => {
+    if (!open) return readFile(name);
+    // Keep preview MIME and file identity from fs.read. Large bodies and
+    // continuations use the independently authorized binary lane.
+    const { range, ...file } = await readFile(name, { offset: 0, bytes: 4096 });
+    if (!(range?.end < file.size)) return file;
+    if (file.size > FILE_MAX_BYTES) return { ...file, paged: true, of: range.version };
+    const page = await fileAssetPage(open, { offset: 0, bytes: file.size, version: range.version, signal });
+    return { ...file, content_b64: page.body };
   };
 
   const anchoredRow = () => {
@@ -247,7 +265,7 @@ export function mountTaskReviewFiles(host, options) {
     const body = preview.querySelector(".trf-paged");
     paged = mountPagedFile(body, {
       head: address(fileKind(live), name), file,
-      readPage: pageReader(name, file.mime),
+      readPage: pageReader(name, file, selection.signal),
       restart: () => void refreshFile(name),
       painter: pagedPainter(name, file, showSource, () => retryPicture(name)),
       onPaint: paintLineMetadata,
@@ -280,24 +298,28 @@ export function mountTaskReviewFiles(host, options) {
     return record;
   };
 
-  const readFileIntoCache = async (name, current) => {
+  const readFileIntoCache = async (name, current, signal) => {
     const head = address(fileKind(live), name);
     const previous = await readCached(head);
     if (!current()) return;
-    const file = await readFile(name);
+    const open = openLiveAsset(name);
+    const file = await readFileStart(name, open, signal);
     if (!current()) return;
     const written = recordWriteOf(previous);
     await cacheFileBody({ deviceId, entityId: projectId, kind: head.kind, path: head.sub, file,
-      written, still: current, readPage: pageReader(name, file.mime) });
+      written, still: current, readPage: pageReader(name, file, signal, open) });
   };
   const refreshFile = async (name, active = () => true) => {
     if (disposed || selected !== name || !active()) return;
     const serial = fileSerial;
     const read = ++fileRead;
+    refresh.abort();
+    refresh = new AbortController();
+    const signal = AbortSignal.any([selection.signal, refresh.signal]);
     const current = () => !disposed && fileSerial === serial && fileRead === read && active();
     try {
       // The saved blob can still fill its own snapshot key after navigation.
-      await readFileIntoCache(name, live ? current : active);
+      await readFileIntoCache(name, live ? current : active, signal);
       if (!current()) return;
       setFileFailure(name, "");
       await paintHeldFile(name, serial);
@@ -320,6 +342,8 @@ export function mountTaskReviewFiles(host, options) {
   };
   const showFile = (name) => {
     if (!acceptTabSelection(name)) return;
+    selection.abort();
+    selection = new AbortController();
     keepReadingPlace(() => {
       selected = name;
       onSelectPath?.(name || "");
@@ -487,6 +511,7 @@ export function mountTaskReviewFiles(host, options) {
     },
     dispose() {
       disposed = true;
+      selection.abort();
       liveBinding++;
       selectionGeneration++;
       fileSerial += 1;

@@ -60,6 +60,7 @@ pub struct FrameHandler {
     session_control: Option<Arc<SessionControl>>,
     output_cleanup: Arc<dyn Fn() -> Option<Duration> + Send + Sync>,
     pub(crate) sql: Option<SqlHandler>,
+    v2_reads: Option<crate::app::read_context::ReadService>,
     pub(crate) observations: Option<ObservationHandler>,
     pub(crate) assets: Option<Arc<AssetOpen>>,
     pub(crate) read_executors: Arc<OnceLock<super::sql::ReadExecutors>>,
@@ -189,6 +190,7 @@ impl FrameHandler {
             #[cfg(test)]
             session_end: Arc::new(|_| {}),
             sql: None,
+            v2_reads: None,
             observations: None,
             assets: None,
             read_executors: Arc::new(OnceLock::new()),
@@ -431,6 +433,36 @@ impl FrameHandler {
                 })
             }
         }
+    }
+
+    pub(crate) fn with_v2_reads(mut self, reads: crate::app::read_context::ReadService) -> Self {
+        self.v2_reads = Some(reads);
+        self
+    }
+
+    pub(crate) fn offers_v2(&self) -> bool {
+        self.v2_reads.is_some() && self.sql.as_ref().is_some_and(|sql| sql.pool.is_some())
+    }
+
+    pub(crate) fn run_v2(
+        &self,
+        queued: QueuedFrame,
+        matched: crate::api::v2::Matched,
+        id: &crate::api::v2::RequestId,
+        connection: Option<crate::store::ReadConnection>,
+    ) -> crate::api::v2::Response {
+        use crate::api::v2::{Error, Response};
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::timing::synchronous(|| {
+                let _timer = queued.start(matched.operation.id);
+                let reads = self.v2_reads.as_ref().ok_or(Error::Unavailable)?;
+                (matched.operation.handle)(reads, matched.input, connection)
+            })
+        }))
+        .unwrap_or(Err(Error::Internal));
+        result
+            .and_then(|body| Response::ok(id, body))
+            .unwrap_or_else(|error| error.respond(id))
     }
 
     pub(crate) fn run_sql(
@@ -841,6 +873,22 @@ impl Dispatcher {
 
     pub(crate) fn schedule_output_cleanup(&self) {
         let _ = self.output_cleanup.send(());
+    }
+
+    pub(super) async fn dispatch_v2(
+        &self,
+        sender: SessionSender,
+        job: super::sql::V2Job,
+        arrived: WaitTimer,
+    ) {
+        match job.matched.operation.execution {
+            crate::api::v2::Execution::SqlRead => {
+                self.sql
+                    .get_or_init(|| super::sql::ReadDispatcher::new(self.handler.clone()))
+                    .dispatch_v2(sender, job, arrived)
+                    .await
+            }
+        }
     }
 
     async fn dispatch_sql(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {

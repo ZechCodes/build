@@ -145,3 +145,58 @@ async fn a_range_that_ends_before_it_starts_is_refused() {
         assert_eq!(reply["error_code"], "invalid_params", "{resource}: {reply}");
     }
 }
+
+#[tokio::test]
+async fn v2_task_list_uses_verified_opening_and_typed_errors() {
+    let fixture = Fixture::new().await;
+    let target = format!("/v2/projects/{}/tasks", fixture.project);
+    let (status, body) = resource_json(&fixture.app, "GET", &target, &fixture.session, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["items"], json!([]));
+    assert_eq!(body["next_cursor"], Value::Null);
+    for (session, target, request_body, code, expected) in [
+        (
+            "wrong",
+            target.clone(),
+            None,
+            "unauthorized",
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            &*fixture.session,
+            format!("{target}?limit=1&limit=2"),
+            None,
+            "invalid_query",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            &*fixture.session,
+            format!("{target}?cursor=other"),
+            None,
+            "invalid_cursor",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            &*fixture.session,
+            "/v2/projects/absent/tasks".into(),
+            None,
+            "not_found",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            &*fixture.session,
+            target.clone(),
+            Some(json!({})),
+            "invalid_request",
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, body) =
+            resource_json(&fixture.app, "GET", target, session, request_body).await;
+        assert_eq!(status, expected, "{body}");
+        assert_eq!(body["code"], code);
+        assert_eq!(body["status"], expected.as_u16());
+        assert_eq!(body["retryable"], false);
+        assert!(body["request_id"].is_string());
+    }
+}

@@ -113,6 +113,13 @@ struct Job {
     sender: SessionSender,
     frame: Frame,
     queued: QueuedFrame,
+    v2: Option<V2Job>,
+}
+
+pub(super) struct V2Job {
+    pub matched: crate::api::v2::Matched,
+    pub id: crate::api::v2::RequestId,
+    pub complete: Box<dyn FnOnce(crate::api::v2::Response) + Send>,
 }
 
 #[derive(Default)]
@@ -161,12 +168,35 @@ impl ReadDispatcher {
     }
 
     pub(super) async fn dispatch(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {
-        let queue = match &self.queue {
-            ReadQueue::Sql(queue) => queue,
-            ReadQueue::Observation(queue) => {
-                queue.dispatch(&self.handler, sender, frame, arrived).await;
-                return;
-            }
+        if let ReadQueue::Observation(queue) = &self.queue {
+            queue.dispatch(&self.handler, sender, frame, arrived).await;
+            return;
+        }
+        self.dispatch_sql_job(sender, frame, arrived, None).await;
+    }
+
+    pub(super) async fn dispatch_v2(&self, sender: SessionSender, job: V2Job, arrived: WaitTimer) {
+        let frame = Frame {
+            session_id: sender.session_id().into(),
+            message_id: sender.request_order().to_string(),
+            frame_type: "data".into(),
+            sender: "client".into(),
+            created_at: String::new(),
+            payload: json!({"id": job.id.as_str(), "method": job.matched.operation.id}),
+        };
+        self.dispatch_sql_job(sender, frame, arrived, Some(job))
+            .await;
+    }
+
+    async fn dispatch_sql_job(
+        &self,
+        sender: SessionSender,
+        frame: Frame,
+        arrived: WaitTimer,
+        v2: Option<V2Job>,
+    ) {
+        let ReadQueue::Sql(queue) = &self.queue else {
+            unreachable!("SQL requests require the SQL queue");
         };
         let priority = match frame.payload["priority"].as_str() {
             Some("background") => Priority::Background,
@@ -178,6 +208,7 @@ impl ReadDispatcher {
             sender,
             frame,
             queued: self.handler.clock.queued_since(priority, arrived),
+            v2,
         });
         loop {
             let changed = queue.changed.notified();
@@ -409,7 +440,9 @@ impl Work {
     }
 
     fn matches(&self, job: &Job) -> bool {
-        self.job.frame.payload["method"] != "writes.subscribe"
+        self.job.v2.is_none()
+            && job.v2.is_none()
+            && self.job.frame.payload["method"] != "writes.subscribe"
             && self.job.frame.payload["method"] == job.frame.payload["method"]
             && self.job.frame.payload.get("params") == job.frame.payload.get("params")
     }
@@ -422,7 +455,16 @@ impl Work {
         self.job.frame = job.frame;
     }
 
-    fn run(self, handler: &FrameHandler, connection: Option<ReadConnection>) {
+    fn run(mut self, handler: &FrameHandler, connection: Option<ReadConnection>) {
+        if let Some(job) = self.job.v2.take() {
+            if self.job.sender.read_is_live() {
+                let response = handler.run_v2(self.job.queued, job.matched, &job.id, connection);
+                if self.job.sender.read_is_live() {
+                    (job.complete)(response);
+                }
+            }
+            return;
+        }
         self.run_on(handler, connection, ReadLane::Sql);
     }
 
@@ -755,6 +797,7 @@ mod queue_wakeup_tests {
                 sender: sender.clone(),
                 frame,
                 queued: crate::timing::FrameClock::new().queued(),
+                v2: None,
             });
             assert!(queue.admit(&mut job, &mut None));
         }
@@ -782,6 +825,7 @@ mod queue_wakeup_tests {
             sender: SessionSender::detached("s"),
             frame,
             queued: crate::timing::FrameClock::new().queued(),
+            v2: None,
         });
         let mut admitted_at = None;
         assert!(queue.admit(&mut job, &mut admitted_at));

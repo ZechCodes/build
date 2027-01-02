@@ -23,6 +23,7 @@ fn enqueue(
         sender: sender.clone(),
         frame,
         queued: crate::timing::FrameClock::new().queued(),
+        v2: None,
     });
     let mut admitted = None;
     queue.admit(&mut job, &mut admitted)

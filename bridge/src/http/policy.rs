@@ -80,6 +80,7 @@ impl HttpPolicy {
             .allow_headers(REQUEST_HEADERS.map(HeaderName::from_static))
             .expose_headers([
                 HeaderName::from_static("x-request-id"),
+                HeaderName::from_static("x-build-request-id"),
                 header::LOCATION,
                 header::RETRY_AFTER,
                 header::ETAG,

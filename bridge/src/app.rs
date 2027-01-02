@@ -39,7 +39,7 @@ mod project_details;
 mod project_library;
 mod projects;
 mod push_keys;
-mod read_context;
+pub(crate) mod read_context;
 mod read_view;
 mod rift_install;
 mod rpc;

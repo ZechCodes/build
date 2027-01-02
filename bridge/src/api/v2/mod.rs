@@ -1,0 +1,74 @@
+//! Transport-independent REST operations. Adapters authenticate an Opening
+//! before using the matched declaration to admit application work.
+
+mod error;
+mod request;
+mod route;
+pub(crate) mod tasks;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use error::{Error, RequestId, Response};
+pub(crate) use request::{request_id, validate_body, validate_headers};
+use route::{match_path, Query};
+use std::collections::BTreeMap;
+
+pub(crate) const TASK_LIST_CAPABILITY: &str = "v2.tasks.list";
+pub(crate) const REQUEST_FRAMING_CAPABILITY: &str = "v2.request";
+pub(crate) const MAX_TARGET_BYTES: usize = 8192;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Execution {
+    SqlRead,
+}
+
+pub(crate) enum Input {
+    ListTasks(tasks::ListTasks),
+}
+
+type Handler = fn(
+    &crate::app::read_context::ReadService,
+    Input,
+    Option<crate::store::ReadConnection>,
+) -> Result<serde_json::Value, Error>;
+
+pub(crate) struct Operation {
+    pub id: &'static str,
+    pub method: &'static str,
+    pub path: &'static str,
+    pub scope: &'static str,
+    pub execution: Execution,
+    pub response_max_bytes: usize,
+    pub handle: Handler,
+    pub parse: fn(BTreeMap<&'static str, String>, Query) -> Result<Input, Error>,
+}
+
+const FAMILIES: &[&[Operation]] = &[tasks::OPERATIONS];
+
+pub(crate) fn operations() -> impl Iterator<Item = &'static Operation> {
+    FAMILIES.iter().flat_map(|family| family.iter())
+}
+
+pub(crate) struct Matched {
+    pub operation: &'static Operation,
+    pub input: Input,
+}
+
+pub(crate) fn match_request(method: &str, target: &str) -> Result<Matched, Error> {
+    let (path, query) = route::split_target(target)?;
+    let mut allowed = Vec::new();
+    for operation in operations() {
+        let Some(fields) = match_path(operation.path, &path) else {
+            continue;
+        };
+        if operation.method == method {
+            let input = (operation.parse)(fields, Query::parse(query)?)?;
+            return Ok(Matched { operation, input });
+        }
+        allowed.push(operation.method);
+    }
+    if allowed.is_empty() {
+        return Err(Error::NotFound);
+    }
+    Err(Error::MethodNotAllowed(allowed))
+}

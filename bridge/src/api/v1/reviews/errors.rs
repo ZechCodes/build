@@ -138,6 +138,12 @@ fn service_code(message: &str) -> &str {
 }
 
 const REFUSALS: &[(&str, &str, &str)] = &[
+    ("Workspace is suspended", "conflict", "workspace_suspended"),
+    (
+        "partway through suspending or resuming",
+        "conflict",
+        "source_checkout_changing",
+    ),
     (
         "dedicated review branch already exists",
         "conflict",

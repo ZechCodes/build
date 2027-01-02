@@ -1195,6 +1195,24 @@ pub(crate) fn branch_protected(source: &Path, branch: &str) -> bool {
         .is_some_and(|repo| guard_path(&repo, branch).symlink_metadata().is_ok())
 }
 
+/// Mark `branch` as a suspended workspace's, as suspending one does.
+#[cfg(test)]
+pub(crate) fn protect_branch_for_test(source: &Path, branch: &str) {
+    let repo = Repository::open(source).unwrap();
+    std::fs::create_dir(guard_path(&repo, branch)).unwrap();
+}
+
+/// A suspended workspace resumes only at the tip it recorded, so a merge may
+/// not move a branch it needs.
+pub(crate) fn refuse_protected_merge(source: &Path, branch: &str) -> Result<()> {
+    if branch_protected(source, branch) {
+        return Err(format!(
+            "A suspended workspace needs branch {branch}. Resume the workspace before merging into the branch."
+        ));
+    }
+    Ok(())
+}
+
 fn command(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     command_os(dir, &args.iter().map(OsStr::new).collect::<Vec<_>>())
 }

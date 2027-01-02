@@ -374,6 +374,29 @@ fn merge_into_base_refuses_a_primary_checkout_on_another_branch() {
 }
 
 #[test]
+fn merge_into_base_refuses_a_base_a_suspended_workspace_needs() {
+    let (dir, repo) = init_repo();
+    let mgr = manager(&dir, &repo);
+    let wt = mgr
+        .create("mergeable", "main", Isolation::Worktree)
+        .unwrap()
+        .worktree;
+    commit_file(&wt.path, "landed");
+    crate::workspace::suspension::protect_branch_for_test(&repo, "main");
+
+    let refused = mgr
+        .merge_into_base(&wt.path, &wt.recorded_branch, "main")
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        refused.contains("A suspended workspace needs branch main"),
+        "{refused}"
+    );
+    assert!(!repo.join("landed.txt").exists());
+}
+
+#[test]
 fn discovery_orders_future_commits_by_timestamp_even_when_both_ages_clamp_to_zero() {
     let (dir, repo) = init_repo();
     for (name, stamp) in [("a", "2090-01-01T00:00:00Z"), ("b", "2091-01-01T00:00:00Z")] {

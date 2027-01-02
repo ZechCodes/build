@@ -21,6 +21,7 @@ mod pull_requests;
 mod reopen_version;
 mod revision_dispatch;
 mod summaries;
+mod suspended_siblings;
 mod verdict_delivery;
 mod verdict_loop;
 mod wire_actions;

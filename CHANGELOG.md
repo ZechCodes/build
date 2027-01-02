@@ -6,6 +6,11 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+- A suspended workspace no longer blocks reviews of other workspaces in the
+  same project. Merging into a branch it needs is refused until you resume it.
+
 ## [0.2.18] - 2027-01-02
 
 Wire 3.96.0.

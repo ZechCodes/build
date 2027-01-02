@@ -21,6 +21,8 @@ enum PublicationRequest {
     Update(BaseRequest),
 }
 
+const UNAVAILABLE: &str = "unavailable: original review workspace is unavailable";
+
 struct PublicationJob {
     publication: ReviewPublicationGuard,
     store: Store,
@@ -224,12 +226,15 @@ impl AppState {
             .filter(|workspace| {
                 workspace.project_id == project_id
                     && workspace.managed
-                    && workspace.status == WorkspaceStatus::Ready
                     && workspace.archived_at.is_none()
             })
-            .ok_or_else(|| "unavailable: original review workspace is unavailable".to_owned())?
+            .ok_or(UNAVAILABLE)?
             .clone();
+        // A suspended workspace is not Ready, and its refusal says what to do.
         self.refuse_writers_while_reserved(&workspace.root)?;
+        if workspace.status != WorkspaceStatus::Ready {
+            return Err(UNAVAILABLE.into());
+        }
         let sources = self.sources_for(&project_id)?;
         for binding in &review.bindings {
             let directory = workspace

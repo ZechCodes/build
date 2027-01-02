@@ -17,6 +17,7 @@ export function projectGeneralHtml(project, state, rename) {
     ${projectNameHtml(project, state.support?.projectRename === true, rename.pending)}
     <p role="status" class="warn">${esc(rename.conflict(project) || "")}</p>
     <div class="adderr" id="psrenameerr" role="alert">${esc(rename.error)}</div>
+    <div data-settings-icon></div>
     <dl>
       ${environmentHtml(project, state.environments)}
       <div><dt>Device</dt><dd>${esc(label)}</dd></div>

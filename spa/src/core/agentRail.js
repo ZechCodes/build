@@ -27,7 +27,7 @@ import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
 
 import { setAttr, setData } from "../dom.js";
 import { AGENT_CAPABILITIES, AGENT_ROLES, modelForRole } from "./agentRoles.js";
-import { wireReaderMotion } from "./paintKeepingPlace.js";
+import { whenReaderSettles, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
@@ -90,7 +90,7 @@ import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
 import { composerHtml, mountComposerModelMenu } from "./composer.js";
 import { catalogForProvider, creatableCatalog, effortLevels, effortSupported, matchCatalogModel } from "./modelPicker.js";
 import { markSeen } from "./inboxView.js";
-import { agentReadCursor, createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
+import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProgress, unreadPageCursor } from "./chatReadReporter.js";
 import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
@@ -176,7 +176,8 @@ import {
   wireThreadArrivals,
 } from "./thread.js";
 import { createActivityRuns } from "./activityRuns.js";
-import { createUnreadMarker } from "./unreadAnchor.js";
+import { mountChatUnreadPill } from "./newMessagesPill.js";
+import { createUnreadMarker, isAgentMessage } from "./unreadAnchor.js";
 import { wireExpansionReveal } from "./revealExpanded.js";
 import { digestCovering, lastRunBoundary, runDigestToFetch } from "./activityDigest.js";
 import { timedPaint } from "./paintTiming.js";
@@ -208,7 +209,7 @@ import { surfaceSessionGeneration } from "./surfacesCache.js";
 import { groupedMenuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { mountAgentTab } from "./surfaceTabs.js";
 import { projectBadgeAt, projectBadgeSignature } from "./environmentIdentity.js";
-import { harnessIconHtml } from "./harnessIcon.js";
+import { agentIconHtml, harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
 import { createWatchToggle } from "./watchToggle.js";
 import {
@@ -237,6 +238,8 @@ import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { ICON_AGENT, ICON_ELLIPSIS } from "./icons.js";
 import { newIcon } from "./newIcon.js";
+import { canRenameAgent, openAgentEditor } from "./editAgent.js";
+import { onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
@@ -281,6 +284,7 @@ const HEAD_MENUS_SELECTOR = "[data-chat-head-menus]";
 const SURFACE_MENU_LABEL = "⋯";
 /// The …'s conversation verbs, by the id their rows carry.
 const SECRETS_OPTION = "conversation:secrets";
+const RENAME_OPTION = "conversation:rename";
 const CLEAR_OPTION = "conversation:clear";
 const SURFACE_MENU_TITLE = "Conversation menu";
 const AGENT_NOT_YET_BORN = "ghost";
@@ -660,9 +664,10 @@ const bubbleCountHtml = (bubble) => attentionHtml(bubble, {
  *  and the bubble that adds an agent wears the agent's icon with a plus. */
 const bubbleFaceHtml = (bubble) => {
   if (bubble.type === "add") return newIcon(ICON_AGENT);
+  const icon = bubble.icon ? agentIconHtml(bubble.icon, "empty") : "";
   const count = bubbleCountHtml(bubble);
-  if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
-  return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
+  if (bubble.pattern) return `${icon}<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
+  return `${icon}<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
 };
 
 const bubbleClasses = (bubble) => {
@@ -851,6 +856,7 @@ export function panelHeadHtml(who, _mode, given = {}) {
     ...head.place,
     name: who,
     heading: head.heading,
+    agentId: head.agentId,
     provider: head.provider,
     isProjectAgent: head.isProjectAgent,
     projectBadge: head.projectBadge,
@@ -1340,6 +1346,10 @@ function mountRailOnContext(host, context, swap) {
   };
   const unwatchResetSupport = subscribeCache(resetSupportAddress, () => void readResetSupport());
   void readResetSupport();
+  const unwatchMethods = onDeviceMethodSupportChanged((deviceId) => {
+    if (deviceId === context.deviceId) paintSurfaceMenu();
+  });
+  void readDeviceMethodSupport(context.deviceId);
   let threadAgentId = null; // whose conversation the cache holds
   let loadingOlderItems = false; // a walk of older pages is in flight
   let openingVisit = { fillAsked: false }; // one stay in a conversation: whether it has read to fill a short timeline
@@ -1350,12 +1360,17 @@ function mountRailOnContext(host, context, swap) {
   const unreadMarkers = new Map();
   let unreadMarker = null;
   const chatLanding = createOpeningPosition((body) => reportAfterLanding(body), () => paintChat());
+  let cancelHistory;
+  let unreadPill;
+  let liveCursor = null;
   let previewVisit = 0;
   const leaveUnreadMarker = () => {
     previewVisit += 1;
+    cancelHistory?.();
     chatLanding.reset();
     unreadMarker?.leave();
     unreadFrom = null;
+    liveCursor = null;
   };
   let readReporter = createChatReadReporter();
   let paintedChat = null; // what the timeline in the panel was drawn from
@@ -1390,6 +1405,7 @@ function mountRailOnContext(host, context, swap) {
     if (!addressed) return null;
     return {
       ...addressed,
+      unreadAfter: unreadPageCursor(agentOf(selectedId)),
       surfaceSessionGeneration: surfaceSessionGeneration(agentOf(selectedId)?.surface_session_generation),
     };
   };
@@ -2344,20 +2360,31 @@ function mountRailOnContext(host, context, swap) {
     return { ...bubble, ...alertsAtPlaces(places) };
   };
 
+  const stripIcon = (bubble, agents, owner) => {
+    if (bubble.type !== "agent" && bubble.type !== "project") return null;
+    const agent = bubble.type === "project" ? projectPin(owner.agents, owner.pinnedAgentId)
+      : agents.find(row => row.id === bubble.id);
+    return { deviceId: context.deviceId, projectId: entity.projectId || context.projectId,
+      projectBadge: standingProjectBadge(), agentId: agent?.id, provider: agent?.provider,
+      isProjectAgent: bubble.type === "project" || isProjectPin(agent) };
+  };
+
   const stripBubbles = () => {
     const below = belowTheLine();
+    const agents = withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents());
+    const owner = projectAgentEntry();
     const bubbles = railBubbles({
       // Below the line are the work item's agents, whichever side of the swap
       // this rail is standing on.
-      agents: withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents()),
+      agents,
       selectedId, selectedKind, kind: below.kind,
       chatCapable: below.chatCapable !== false && pageTakesNewAgent(),
       canAdd: anotherAgentOffered(below),
       pinnedAgentId: below.pinnedAgentId,
-      projectAgent: projectAgentEntry(),
+      projectAgent: owner,
       projectName,
     });
-    const opened = (bubble) => ({ ...bubble, expanded: panelVisible && Boolean(bubble.active) });
+    const opened = (bubble) => ({ ...bubble, icon: stripIcon(bubble, agents, owner), expanded: panelVisible && Boolean(bubble.active) });
     return bubbles.map(withAlerts).map(opened);
   };
 
@@ -2707,7 +2734,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, isProjectAgent, projectBadge, removable, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { agentId: agent?.id, provider, isProjectAgent, projectBadge, removable, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${offersComposer() ? composerRowHtml() : ""}`
@@ -2732,7 +2759,7 @@ function mountRailOnContext(host, context, swap) {
       // this one went away. Rewriting on every poll would eat a press that
       // landed mid-repaint.
       rebuildHead(panel, agent, panelHeadHtml(who, shownMode, {
-        provider,
+        agentId: agent?.id, provider,
         isProjectAgent,
         projectBadge,
         removable,
@@ -3411,14 +3438,41 @@ function mountRailOnContext(host, context, swap) {
   // covers the cursor, whether the opening still holds or the reader took over.
   const unreadLineFor = (thread, readThrough = 0) => {
     if (openingNeedsHistory(thread)) return null;
-    const agent = agentInFocus();
-    return unreadMarker?.update({
-      cursor: agentReadCursor(agent) ?? undefined,
-      unreadCount: agent?.unread_count || 0,
-      items: threadItems(thread),
-      readThrough,
-    }) ?? null;
+    const items = threadItems(thread);
+    return unreadMarker?.update({ ...replyBoundary(agentInFocus(), items), items, readThrough },
+      { restartAfterRead: !chatLanding.holding() }) ?? null;
   };
+
+  // Push bodies can precede the roster count. Only rows added since
+  // this visit's first paint are evidence of a new reply in that case.
+  function replyBoundary(agent, items) {
+    if (liveCursor === null) liveCursor = newestRowSequence(items) ?? null;
+    const read = agentUnreadCursor(agent);
+    if (agent?.unread_count) return { cursor: read, unreadCount: agent.unread_count };
+    if (read === null && !agent?.watched) return { cursor: null, unreadCount: 0 };
+    const cursor = Math.max(read ?? 0, liveCursor);
+    const arrived = items.some(item => isAgentMessage(item) && item.data.sequence > cursor);
+    return { cursor, unreadCount: Number(arrived) };
+  }
+
+  function syncUnreadPill(body) {
+    if (unreadPill?.scroller !== body) {
+      unreadPill?.dispose();
+      unreadPill = mountChatUnreadPill(body, {
+        content: () => body.querySelector(".review-thread"),
+        count: () => agentInFocus()?.unread_count || pendingReplyCount(),
+        jump: line => chatLanding.jumpToUnread(line),
+      });
+    }
+    unreadPill.sync();
+  }
+
+  function pendingReplyCount() {
+    if (unreadFrom === null) return 0;
+    const cursor = agentUnreadCursor(agentInFocus()) ?? 0;
+    return paintedThreadItems.filter(item => isAgentMessage(item)
+      && item.data.sequence >= unreadFrom && item.data.sequence > cursor).length;
+  }
 
   /// What the daemon last said each run over this window totals: the digests
   /// the timeline on screen was drawn with.
@@ -3472,12 +3526,13 @@ function mountRailOnContext(host, context, swap) {
     return agentLabelsOf(assignableAgents(feedView, deviceKey(place.deviceId, place.projectId)));
   };
 
-  /** Current cached models for message attribution. The fingerprint below
-   *  includes only their rendered badges, independent of roster activity. */
+  /** Current cached names and models for message attribution. */
   const conversationAgentModels = () => {
     const place = conversationPlace();
     return agentModelsFromFeed(feedView, deviceKey(place.deviceId, place.projectId));
   };
+
+  const speakerName = (agent) => agent?.name || isProjectPin(agent) ? headWho(agent) : providerShortName(agent?.provider);
 
   const agentLabelsSignature = () =>
     Object.entries(conversationAgentLabels())
@@ -3496,7 +3551,7 @@ function mountRailOnContext(host, context, swap) {
       openRunKeys: openRuns,
       fetchedRunKeys: conversationRuns().readyStarts(),
       selectedAgentId: selectedId,
-      agentLabel,
+      agentLabel: JSON.stringify([agentLabel, speakerName(agentOf(selectedId))]),
       unreadFrom,
       detail: conversationDetail(),
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}:${projectBadgeSignature(standingProjectBadge())}`,
@@ -3512,18 +3567,19 @@ function mountRailOnContext(host, context, swap) {
   /// — is about the agent rather than about what it said, so a skipped timeline
   /// never skips those.
   const prepareChatLanding = (body, thread) => {
-    // Until a page covers the read cursor the opening lands at the end with
-    // no line, and moves to the line when coverage arrives unless the reader
-    // has taken over (#1211).
-    const waitingForHistory = openingNeedsHistory(thread);
-    // Recompute on the paint that completes coverage too.
+    // A previously saved tail may predate forward paging. Until history
+    // reaches the real boundary, keep its first cached row in view.
     if (chatLanding.active()) unreadMarker?.leave();
     unreadFrom = unreadLineFor(thread);
-    return chatLanding.prepare(body, {
+    const missing = chatLanding.active() && !!agentInFocus()?.unread_count && unreadFrom === null;
+    const waitingForHistory = openingNeedsHistory(thread) || missing;
+    const landing = chatLanding.prepare(body, {
       hasItems: threadItems(thread).length > 0,
       target: unreadFrom,
       waitingForHistory,
+      followUnread: true,
     });
+    return { ...landing, fallbackToStart: waitingForHistory };
   };
 
   const newestRowSequence = (items) => items.at(-1)?.data?.sequence;
@@ -3573,7 +3629,7 @@ function mountRailOnContext(host, context, swap) {
       canDismissFailed: controller.canDismissFailed(),
       canReply: controller.canReply(),
       unreadFrom,
-      speakers: { agent: { name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
+      speakers: { agent: { agentId: selectedId, name: speakerName(agentOf(selectedId)), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
       place: { ...conversationPlace(), agentId: selectedId, entityId: controller.identity.entityId },
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),
@@ -3611,7 +3667,11 @@ function mountRailOnContext(host, context, swap) {
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
       messageArrival.keep(body);
-      outgoingSends.land(controller, (operationId) => operationRowElement(body, built, operationId));
+      outgoingSends.land(controller, (operationId) => {
+        const row = operationRowElement(body, built, operationId);
+        if (row) chatLanding.toEnd();
+        return row;
+      });
     });
     paintedPreview = { digests: built.previewDigests, newest };
     loadPaintedPreview(runs);
@@ -3619,7 +3679,7 @@ function mountRailOnContext(host, context, swap) {
 
   const chatIsVisible = () => standing() && hostShown() && panelVisible && !document.hidden && shownPanelMode() === "chat";
   const unregisterSyncThread = registerSyncThread(
-    () => ({ ...controllerInFocus().identity, deviceId: context.deviceId }),
+    () => ({ ...controllerInFocus().identity, deviceId: context.deviceId, unreadAfter: unreadPageCursor(agentInFocus()) }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
       && !grantsAreShown() && chatIsVisible() && syncPaneShown(host),
     () => conversationOpening,
@@ -3672,7 +3732,10 @@ function mountRailOnContext(host, context, swap) {
     wireReaderMotion(body);
     body.onscroll = () => {
       if (!panelVisible) return;
-      if (body.scrollTop <= OLDER_ITEMS_TRIGGER_PX) showEarlierEntries();
+      cancelHistory?.();
+      if (body.scrollTop <= OLDER_ITEMS_TRIGGER_PX && !(chatLanding.active() && agentInFocus()?.unread_count)) {
+        cancelHistory = whenReaderSettles(body, showEarlierEntries);
+      }
       scheduleUserMessageTickSync(body);
       reportAfterLanding(body);
     };
@@ -3680,6 +3743,7 @@ function mountRailOnContext(host, context, swap) {
     openEnvironmentSecretIntent();
     syncSurfaces();
     syncUserMessageTicks(body);
+    syncUnreadPill(body);
     reportAfterLanding(body);
     loadOpeningHistory();
     loadUserMarks();
@@ -3720,7 +3784,9 @@ function mountRailOnContext(host, context, swap) {
   // These questions use the held record, never transport/connection state.
   const openingNeedsOlderPage = () => {
     const agent = agentInFocus();
-    const cursor = agentReadCursor(agent);
+    const cursor = agentUnreadCursor(agent);
+    const covered = threadCache.readWindow()?.forwardFrom;
+    if (Number.isFinite(covered) && cursor >= covered) return false;
     return !!agent?.unread_count && Number.isFinite(cursor) && threadCache.hasOlderItems()
       && threadCache.windowFloorSequence() > cursor + 1;
   };
@@ -3957,8 +4023,7 @@ function mountRailOnContext(host, context, swap) {
     if (message.from_build) return "Build";
     const sender = message.from_agent;
     if (sender) return conversationAgentLabels()[sender.id] || sender.name || "Agent";
-    const agent = agentOf(selectedId);
-    return message.role === "user" ? "You" : agent?.name || providerShortName(agent?.provider);
+    return message.role === "user" ? "You" : speakerName(agentOf(selectedId));
   }
 
   function pressedReply(target) {
@@ -4264,8 +4329,24 @@ function mountRailOnContext(host, context, swap) {
   /** The conversation's own verbs, in the order they are reached for: what the
    *  agent may use, and starting over. */
   const conversationMenuGroup = () => {
-    const options = [secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
+    const options = [renameAgentMenuOption(), secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
     return options.length ? { id: "conversation", label: "Conversation", options } : null;
+  };
+
+  const renameAgentMenuOption = () => settledAgentInFocus() && entity.entityId && canRenameAgent(context.deviceId) && ({
+    id: RENAME_OPTION, label: "Edit agent", description: "",
+  });
+
+  const editAgentInFocus = () => {
+    const agent = settledAgentInFocus();
+    if (!agent || !entity.entityId) return;
+    openAgentEditor({ ...rosterOwner(), agentId: agent.id, name: headWho(agent), provider: agent.provider,
+      projectId: entity.projectId || context.projectId, projectBadge: standingProjectBadge(),
+      project: projectName, isProjectAgent: isProjectPin(agent) }, {
+      capture: records.rowWrite,
+      call: (method, params) => chatRepository.currentCall()(method, params),
+      restoreFocus: () => host.querySelector(`${SURFACE_MENU_SELECTOR} .caret`),
+    });
   };
 
   const secretsMenuOption = () => grantsCanOpen() && ({
@@ -4279,6 +4360,7 @@ function mountRailOnContext(host, context, swap) {
 
   /** The menu's fixed verbs, by the id their row carries. */
   const conversationVerbs = {
+    [RENAME_OPTION]: editAgentInFocus,
     [SECRETS_OPTION]: () => openGrants(),
     [CLEAR_OPTION]: () => void beginConversationReset(),
   };
@@ -5415,6 +5497,8 @@ function mountRailOnContext(host, context, swap) {
     awaitedAgent.stop();
     bubbleTooltip.dispose();
     unregisterSyncThread();
+    unreadPill?.dispose();
+    cancelHistory?.();
     chatLanding.dispose();
     messageArrival.clear();
     activityRuns?.dispose();
@@ -5545,6 +5629,7 @@ function mountRailOnContext(host, context, swap) {
       window.removeEventListener("hashchange", dismissOnNavigation);
       window.removeEventListener("resize", cancelPanelMotion);
       unwatchResetSupport();
+      unwatchMethods();
       chatOwnership.dispose();
       if (ownsChatRepository) chatRepository.dispose();
       host.classList.remove(POPOVER_CLASS, COLLAPSED_CLASS, "rail-unpinned");

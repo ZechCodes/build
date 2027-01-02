@@ -178,12 +178,17 @@ describe("painting", () => {
     App.devices = [];
     await mounted({ feed: () => ({ ...feed, projects: [{ projectKey: PROJECT_KEY, name: "Build" }] }) });
     expect(chip()).toBeNull();
+    const number = host.querySelector("a.task-chat-crumb-number");
+    number.focus();
     await list({ id: "dev-1", name: "Goblin", status: "online" }, { id: "dev-2", name: "Studio", status: "online" });
     await vi.waitFor(() => expect(chip()?.textContent).toBe("Goblin"));
     await list({ id: "dev-1", name: "Workshop", status: "offline" }, { id: "dev-2", name: "Studio", status: "online" });
     await vi.waitFor(() => expect(chip().textContent).toBe("Workshop"));
     await list({ id: "dev-1", name: "Workshop", status: "offline" });
     await vi.waitFor(() => expect(chip()).toBeNull());
+    expect(document.activeElement).toBe(number);
+    number.click();
+    expect(onOpenInProject).toHaveBeenCalledTimes(1);
 
     chat.dispose();
     await list({ id: "dev-1", name: "Goblin", status: "online" }, { id: "dev-2", name: "Studio", status: "online" });
@@ -315,7 +320,7 @@ describe("painting", () => {
 });
 
 describe("header", () => {
-  it("shows the way back and the breadcrumb in a single panel, and neither in two columns", async () => {
+  it("keeps the task number when two columns hide Back", async () => {
     await mounted();
     const single = [...host.querySelectorAll("[data-task-chat-single]")];
     expect(host.dataset.header).toBe("single");
@@ -324,7 +329,7 @@ describe("header", () => {
     chat.setHeader("compact");
     expect(host.dataset.header).toBe("compact");
     expect(single.every((element) => element.hidden)).toBe(true);
-    expect(host.querySelector("[data-task-chat-open]").hidden).toBe(false);
+    expect(host.querySelector("a.task-chat-crumb-number").closest("[hidden]")).toBeNull();
   });
 
   it("leaves whatever the shell put in the header slot alone", async () => {
@@ -343,7 +348,12 @@ describe("header", () => {
     await mounted();
     host.querySelector("[data-task-chat-back]").click();
     expect(onBack).toHaveBeenCalledTimes(1);
-    host.querySelector("[data-task-chat-open]").click();
+    const number = host.querySelector("a.task-chat-crumb-number");
+    const elsewhere = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    number.dispatchEvent(elsewhere);
+    expect(elsewhere.defaultPrevented).toBe(false);
+    expect(onOpenInProject).not.toHaveBeenCalled();
+    number.click();
     expect(onOpenInProject).toHaveBeenCalledWith({ name: "trackerTask", deviceId: "dev-1", projectId: "proj-1", taskId: "task-1" });
     expect(window.location.href).toBe(before);
   });

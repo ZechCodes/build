@@ -50,7 +50,7 @@ pub(super) fn agent_level_schema() -> Value {
 
 /// The `level` of a task this agent files.
 pub(super) fn task_level_schema() -> Value {
-    level_schema("How much of this task reaches the user. Omit for muted: you get the alerts others raise on it, and decide what the user needs. Raise it only when the user asked to hear from this task directly.")
+    level_schema("Turns on the user's notifications for this task. Leave it out unless the user explicitly asked to be notified about this task: asking for the work is not enough. Without it the task is muted: you get the alerts others raise on it, and decide what the user needs.")
 }
 
 fn level_schema(description: &str) -> Value {

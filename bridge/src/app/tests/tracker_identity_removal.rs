@@ -355,3 +355,32 @@ fn failed_removal_retires_live_binding_without_reactivating_task_identity() {
     }
     assert_routed_availability(&state, &fixture, true);
 }
+
+#[test]
+fn user_rename_refreshes_live_task_readers_without_touching_the_task_or_session() {
+    let (dir, repo) = init_repo();
+    let mut app = qa_state(&repo, dir.path());
+    let fixture = seed(&mut app);
+    let before = read_task(&app, &fixture.open);
+    let (tab, session) = queue_and_install_live_agent(&mut app, &fixture);
+    app.delivery_queue.take_ready(|_| false);
+    let state = app.shared();
+    let handler = AppState::handler(Arc::clone(&state));
+    let result = call(
+        &handler,
+        "agent.rename",
+        json!({
+            "entity_id":fixture.entity, "agent_id":fixture.removed, "name":"New name"
+        }),
+    );
+    assert_eq!(result["ok"], true, "{result}");
+    let task = call(&handler, "tasks.get", json!({"task_id":fixture.open}));
+    assert_eq!(
+        task["result"]["task"]["identities"][&fixture.removed]["name"], "New name",
+        "{task}"
+    );
+    let app = state.lock().unwrap();
+    assert_eq!(read_task(&app, &fixture.open).updated_at, before.updated_at);
+    assert!(app.session_registry.contains(&tab));
+    assert!(!session.ended());
+}

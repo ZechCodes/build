@@ -11,6 +11,7 @@ import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { scopeFor } from "./cacheScope.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { deviceMethodSupport, readDeviceMethodSupport } from "./deviceMethodSupport.js";
+import { canRenameAgent, openAgentEditor } from "./editAgent.js";
 import { CHAT_ROW } from "./inboxConversations.js";
 import { verbCall } from "./inboxDevices.js";
 import { canPinInboxItem, onInboxPinChanged, setInboxPin, shownInboxPin } from "./inboxPin.js";
@@ -110,6 +111,7 @@ export function createInboxRowActions({ redraw, taskWatch }) {
   const supportFor = (row) => ({
     pin: canPinInboxItem(row) ? shownInboxPin(row, row) : null,
     snooze: deviceMethodSupport(row.deviceId, SNOOZE_METHOD) === true,
+    rename: canRenameAgent(row.deviceId),
     completeChat: deviceMethodSupport(row.deviceId, COMPLETE_CHAT_METHOD) === true,
     level: keepsAlerts(row.deviceId) ? shownLevel(row, row) : null,
   });
@@ -125,6 +127,13 @@ export function createInboxRowActions({ redraw, taskWatch }) {
   }
 
   function start(row, action) {
+    if (isChat(row) && action === "rename") {
+      const scope = scopeFor(row.deviceId);
+      return openAgentEditor(row, {
+        capture: () => captureRow(row, scope.active),
+        call: verbCall(row, "rename this agent"),
+      });
+    }
     const name = presetOf(action) ? "snooze" : action;
     if (!isChat(row) && taskHandlers[name]) return taskHandlers[name](row);
     const verb = (isChat(row) ? AGENT_VERBS : TASK_VERBS)[name];

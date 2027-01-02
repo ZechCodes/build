@@ -27,7 +27,7 @@ async function seed(page, basePath) {
     const { cache, tracker, alerts, layout } = window.__layoutModules;
     const entityId = "panel-project-run";
     await alerts.rememberAlertSupport(deviceId, { alerts: { v1: true } });
-    await cache.writeCached({ deviceId, entityId: "", kind: "device-method-support" }, { methods: ["inbox.pin", "inbox.snooze", "inbox.completeChat"] });
+    await cache.writeCached({ deviceId, entityId: "", kind: "device-method-support" }, { methods: ["inbox.pin", "agent.rename", "inbox.snooze", "inbox.completeChat"] });
     const address = { deviceId, entityId, kind: "row" };
     const row = (await cache.readCached(address)).value;
     const [lead, reviewer] = row.agents;
@@ -73,12 +73,25 @@ for (const viewport of sizes) {
         await page.mouse.move(0, 0);
         await capture(face);
       }
+      const agentRow = rows.first();
+      const press = (target) => viewport.hasTouch ? target.tap() : target.click();
+      await revealActions(page, agentRow, viewport);
+      await rowAction(agentRow, "rename").waitFor();
+      expect(await actionsAreReachable(agentRow)).toBe(true);
+      const actions = await agentRow.locator("[data-row-action]").evaluateAll(nodes => nodes.map(node => node.dataset.rowAction));
+      expect(actions[actions.indexOf("unpin") + 1]).toBe("rename");
+      await capture("rename");
+      await press(rowAction(agentRow, "rename"));
+      const editor = page.getByRole("dialog", { name: "Edit agent" });
+      expect(await editor.getByRole("textbox", { name: "Name" }).inputValue()).toBe("Build");
+      await press(editor.getByRole("button", { name: "Cancel" }));
+      await editor.waitFor({ state: "detached" });
       await revealActions(page, taskRow, viewport);
       expect(await actionsAreReachable(taskRow)).toBe(true);
       await rowAction(taskRow, "unpin").waitFor();
       await capture("row");
       await page.mouse.move(0, 0);
-      await rows.first().locator(".conversation-name").click();
+      await press(agentRow.locator(".conversation-name"));
       const head = page.locator("#conversation-host [data-inbox-pin]:visible");
       await head.waitFor();
       expect(await head.getAttribute("aria-pressed")).toBe("true");

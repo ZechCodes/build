@@ -1,12 +1,12 @@
 {
-  "sourceTask": 2213,
-  "sourceCommit": "e7268c72f34172e52e593d5f7b03a3d566cf7ec7",
+  "sourceTask": 950,
+  "sourceCommit": "52ddfd2c81caefe040cded3139bd41caa143363b",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede",
+  "sha256": "a73cf3badfcb4197d8bb9f0afa67e308f741feb5805d3e66e57f3908b5cbfe2c",
   "predecessor": {
-    "sourceTask": 948,
-    "sourceCommit": "5d161716802659bfbaa42c0f74fb0259d4692fbb",
-    "sha256": "89ca8e77a19ae369bd162f28d5efa0223e13ae6a6a9202eee5ed543f78338b85"
+    "sourceTask": 949,
+    "sourceCommit": "3e3d4e07dce30c66df5dd7091649080f47bf68f9",
+    "sha256": "eb8f372b0a79d33d35918bb748a42af539110beb6aac1d37383154a482792adc"
   },
-  "scope": "#2213 adds the optional switch that keeps a workspace out of automatic suspension."
+  "scope": "#950 adds optional icon metadata, versioned image reads and updates."
 }

@@ -4039,6 +4039,16 @@ describe("reading back past the top of a paged conversation", () => {
     ]);
   });
 
+  it("repaints previous speakers when only the cached name changes", async () => {
+    pagedConversation(false, true, [agent({ name: "Scout" })]);
+    await mount();
+    const author = () => railBody().querySelector(".thread-message.agent .chat-author").textContent;
+    expect(author()).toBe("Scout");
+    await writeRailRow(branchRow({ agents: [agent({ name: "Guide" })] }));
+    await waitForRailPaint(() => expect(author()).toBe("Guide"));
+    expect(callsTo("thread.page")).toEqual([]);
+  });
+
   // The head names the harness a reader knows the agent by, not the carrier
   // it happens to run on, and the face beside it is that harness's mark.
   it("heads the agent's words with its harness's name and mark", async () => {
@@ -8299,8 +8309,8 @@ describe("every chat opening lands before reporting read (#472)", () => {
     bubbles()[0].click();
     await vi.waitFor(() => expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("10"));
     while (frames.length) frames.shift()();
-    // #1211: a window that cannot reach the cursor opens at the end, unruled.
-    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    // #1211: a window that cannot reach the cursor opens at the cached start, unruled.
+    expect(scroller().scrollTop).toBe(0);
     expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(markSeen).not.toHaveBeenCalled();
     scroller().dispatchEvent(new Event("scroll"));
@@ -8359,7 +8369,7 @@ describe("every chat opening lands before reporting read (#472)", () => {
   });
 
 
-  it("opens an unknown cursor at the end with no New line, even past the default slice (#1211)", async () => {
+  it("opens an unknown cursor at the cached start with no New line, even past the default slice (#1211)", async () => {
     payload = branchRow({ agents: [agent({ unread_count: 70 })] });
     const items = Array.from({ length: 70 }, (_, i) => ({
       type: "message", data: { sequence: 10 + i, role: "agent", body: `message ${10 + i}` },
@@ -8367,15 +8377,14 @@ describe("every chat opening lands before reporting read (#472)", () => {
     await writeRailThread("run-3", "ag-1", { items, has_more: false });
     await mount();
     while (frames.length) frames.shift()();
-    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().scrollTop).toBe(0);
     expect(scroller().querySelector(".thread-unread-line")).toBeNull();
     expect(markSeen).not.toHaveBeenCalled();
   });
 
-  it("releases the read wait after 5 seconds and reports only the unknown-cursor tail it showed", async () => {
+  it("releases the read wait after 5 seconds and reports only the first visible reply", async () => {
     useOpeningReadClock();
-    // Five 400 px messages in a 500 px viewport, scrolled as far as a browser
-    // lets it: only 13 (in part) and 14 are on screen; 10–12 never were.
+    // Only the first of five 400px messages fits in a 500px viewport.
     viewportHeight = 500;
     geometry[0].mockImplementation(function () { return this.id === "rail-body" ? 2000 : 0; });
     geometry[2].mockImplementation(function () {
@@ -8392,21 +8401,18 @@ describe("every chat opening lands before reporting read (#472)", () => {
     expect(markSeen).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5000);
     expect(markSeen).toHaveBeenCalled();
-    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().scrollTop).toBe(0);
     expect(scroller().querySelector(".thread-unread-line")).toBeNull();
-    expect(markSeen.mock.calls.at(-1)[3]).toBe(14);
-    // The cursor is unknown, so the report starts at the first row on screen and
-    // the bridge decides whether 10–12 are still unread: nothing off screen is
-    // reported read.
-    expect(markSeen.mock.calls.every(([, , from]) => from >= 13)).toBe(true);
+    expect(markSeen.mock.calls.at(-1)[3]).toBe(10);
+    expect(markSeen.mock.calls.every(([, , from]) => from === 10)).toBe(true);
   });
 
-  it("keeps an unknown cursor at the end with older history held back, asking for no opening page", async () => {
+  it("keeps an unknown cursor at the cached start with older history held back, asking for no opening page", async () => {
     useOpeningReadClock();
     await openUnknownCursorWithPage();
     await vi.advanceTimersByTimeAsync(5000);
     expect(markSeen).toHaveBeenCalled();
-    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+    expect(scroller().scrollTop).toBe(0);
     expect(scroller().querySelector(".thread-message").dataset.sequence).toBe("10");
     expect(openingOlderPages()).toHaveLength(0);
   });

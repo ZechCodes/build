@@ -37,3 +37,13 @@ it("counts a recorded audience even before the first read", () => {
   expect(markup([waiting, second]).querySelector(".task-read-receipt")?.textContent).toBe("Read 0/2");
   expect(markup([waiting, seen]).querySelector(".task-read-receipt")?.textContent).toBe("Read 1/2");
 });
+
+it("names known readers from the current roster and keeps former readers' saved names", () => {
+  const host = document.createElement("section");
+  host.innerHTML = timelineHtml(timelineRows([comment({ readers: [waiting, seen] })]), {
+    agentLabels: { [waiting.agent_id]: "Scout" },
+  });
+  const tooltip = host.querySelector('[role="tooltip"]');
+  expect(tooltip.textContent).toContain("Scout");
+  expect(tooltip.textContent).toContain(seen.name);
+});

@@ -130,15 +130,40 @@ describe("machine readings in the connection menu", () => {
     await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
     expect(readings("b")).toMatch(/Mem 20\/\d+ GB/);
     expect(readings("b")).toContain("Disk 82% System drive");
-    expect(readings("b")).toMatch(/Updated \d+s ago/);
+    expect(readings("b")).not.toContain("Updated");
     expect(readings("a")).toBe("No reading yet");
   });
 
-  it("says how old an offline device's reading is once", async () => {
-    await writeDeviceMetrics("b", reading, Date.now() - 12 * 60_000);
+  it("groups rounded values with accessible details and hides the icons", async () => {
+    await writeDeviceMetrics("b", {
+      ...reading,
+      cpu_temperature: { celsius: 72.8, sampled_at: reading.now },
+      cpu_clock: { fastest_mhz: 3290, average_mhz: 2850, sampled_at: reading.now },
+    });
+    const groups = () => [...row("b").querySelectorAll(".connection-reading-values [title]")];
+    await vi.waitFor(() => expect(groups()).toHaveLength(3));
+    expect(groups().map((group) => group.querySelector("[aria-hidden]").textContent.trim()))
+      .toEqual(["12% 73° 3.3 GHz", "20/63 GB", "82%"]);
+    expect(groups()[0].title).toContain("72.8 °C");
+    expect(groups()[0].title).toContain("3.29 GHz fastest · 2.85 GHz average");
+    for (const group of groups()) {
+      expect(group.querySelector(".sr-only").textContent).toBe(group.title);
+      expect(group.querySelector("[aria-hidden=true] svg")).not.toBeNull();
+    }
+  });
+
+  it("replaces a cached reading as it expires while open, even after a downgrade", async () => {
+    await rememberDeviceMethodSupport("b", []);
+    await writeDeviceMetrics("b", reading);
     await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
-    expect(readings("b")).toContain("Last reading 12 min ago");
-    expect(readings("b").match(/min ago/g)).toHaveLength(1);
+    await press();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 6 * 60_000);
+      await vi.waitFor(() => expect(readings("b")).toBe("No updates for 6 minutes"), { timeout: 3000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   const unread = (status) => ({ id: "drv_archive", label: "Archive", status, used_bytes: null, available_bytes: null, sampled_at: null });
@@ -149,7 +174,7 @@ describe("machine readings in the connection menu", () => {
       await writeDeviceMetrics("b", withDisks({ drives: [unread(status)] }));
       await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
       expect(readings("b")).toContain(`Disk — Archive ${why}`);
-      expect(readings("b")).toMatch(/Updated \d+s ago/);
+      expect(readings("b")).not.toContain("Updated");
     });
 
   it.each([
@@ -171,10 +196,15 @@ describe("machine readings in the connection menu", () => {
     expect(asked()).toBe(1);
   });
 
-  it("says once why a machine has no readings, and what an old bridge needs", async () => {
+  it("gives each empty group a reason and tells an old bridge what it needs", async () => {
     await writeDeviceMetrics("a", unsupported);
     await rememberDeviceMethodSupport("b", []);
-    await vi.waitFor(() => expect(readings("a")).toBe("Not available on this device"));
+    const groups = () => [...row("a").querySelectorAll(".connection-reading-values [title]")];
+    await vi.waitFor(() => expect(groups()).toHaveLength(3));
+    for (const group of groups()) {
+      expect(group.title).toContain("Not available on this device");
+      expect(group.querySelector("[aria-hidden]").textContent.trim()).toBe("—");
+    }
     await vi.waitFor(() => expect(readings("b")).toBe("Update the bridge to see usage"));
   });
 

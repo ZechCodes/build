@@ -7116,6 +7116,10 @@ that share a source or working Git common directory or receiver stay in
 binding order. Each worker keeps its own placement witness, and records its
 progress against the latest journal version. Preparation joins before
 snapshot capture or failure recording.
+Initial receiver publication verifies the checkout branch, working commit,
+and source base just before installing the ref. The metadata transaction
+checks known loose refs with bounded reads. Packed or indirect refs are
+checked before SQLite admission.
 
 Merge progress saves each Git step and publishes the observation after releasing
 that source's Git lock. Background review sync also loads observations off

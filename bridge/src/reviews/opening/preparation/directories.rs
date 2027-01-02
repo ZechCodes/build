@@ -5,7 +5,7 @@ use crate::reviews::model::ReviewBranchBinding;
 use crate::source_sync::{observed_git_common_dir, SyncLock};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(super) fn prepare(
@@ -13,7 +13,7 @@ pub(super) fn prepare(
     request: &OpenReviewRequest,
     hooks: &dyn OpeningHooks,
     opening: &mut ReviewOpening,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let parallel = hooks
         .parallel_preparation_checks()
         .filter(|_| opening.bindings.len() > 1)
@@ -25,12 +25,19 @@ pub(super) fn prepare(
         task_id: opening.task.id.clone(),
         request_id: opening.request_id.clone(),
         opening: Mutex::new(opening),
+        bases: (0..count).map(|_| OnceLock::new()).collect(),
     };
     if let Some((checks, plan)) = parallel {
-        return preparation.parallel(checks, &plan);
+        preparation.parallel(checks, &plan)?;
+    } else {
+        let hooks = DirectoryHooks::Serial(hooks);
+        (0..count).try_for_each(|index| preparation.directory(index, &hooks, None))?;
     }
-    let hooks = DirectoryHooks::Serial(hooks);
-    (0..count).try_for_each(|index| preparation.directory(index, &hooks, None))
+    Ok(preparation
+        .bases
+        .into_iter()
+        .map(|base| base.into_inner().expect("prepared directory base"))
+        .collect())
 }
 
 struct IndependentDirectories {
@@ -133,6 +140,7 @@ struct Preparation<'a> {
     task_id: String,
     request_id: String,
     opening: Mutex<&'a mut ReviewOpening>,
+    bases: Vec<OnceLock<String>>,
 }
 
 impl Preparation<'_> {
@@ -203,7 +211,7 @@ impl Preparation<'_> {
         }
         receivers::ensure_receiver(&receiver)?;
         hooks.checkpoint(OpeningStep::ReceiverCreated)?;
-        publication::validate_bases(std::slice::from_ref(&binding))?;
+        let base = publication::prepare_initial_base(&binding)?;
         git::prepare_branch(&self.task_id, &self.request_id, &mut binding)?;
         self.advance(index, &binding, hooks, OpeningStep::BranchCreated)?;
         drop(lock);
@@ -230,13 +238,19 @@ impl Preparation<'_> {
         git::validate_current(&binding, ReviewPreparationState::RemoteConfigured)?;
         let received = {
             let _push = profile::stage(Stage::InitialPush);
-            publication::publish_initial(&binding).map_err(|error| error.to_string())?
+            let expected = publication::InitialHeads::open(&binding, &base)?;
+            publication::publish_initial_checked(&binding, || expected.verify())
+                .map_err(|error| error.to_string())?
         };
         binding.last_received_head = Some(received);
         binding.preparation = ReviewPreparationState::Ready;
         binding.publication = ReviewPublicationState::Published;
         binding.recovery = None;
-        self.advance(index, &binding, hooks, OpeningStep::RefReceived)
+        self.advance(index, &binding, hooks, OpeningStep::RefReceived)?;
+        self.bases[index]
+            .set(base)
+            .expect("one preparation per directory");
+        Ok(())
     }
 
     fn source_lock(

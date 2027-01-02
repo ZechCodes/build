@@ -1,7 +1,7 @@
 //! Branch-scoped publication into durable local review receivers.
 
 use super::model::ReviewBranchBinding;
-use super::receivers::validate_binding_receiver;
+use super::receivers::{canonical_common_git_dir, validate_binding_receiver};
 use crate::git_process::{git_failure, run_git_unattended};
 use std::ffi::OsStr;
 use std::fs;
@@ -9,12 +9,15 @@ use std::path::Path;
 use std::time::Duration;
 
 pub mod explicit;
+mod initial_heads;
 mod pins;
 mod received;
 mod remote;
 mod tracking;
 
+pub(crate) use initial_heads::InitialHeads;
 use pins::pin_mutation_checkpoint;
+pub(crate) use pins::validate_initial_pin_base;
 pub use pins::{
     capture_received_directory, capture_snapshot, cleanup_opening_pins, cleanup_received_pins,
     cleanup_snapshot_target, plan_snapshot_target_cleanup, validate_snapshot_pins,
@@ -42,10 +45,18 @@ pub enum PublicationError {
 }
 
 pub fn publish_initial(binding: &ReviewBranchBinding) -> Result<String, PublicationError> {
+    publish_initial_checked(binding, || Ok(()))
+}
+
+pub(crate) fn publish_initial_checked(
+    binding: &ReviewBranchBinding,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<String, PublicationError> {
     validate_binding_receiver(binding).map_err(PublicationError::Failed)?;
     validate_push_destination(binding).map_err(PublicationError::Failed)?;
     let received = received_head(binding).map_err(PublicationError::Failed)?;
     if received.as_deref() == Some(&binding.initial_head) {
+        check().map_err(PublicationError::Failed)?;
         tracking::checkpoint(binding, "after-receiver");
         tracking::publish(binding).map_err(PublicationError::Failed)?;
         return Ok(binding.initial_head.clone());
@@ -63,7 +74,7 @@ pub fn publish_initial(binding: &ReviewBranchBinding) -> Result<String, Publicat
             "review working branch changed before initial publication".into(),
         ));
     }
-    receive_initial(binding)?;
+    receive_initial(binding, check)?;
     if received_head(binding)
         .map_err(PublicationError::Failed)?
         .as_deref()
@@ -135,22 +146,37 @@ pub fn validate_initial_cleanup(binding: &ReviewBranchBinding) -> Result<(), Str
 }
 
 pub fn validate_bases(bindings: &[ReviewBranchBinding]) -> Result<(), String> {
-    for binding in bindings {
-        validate_binding_receiver(binding)?;
-        import_commit(
-            &binding.receiving_repository,
-            &binding.working_repository,
-            &binding.initial_head,
-        )?;
-        let base = source_base(binding)?;
+    bindings
+        .iter()
+        .try_for_each(|binding| prepare_initial_base(binding).map(drop))
+}
+
+pub(crate) fn prepare_initial_base(binding: &ReviewBranchBinding) -> Result<String, String> {
+    validate_binding_receiver(binding)?;
+    let base = source_base(binding)?;
+    import_commit(
+        &binding.receiving_repository,
+        &binding.working_repository,
+        &binding.initial_head,
+    )?;
+    // One fetch of the exact OID from this common object store is sufficient
+    // within this preflight. A different checkout URL still gets checked.
+    let same_objects = base == binding.initial_head
+        && (binding.working_repository == binding.source_repository
+            || canonical_common_git_dir(&binding.working_repository)?
+                == canonical_common_git_dir(&binding.source_repository)?);
+    if !same_objects {
         import_commit(
             &binding.receiving_repository,
             &binding.source_repository,
             &base,
         )?;
-        comparison_base(binding, &binding.initial_head, &base)?;
+    } else if binding.working_repository != binding.source_repository {
+        checked_source_url(&binding.receiving_repository, &binding.source_repository)
+            .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    comparison_base(binding, &binding.initial_head, &base)?;
+    Ok(base)
 }
 
 /// A health observation may still read the receiver after source removal.
@@ -173,7 +199,10 @@ fn received_head(binding: &ReviewBranchBinding) -> Result<Option<String>, String
     received
 }
 
-fn receive_initial(binding: &ReviewBranchBinding) -> Result<(), PublicationError> {
+fn receive_initial(
+    binding: &ReviewBranchBinding,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), PublicationError> {
     // Fetch only objects: receive-pack's unregistered ref lock cannot be
     // recovered safely after death. Publish the exact OID with our own lock.
     import_publication_commit(
@@ -183,7 +212,7 @@ fn receive_initial(binding: &ReviewBranchBinding) -> Result<(), PublicationError
     )?;
     let repository = git2::Repository::open_bare(&binding.receiving_repository)
         .map_err(|error| PublicationError::Failed(error.to_string()))?;
-    super::receivers::refs::create_expected_reference(
+    super::receivers::refs::create_expected_reference_verified(
         &repository,
         &binding.receiving_ref,
         git2::Oid::from_str(&binding.initial_head)
@@ -195,7 +224,9 @@ fn receive_initial(binding: &ReviewBranchBinding) -> Result<(), PublicationError
             {
                 std::process::exit(26);
             }
+            Ok(())
         },
+        check,
     )
     .map_err(PublicationError::Failed)
 }
@@ -221,17 +252,7 @@ fn import_publication_commit(
 ) -> Result<(), PublicationError> {
     let oid =
         git2::Oid::from_str(oid).map_err(|error| PublicationError::Failed(error.to_string()))?;
-    let source = source
-        .canonicalize()
-        .map_err(|error| PublicationError::Failed(error.to_string()))?;
-    let source = source
-        .to_str()
-        .ok_or_else(|| PublicationError::Failed("review source path is not UTF-8".into()))?;
-    if publication_git(receiver, &["ls-remote", "--get-url", "--", source])?.trim() != source {
-        return Err(PublicationError::Failed(
-            "local review source URL was rewritten to a different destination".into(),
-        ));
-    }
+    let source = checked_source_url(receiver, source)?;
     publication_git(
         receiver,
         &[
@@ -248,7 +269,7 @@ fn import_publication_commit(
             "--no-recurse-submodules",
             "--no-write-fetch-head",
             "--",
-            source,
+            &source,
             &oid.to_string(),
         ],
     )?;
@@ -257,6 +278,21 @@ fn import_publication_commit(
     repository.find_commit(oid).map(|_| ()).map_err(|error| {
         PublicationError::Failed(format!("review commit unavailable after import: {error}"))
     })
+}
+
+fn checked_source_url(receiver: &Path, source: &Path) -> Result<String, PublicationError> {
+    let canonical = source
+        .canonicalize()
+        .map_err(|error| PublicationError::Failed(error.to_string()))?;
+    let source = canonical
+        .to_str()
+        .ok_or_else(|| PublicationError::Failed("review source path is not UTF-8".into()))?;
+    if publication_git(receiver, &["ls-remote", "--get-url", "--", source])?.trim() != source {
+        return Err(PublicationError::Failed(
+            "local review source URL was rewritten to a different destination".into(),
+        ));
+    }
+    Ok(source.to_owned())
 }
 
 fn publication_git(repository: &Path, args: &[&str]) -> Result<String, PublicationError> {

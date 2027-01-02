@@ -116,6 +116,23 @@ fn read_snapshot_pins(
     )
 }
 
+pub(crate) fn validate_initial_pin_base(
+    binding: &ReviewBranchBinding,
+    task_id: &str,
+    snapshot_id: &str,
+    expected_base: &str,
+) -> Result<(), String> {
+    let pins = read_snapshot_pins(binding, task_id, snapshot_id)?
+        .ok_or("review snapshot ownership marker is missing")?;
+    if pins.source_base != expected_base {
+        return Err(format!(
+            "stale: review snapshot base changed: {}",
+            binding.directory_id
+        ));
+    }
+    Ok(())
+}
+
 fn read_saved_pins(
     receiver: &Path,
     directory_id: &str,

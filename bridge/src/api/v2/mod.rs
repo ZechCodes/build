@@ -4,6 +4,7 @@
 mod error;
 mod request;
 mod route;
+pub(crate) mod rtc;
 pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;

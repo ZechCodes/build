@@ -31,18 +31,27 @@ const stoppedCursor = () => Object.assign(new Error("Restart this task list on t
   error_code: "invalid_cursor", code: "invalid_cursor", details: { reason: "task_query_basis_changed" },
 });
 
+function shouldUseV2(cursor, enabled) {
+  if (cursor && continuation(cursor) !== enabled) {
+    if (continuation(cursor)) throw stoppedCursor();
+    return false; // A v1 cursor already in the cache can finish its v1 query.
+  }
+  return enabled;
+}
+
+function listQuery(filters, limit, cursor) {
+  const query = queryEntries(filters);
+  if (limit !== undefined) query.push(["limit", String(limit)]);
+  if (cursor) query.push(["cursor", cursor.slice(cursorPrefix.length)]);
+  return query;
+}
+
 export function taskListV2Request(method, params = {}, enabled) {
   const { project_id: project, summary, cursor, limit, number, ...filters } = params;
   const lookup = method === "tasks.lookup";
   if (!lookup && (method !== "tasks.list" || summary !== true)) return null;
-  if (cursor && continuation(cursor) !== enabled) {
-    if (continuation(cursor)) throw stoppedCursor();
-    return null; // A v1 cursor already in the cache can finish its v1 query.
-  }
-  if (!enabled) return null;
-  const query = lookup ? [["number", String(number)], ["limit", "1"]] : queryEntries(filters);
-  if (!lookup && limit !== undefined) query.push(["limit", String(limit)]);
-  if (cursor) query.push(["cursor", cursor.slice(cursorPrefix.length)]);
+  if (!shouldUseV2(cursor, enabled === true)) return null;
+  const query = lookup ? [["number", String(number)], ["limit", "1"]] : listQuery(filters, limit, cursor);
   const search = new URLSearchParams(query).toString();
   return {
     operationId: TASK_LIST_V2,
@@ -51,6 +60,19 @@ export function taskListV2Request(method, params = {}, enabled) {
     params: { project, query },
     responseMaxBytes: 1024 * 1024,
   };
+}
+
+export function supportsHttpTaskListV2(endpoint, opening) {
+  return endpoint.resourceV2 === true
+    && opening.transport.operation_ids.includes(TASK_LIST_V2)
+    && opening.greeting.capabilities?.includes(TASK_LIST_V2) === true;
+}
+
+export function taskReadRoute(method, params, enabled, routes) {
+  const resource = taskListV2Request(method, params, enabled);
+  return resource
+    ? { route: resource, result: (page) => readTaskListV2(method, params, page) }
+    : { route: routes.request(method, params), result: (value) => value };
 }
 
 export function readTaskListV2(method, params, page) {

@@ -14,10 +14,15 @@ struct Fixture {
     app: Router,
     session: String,
     project: String,
+    intake: Arc<crate::carrier::FrameIntake>,
 }
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_tasks(0).await
+    }
+
+    async fn with_tasks(count: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let repo = crate::git_fixture::init_repo_named(&root, "repo");
@@ -28,9 +33,37 @@ impl Fixture {
                 .with_task_store(root.join("store"))
                 .unwrap();
         let project = state.add_project(repo, "main".into());
-        let execution = ExecutionService::new(AppState::handler(Arc::new(AppMutex::new(state))));
+        if count > 0 {
+            let store = state.attached_store_for_test().unwrap();
+            let key = store
+                .writer_for_test()
+                .query_row(
+                    "SELECT path FROM device_project_ids WHERE project_id=?1",
+                    [&project],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap();
+            store
+                .seed_tracker_tasks_for_test((1..=count).map(|i| {
+                    let mut task = crate::tracker::Task::drafted(
+                        &key,
+                        &format!("Task {i}"),
+                        crate::tracker::Actor::User,
+                        "2027-01-01T10:00:00Z",
+                    );
+                    task.status = if i % 2 == 0 { "ready" } else { "done" }.into();
+                    task.labels = vec![if i % 4 == 0 { "Bridge" } else { "SPA" }.into()];
+                    task.body = "Body content for the legacy task list. ".repeat(25);
+                    task
+                }))
+                .unwrap();
+        }
+        let intake = crate::carrier::FrameIntake::new(
+            AppState::handler(Arc::new(AppMutex::new(state))),
+            crate::transport::generate_transport_keypair(),
+        );
         let app = runtime_with(
-            execution,
+            intake.execution(),
             Arc::new(WitnessVerifier {
                 calls: Arc::default(),
                 authority: Some(authority()),
@@ -47,6 +80,7 @@ impl Fixture {
             app,
             session: opening_id(opened).await,
             project,
+            intake,
         }
     }
 
@@ -199,4 +233,182 @@ async fn v2_task_list_uses_verified_opening_and_typed_errors() {
         assert_eq!(body["retryable"], false);
         assert!(body["request_id"].is_string());
     }
+}
+
+impl Fixture {
+    async fn v2_https(
+        &self,
+        method: &str,
+        target: &str,
+        authorized: bool,
+    ) -> (u16, HeaderMap, Vec<u8>) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(target)
+            .header("X-Build-Request-Id", "parity")
+            .header(AUTHORIZATION, "Bearer account-bound-token")
+            .header(
+                "X-Build-Session",
+                if authorized {
+                    self.session.as_str()
+                } else {
+                    "wrong-opening"
+                },
+            )
+            .body(Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(super::super::super::listener::OutputAuthority::default());
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, headers, bytes)
+    }
+
+    async fn v2_rtc(&self, method: &str, target: &str, authorized: bool) -> (u16, Value, String) {
+        let request = json!({"method": method, "path":target, "headers":{"x-build-request-id":"parity"}, "length":0});
+        let message = if authorized {
+            crate::rtc::clear_tests::v2_resource_reply(self.intake.clone(), request).await
+        } else {
+            use crate::carrier::SessionSender;
+            let (sender, mut replies, _) = SessionSender::observable_clear("unverified");
+            crate::api::v2::rtc::accept(
+                &self.intake.execution(),
+                sender,
+                json!({"id":"parity","request":request.to_string()}),
+            )
+            .await;
+            let envelope = replies.try_recv().unwrap();
+            SessionSender::decrypt_push("", &envelope)["resource"]
+                .as_str()
+                .unwrap()
+                .into()
+        };
+        let (head, body) = message.split_once('\n').unwrap();
+        let meta: Value = serde_json::from_str(head).unwrap();
+        assert_eq!(meta["length"], body.len());
+        (
+            meta["status"].as_u64().unwrap() as u16,
+            meta["headers"].clone(),
+            body.into(),
+        )
+    }
+
+    async fn v2_answer(
+        &self,
+        method: &str,
+        target: &str,
+        authorized: bool,
+        expected: u16,
+    ) -> Value {
+        let (status, headers, body) = self.v2_https(method, target, authorized).await;
+        let (rtc_status, rtc_headers, rtc_body) = self.v2_rtc(method, target, authorized).await;
+        assert_eq!(status, expected, "{target}");
+        assert_eq!(status, rtc_status, "{target}");
+        assert_eq!(body, rtc_body.as_bytes(), "{target}");
+        for (name, value) in rtc_headers.as_object().unwrap() {
+            assert_eq!(
+                headers[name].to_str().unwrap(),
+                value.as_str().unwrap(),
+                "{name}"
+            );
+        }
+        serde_json::from_slice(&body).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn v2_task_list_has_identical_https_and_rtc_pages_and_permission_refusals() {
+    let fixture = Fixture::with_tasks(12).await;
+    let tasks = format!("/v2/projects/{}/tasks", fixture.project);
+    let filters = format!("{tasks}?status=ready&status=done&label=bridge&limit=2");
+    let page = fixture.v2_answer("GET", &filters, true, 200).await;
+    assert_eq!(page["items"][0]["number"], 12);
+    assert_eq!(page["items"][1]["number"], 8);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let next = fixture
+        .v2_answer("GET", &format!("{filters}&cursor={cursor}"), true, 200)
+        .await;
+    assert_eq!(next["items"][0]["number"], 4);
+    assert_eq!(next["next_cursor"], Value::Null);
+    let changed = fixture
+        .v2_answer(
+            "GET",
+            &format!("{tasks}?status=done&cursor={cursor}"),
+            true,
+            400,
+        )
+        .await;
+    assert_eq!(changed["code"], "invalid_cursor");
+    let absent = fixture
+        .v2_answer("GET", &format!("{tasks}?number=999"), true, 200)
+        .await;
+    assert_eq!(absent["items"], json!([]));
+    for (method, target, authorized, code, status) in [
+        ("GET", tasks.clone(), false, "unauthorized", 401),
+        (
+            "GET",
+            "/v2/projects/missing/tasks?number=4".into(),
+            true,
+            "not_found",
+            404,
+        ),
+        (
+            "GET",
+            format!("{tasks}?limit=1&limit=2"),
+            true,
+            "invalid_query",
+            400,
+        ),
+        (
+            "GET",
+            format!("{tasks}?label=%FF"),
+            true,
+            "invalid_query",
+            400,
+        ),
+        ("POST", tasks, true, "method_not_allowed", 405),
+    ] {
+        let error = fixture.v2_answer(method, &target, authorized, status).await;
+        assert_eq!(error["code"], code);
+    }
+}
+
+#[tokio::test]
+async fn v2_task_list_measures_encoded_bytes_and_latency_on_2200_tasks() {
+    let fixture = Fixture::with_tasks(2200).await;
+    let target = format!(
+        "/v2/projects/{}/tasks?status=ready&label=bridge&limit=100",
+        fixture.project
+    );
+    let start = Instant::now();
+    let (status, _, v2_bytes) = fixture.v2_https("GET", &target, true).await;
+    let v2_time = start.elapsed();
+    assert_eq!(status, 200);
+    let v2_page: Value = serde_json::from_slice(&v2_bytes).unwrap();
+    assert_eq!(v2_page["items"].as_array().unwrap().len(), 100);
+    let start = Instant::now();
+    let legacy = fixture
+        .answered(
+            "task-queries",
+            Some(json!({"status":"ready","label":"bridge","limit":100})),
+        )
+        .await;
+    let legacy_time = start.elapsed();
+    assert_eq!(legacy["tasks"].as_array().unwrap().len(), 100);
+    assert_eq!(legacy["tasks"][0]["id"], v2_page["items"][0]["id"]);
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    eprintln!(
+        "task-list 2200 tasks matching first 100: v1 {} bytes in {} us, v2 {} bytes in {} us",
+        legacy_bytes.len(),
+        legacy_time.as_micros(),
+        v2_bytes.len(),
+        v2_time.as_micros()
+    );
+    assert!(v2_bytes.len() < legacy_bytes.len());
 }

@@ -15,25 +15,11 @@ pub(crate) fn request_id(headers: &HeaderMap) -> Result<RequestId, Error> {
 }
 
 pub(crate) fn validate_headers(headers: &HeaderMap) -> Result<(), Error> {
-    for name in [
-        "x-build-session",
-        "authorization",
-        "content-type",
-        "content-length",
-        "content-encoding",
-        "transfer-encoding",
-        "x-build-request-id",
-        "x-build-priority",
-        "if-match",
-        "if-none-match",
-        "range",
-        "idempotency-key",
-        "x-build-confirmation",
-        "x-build-after",
-    ] {
-        if headers.get_all(name).iter().count() > 1 {
-            return Err(Error::InvalidRequest);
-        }
+    if headers
+        .keys()
+        .any(|name| headers.get_all(name).iter().count() > 1)
+    {
+        return Err(Error::InvalidRequest);
     }
     if headers.contains_key(header::CONTENT_ENCODING) {
         return Err(Error::InvalidRequest);

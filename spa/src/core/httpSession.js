@@ -1,4 +1,4 @@
-import { TASK_LIST_V2, taskListV2Request, readTaskListV2, v2Refusal } from "./taskListV2.js";
+import { TASK_LIST_V2, supportsHttpTaskListV2, taskReadRoute, v2Refusal } from "./taskListV2.js";
 import { createAssetStreams } from "./assetRequests.js";
 import { SPA_API_RANGE } from "./bridgeApi/index.js";
 import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
@@ -223,9 +223,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       check();
     }
   };
-  const taskListV2 = endpoint.resourceV2 === true
-    && opening.transport.operation_ids.includes(TASK_LIST_V2)
-    && opening.greeting.capabilities?.includes(TASK_LIST_V2);
+  const taskListV2 = supportsHttpTaskListV2(endpoint, opening);
   const wireCall = async (method, params = {}, options = {}) => {
     check();
     // Time the refresh and large-call queues separately from the first
@@ -233,13 +231,12 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const timing = syncDiagnostics.itemQueued(method, scopedSyncDiagnosticKind(method, params));
     try {
       await awaitRefresh(method, options);
-      const resource = taskListV2Request(method, params, taskListV2);
-      const route = resource ?? routes.request(method, params);
+      const { route, result } = taskReadRoute(method, params, taskListV2, routes);
       if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
       const heldOptions = optionsOf(options) || {};
-      const result = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
+      const response = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
       syncDiagnostics.itemSettled(timing, "reply");
-      return resource ? readTaskListV2(method, params, result) : result;
+      return result(response);
     } catch (error) {
       syncDiagnostics.itemSettled(timing, error?.bridgeRefusal ? "reply" : error?.timedOut ? "path-timeout" : null);
       throw error;

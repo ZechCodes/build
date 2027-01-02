@@ -670,3 +670,27 @@ describe("asset streams", () => {
     await expect(session.assets.open({ kind: "file", path: "a.png" })).rejects.toMatchObject({ code: "scope_ended" });
   });
 });
+
+it("selects filtered task v2 reads only when the bridge and HTTP endpoint support them", async () => {
+  const v2 = "v2.tasks.list";
+  const greetingV2 = { ...greeting, capabilities: [...greeting.capabilities, v2] };
+  const transport = { ...resources.transport, operation_ids: [...resources.transport.operation_ids, v2] };
+  for (const nativeSupportsV2 of [false, true]) {
+    const { endpoint } = make({
+      resourceV2: nativeSupportsV2,
+      open: vi.fn().mockResolvedValue({ ...opening, greeting: greetingV2, transport }),
+      request: vi.fn().mockResolvedValue(nativeSupportsV2
+        ? { items: [{ id: "task" }], next_cursor: null }
+        : { ok: true, result: { tasks: [] }, bridge_epoch: "epoch" }),
+    });
+    const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+    session.allowRefresh();
+    try {
+      const result = await session.rawCall("tasks.list", { project_id: "p", summary: true, status: "ready" });
+      const route = endpoint.request.mock.calls[0][1];
+      expect(route.operationId).toBe(nativeSupportsV2 ? v2 : "tasks_list");
+      expect(result.tasks).toEqual(nativeSupportsV2 ? [{ id: "task" }] : []);
+      if (nativeSupportsV2) expect(route.path).toBe("/v2/projects/p/tasks?status=ready");
+    } finally { session.close(); }
+  }
+});

@@ -30,3 +30,20 @@ describe("the v2 task-list adapter", () => {
       .toEqual({ number: 42, task: null, identities: {} });
   });
 });
+
+it("decodes the RTC reply with the literal UTF-8 byte length and typed refusal", async () => {
+  const { rtcResourceRequest, rtcResourceResult } = await import("../src/core/rtcResourceV2.js");
+  const resource = taskListV2Request("tasks.lookup", { project_id: "p", number: 12 }, true);
+  const request = rtcResourceRequest(resource, "r1", "foreground");
+  expect(JSON.parse(request.request)).toMatchObject({ method: "GET", path: resource.path, length: 0 });
+  const frame = (status, value, offset = 0) => {
+    const body = JSON.stringify(value);
+    const length = new TextEncoder().encode(body).byteLength + offset;
+    return `${JSON.stringify({ status, length, headers: { "x-build-request-id": "r1" } })}\n${body}`;
+  };
+  const page = { items: [{ title: "Änderung" }], next_cursor: null };
+  expect(rtcResourceResult(frame(200, page), "r1")).toEqual(page);
+  expect(() => rtcResourceResult(frame(200, page, -1), "r1")).toThrow();
+  expect(() => rtcResourceResult(frame(400, { status: 400, code: "invalid_cursor", message: "Restart" }), "r1"))
+    .toThrow(expect.objectContaining({ error_code: "invalid_cursor" }));
+});

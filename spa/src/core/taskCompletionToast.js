@@ -1,3 +1,5 @@
+import { subscribeSpaceView } from "./spaceView.js";
+
 const TOAST_MS = 4000;
 const EDGE_GAP = 10;
 
@@ -22,6 +24,12 @@ export function mountTaskCompletionToast(host, { duration = TOAST_MS } = {}) {
     toast = null;
     anchor = null;
   };
+
+  const stopWatching = subscribeSpaceView(({ switched, removed }) => {
+    if (!switched && !removed) return;
+    queue.length = 0;
+    remove();
+  });
 
   const abandonCurrent = () => {
     remove();
@@ -75,6 +83,7 @@ export function mountTaskCompletionToast(host, { duration = TOAST_MS } = {}) {
     },
     dispose() {
       disposed = true;
+      stopWatching();
       queue.length = 0;
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);

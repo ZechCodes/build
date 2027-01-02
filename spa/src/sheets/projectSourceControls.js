@@ -1,4 +1,4 @@
-import { notifyError } from "../core/notify.js";
+import { spaceErrorNotice } from "../core/spaceNotices.js";
 import { esc } from "../core/text.js";
 import { fieldTraits } from "../core/fieldTraits.js";
 import { mergeCachedAtomically, readCached } from "../core/localCache.js";
@@ -36,6 +36,7 @@ const addSourceHtml = () => `<div class="field">
 /** Wire the shared source cards and add controls. Project replies go to the
  * settings cache, and the opening holds pending actions through repaints. */
 export function mountSourceControls(host, project, { callRpc, read, deviceId, editing, refresh, syncInFlight, syncing, pending, current, writesLocked, saveDraft, showError, onSaved, onSyncAccepted, onSyncSettled, onBrowse }) {
+  const notifyError = spaceErrorNotice();
   const settled = async button => {
     pending.delete(button);
     if (!current()) return;
@@ -134,6 +135,7 @@ export const folderBrowserHtml = project => `<p class="sub">Choose a folder to a
 
 /** Pick a folder on this device in the shared filesystem browser. */
 export async function mountFolderBrowser(host, project, { callRpc, deviceId, current: ownerCurrent, onReturn }) {
+  const notifyError = spaceErrorNotice();
   const current = () => ownerCurrent() && host.isConnected;
   const browser = host.querySelector("#psbrowser");
   const error = host.querySelector("#psbrowseerr");

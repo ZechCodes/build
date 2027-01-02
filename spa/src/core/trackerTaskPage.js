@@ -23,7 +23,7 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { messageOf } from "./text.js";
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { tasksPushKinds } from "./trackerPush.js";
-import { notifyError } from "./notify.js";
+import { noticeInThisSpace, spaceErrorNotice } from "./spaceNotices.js";
 import {
   captureTaskDetailRead,
   taskAddress,
@@ -194,6 +194,8 @@ export function focusTaskComment(host, commentId, { scroll = true } = {}) {
 }
 
 export function mountTaskPage(host, options) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
+  const notifyError = spaceErrorNotice();
   const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged() {
     reviewPage?.archiveChanged?.();
     paint();
@@ -780,6 +782,7 @@ export function mountTaskPage(host, options) {
    *  through the cache as the value already in the box — so a restored or
    *  cleared draft lands and a typed one is never touched. */
   function syncCommentBox() {
+    if (state.disposed) return;
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     if (!field) return;
     const send = field.form.querySelector('button[type="submit"]');
@@ -1658,7 +1661,7 @@ export function mountTaskPage(host, options) {
       // Watch and unwatch share the mutation fence. The committed toggle
       // determines which verb to send.
       void wrapTaskMutationCall(state.deviceId, "tasks.watch", () =>
-        dispatchTaskWatchPress(authority).catch((error) => notifyCommandFailure(
+        dispatchTaskWatchPress(authority).catch((error) => reportFailure(
           error, "Could not change whether you are watching this task", "This bridge does not support watching tasks.",
         )));
     };

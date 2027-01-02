@@ -25,7 +25,7 @@ import { commentLayerBusy } from "./changesModel.js";
 import { diffThreadMessages } from "./notes.js";
 import { showCommentPop as showPop, hideCommentPop, hasCommentPop, openCommentComposer as openComposer, suspendCommentPop } from "../commentPop.js";
 import { watchSelection, selectionInside } from "../selectWatch.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { watchUiState } from "./localUiState.js";
 
 /** The <tr> (with a line number) containing a selection/click node. */
@@ -50,6 +50,7 @@ export function createCommentLayer({
   readNote = () => "",
   cacheAddressOf = null,
 }) {
+  const notifyError = spaceErrorNotice();
   const comments = [];
   let nextId = 0;
   let host = null;

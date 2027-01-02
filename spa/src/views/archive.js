@@ -13,6 +13,7 @@ import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
 import { subscribeBoardWrites } from "../core/feedRows.js";
 import { liveContexts } from "../core/deviceContexts.js";
+import { projectVisible, subscribeSpaceView } from "../core/spaceView.js";
 import { deviceKey } from "../core/deviceKey.js";
 import { archiveDeviceNames, archiveListHtml, archiveRows, newestFirst } from "../core/archive.js";
 import { readCachedMany, subscribeCache, writeCached } from "../core/localCache.js";
@@ -30,7 +31,7 @@ export function renderArchive(options = {}) {
     <div id="archive-list"><div class="empty">Loading the archive…</div></div>`;
 
   let disposed = false;
-  let rows = [];
+  let archive = [];
   let openKey = null;
   let painted = false;
   let paintedFrom = null; // what the page currently stands on
@@ -44,6 +45,8 @@ export function renderArchive(options = {}) {
     // The archive is history, and the poll reads the same history over and over.
     // A rebuild would drop a selection someone is copying a path out of and the
     // focus they reached a card with, so an unchanged read leaves the page.
+    const rows = archive.filter(row => projectVisible(row.deviceId, row.projectId));
+    if (openKey && !rows.some(row => row.key === openKey)) openKey = null;
     const deviceNames = archiveDeviceNames(rows, App.devices);
     const source = JSON.stringify([rows, openKey, [...deviceNames]]);
     if (painted && source === paintedFrom) return;
@@ -81,9 +84,7 @@ export function renderArchive(options = {}) {
     if (disposed || options.isCurrent?.() === false || generation !== readGeneration) return;
     const held = records.map((record, index) => record ? rowsFor(ids[index], record.value) : null).filter(Boolean);
     if (!held.length && !painted) return;
-    rows = held.flat().sort(newestFirst);
-    // A row that vanished cannot stay open under a row it no longer is.
-    if (openKey && !rows.some((row) => row.key === openKey)) openKey = null;
+    archive = held.flat().sort(newestFirst);
     draw();
   };
 
@@ -113,11 +114,13 @@ export function renderArchive(options = {}) {
       void readArchive();
     }
   });
+  const unwatchSpace = subscribeSpaceView(() => { if (painted && !disposed) draw(); });
   const unwatchBoard = subscribeBoardWrites(load);
   // A renamed, added or removed device changes what follows a project's name.
   const unwatchDevices = onDevicesChanged(() => { if (painted) draw(); });
   const dispose = () => {
     disposed = true;
+    unwatchSpace();
     unwatchDevices();
     unwatchArchive();
     unwatchBoard();

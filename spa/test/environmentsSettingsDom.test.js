@@ -487,3 +487,17 @@ it("uses project-only creation from both New project shortcuts on capable device
     }));
   }
 });
+
+it("shows shared environments without private members, totals or private-only environments", async () => {
+  const privateMember = { ...project, project_id: "p2", name: "Falcon", space_id: "private", workspaces: 9 };
+  const hidden = { ...environment("Falcon nest"), environment_id: "env-2", project_ids: ["p3"] };
+  const shared = { ...environment(), project_ids: ["proj-1", "p2"] };
+  await seed("laptop", [shared, hidden], [project, privateMember,
+    { ...privateMember, project_id: "p3", environment_id: "env-2", archived_at: "2026-01-01" }]);
+  await seed("desktop", [], []);
+  await mount();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Release"));
+  expect(document.body.innerHTML).not.toContain("Falcon");
+  expect(document.body.textContent).toContain("1 projects · 2 workspaces");
+  expect(document.querySelectorAll("[data-environment]")).toHaveLength(1);
+});

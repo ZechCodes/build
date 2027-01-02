@@ -44,12 +44,15 @@ export function mountFilesUploads({ readOnly, treeEl, viewerEl, roots, keyOf, tr
   };
   const stopSupport = deviceId ? subscribeCache(fileUploadSupportAddress(deviceId), () => void readSupport()) : () => {};
   void readSupport();
+  // The device owns transfers across page changes. A tray belongs only to
+  // the roots on this page, including the history kept in its folded body.
+  const uploadRoot = item => roots.find(root => root.id === item.rootId && sameScope(root.scope, item.scope));
   const onUploads = ({ active, recent }) => {
     active.forEach((item) => observedActive.add(item.id));
     for (const item of recent) {
       const completed = `${item.id}:${item.finishedAt}`;
       if (!observedActive.has(item.id) || item.status !== "finished" || refreshed.has(completed)) continue;
-      const root = roots.find((candidate) => candidate.id === item.rootId && sameScope(candidate.scope, item.scope));
+      const root = uploadRoot(item);
       if (!root) continue;
       refreshed.add(completed);
       void refresh(root, item.parent, item.path);
@@ -57,7 +60,7 @@ export function mountFilesUploads({ readOnly, treeEl, viewerEl, roots, keyOf, tr
   };
   const stopUploads = uploads.subscribe(onUploads);
   onUploads(uploads.snapshot());
-  const stopTray = mountFileUploadTray(viewerEl, { uploads, capabilities: { uploads: false } });
+  const stopTray = mountFileUploadTray(viewerEl, { uploads, include: uploadRoot, capabilities: { uploads: false } });
   return {
     refreshReadOnly: () => actions.refreshReadOnly(),
     dispose() { disposed = true; stopSupport(); stopUploads(); stopTray(); actions.dispose(); },

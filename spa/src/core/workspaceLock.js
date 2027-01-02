@@ -1,7 +1,7 @@
 // Only cached workspace facts select the icon; RPC answers never repaint it.
 import { ICON_LOCK, ICON_LOCK_OPEN } from "./icons.js";
 import { contextFor, whenGreeted } from "./deviceContexts.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { workspaceCheckoutUnavailable } from "./workspaceModel.js";
 const pending = new Set();
 const pendingFocus = new WeakSet();
@@ -32,6 +32,7 @@ async function sendLock(state) {
 }
 /** Turn the lock over. `changed` hears the press being sent and settled. */
 export async function toggleWorkspaceLock(state, changed) {
+  const notifyError = spaceErrorNotice();
   const key = keyOf(state);
   if (pending.has(key)) return;
   pending.add(key);

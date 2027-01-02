@@ -1,3 +1,4 @@
+import { projectVisible } from "./spaceView.js";
 // A tab keeps its own side panel. Only an actual change publishes a default
 // for the next window, so reloading a background tab cannot steal that place.
 import { App } from "../appState.js";
@@ -63,7 +64,7 @@ async function cachedRow({ deviceId, projectId, agentId, taskId }) {
 }
 
 function restoreSelection(saved, row) {
-  if (!row) return releaseChat();
+  if (!row || !projectVisible(row.deviceId, row.projectId)) return releaseChat();
   if (saved.fromProjects) {
     const projectOrigin = { key: row.key, projectKey: row.projectKey };
     return openConversation(row, { focus: false, projectOrigin });

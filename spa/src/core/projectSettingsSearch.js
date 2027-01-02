@@ -4,11 +4,12 @@
 import { deviceProjectSettingsRoute } from "./deviceSettingsRoute.js";
 import { offeredProjectSections } from "./projectSettingsRoute.js";
 import { deviceProjectsAddress, watchSettingsRecord } from "./settingsRecords.js";
+import { visibleProjects } from "./spaceView.js";
 import { settingsSearch } from "./settingsSearch.js";
 import { webhookSupportAddress } from "./webhookCache.js";
 
 const PAGE_SYNONYMS = {
-  general: "name rename environment status",
+  general: "name rename environment space status",
   sources: "repositories folders git remote branch",
   workspaces: "checkouts worktrees",
   "agent-defaults": "isolation compaction worktree rift",
@@ -43,7 +44,7 @@ export function watchProjectSettingsSearch(deviceId) {
     watchSettingsRecord(webhookSupportAddress(deviceId), (held) => { supports = { webhooks: held?.supported === true }; }),
   ];
   return {
-    search: (query) => settingsSearch(NO_CATEGORIES, projects.flatMap(projectEntries(deviceId, supports)))(query),
+    search: (query) => settingsSearch(NO_CATEGORIES, visibleProjects(projects, deviceId).flatMap(projectEntries(deviceId, supports)))(query),
     dispose: () => { for (const record of records) record.dispose(); },
   };
 }

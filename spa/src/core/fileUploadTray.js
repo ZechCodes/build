@@ -67,7 +67,7 @@ function summaryOf(active, recent) {
 }
 
 /** Paints the engine's in-memory upload state, confined to the file viewer. */
-export function mountFileUploadTray(viewerEl, { uploads, capabilities = { uploads: true } }) {
+export function mountFileUploadTray(viewerEl, { uploads, include = () => true, capabilities = { uploads: true } }) {
   let support = capabilities;
   let expanded = false;
   let showRecent = false;
@@ -88,7 +88,8 @@ export function mountFileUploadTray(viewerEl, { uploads, capabilities = { upload
   function render() {
     if (disposed) return;
     const snapshot = uploads.snapshot();
-    const { active, recent } = snapshot;
+    const active = snapshot.active.filter(include);
+    const recent = snapshot.recent.filter(include);
     tray.hidden = !active.length && !recent.length;
     status.textContent = summaryOf(active, recent);
     summary.setAttribute("aria-expanded", String(expanded));

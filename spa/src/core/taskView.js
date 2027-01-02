@@ -25,7 +25,7 @@ import { esc } from "./text.js";
 import { createAgentSelection } from "./agentSelection.js";
 import { markdownHtml } from "./markdown.js";
 import { initPaneDrawer, paneDrawerHtml } from "./paneDrawer.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { planDocPaneState, shouldFetchPlanDoc } from "./taskActions.js";
 import {
   DOCS_UNAVAILABLE,
@@ -53,6 +53,7 @@ import { scrollWithin } from "./scrollWithin.js";
 /** Bind an async read to a button: disable + label while in flight, restore
  *  and raise a persistent expandable error notification on failure. */
 function bindAction(button, busyLabel, run) {
+  const notifyError = spaceErrorNotice();
   if (!button) return;
   button.onclick = async () => {
     const original = button.textContent;

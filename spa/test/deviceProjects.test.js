@@ -115,3 +115,17 @@ describe("the projects on a device", () => {
     expect(openNewRepo).not.toHaveBeenCalled();
   });
 });
+
+it("keeps every project cached, but only offers this space's projects in the list and search", async () => {
+  const { watchProjectSettingsSearch } = await import("../src/core/projectSettingsSearch.js");
+  const { readCached } = await import("../src/core/localCache.js");
+  const privateRow = { ...PROJECT, project_id: "p2", space_id: "personal", name: "Falcon", path: "/projects/Falcon" };
+  await mount({ callRpc: async () => ({ projects: [PROJECT, privateRow] }) });
+  const search = watchProjectSettingsSearch("laptop");
+  try {
+    await vi.waitFor(() => expect(search.search("relaydb")).not.toHaveLength(0));
+    expect(list().innerHTML).not.toContain("Falcon");
+    expect(search.search("Falcon")).toHaveLength(0);
+    expect((await readCached(deviceProjectsAddress("laptop"))).value).toHaveLength(2);
+  } finally { search.dispose(); }
+});

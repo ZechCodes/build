@@ -1,3 +1,4 @@
+import { spaceChoices } from "./spaceView.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import "../styles/secretInventory.css";
@@ -129,7 +130,9 @@ function auditRowHtml(event, agentName) {
 export function inventoryAuditHtml(audit, agentName) {
   if (!audit.row) return "";
   const { record, row, busy } = audit;
-  const rows = record?.events.map(event => auditRowHtml(event, agentName)).join("");
+  // Environment audits do not identify the actor's project.
+  const name = row.source.kind === "environment" && spaceChoices().length > 1 ? () => "Agent" : agentName;
+  const rows = record?.events.map(event => auditRowHtml(event, name)).join("");
   const empty = record ? "No audit events yet." : "No saved audit events yet.";
   return `<section data-secret-audit-results data-patch-key="${esc(row.secret_id)}" aria-label="Secret audit">
     <h5>Audit · ${esc(row.name)}</h5>

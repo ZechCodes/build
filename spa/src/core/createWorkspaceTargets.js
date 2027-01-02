@@ -1,3 +1,6 @@
+import { visibleProjects, newProjectFields } from "./spaceView.js";
+import { readSpaces, supportsSpaces } from "./spaces.js";
+import { visibleEnvironments } from "./spaceEnvironments.js";
 // The wizard's only boundary to environment/support plumbing and device writes.
 // Cached support selects the legacy flow without consulting connection state.
 import { sourceDraftParams } from './sourceDraft.js';
@@ -29,9 +32,19 @@ async function readDeviceTargets(device) {
     cachedList(device.id,'projects'),readCachedEnvironments(device.id),cachedList(device.id,'workspaces'),readEnvironmentSupport(device.id),deviceWriteOperations(device.id)?.list() || [],
     readCached(deviceSettingsAddress(device.id)),readCached(deviceModelsAddress(device.id)),
   ]);
-  return { agentOptions:{settings:settings?.value,catalog:catalog && normalizeModelCatalog(catalog.value,device.id)}, projects:projects.map(row=>stampProject(row,device.id)),
-    environments:environments.map(row=>({...row,id:row.environment_id || row.id,deviceId:device.id})),
-    workspaces:workspaces.map(row=>stampWorkspace(row,device.id)), environmentsSupported:creationSupportForMethod(support,"environment.create_project"),features:support,attempts:attempts.filter(recoverableCreation) };
+  const shown = visibleProjects(projects);
+  const ids = new Set(shown.map(project => project.project_id || project.id));
+  const available = row => ids.has(row.project_id) || (!supportsSpaces(device.id) && readSpaces().openId === "default" && !projects.length);
+  const attemptsHere = attempts.filter(row => recoverableCreation(row) && visibleAttempt(row, ids, device.id));
+  return { agentOptions:{settings:settings?.value,catalog:catalog && normalizeModelCatalog(catalog.value,device.id)}, projects:shown.map(row=>stampProject(row,device.id)),
+    environments:visibleEnvironments(environments, projects).map(row=>({...row,id:row.environment_id || row.id,deviceId:device.id})),
+    workspaces:workspaces.filter(available).map(row=>stampWorkspace(row,device.id)), environmentsSupported:creationSupportForMethod(support,"environment.create_project"),features:support,attempts:attemptsHere };
+}
+function visibleAttempt({ draft, request }, ids, deviceId) {
+  if (!supportsSpaces(deviceId)) return readSpaces().openId === "default";
+  if (draft.target.kind === "project") return ids.has(draft.target.id);
+  const project = request.params?.project || request.params;
+  return (project?.space_id || "default") === readSpaces().openId;
 }
 // Every kept attempt that has not been cleared. The next creation form to open
 // clears succeeded ones (createWorkspaceSettlement.js); the rest stay
@@ -76,7 +89,7 @@ function environmentProjectParams(input) {
   const added = input.addedSources?.length ? {added_sources:input.addedSources.map(sourceDraftParams)} : {};
   const workspace = input.withoutWorkspace ? {} : {workspace:workspaceOptions(input)};
   const agent = input.createProjectAgent ? {project_agent:input.projectAgent || {}} : {};
-  return {name:input.projectName ?? input.name,...workspace,...agent,...added};
+  return {name:input.projectName ?? input.name,...workspace,...agent,...added,...newProjectFields(input.target.deviceId)};
 }
 function creationRequest(input) {
   const method=creationMethodForTarget(input.target);

@@ -65,28 +65,32 @@ const setDevices = (page, devices) => page.evaluate(async (devices) => {
 function readEnd() {
   const rail = document.querySelector("#inbox-rail");
   const parts = [...rail.children].filter((node) => node.getClientRects().length);
-  const last = parts.at(-1);
-  const { bottom } = last.getBoundingClientRect();
+  const bar = parts.at(-1);
+  const above = parts.at(-2);
+  const { top, bottom } = bar.getBoundingClientRect();
   const heading = [...document.querySelectorAll("#inbox-list .inbox-anchored .conversation-heading")]
     .filter((node) => node.getClientRects().length).at(-1);
-  return { last: last.id || last.className, toRail: rail.getBoundingClientRect().bottom - bottom, toWindow: innerHeight - bottom,
-    heading: heading ? innerHeight - heading.getBoundingClientRect().bottom : null };
+  return {
+    last: bar.className, above: above.id, gap: top - above.getBoundingClientRect().bottom,
+    toRail: rail.getBoundingClientRect().bottom - bottom, toWindow: innerHeight - bottom,
+    headingGap: heading ? top - heading.getBoundingClientRect().bottom : null,
+  };
 }
 
 for (const size of LAYOUTS) {
-  it(`ends the ${size.layout} Inbox at its last part`, async () => {
+  it(`ends the ${size.layout} Inbox with the space bar`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mount(page, basePath, size);
       await captureLayout(page, `inbox-end-${size.layout}.png`);
       const list = await page.evaluate(readEnd);
-      expect(list.last).toBe("inbox-list");
+      expect(list).toMatchObject({ last: "space-bar", above: "inbox-list", gap: 0 });
       expect(list.toRail).toBeCloseTo(0, 0);
-      expect(list.heading - list.toWindow).toBeCloseTo(0, 0);
+      expect(list.headingGap).toBeCloseTo(0, 0);
       await setCaptures(page, true);
-      expect(await page.evaluate(readEnd)).toMatchObject({ last: "compose-recovery" });
+      expect(await page.evaluate(readEnd)).toMatchObject({ last: "space-bar", above: "compose-recovery" });
       const recovery = await page.evaluate(readEnd);
-      expect(recovery.toRail).toBeGreaterThanOrEqual(4);
-      expect(recovery.toRail).toBeLessThanOrEqual(10);
+      expect(recovery.gap).toBeGreaterThanOrEqual(4);
+      expect(recovery.gap).toBeLessThanOrEqual(10);
     }, size);
   });
 
@@ -102,14 +106,15 @@ for (const size of LAYOUTS) {
       await page.locator("#push-prompt").waitFor({ state: "hidden" });
       await settle(page);
       ends.push(await page.evaluate(readEnd));
-      expect(ends.map(({ last }) => last)).toEqual(["push-prompt", "compose-recovery", "inbox-list"]);
+      expect(ends.map(({ above }) => above)).toEqual(["push-prompt", "compose-recovery", "inbox-list"]);
       const clearance = HOME_BAR + (size.layout === "phone" ? 45 : 0);
       for (const { last, toWindow } of ends) {
+        expect(last).toBe("space-bar");
         expect(toWindow, last).toBeGreaterThanOrEqual(clearance);
         expect(toWindow, last).toBeLessThanOrEqual(clearance + 14);
       }
       // The last group keeps the same clearance, not a second one of its own.
-      expect(ends[2].heading).toBeCloseTo(ends[2].toWindow, 0);
+      expect(ends[2].headingGap).toBeCloseTo(0, 0);
 
       if (size.layout === "phone") {
         expect(ends[2].toRail).toBeCloseTo(0, 0);
@@ -125,9 +130,9 @@ it.each(["light", "dark"].flatMap((theme) => [PHONE, DOCKED].map((size) => ({ ..
       await mount(page, basePath, size, { theme, offer: true });
       await captureLayout(page, `inbox-offer-${size.layout}-${theme}.png`);
       const end = await page.evaluate(readEnd);
-      expect(end.last).toBe("push-prompt");
-      expect(end.toRail).toBeGreaterThanOrEqual(8);
-      expect(end.toRail).toBeLessThanOrEqual(12);
+      expect(end).toMatchObject({ last: "space-bar", above: "push-prompt" });
+      expect(end.gap).toBeGreaterThanOrEqual(8);
+      expect(end.gap).toBeLessThanOrEqual(12);
       await page.locator("[data-push-dismiss]").click();
       await page.locator("#push-prompt").waitFor({ state: "hidden" });
       await captureLayout(page, `inbox-plain-${size.layout}-${theme}.png`);

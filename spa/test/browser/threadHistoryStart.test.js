@@ -2,6 +2,7 @@
 // (#368): removed by the history limit, or cut short with nothing to press.
 // On a phone and on a desktop, over synthetic history.
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
 import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
@@ -159,7 +160,7 @@ it("keeps the phone reader anchored and pages every older message once after a l
       });
       await loadOlder.click({ timeout: 5000 });
       floor = Math.max(1, floor - 20);
-      await page.waitForFunction(async (first) => {
+      await waitForAsync(page, async (first) => {
         const { value } = await window.__layoutModules.cache.readCached(window.__threadTarget);
         return value.items[0]?.data.sequence === first;
       }, floor);

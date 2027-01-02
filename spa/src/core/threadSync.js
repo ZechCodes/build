@@ -492,7 +492,7 @@ const holdsAWindow = (held) => Number(held?.deliveredSequence || 0) > 0;
  * page whose `has_more` says it skipped a gap replaces the stale window with
  * the returned tip, leaving that gap behind the ordinary load-older path.
  */
-export function threadWindow(held, page, { newest = false, lean = false, carried = false } = {}) {
+export function threadWindow(held, page, { newest = false, lean = false, carried } = {}) {
   if (differentThreadGeneration(held, page)) return null;
   const arrived = windowFromThreadPayload(page);
   if (!held) return trimThreadHistory(arrived, page);

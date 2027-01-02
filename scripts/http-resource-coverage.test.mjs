@@ -626,7 +626,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["268cae14", "b067c4af", "ecf5e4dc", "34d5d930", "6ac7235f", "7db66e9c", "5768af0d", "0983b8d9"],
+  "core/agentRail.js": ["494ed162", "86b9c350", "a4aa37e7", "35b899e2", "5f844d07", "9f2a7872", "1aa51eb1", "ab80303f"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -1290,7 +1290,7 @@ const sourceFingerprintParts = {
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
   "core/liveProjectedView.js": ["974c8fb3", "653447a8", "c5815ebb", "ac2f24b7", "8651c022", "796b08cc", "aefff2af", "4b2c1d4e"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["95e6f0d4", "50f214e6", "c688359b", "bb4385ee", "b9cfb206", "09e1c9ef", "3d6576fa", "cd13d114"],
+  "core/liveThreadWatch.js": ["903072c8", "028c9923", "0c82e6cd", "2afb8b29", "50a5ace0", "10056736", "0136b679", "49725a7e"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)

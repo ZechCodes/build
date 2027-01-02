@@ -8140,6 +8140,114 @@ describe("review158 independent ownership cases", () => {
   });
 });
 
+describe("read coverage with numbered local sends", () => {
+  const address = { deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" };
+  const said = (sequence) => ({ type: "message", data: { id: `m-${sequence}`, sequence, role: "agent", body: `Reply ${sequence}` } });
+  const rows = (from, through) => Array.from({ length: through - from + 1 }, (_, index) => said(from + index));
+
+  const reports = () => callsTo("entity.seen").map(({ params }) => [params.read_from_sequence, params.read_through_sequence]);
+
+  beforeEach(async () => {
+    const seen = await import("../src/core/inboxSeen.js");
+    markSeen.mockImplementation(seen.markSeen);
+  });
+
+  async function seedTail(readThrough, value) {
+    payload = branchRow({ agents: [agent({ read_through_sequence: readThrough })] });
+    await writeCached(address, value);
+    await mount();
+  }
+
+  it.each(["read floor", "Earlier"])("keeps the %s at the wire floor when an old numbered send is still visible", async (edge) => {
+    const { provisionalThreadItem } = await import("../src/core/thread.js");
+    const { cacheDismissedPost } = await import("../src/core/conversationCache.js");
+    const pending = provisionalThreadItem({ operationId: "older-local", message: { body: "Old local send" }, sequence: 13 });
+    const edit = { ...said(13), data: { ...said(13).data, role: "user", operation_id: "older-local", updated_sequence: 228 } };
+    const dismissed = { ...edit, data: { ...edit.data, delivery_status: "dismissed", updated_sequence: 229 } };
+    const tail = threadWindow({ items: [pending], deliveredSequence: 12 }, {
+      items: rows(178, 227), has_more: true, thread_last_sequence: 227,
+    }, { newest: true });
+    await seedTail(12, threadWindow(tail, { items: [edit] }, { carried: true }));
+    await waitForRailPaint(() => expect(panel().querySelector('[data-sequence="13"]')?.textContent).toContain("Old local send"));
+    if (edge === "read floor") {
+      await waitForCall("entity.seen");
+      expect(reports()).toEqual([[178, 227]]);
+    }
+
+    const baseCall = bridge.call.getMockImplementation();
+    bridge.call.mockImplementation((method, params) => {
+      if (!params?.before_sequence || method !== "thread.page") return baseCall(method, params);
+      calls.push({ method, params });
+      if (params.before_sequence === 178) return { items: rows(158, 177), has_more: true };
+      return { items: [...rows(1, 12), ...rows(14, 157)], dismissed_items: [dismissed], has_more: false };
+    });
+    railHost().querySelector(".thread-earlier").click();
+    await waitForCall("thread.page");
+    expect(callsTo("thread.page")[0].params.before_sequence).toBe(178);
+    await vi.waitFor(async () => expect((await readCached(address)).value.items.some(({ data }) => data.sequence === 158)).toBe(true));
+
+    await cacheDismissedPost(address, dismissed);
+    await waitForRailPaint(() => expect(panel().textContent).not.toContain("Old local send"));
+    expect((await readCached(address)).value.items.some(({ data }) => data.sequence === 13)).toBe(false);
+    railHost().querySelector(".thread-earlier").click();
+    await waitForCall("thread.page", 2);
+    expect(callsTo("thread.page").map(({ params }) => params.before_sequence)).toEqual([178, 158]);
+    await vi.waitFor(async () => {
+      const { value } = await readCached(address);
+      expect(value.items.map(({ data }) => data.sequence)).toEqual(rows(1, 227).map(({ data }) => data.sequence));
+      expect(value.items[12]).toEqual(dismissed);
+    });
+  });
+
+  it.each(["before page", "after page", "during stale page"])("does not report across a numbered send acknowledged %s", async (order) => {
+    const { provisionalThreadItem } = await import("../src/core/thread.js");
+    const { acknowledgeProvisionalMessage } = await import("../src/core/conversationCache.js");
+    const { createWriteOperationCache } = await import("../src/core/writeOperationCache.js");
+    const { refreshWriteOperation } = await import("../src/core/writeOperationRefresh.js");
+    const pending = provisionalThreadItem({ operationId: "newer-local", message: { body: "New local send" } });
+    await seedTail(13, { items: [...rows(14, 15), pending], olderItemsRemain: true,
+      forwardFrom: 13, catchingUpThrough: 229, deliveredSequence: 15 });
+    const acknowledge = () => acknowledgeProvisionalMessage(address, "newer-local", 229, "sent");
+    const response = { items: rows(16, 17), has_more: true, thread_last_sequence: 229 };
+    const operationCache = createWriteOperationCache({ accountId: "account", principalId: "reader", deviceId: address.deviceId });
+    const record = { deviceId: address.deviceId, operationId: "confirmed",
+      request: { method: "thread.post", params: { entity_id: address.entityId, conversation_id: address.sub } }, overlay: [{ address }] };
+    const refresh = (call) => refreshWriteOperation({ cache: operationCache, record,
+      frame: { state: "succeeded", published: [] }, authority: { active: () => true, call } });
+
+    if (order === "before page") await acknowledge();
+    if (order === "during stale page") {
+      const started = Promise.withResolvers();
+      const delayed = Promise.withResolvers();
+      const stale = refresh(async () => { started.resolve(); return delayed.promise; });
+      await started.promise;
+      await acknowledge();
+      delayed.resolve(response);
+      await expect(stale).rejects.toThrow("superseded");
+      expect((await readCached(address)).value.deliveredSequence).toBe(15);
+      await flush();
+      expect(reports().every(([floor, through]) => floor === 14 && through <= 15)).toBe(true);
+    }
+    await refresh(async () => response);
+    if (order === "after page") await acknowledge();
+
+    await waitForRailPaint(() => {
+      expect(panel().textContent).toContain("Reply 17");
+      expect(panel().querySelector('[data-sequence="229"]')?.textContent).toContain("New local send");
+    });
+    await vi.waitFor(() => expect(reports().some(([, through]) => through >= 17)).toBe(true));
+    expect(reports().at(-1)).toEqual([14, 17]);
+    await flush();
+    expect(reports().every(([floor, through]) => floor === 14 && through <= 17)).toBe(true);
+
+    await mergeCached(address, (value) => ({ ...value, items: [...value.items.slice(0, -1), said(18), value.items.at(-1)] }));
+    await waitForRailPaint(() => expect(panel().textContent).toContain("Reply 18"));
+    await vi.waitFor(() => expect(reports().at(-1)).toEqual([14, 18]));
+    expect(reports().every(([floor, through]) => floor === 14 && through <= 18)).toBe(true);
+    expect((await readCached(address)).value.deliveredSequence).toBe(17);
+  });
+});
+
 // #200, Zech: "A chat notification should deeplink to and open the chat if
 // necessary." The link names the agent; the shell stands the rail on it with
 // `landOnLatest` (core/shell.js). A rail left collapsed comes up with the panel

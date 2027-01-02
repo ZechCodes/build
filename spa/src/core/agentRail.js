@@ -154,6 +154,7 @@ import {
   paintThreadEntries,
   paintThreadKeepingPlace,
   goToMessage, goToUserMessage,
+  isWireItem,
   jumpToUserMessage,
   showUserTickLoading,
   scheduleUserMessageTickSync,
@@ -3447,7 +3448,7 @@ function mountRailOnContext(host, context, swap) {
   // Push bodies can precede the roster count. Only rows added since
   // this visit's first paint are evidence of a new reply in that case.
   function replyBoundary(agent, items) {
-    if (liveCursor === null) liveCursor = newestRowSequence(items) ?? null;
+    if (liveCursor === null) liveCursor = items.findLast(isWireItem)?.data.sequence ?? null;
     const read = agentUnreadCursor(agent);
     if (agent?.unread_count) return { cursor: read, unreadCount: agent.unread_count };
     if (read === null && !agent?.watched) return { cursor: null, unreadCount: 0 };
@@ -3500,7 +3501,7 @@ function mountRailOnContext(host, context, swap) {
     const floor = timelineSlice.drawnFloor();
     const drawn = loadedConversationItems().filter((item) => {
       const sequence = Number(item.data?.sequence ?? NaN);
-      return floor === null || !Number.isFinite(sequence) || sequence >= floor;
+      return floor === null || !isWireItem(item) || !Number.isFinite(sequence) || sequence >= floor;
     });
     return JSON.stringify(drawn);
   };
@@ -4708,7 +4709,7 @@ function mountRailOnContext(host, context, swap) {
     // question. The marker still anchors on agent MESSAGES alone, and the walk
     // stops at the first drawn row the reader has not reached, so nothing a
     // view hides can carry the line past something they have yet to read.
-    const read = readThroughHiddenItems(readThroughSequence(body), threadItems(thread), conversationDetail());
+    const read = readThroughHiddenItems(readThroughSequence(body), threadItems(thread).filter(isWireItem), conversationDetail());
     unreadFrom = unreadLineFor(thread, read);
     if (!hasReadProgress(agent, read)) return;
     if (!controller.identity.entityId || !controller.identity.agentId) return;

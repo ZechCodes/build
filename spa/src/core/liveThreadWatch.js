@@ -1,5 +1,5 @@
 import { removeWatch } from "./liveWatchRegistration.js";
-import { isDismissedPost, isProvisionalItem, latestItemSequence, mergeThreadItems, threadPageFloor } from "./thread.js";
+import { isDismissedPost, isProvisionalItem, latestItemSequence, mergeThreadItems, threadWindowFloor } from "./thread.js";
 
 const RETRY_MS = 750;
 const CHANGE_PAGE_LIMIT = 8;
@@ -276,8 +276,7 @@ function carried(event, before) {
 
 function patchThread(held, data) {
   const previous = held.items || [];
-  const first = previous.find((item) => !isProvisionalItem(item));
-  const floor = first ? threadPageFloor([first], held.activityDigests) : 0;
+  const floor = threadWindowFloor(held);
   const existing = new Map(previous.filter((item) => !isProvisionalItem(item)).map((item) => [item.data?.id, item]));
   const dismissed = new Set(previous.filter(isDismissedPost).map(({ data: item }) => item.id));
   const removed = new Set(data.removed || []);

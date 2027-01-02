@@ -10,7 +10,7 @@
 // once more, and what it found is kept on the record for the floor it asked
 // about.
 
-import { isProvisionalItem, threadPageFloor } from "./thread.js";
+import { threadWindowFloor } from "./thread.js";
 
 const noteEntry = (key, text) => ({ key, html: `<div class="thread-history-note">${text}</div>` });
 
@@ -29,13 +29,8 @@ export const HISTORY_START = {
   },
 };
 
-/** Where the window starts, or 0 while that says nothing: more is known to be
- *  above it, or its first item is the reader's own unsent message. */
-function settledFloor(window) {
-  const first = window?.items?.[0];
-  if (!first || window.olderItemsRemain || isProvisionalItem(first)) return 0;
-  return Number(threadPageFloor(window.items, window.activityDigests)) || 0;
-}
+/** A wire floor can be checked once there is no known page above it. */
+const settledFloor = (window) => window?.olderItemsRemain ? 0 : threadWindowFloor(window);
 
 export function historyStartOf(window) {
   const floor = settledFloor(window);

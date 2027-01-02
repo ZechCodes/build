@@ -11346,6 +11346,11 @@ Words written beside a staged secret are never sent without it.
   so an obsolete read cannot raise a user notice after a newer view has painted.
   The owner rejects recordings during hydration or from an obsolete watch
   snapshot, so a consumer's older frame cannot restore retired display history.
+  One paint is one save: every row whose number changed shares a transaction,
+  which loads the task list twice however long it is. A save runs alone, and a
+  number drawn meanwhile goes into the next. The owner hears its own save and
+  reads those notes back, but asks for a draw only when a note says something
+  new about a task or a number drawn here is still unsaved.
   Legacy column helpers share that reader to avoid refetching cold metadata.
   Task
   heads contain summary and timeline data; an engine-owned detail reader

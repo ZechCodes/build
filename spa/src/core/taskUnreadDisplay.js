@@ -98,7 +98,6 @@ function selectedState(task, detail, selected, previous, context, scope) {
 
 const scopedTask = (scope, task) => nonempty(task?.id)
   && (!own(task, "project_id") || task.project_id === scope.projectId);
-const listedTask = (record, id) => record?.value?.tasks?.find((task) => task.id === id);
 const sameSelection = (left, right) => same([left?.total, left?.lineage, left?.origin], [right?.total, right?.lineage, right?.origin]);
 const noteSlot = (record, consumer) => record?.value?.[DISPLAY]?.[consumer];
 const canRecord = (task, detail, total, previous) => taskSpeaksUp(task)
@@ -108,6 +107,30 @@ const shouldWrite = (slot, selected, context) => validLifetime(context)
 const saveKey = ({ sourceKey, noteWrite, listedAddress, context }) => [sourceKey, noteWrite, listedAddress, context];
 const sameSave = (left, right) => Boolean(left) && left.selected === right.selected
   && left.session === right.session && same(saveKey(left), saveKey(right));
+const withoutDisplay = (record) => ({ ...record?.value, [DISPLAY]: undefined });
+
+function byListedAddress(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify(row.listedAddress);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups.values();
+}
+
+/** What one save reads: the list once, then each row's own two records. */
+const savedAddresses = (rows, scope) => [rows[0].listedAddress,
+  ...rows.flatMap(({ task }) => [detailAddress(scope, task.id), taskWatchIntentAddress(scope, task.id)]),
+  ...lifetimeAddresses(scope)];
+
+function savedRecords(rows, records) {
+  const shared = 1 + rows.length * 2;
+  return { listed: records[0], context: contextOf(records.slice(shared)),
+    sharedWrites: [records[0], ...records.slice(shared)].map(recordWriteOf),
+    rows: rows.map((_row, index) => ({ detail: records[1 + index * 2], note: records[2 + index * 2] })) };
+}
+
 function pruneTo(entries, tasks) {
   for (const id of entries.keys()) if (!tasks.has(id)) entries.delete(id);
 }
@@ -117,8 +140,12 @@ function pruneTo(entries, tasks) {
  * a display. One fixed note slot per consumer; mounted maps hold admitted IDs. */
 export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => true, sessionOf = () => null, onChange = () => {} }) {
   if (!consumers.includes(consumer)) throw new TypeError("Unknown task unread display consumer");
-  const states = new Map(), notes = new Map(), tasks = new Map(), pending = new Map();
+  const states = new Map(), notes = new Map(), tasks = new Map();
+  const pending = new Map(), queued = new Map();
   let context = {}, disposed = false, serial = 0, hydrating = false;
+  // A draw is owed once rows are handed over, or a paint was held back while
+  // their notes were read.
+  let drawOwed = false, saving = false;
 
   const usable = () => !disposed && active();
   const previousOf = (task) => {
@@ -131,8 +158,13 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
   const currentRender = (task) => Boolean(tasks.get(task.id))
     && same(renderWatchSnapshot(tasks.get(task.id)), renderWatchSnapshot(task));
 
+  function heldBack() {
+    drawOwed ||= hydrating;
+    return hydrating;
+  }
+
   function rendered(task, detail, total, listedAddress) {
-    if (!usable() || hydrating || !scopedTask(scope, task) || !currentRender(task)) return;
+    if (!usable() || heldBack() || !scopedTask(scope, task) || !currentRender(task)) return;
     const previous = previousOf(task);
     if (endedAssociation(states.get(task.id), task, context, scope)) states.set(task.id, { retired: true });
     if (!canRecord(task, detail, total, previous) || total !== taskUnreadCount(task, detail)) return;
@@ -148,56 +180,86 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
       noteWrite: recordWriteOf(notes.get(task.id)), session: sessionOf(), context: { ...context } };
     if (sameSave(pending.get(task.id), prepared)) return; // a redraw: its save is on the way
     pending.set(task.id, prepared);
-    void persist(prepared).catch(reportFailure).finally(() => {
-      if (pending.get(task.id) === prepared) pending.delete(task.id);
-    });
+    queued.set(task.id, prepared);
+    if (saving) return;
+    saving = true;
+    void Promise.resolve().then(saveQueued); // once the paint has named all its rows
+  }
+
+  /** One save at a time. Numbers drawn meanwhile wait for the next, where a
+   *  newer one has already replaced the older. */
+  async function saveQueued() {
+    while (queued.size) {
+      const rows = [...queued.values()];
+      queued.clear();
+      for (const group of byListedAddress(rows)) await saveTogether(group).catch(reportFailure);
+      for (const row of rows) if (pending.get(row.task.id) === row) pending.delete(row.task.id);
+    }
+    saving = false;
   }
 
   const current = (prepared) => usable() && sessionOf() === prepared.session
     && states.get(prepared.task.id) === prepared.selected && pending.get(prepared.task.id) === prepared;
 
-  async function persist(prepared) {
-    const id = prepared.task.id;
-    const addresses = [prepared.listedAddress, detailAddress(scope, id), taskWatchIntentAddress(scope, id), ...lifetimeAddresses(scope)];
-    const records = await readCachedMany(addresses);
-    if (!preparedMatches(prepared, records)) return;
-    const writes = records.map(recordWriteOf);
-    const slot = persistedSlot(prepared, scope, writes);
-    await mergeCachedRecordsTogether(addresses, (held) => {
-      if (!current(prepared) || !held.every((record, index) => recordWriteOf(record) === writes[index])) return null;
-      const note = held[2]?.value || {};
-      const slots = Object.fromEntries(consumers.filter((key) => own(note[DISPLAY], key)).map((key) => [key, note[DISPLAY][key]]));
-      return [null, null, { ...note, [DISPLAY]: { ...slots, [consumer]: slot } }, null, null, null];
+  /** Save the rows of one list in one transaction: the list is read once to
+   *  check them and once more inside it, however many they are. */
+  async function saveTogether(drawn) {
+    const read = savedRecords(drawn, await readCachedMany(savedAddresses(drawn, scope)));
+    const listed = new Map(read.listed?.value?.tasks?.map((task) => [task.id, task]));
+    const matched = drawn.map((prepared, index) => ({ ...read.rows[index], prepared }))
+      .filter((row) => preparedMatches(row, listed.get(row.prepared.task.id), read.context));
+    if (!matched.length) return;
+    const rows = matched.map(({ prepared }) => prepared);
+    await mergeCachedRecordsTogether(savedAddresses(rows, scope), (records) => {
+      const held = savedRecords(rows, records);
+      if (!same(held.sharedWrites, read.sharedWrites)) return null;
+      const notes = matched.flatMap((row, index) => [null, savedNote(row, held.rows[index], read.sharedWrites[0])]);
+      return [null, ...notes, null, null, null];
     });
   }
 
-  function preparedMatches(prepared, records) {
-    if (!current(prepared) || recordWriteOf(records[2]) !== prepared.noteWrite) return false;
-    if (!same(contextOf(records.slice(3)), prepared.context)) return false;
-    const task = listedTask(records[0], prepared.task.id), detail = records[1]?.value || null;
-    if (!same(input(task, detail), prepared.sourceKey)) return false;
+  function savedNote({ prepared, detail, note }, held, listedWrite) {
+    if (!current(prepared) || recordWriteOf(held.detail) !== recordWriteOf(detail)
+      || recordWriteOf(held.note) !== recordWriteOf(note)) return null;
+    const value = held.note?.value || {};
+    const slots = Object.fromEntries(consumers.filter((key) => own(value[DISPLAY], key)).map((key) => [key, value[DISPLAY][key]]));
+    return { ...value, [DISPLAY]: { ...slots, [consumer]: persistedSlot(prepared, scope, [listedWrite, recordWriteOf(detail)]) } };
+  }
+
+  function preparedMatches({ prepared, detail: held, note }, task, readContext) {
+    if (!current(prepared) || recordWriteOf(note) !== prepared.noteWrite) return false;
+    if (!same(readContext, prepared.context)) return false;
+    const detail = held?.value || null;
+    if (input(task, detail) !== prepared.sourceKey) return false;
     return taskUnreadCount(task, detail) === prepared.selected.total && !unknownTotal(task, detail, prepared.selected);
   }
 
   async function updateTasks(next) {
-    const read = ++serial;
-    hydrating = true;
+    drawOwed = true;
     tasks.clear();
     for (const task of next || []) if (scopedTask(scope, task)) tasks.set(task.id, task);
     for (const entries of [states, notes, pending]) pruneTo(entries, tasks);
+    await readNotes();
+  }
+
+  async function readNotes() {
+    const read = ++serial;
+    hydrating = true;
     const ids = [...tasks.keys()];
     try {
       const records = await readCachedMany([...lifetimeAddresses(scope), ...ids.map((id) => taskWatchIntentAddress(scope, id))]);
       acceptNotes(read, ids, records);
     } catch (error) {
       reportFailure(error);
+      if (read === serial) drawOwed = true;
       const failure = new Error(messageOf(error), { cause: error });
       failure.superseded = !usable() || read !== serial;
       throw failure;
     } finally {
       if (read === serial) {
-        hydrating = false;
-        if (usable()) onChange();
+        const draw = drawOwed;
+        hydrating = drawOwed = false;
+        if (draw && usable()) onChange();
       }
     }
   }
@@ -205,9 +267,19 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
   function acceptNotes(read, ids, records) {
     if (!usable() || read !== serial) return;
     const nextContext = contextOf(records);
+    drawOwed ||= !same(context, nextContext) || ids.some((id, index) => noteAsksForDraw(id, records[index + 3], nextContext));
     if (validLifetime(context) && !same(lifetime(context), lifetime(nextContext))) states.clear();
     context = nextContext;
     ids.forEach((id, index) => acceptNote(id, records[index + 3]));
+  }
+
+  /** Whether a note gives this view a reason to draw: it says something new
+   *  about the task, or still lacks the number drawn here, whose save another
+   *  write got ahead of. Having saved that number is no reason. */
+  function noteAsksForDraw(id, record, context) {
+    if (!same(withoutDisplay(notes.get(id)), withoutDisplay(record))) return true;
+    const drawn = states.get(id);
+    return Boolean(drawn && !drawn.retired) && shouldWrite(noteSlot(record, consumer), drawn, context);
   }
 
   function acceptNote(id, record) {
@@ -221,16 +293,27 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
     if (!endedAssociation(selected, task, context, scope)) states.set(id, selected);
   }
 
-  let refreshing = null;
+  // "asked" until its read begins, so the notes of one save are read once;
+  // a note written after that needs another read.
+  let refresh = null;
+  async function refreshNotes() {
+    while (refresh === "asked" && usable()) {
+      refresh = "reading";
+      // readNotes reports its failure and notifies on settlement; this
+      // detached refresh only consumes the already-reported rejection.
+      await readNotes().catch(() => {});
+    }
+    refresh = null;
+  }
   const unsubscribe = subscribeCache({ deviceId: scope.deviceId, entityId: scope.projectId, kind: TASK_READS_KIND }, () => {
-    if (!usable() || refreshing) return;
-    // updateTasks reports failures and notifies on settlement; this detached
-    // refresh only consumes its already-reported rejection.
-    refreshing = updateTasks([...tasks.values()]).catch(() => {}).finally(() => { refreshing = null; });
+    if (!usable()) return;
+    const idle = refresh === null;
+    refresh = "asked";
+    if (idle) void Promise.resolve().then(refreshNotes);
   });
 
-  return { preview, rendered, updateTasks, hydrating: () => hydrating,
-    dispose() { disposed = true; serial += 1; hydrating = false; unsubscribe(); states.clear(); notes.clear(); tasks.clear(); pending.clear(); } };
+  return { preview, rendered, updateTasks, hydrating: heldBack,
+    dispose() { disposed = true; serial += 1; hydrating = false; unsubscribe(); states.clear(); notes.clear(); tasks.clear(); pending.clear(); queued.clear(); } };
 }
 
 function persistedSlot(prepared, scope, writes) {

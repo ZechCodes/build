@@ -8,6 +8,7 @@ import { setImmediate as immediate } from "node:timers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBCursor, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { deviceRecord, deviceRecords } from "./fixtures/deviceSync.js";
+import { waitForStep } from "./waits.js";
 
 const App = { route: { name: "inbox" }, devices: [{ id: "cutover" }] };
 let context, peerVersion, listeners, greetingListeners, watchers;
@@ -225,7 +226,9 @@ function model(size) {
       }
       // The feed can still have a paced read scheduled when IndexedDB goes quiet.
       // Measure the first matching publication for this period before resetting the clock.
-      const published = landed ? await publication.promise : null;
+      const published = landed ? await waitForStep(
+        `${peerVersion} ${label} feed to publish "${targetSummary}" for run-0`, publication.promise,
+      ) : null;
       await cacheTurns();
       const report = { label, peerVersion, clock: "logical RPC ms; real fake-IDB wall ms, not production disk",
         rpcCount: calls.length, responseBytes: calls.reduce((sum, call) => sum + call.responseBytes, 0),

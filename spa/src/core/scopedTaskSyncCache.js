@@ -79,7 +79,13 @@ function applyRows(addresses, held, records, options) {
     return tasks.get(id);
   };
   for (const record of selected) {
-    next.set(keyOf(revisionAddress(options.place, record.key)), revisionValue(record, options.response.incarnation));
+    const revisionKey = keyOf(revisionAddress(options.place, record.key));
+    const previous = held.get(revisionKey)?.value;
+    const revision = revisionValue(record, options.response.incarnation);
+    if (!previous || previous.revision !== revision.revision || previous.incarnation !== revision.incarnation
+      || previous.deleted !== revision.deleted || previous.stale !== revision.stale) {
+      next.set(revisionKey, revision);
+    }
     for (const address of [summaryAddress(options.place, record.key), taskAddress(options.place.deviceId, options.place.projectId, record.key)]) {
       next.set(keyOf(address), taskRecordValue(get(address), record, { ...options, address }));
     }

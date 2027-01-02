@@ -82,6 +82,24 @@ it("applies summary coverage once per snapshot row while retaining stale detail"
   }
 });
 
+it("keeps unchanged revision records while repairing an equal-revision snapshot summary", async () => {
+  const writer = create();
+  const rows = [record("task-1"), record("task-2")];
+  expect(await publish(writer, rows, { snapshot: true })).toBe(true);
+  const revision = { deviceId, entityId: projectId, kind: "sync-task-revision", sub: rows[0].key };
+  const firstWrite = (await cache.readCanonicalCached(revision)).write;
+  const missing = summaries.summaryAddress(place, rows[0].key);
+  await cache.deleteCached([missing]);
+
+  expect(await publish(writer, rows, {
+    snapshot: true, expectedCursor: "opaque-cursor", response: response("replacement"),
+  })).toBe(true);
+  expect((await cache.readCanonicalCached(revision)).write).toBe(firstWrite);
+  expect(await raw(missing)).toMatchObject({ task: { id: rows[0].key }, stale: false });
+  expect(await ids()).toEqual(["task-2", "task-1"]);
+  expect((await writer.readCursor()).cursor).toBe("replacement");
+});
+
 it("rolls back rows and membership when cursor persistence fails; reread applies once", async () => {
   const writer = create();
   await publish(writer, [record("task-1")], { snapshot: true });

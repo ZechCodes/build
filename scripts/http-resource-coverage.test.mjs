@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["2829c61f", "335dc24a", "6a418948", "a9167bd9", "4194e02d", "00e00eff", "38e471cc", "454d72c5"],
+  "core/agentRail.js": ["34048d22", "e1680c50", "650fa0ff", "5f16c150", "db5b0ab4", "67f64d34", "ba99a147", "ae8914d7"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -734,7 +734,7 @@ const sourceFingerprintParts = {
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
   // #950: Edit agent delegates icon saves to the icon cache. Its direct call remains agent.rename.
-  "core/editAgent.js": ["7f28a773", "86069b79", "a36efca3", "c57a1f68", "a7e70c5d", "9c616709", "eee7a5bb", "5519b24a"],
+  "core/editAgent.js": ["e331bf83", "1c091133", "160d3a92", "9225f2e0", "5f403b45", "79c51f8a", "7d3bfb25", "aae0bffb"],
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],

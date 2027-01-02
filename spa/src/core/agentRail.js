@@ -4334,13 +4334,15 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const renameAgentMenuOption = () => settledAgentInFocus() && entity.entityId && canRenameAgent(context.deviceId) && ({
-    id: RENAME_OPTION, label: "Rename", description: "Change this agent’s name",
+    id: RENAME_OPTION, label: "Edit agent", description: "",
   });
 
   const editAgentInFocus = () => {
     const agent = settledAgentInFocus();
     if (!agent || !entity.entityId) return;
-    openAgentEditor({ ...rosterOwner(), agentId: agent.id, name: headWho(agent) }, {
+    openAgentEditor({ ...rosterOwner(), agentId: agent.id, name: headWho(agent), provider: agent.provider,
+      projectId: entity.projectId || context.projectId, projectBadge: standingProjectBadge(),
+      project: projectName, isProjectAgent: isProjectPin(agent) }, {
       capture: records.rowWrite,
       call: (method, params) => chatRepository.currentCall()(method, params),
       restoreFocus: () => host.querySelector(`${SURFACE_MENU_SELECTOR} .caret`),

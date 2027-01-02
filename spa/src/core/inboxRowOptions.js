@@ -58,7 +58,7 @@ function snoozeOptions(row, support, now) {
   return [SNOOZE];
 }
 
-const RENAME = Object.freeze({ id: "rename", label: "Rename", icon: ICON_PENCIL, description: "" });
+const RENAME = Object.freeze({ id: "rename", label: "Edit agent", icon: ICON_PENCIL, description: "" });
 const doneOption = (working) => ({ id: "done", label: "Done", icon: ICON_SQUARE_CHECK, confirm: "Mark done", disabled: working,
   description: working ? "Available when the agent stops working" : "" });
 const CLOSE = Object.freeze({ id: "close", label: "Close", icon: ICON_SQUARE_SLASH, confirm: "Close task", disabled: false, description: "" });

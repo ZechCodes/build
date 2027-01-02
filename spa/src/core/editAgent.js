@@ -7,7 +7,9 @@ import { patchAgentIfUnwritten } from "./agentRowRecord.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { commandRefusalMessage } from "./commandRefusal.js";
 import { deviceMethodSupport } from "./deviceMethodSupport.js";
+import { splitDeviceKey } from "./deviceKey.js";
 import { fieldTraits } from "./fieldTraits.js";
+import { mountIconPicker } from "./iconPicker.js";
 import { modalDialogHtml, openModal } from "./modal.js";
 
 const NAME_ID = "edit-agent-name";
@@ -30,6 +32,8 @@ function editorHtml(agent) {
   return modalDialogHtml(`<form>
     <h3 id="edit-agent-title">Edit agent</h3>
     ${nameField(agent.name)}
+    <div data-agent-icon></div>
+    <div class="adderr" data-edit-error role="alert"></div>
     <div class="row">
       <button class="btn" type="button">Cancel</button>
       <button class="btn primary" type="submit">Save</button>
@@ -51,34 +55,62 @@ async function saveName({ deviceId, entityId, agentId }, { capture, call }, name
 export function openAgentEditor(agent, actions) {
   const origin = document.activeElement;
   let saving = false;
+  let picker;
   const modal = openModal({
     dialogHtml: editorHtml(agent), initialFocus: "input", trap: true,
+    isCovered: () => Boolean(picker?.isOpen()),
+    onClosing: () => picker?.dispose(),
     canDismiss: () => !saving, restoreFocus: actions.restoreFocus || (() => origin),
   });
   const form = modal.body.querySelector("form");
   const input = form.querySelector("input");
   const cancel = form.querySelector('button[type="button"]');
   const save = form.querySelector('button[type="submit"]');
+  const holder = form.querySelector("[data-agent-icon]");
+  const problem = form.querySelector("[data-edit-error]");
+  let confirmed = normalizedAgentName(input.value);
+  const updateSave = () => { save.disabled = saving || !picker.valid(); };
+  picker = mountIconPicker(holder, {
+    deviceId: agent.deviceId, agent: { id: agent.agentId, provider: agent.provider },
+    project: { id: agent.projectId, name: agent.projectBadge?.name || agent.project,
+      environment_id: splitDeviceKey(agent.projectBadge?.key)?.projectId },
+    isProjectAgent: agent.isProjectAgent, onChange: updateSave,
+  });
   wireAgentNameField(input);
   cancel.onclick = modal.close;
   function setSaving(pending) {
     saving = pending;
     input.readOnly = pending;
-    cancel.disabled = save.disabled = pending;
+    holder.inert = pending;
+    cancel.disabled = pending;
+    updateSave();
     save.textContent = pending ? "Saving…" : "Save";
   }
   form.onsubmit = async (event) => {
     event.preventDefault();
-    if (saving || modal.isClosing()) return;
+    if (saving || modal.isClosing() || !picker.valid()) return;
     if (agentNameRefusal(input.value)) return input.focus();
+    problem.textContent = "";
     setSaving(true);
+    const name = normalizedAgentName(input.value);
+    const renaming = name !== confirmed;
     try {
-      await saveName(agent, actions, normalizedAgentName(input.value));
-      void modal.close();
+      if (renaming) await saveName(agent, actions, name);
     } catch (error) {
       setSaving(false);
       showAgentNameError(input, commandRefusalMessage(error, UNSUPPORTED));
-      input.focus();
+      return input.focus();
+    }
+    // Separate bridge operations. Keep a failed draft and retry only the
+    // change that still needs saving, even when the name already landed.
+    confirmed = name;
+    try {
+      await picker.save();
+      void modal.close();
+    } catch (error) {
+      setSaving(false);
+      const reason = commandRefusalMessage(error, "Update this computer’s Build bridge to save icons.");
+      problem.textContent = renaming ? `Name saved. Icon not saved. ${reason}` : reason;
     }
   };
   modal.admitFocus();

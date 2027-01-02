@@ -8,10 +8,13 @@ const reachable = (button) => button.evaluate(node => {
     node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
 });
 
-for (const [layout, width] of [["desktop", 1280], ["phone", 390]]) {
+for (const [layout, width] of [["desktop", 1280], ["phone", 390], ["small", 320]]) {
   it(`edits a running agent from the chat menu on ${layout}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountChatMenu(page, basePath, layout, { theme: "light", bigCounts: false, resetCapable: true });
+      await page.evaluate(() => window.__layoutModules.cache.writeCached({
+        deviceId: "menu-device", entityId: "", kind: "identity-icons",
+      }, { supported: true, icons: [] }));
       const rename = page.locator('[data-action="conversation:rename"]');
       expect(await rename.count()).toBe(0);
       await page.evaluate(() => window.__layoutModules.cache.writeCached({
@@ -39,6 +42,13 @@ for (const [layout, width] of [["desktop", 1280], ["phone", 390]]) {
         expect(await input.inputValue()).toBe("Chat menu design");
         expect(await input.evaluate((node) => node === document.activeElement)).toBe(true);
         await captureLayout(page, `edit-agent-${layout}-${theme}.png`);
+        const trigger = dialog.locator("[data-icon-menu] button[aria-haspopup=menu]");
+        await trigger.click({ timeout: 2000 });
+        await settled(page);
+        const option = page.getByRole("menuitemradio", { name: "Project icon" });
+        expect(await reachable(option)).toBe(true);
+        await captureLayout(page, `agent-icons-${width}-${theme}.png`);
+        await option.click();
         await input.fill("");
         expect(await input.getAttribute("placeholder")).toBe("Automatic");
         await input.fill("Conversation design review");

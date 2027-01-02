@@ -197,3 +197,20 @@ it("invalidates an ignored parent when an upload finishes while Files is unmount
   await vi.waitFor(() => expect(engine.snapshot().recent[0]?.status).toBe("finished"));
   expect(await readCached(address)).toBeUndefined();
 });
+
+it("keeps a device's other projects and workspaces out of the upload tray and its hidden history", async () => {
+  const { host } = mount(sources[1], fakeRpc());
+  const engine = uploadsFor(device);
+  engines.push(engine);
+  for (const scope of [sources[0].scope, { ...sources[1].scope, project_id: "other" }]) {
+    engine.enqueue({ scope, rootId: "code", files: [new File(["a"], "Private.txt")], callRpc: () => new Promise(() => {}) });
+    engine.enqueue({ scope, rootId: "code", files: [new File([], "Private/invalid.txt")] });
+  }
+  expect(host.querySelector(".fupload-tray").hidden).toBe(true);
+  engine.enqueue({ scope: sources[1].scope, rootId: "code", files: [new File([], "Visible/invalid.txt")] });
+  host.querySelector(".fupload-summary").click();
+  host.querySelector(".fupload-recent-toggle").click();
+  expect(host.innerHTML).not.toContain("Private");
+  expect(host.textContent).toContain("Visible/invalid.txt");
+  expect(host.querySelector(".fupload-status").textContent).toBe("1 upload finished");
+});

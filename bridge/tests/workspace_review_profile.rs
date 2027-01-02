@@ -236,7 +236,7 @@ impl Case {
         );
         assert_eq!(rows(&workspace["directories"]).len(), self.source_count);
         let open = json!({"workspace_id":workspace["workspace_id"],
-            "request_id":format!("sample-{}-{pair}", self.name),"title":"Profile fixture"});
+            "request_id":format!("sample-{}-{pair}", self.name),"title":"Profile fixture","description":"Disposable review for the action baseline."});
         let receiver = if pair == 0 {
             "first_receiver"
         } else {
@@ -448,7 +448,7 @@ fn archive_during_push(bridge: &Bridge, root: &Path) {
     let open = bridge.ok(
         "tasks.review.open",
         json!({"workspace_id":workspace["workspace_id"],
-        "request_id":"archive-probe","title":"Archive probe"}),
+        "request_id":"archive-probe","title":"Archive probe","description":"Disposable review for the action baseline."}),
     );
     let binding = &open["review"]["bindings"][0];
     let work = Path::new(binding["working_repository"].as_str().unwrap());

@@ -371,15 +371,11 @@ fn observe_history_read(
             COUNTS.set((queries + query, rows + row));
         }
     }
-    let mut connection = pool.try_acquire().unwrap();
-    connection
-        .read(|read| {
-            read.connection().trace_v2(
-                TraceEventCodes::SQLITE_TRACE_PROFILE | TraceEventCodes::SQLITE_TRACE_ROW,
-                Some(trace),
-            );
-        })
-        .unwrap();
+    let connection = pool.try_acquire().unwrap();
+    connection.trace_for_test(
+        TraceEventCodes::SQLITE_TRACE_PROFILE | TraceEventCodes::SQLITE_TRACE_ROW,
+        Some(trace),
+    );
     COUNTS.set((0, 0));
     let started = std::time::Instant::now();
     let answer = operation(connection);
@@ -388,10 +384,7 @@ fn observe_history_read(
     let (queries, rows) = COUNTS.get();
     pool.try_acquire()
         .unwrap()
-        .read(|read| {
-            read.connection().trace_v2(TraceEventCodes::empty(), None);
-        })
-        .unwrap();
+        .trace_for_test(TraceEventCodes::empty(), None);
     eprintln!("{name}: {queries} SQL queries, {rows} result rows, {bytes} bytes, {micros} us");
     if name.starts_with("v2 ") || name == "v1 paged" {
         assert!(rows < 300, "bounded read returned {rows} rows from SQLite");

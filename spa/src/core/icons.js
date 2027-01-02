@@ -43,6 +43,8 @@ export { default as ICON_PAGE } from "lucide-static/icons/app-window.svg?raw";
 // A secret. The padlock is for what is locked or private.
 export { default as ICON_SECRET } from "lucide-static/icons/key-round.svg?raw";
 export { default as ICON_INBOX } from "lucide-static/icons/inbox.svg?raw";
+export { default as ICON_DEFAULT_SPACE } from "lucide-static/icons/house.svg?raw";
+export { default as ICON_SPACE } from "lucide-static/icons/layers.svg?raw";
 
 // ---- Everything else: verbs, states and file kinds, named for the glyph.
 export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";

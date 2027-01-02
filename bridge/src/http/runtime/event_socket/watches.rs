@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::{
     application_events::watch::{valid_id, Install, Target, WatchError},
     execution::{
-        session::{DeliveryError, EncodedEvent, EventBinding, ReplySink},
+        session::{DeliveryError, EncodedEvent, EventBinding, ReplySink, RequestContext},
         CallContext, Invocation,
     },
     http::{listener::OutputAuthority, stream_slot::StreamError},
@@ -23,7 +23,7 @@ use super::super::{
     subscriptions::{stream_refusal, subscription_header},
     HttpResult, HttpState, ResourceOpening,
 };
-use super::{invalid, overloaded, unauthorized, unavailable, EventSocket};
+use super::{invalid, overloaded, session_refusal, unauthorized, unavailable, EventSocket};
 
 pub(in crate::http::runtime) const CLIENT_PATH: &str = "/v2/session/client";
 pub(in crate::http::runtime) const WATCH_PATH: &str = "/v2/subscriptions/{id}";
@@ -146,7 +146,8 @@ impl Client {
         let (parts, body) = request.into_parts();
         let client = Self::open(state, &parts).await?;
         let body = client.body(body).await?;
-        let mut result = client.call(state, "session.hello", &body).await?;
+        let (context, reply) = client.call_admission(state)?;
+        let mut result = Self::call(state, context, reply, "session.hello", &body).await?;
         let greeting = result.as_object_mut().ok_or_else(unavailable)?;
         greeting.insert("binding".into(), json!(client.handle));
         client.socket.registered.store(true, Ordering::Release);
@@ -251,8 +252,8 @@ impl Client {
     ) -> HttpResult<()> {
         let args = target.subscribe(token, entity);
         let Some(bus) = state.execution.event_bus() else {
-            return self
-                .call(state, "changes.subscribe", &args)
+            let (context, reply) = self.call_admission(state)?;
+            return Self::call(state, context, reply, "changes.subscribe", &args)
                 .await
                 .map(|_| ());
         };
@@ -292,7 +293,7 @@ impl Client {
                 Some(&self.binding),
                 self.opening.authorization.clone(),
             )
-            .map_err(|_| unauthorized())?;
+            .map_err(session_refusal)?;
         let sender = CallContext::from_request(&context);
         bus.subscribe_projection(&sender, spec, Some(projection), tip)
             .map_err(api_refusal)?;
@@ -306,6 +307,10 @@ impl Client {
         let (parts, _) = request.into_parts();
         let client = Self::open(state, &parts).await?;
         let _mutation = client.mutation().await?;
+        if !client.socket.watches.contains(id) {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        let (context, reply) = client.call_admission(state)?;
         let token = client
             .opening
             .session
@@ -318,19 +323,23 @@ impl Client {
                 binding: &client.binding,
                 settled: false,
             };
-            client
-                .call(
-                    state,
-                    "changes.unsubscribe",
-                    &json!({"subscription_id": token}),
-                )
-                .await?;
+            Self::call(
+                state,
+                context,
+                reply,
+                "changes.unsubscribe",
+                &json!({"subscription_id": token}),
+            )
+            .await?;
             registration.settled = true;
         }
         Ok(StatusCode::NO_CONTENT.into_response())
     }
 
-    async fn call(&self, state: &HttpState, method: &str, args: &Value) -> HttpResult<Value> {
+    fn call_admission(
+        &self,
+        state: &HttpState,
+    ) -> HttpResult<(RequestContext, tokio::sync::oneshot::Receiver<EncodedEvent>)> {
         let (send, receive) = tokio::sync::oneshot::channel();
         let sink = Arc::new(WatchReply(std::sync::Mutex::new(Some(send))));
         let context = state
@@ -342,7 +351,17 @@ impl Client {
                 Some(&self.binding),
                 self.opening.authorization.clone(),
             )
-            .map_err(|_| unauthorized())?;
+            .map_err(session_refusal)?;
+        Ok((context, receive))
+    }
+
+    async fn call(
+        state: &HttpState,
+        context: RequestContext,
+        receive: tokio::sync::oneshot::Receiver<EncodedEvent>,
+        method: &str,
+        args: &Value,
+    ) -> HttpResult<Value> {
         let invocation = Invocation::decode(method, args).map_err(api_refusal)?;
         let mut call = state
             .execution

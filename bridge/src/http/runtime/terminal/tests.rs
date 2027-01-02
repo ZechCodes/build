@@ -31,7 +31,7 @@ use tokio_tungstenite::{
 
 use crate::{
     execution::{
-        session::{DeliveryError, EncodedEvent, EventSink, StreamClass},
+        session::{DeliveryError, EncodedEvent, EventSink, ReplySink, StreamClass},
         FrameHandler,
     },
     http::{
@@ -381,6 +381,14 @@ fn fake_handler() -> FrameHandler {
     .with_greeting_reads(|epoch| json!({"api_version": api::API_VERSION, "bridge_epoch":epoch}))
 }
 
+struct UnusedReply;
+
+impl ReplySink for UnusedReply {
+    fn try_send(&self, _: EncodedEvent) -> Result<(), DeliveryError> {
+        Err(DeliveryError::InvalidPayload)
+    }
+}
+
 async fn send(socket: &mut Client, id: &str, method: &str, params: Value) {
     socket
         .send(Message::Binary(
@@ -678,6 +686,7 @@ async fn application_event_watch_accepts_browser_preflight_and_honors_create_pre
         let result = match frame.payload["method"].as_str() {
             Some("session.hello") => json!({}),
             Some("changes.subscribe") => json!({"subscription_id": frame.payload["params"]["subscription_id"], "watch": "live"}),
+            Some("changes.unsubscribe") => json!({}),
             method => panic!("unexpected dispatch: {method:?}"),
         };
         crate::api::reply(frame.payload["id"].clone(), Ok(result))
@@ -741,6 +750,31 @@ async fn application_event_watch_accepts_browser_preflight_and_honors_create_pre
     };
     assert_eq!(put().await, 201);
     assert_eq!(put().await, 412);
+    let sessions = fixture.state.execution.sessions();
+    let authority = fixture.verifier.verify("writer", None).await.unwrap();
+    let lease = sessions.resume(authority.caller(), session).unwrap();
+    let mut occupied = Vec::new();
+    for _ in 0..32 {
+        occupied.push(
+            sessions
+                .request(&lease, Arc::new(UnusedReply), None)
+                .unwrap(),
+        );
+    }
+    let delete = || {
+        fixture.json_with_binding(
+            "DELETE",
+            "/v2/subscriptions/t9",
+            "writer",
+            session,
+            Some(binding),
+            json!({}),
+        )
+    };
+    let (code, refusal) = delete().await;
+    assert_eq!(code, 429, "{refusal}");
+    assert_eq!(refusal["retryable"], true);
+    drop(occupied);
     let (code, _) = fixture
         .json_with_binding(
             "PUT",
@@ -752,6 +786,7 @@ async fn application_event_watch_accepts_browser_preflight_and_honors_create_pre
         )
         .await;
     assert_eq!(code, 200);
+    assert_eq!(delete().await.0, 204);
     drop(socket);
     fixture.stop().await;
 }

@@ -277,10 +277,7 @@ impl SocketBinding {
             })
             .map_err(|error| match error {
                 BindRefusal::Slot(error) => stream_refusal(error),
-                BindRefusal::Session(SessionError::StaleBinding) => {
-                    stream_refusal(StreamError::Replaced)
-                }
-                BindRefusal::Session(_) => unauthorized(),
+                BindRefusal::Session(error) => session_refusal(error),
             })?;
         Ok(Self {
             session: ticket.session.clone(),
@@ -481,6 +478,14 @@ fn unauthorized() -> Box<Response> {
 
 fn overloaded() -> Box<Response> {
     refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded").into()
+}
+
+fn session_refusal(error: SessionError) -> Box<Response> {
+    match error {
+        SessionError::Full => overloaded(),
+        SessionError::StaleBinding => stream_refusal(StreamError::Replaced),
+        _ => unauthorized(),
+    }
 }
 
 fn unavailable() -> Box<Response> {

@@ -16,6 +16,7 @@ cases = {
     "actions": "profile_actions",
     "large": "profile_actions",
     "wire": "profile_actions",
+    "pressure": "profile_actions",
     "seen": "profile_seen",
     "scope": "profile_scope",
     "pool": "profile_pool",
@@ -91,6 +92,7 @@ def parse(text):
                 info.setdefault("refused", []).append(parts)
             else:
                 prefix, fields = {
+                    "pressure": (3, "wall_ms bytes"),
                     "scope": (1, "grant_ms mutex_ms"),
                     "pool": (1, "checkout_ms held_ms writer_ms"),
                     "ninth": (0, "wall_ms resume_ms"),
@@ -157,7 +159,7 @@ def run(binary, case):
             XDG_STATE_HOME=root,
             XDG_CACHE_HOME=root,
         )
-        if case in ("large", "wire"):
+        if case in ("large", "wire", "pressure"):
             env[case.upper()] = "1"
         name = cases[case]
         start_load = os.getloadavg()
@@ -175,6 +177,9 @@ def run(binary, case):
         status = result.returncode
         if "running 1 test\n" not in data:
             raise RuntimeError("expected exactly one matching test")
+        parsed = parse(data)
+        if parsed["info"].get("refused"):
+            status = status or 1
         print(
             json.dumps(
                 dict(
@@ -183,7 +188,7 @@ def run(binary, case):
                     load_after=os.getloadavg(),
                     seconds=elapsed,
                     status=status,
-                    **parse(data),
+                    **parsed,
                 )
             ),
             flush=True,

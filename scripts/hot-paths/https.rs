@@ -1,9 +1,10 @@
-pub(crate) struct Probe(Bounds, Client);
+pub(crate) struct Probe(Bounds, Client, #[allow(dead_code)] SocketEvents);
 impl Probe {
     pub(crate) async fn new(handler: FrameHandler) -> Self {
         let b = mount_probe(Arc::new(Pushes::default()), ExecutionService::new(handler)).await;
         let c = b.client("probe").await;
-        Self(b, c)
+        let events = b.stream(&c).await;
+        Self(b, c, events)
     }
     pub(crate) async fn run(&self, path: &str, body: &serde_json::Value) -> (bool, usize) {
         let get = body.is_null();
@@ -49,4 +50,35 @@ async fn profile_sse() {
         }
     }
     crate::probe::take_pushes();
+}
+
+impl Probe {
+    pub(crate) async fn pressure(&self, bytes: usize, params: &serde_json::Value) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let done = AtomicBool::new(false);
+        let reader = || async {
+            while !done.load(Ordering::Relaxed) {
+                let t = std::time::Instant::now();
+                let (ok, size) = self.run("/v1/files/content-queries", params).await;
+                assert!(ok && size > bytes);
+                println!(
+                    "HP pressure https {bytes} false {} {size}",
+                    t.elapsed().as_nanos()
+                );
+            }
+        };
+        let board = async {
+            for _ in 0..105 {
+                let t = std::time::Instant::now();
+                let (ok, size) = self.run("/v1/board", &serde_json::Value::Null).await;
+                assert!(ok);
+                println!(
+                    "HP pressure https {bytes} true {} {size}",
+                    t.elapsed().as_nanos()
+                );
+            }
+            done.store(true, Ordering::Relaxed);
+        };
+        tokio::join!(reader(), reader(), board);
+    }
 }

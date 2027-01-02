@@ -66,16 +66,14 @@ async function run({ page, basePath }) {
   await page.routeWebSocket("**/*", (socket) => socket.close());
   await page.exposeFunction("__fixtureRound", trip);
   await page.evaluate(() => {
-    const routes = new Map([
-      ["project.list", "project.list"], ["board.list", "board.list"], ["thread.page", "thread.page"],
-      ["thread.post", "thread.post"], ["tasks.get", "tasks.get"], ["tasks.list", "tasks.list"],
-      ["term.list", "term.list"], ["workspace.list", "workspace.list"],
-      ["git.diff", "git.show"], ["fs.tree", "fs.list"], ["workspace.get", "workspace.list"],
+    const routes = new Set([
+      "project.list", "board.list", "thread.page", "thread.post", "tasks.get", "tasks.list",
+      "term.list", "workspace.list", "git.diff", "fs.tree", "fs.read", "workspace.get",
     ]);
     window.__hotTrip = async (method) => {
       if (!routes.has(method)) return;
       const start = performance.now();
-      const row = await window.__fixtureRound(routes.get(method));
+      const row = await window.__fixtureRound(method);
       if (!row) return;
       const end = performance.now();
       const record = (key, ms) => window.__hotPath.record(method + "." + key, end - ms, end);

@@ -46,12 +46,41 @@ async fn profile_actions() {
     let http = Probe::new(handler()).await;
     let mut peer = crate::peer::Endpoint::open("probe-a", intake.clone()).await;
     let mut other = crate::peer::Endpoint::open("probe-b", intake).await;
+    if std::env::var_os("PRESSURE").is_some() {
+        std::fs::write(repo.join("probe.webm"), vec![0u8; 2_097_152]).unwrap();
+        for bytes in [262144usize, 1048576] {
+            let params = json!({"project_id":project, "path":"probe.webm",
+                "range":{"offset":0,"bytes":bytes,"raw":true}});
+            for rtc in [true, false] {
+                busy.samples.clear();
+                if rtc {
+                    peer.pressure(bytes, &params).await;
+                } else {
+                    http.pressure(bytes, &params).await;
+                }
+                println!(
+                    "HP phases pressure {bytes} {rtc} {}",
+                    busy.samples.snapshot()
+                );
+            }
+        }
+        return;
+    }
     let (owner, agent) = &busy.owners[0];
     let task = &busy.tasks[0];
     let cases = busy_rpc_cases(&busy);
     let empty = json!({});
     let mut post = cases[1].1.clone();
     post.as_object_mut().unwrap().remove("entity_id");
+    let lines = if many { 220 } else { 24 };
+    std::fs::write(
+        repo.join("sample.txt"),
+        ("x".repeat(48) + "\n").repeat(lines),
+    )
+    .unwrap();
+    for i in 1..(if many { 240 } else { 16 }) {
+        std::fs::write(repo.join(format!("entry-{i}.txt")), b"").unwrap();
+    }
     let requests = [
         (
             "project.list",
@@ -79,6 +108,24 @@ async fn profile_actions() {
             Value::Null,
         ),
         (
+            "fs.tree",
+            json!({"project_id":project}),
+            "/v1/files/tree-queries".into(),
+            json!({"project_id":project}),
+        ),
+        (
+            "fs.read",
+            json!({"project_id":project,"path":"sample.txt"}),
+            "/v1/files/content-queries".into(),
+            json!({"project_id":project,"path":"sample.txt"}),
+        ),
+        (
+            "git.diff",
+            json!({"project_id":project,"paths":["sample.txt"]}),
+            "/v1/git/diff-queries".into(),
+            json!({"project_id":project,"paths":["sample.txt"]}),
+        ),
+        (
             "fs.list",
             json!({"path":repo}),
             "/v1/filesystem/directory-queries".into(),
@@ -91,6 +138,12 @@ async fn profile_actions() {
             cases[4].1.clone(),
         ),
         (
+            "workspace.get",
+            json!({"workspace_id":owner}),
+            format!("/v1/workspaces/{owner}/detail-queries"),
+            empty.clone(),
+        ),
+        (
             "workspace.list",
             json!({"project_id":project}),
             "/v1/workspace-queries".into(),
@@ -98,9 +151,9 @@ async fn profile_actions() {
         ),
         (
             "term.list",
-            empty.clone(),
+            json!({"project_id":project}),
             "/v1/terminal-roster-queries".into(),
-            empty.clone(),
+            json!({"project_id":project}),
         ),
         (
             "thread.post",

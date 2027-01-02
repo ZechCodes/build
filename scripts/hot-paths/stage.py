@@ -155,3 +155,26 @@ edit(
         let _admission=crate::timing::phase_samples::phase("metadata.admission");
         self.publish_read_metadata_only();""",
 )
+
+
+attention = "app/board/attention.rs"
+edit(
+    attention,
+    "let mut attention: std::collections::HashMap<_, _> = self",
+    """let _map = crate::timing::phase_samples::phase("attention.map");
+        let mut attention: std::collections::HashMap<_, _> = self""",
+)
+edit(
+    attention,
+    "let keys = || attention.keys().map(String::as_str);",
+    """drop(_map);
+        let _live = crate::timing::phase_samples::phase("attention.keys");
+        let keys = || attention.keys().map(String::as_str);""",
+)
+edit(
+    attention,
+    "store.save_attention(&attention, &live)",
+    """drop(_live);
+        let _save = crate::timing::phase_samples::phase("attention.save");
+        store.save_attention(&attention, &live)""",
+)

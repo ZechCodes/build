@@ -1,3 +1,4 @@
+import { TASK_LIST_V2 } from "./taskListV2.js";
 import { advertisesDynamicModels } from "./dynamicModelCatalog.js";
 
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
@@ -91,7 +92,7 @@ export function createBrowserHttpEndpoint({
     throw httpFailure("scope_ended");
   };
 
-  const readResponse = async (response, maxBytes) => {
+  const readResponse = async (response, maxBytes, v2 = false) => {
     // An old opening and an invalid bearer have the same bridge response.
     // Retire this opening and let the saved identity obtain fresh authority.
     if (response.status === 401) {
@@ -99,15 +100,15 @@ export function createBrowserHttpEndpoint({
       endOpening();
     }
     const value = await boundedJson(response, maxBytes);
-    if (!response.ok && typeof value?.error !== "string") throw httpFailure("protocol");
+    if (!response.ok && typeof (v2 ? value?.code : value?.error) !== "string") throw httpFailure("protocol");
     return value;
   };
   const json = (path, method, body, options = {}) => {
-    const { signal, timeoutMs, maxBytes, extra, requestMaxBytes, read } = {
+    const { signal, timeoutMs, maxBytes, extra, requestMaxBytes, read, resourceV2, applicationV2 } = {
       timeoutMs: 12000, maxBytes: LIFECYCLE_BYTES, extra: {}, requestMaxBytes: REQUEST_BYTES, read: readResponse, ...options,
     };
     check();
-    if (!bridgeRequestPath(path, origin)) throw httpFailure("protocol");
+    if (!bridgeRequestPath(path, origin, applicationV2, resourceV2)) throw httpFailure("protocol");
     const encoded = body === undefined ? undefined : JSON.stringify(body);
     if (encoded && new TextEncoder().encode(encoded).byteLength > requestMaxBytes) throw httpFailure("protocol");
     return httpRequest(async (requestSignal) => {
@@ -242,7 +243,7 @@ export function createBrowserHttpEndpoint({
     const extra = { "X-Build-Session": opening.session_id };
     if (options.binding) extra["X-Build-Subscription"] = options.binding;
     if (options.createOnly) extra["If-None-Match"] = "*";
-    return json(path, method, body, { ...options, extra, maxBytes: RESPONSE_BYTES, read: readV2Response });
+    return json(path, method, body, { ...options, extra, maxBytes: RESPONSE_BYTES, read: readV2Response, applicationV2: true });
   };
 
   const subscribe = (heldOpening, consume) => {
@@ -324,6 +325,7 @@ export function createBrowserHttpEndpoint({
 
   return {
     identity: grant.identity,
+    resourceV2: true,
     onLost: (listener) => { onLost = listener; },
     async open(apiRange) {
       if (opening) throw httpFailure("protocol");
@@ -339,7 +341,11 @@ export function createBrowserHttpEndpoint({
       if (!sameOpening(heldOpening, opening)) throw httpFailure("scope_ended");
       const extra = resourceHeaders(opening, options);
       if (route.dynamicModels) extra.Accept = dynamicModelAccept(opening, route);
-      return json(route.path, route.method, route.body, { ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES });
+      const v2 = route.operationId === TASK_LIST_V2;
+      return json(route.path, route.method, route.body, {
+        ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES,
+        ...(v2 && { resourceV2: true, read: (response, limit) => readResponse(response, limit, true) }),
+      });
     },
     subscribe, requestV2, openTerminal, fetchAsset, close,
     openVoice: voice.open, voiceCurrent: voice.current,
@@ -348,8 +354,9 @@ export function createBrowserHttpEndpoint({
 
 const applicationEventKind = (data) => ["changed", "operation"].includes(data?.type) ? "v2-event" : "event";
 
-function bridgeRequestPath(path, origin) {
-  if (path.startsWith("/v1/")) return !/[?#]/u.test(path);
+function bridgeRequestPath(path, origin, applicationV2, resourceV2) {
+  if (resourceV2) return /^\/v2\/projects\/[^/?#]+\/tasks(?:\?[^#]*)?$/u.test(path);
+  if (!applicationV2) return path.startsWith("/v1/") && !/[?#]/u.test(path);
   if (!path.startsWith("/v2/") || /[#\\]/u.test(path)) return false;
   const url = new URL(path, origin);
   return url.origin === origin && url.pathname.startsWith("/v2/");

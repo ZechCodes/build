@@ -58,6 +58,7 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   });
   assert.equal(provenance.sourceTask, 2213);
   assert.equal(provenance.sourceCommit, "e7268c72f34172e52e593d5f7b03a3d566cf7ec7");
+  assert.deepEqual(provenance.v2Operations, ["v2.tasks.list"]);
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -304,4 +305,19 @@ test("live transcription takes audio in a request body and stays optional", () =
   assert.equal(operation_ids.length, current.transport.operation_ids.length - liveOperations.length);
   assert.ok(operation_ids.includes("project_delete_preview"));
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
+});
+
+test("the 229th operation is an opt-in v2 task list with bound project and query fields", () => {
+  const path = "/v2/projects/project%25/tasks?status=ready&status=done&label=c%2B%2B";
+  const route = buildRoute(manifest(), "v2.tasks.list", {
+    project: "project%", query: [["status", "ready"], ["status", "done"], ["label", "c++"]],
+  });
+  assert.equal(route.path, path);
+  assert.equal(route.method, "GET");
+  assert.equal(route.body, undefined);
+  assert.equal(route.v2, true);
+  assert.equal(manifest().operations.length + 1, 229);
+  assert.throws(() => buildRoute(manifest(), "v2.tasks.list", {
+    project: "project", query: [["target", "https://other.example/"]],
+  }), { code: "invalid_params" });
 });

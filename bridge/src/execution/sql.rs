@@ -119,7 +119,7 @@ struct Job {
 pub(super) struct V2Job {
     pub matched: crate::api::v2::Matched,
     pub id: crate::api::v2::RequestId,
-    pub complete: Box<dyn FnOnce(crate::api::v2::Response) + Send>,
+    pub complete: Box<dyn FnOnce(crate::api::v2::Response) + Send + Sync>,
 }
 
 #[derive(Default)]

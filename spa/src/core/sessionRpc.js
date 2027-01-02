@@ -9,6 +9,7 @@
 // Hides the pending map, the request ids, encrypt/decrypt, the per-call
 // timeout, and the rule that tells a reply from a push.
 
+import { rtcResourceRequest, rtcResourceResult } from "./rtcResourceV2.js";
 import { syncDiagnostics } from "./syncDiagnostics.js";
 import { scopedSyncDiagnosticKind } from "./scopedSyncDiagnostics.js";
 import { createSqlReadCredits, isSqlRead, SQL_READ_LIMIT } from "./sqlReadCredits.js";
@@ -370,7 +371,7 @@ export function createSessionRpc({
     async call(
       method,
       params = {},
-      { timeoutMs = defaultTimeoutMs, carrier: wire = carrier, priority = "foreground", onReceipt = null, assertCurrent = () => {}, signal, write } = {},
+      { timeoutMs = defaultTimeoutMs, carrier: wire = carrier, priority = "foreground", onReceipt = null, assertCurrent = () => {}, signal, write, resource } = {},
     ) {
       if (closed) throw noCarrier();
       const id = "r" + ++requestId;
@@ -399,7 +400,10 @@ export function createSessionRpc({
           receipt: () => deadline.receipted(waiting.handoffAttempted),
           ok: (payload) => {
             settleTiming("reply");
-            if (payload.ok) resolve(write ? payload : payload.result);
+            if (resource) {
+              try { resolve(rtcResourceResult(payload.resource, id)); }
+              catch (error) { reject(error); }
+            } else if (payload.ok) resolve(write ? payload : payload.result);
             else reject(refusalError(payload));
           },
         };
@@ -419,7 +423,7 @@ export function createSessionRpc({
         const sending = await wireReady;
         if (closed || pending.get(id) !== waiting) return;
         if (!sending) throw noCarrier();
-        const payload = { method, id, params, ...(priority === "background" ? { priority } : {}), ...(write ? { write: writeMetadata(write) } : {}) };
+        const payload = requestPayload({ resource, id, priority, method, params, write, sending });
         const ensureCurrent = () => {
           if (closed || pending.get(id) !== waiting) throw new Error("the request is no longer pending");
           if (signal?.aborted) throw signal.reason || new DOMException("The request was cancelled", "AbortError");
@@ -494,6 +498,14 @@ export function createSessionRpc({
       fail(reason || noCarrier());
     },
   };
+}
+
+function requestPayload({ resource, id, priority, method, params, write, sending }) {
+  if (resource) {
+    if (!sending.sendFrame) throw new Error("The bound resource channel closed");
+    return rtcResourceRequest(resource, id, priority);
+  }
+  return { method, id, params, ...(priority === "background" ? { priority } : {}), ...(write ? { write: writeMetadata(write) } : {}) };
 }
 
 // The wire carries the durable identity and dependencies beside params. Mode

@@ -10,6 +10,7 @@ pub(crate) enum Error {
     InvalidQuery,
     InvalidRequest,
     InvalidCursor,
+    #[allow(dead_code)] // History resources use this when their saved position expires.
     CursorExpired,
     UnsupportedData,
     Unauthorized,
@@ -55,11 +56,12 @@ pub(crate) struct Response {
 
 impl Response {
     pub(crate) fn ok(id: &RequestId, body: impl Serialize) -> Result<Self, Error> {
-        Ok(Self::new(
-            StatusCode::OK,
-            id,
-            serde_json::to_value(body).map_err(|_| Error::Internal)?,
-        ))
+        use sha2::{Digest, Sha256};
+        let body = serde_json::to_value(body).map_err(|_| Error::Internal)?;
+        let etag = format!("\"{:x}\"", Sha256::digest(body.to_string().as_bytes()));
+        let mut response = Self::new(StatusCode::OK, id, body);
+        response.headers.insert("etag", etag);
+        Ok(response)
     }
 
     fn new(status: StatusCode, id: &RequestId, body: Value) -> Self {

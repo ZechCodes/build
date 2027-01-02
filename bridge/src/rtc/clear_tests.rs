@@ -52,7 +52,10 @@ fn open_on(relay: &mut RelayWire<'_>, intake: &FrameIntake, session_id: &str) ->
 
 /// An app session on a verified rendezvous, and the clear peer it negotiated.
 fn page() -> (Page, String) {
-    let intake = intake();
+    page_with(intake())
+}
+
+fn page_with(intake: Arc<FrameIntake>) -> (Page, String) {
     let mut relay = RelayWire::new(Box::leak(Box::new(intake.clone())));
     relay.authenticate();
     let key = open_on(&mut relay, &intake, APP);
@@ -144,6 +147,79 @@ impl Riding {
         let binding_id = proof.verify(key, &acknowledged, true).unwrap().unwrap();
         ClearCodec::new(&binding_id).unwrap()
     }
+}
+
+pub(crate) async fn v2_resource_reply(intake: Arc<FrameIntake>, request: Value) -> String {
+    let (page, key) = page_with(intake);
+    let mut app = page.ride(ChannelRole::App);
+    app.reader.opened().unwrap();
+    let mut codec = app
+        .bind(APP, &key, &page.transcript, ChannelRole::App)
+        .await;
+    let greeting =
+        json!({"id":"hello","method":"session.hello","params":{"resource_protocol":"v2.request"}});
+    say_app(&mut app, &mut codec, greeting).await.unwrap();
+    let greeting = read_application_reply(&mut app, &mut codec, "hello").await;
+    assert!(greeting["result"]["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name == "v2.request"));
+    say_app(
+        &mut app,
+        &mut codec,
+        json!({"id":"parity","type":"v2.request","request":request.to_string()}),
+    )
+    .await
+    .unwrap();
+    read_application_reply(&mut app, &mut codec, "parity").await["resource"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+async fn say_app(
+    app: &mut Riding,
+    codec: &mut ClearCodec,
+    payload: Value,
+) -> Result<(), &'static str> {
+    let message = codec.encode_text("data", payload).unwrap();
+    app.reader
+        .accept(&mut chunk::Reassembler::default(), message.as_bytes())
+        .await
+}
+
+async fn read_application_reply(app: &mut Riding, codec: &mut ClearCodec, id: &str) -> Value {
+    loop {
+        let outbound = tokio::time::timeout(Duration::from_secs(5), app.outbound.recv())
+            .await
+            .unwrap()
+            .expect("application reply");
+        let frame = serde_json::from_str(&app.text.write(outbound).unwrap()).unwrap();
+        let frame = codec.admit(frame).unwrap();
+        if frame.payload["id"] == id && frame.payload["accepted"] != true {
+            return frame.payload;
+        }
+    }
+}
+
+#[tokio::test]
+async fn v2_app_frame_requires_hello_negotiation() {
+    let (page, key) = page();
+    let mut app = page.ride(ChannelRole::App);
+    app.reader.opened().unwrap();
+    let mut codec = app
+        .bind(APP, &key, &page.transcript, ChannelRole::App)
+        .await;
+    assert_eq!(
+        say_app(
+            &mut app,
+            &mut codec,
+            json!({"id":"r1","type":"v2.request","request":"{}"})
+        )
+        .await,
+        Err("resource_protocol_not_negotiated"),
+    );
 }
 
 #[tokio::test(start_paused = true)]

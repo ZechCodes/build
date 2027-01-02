@@ -179,7 +179,8 @@ async function jsonResponse(response, options, signal) {
     options.maxBytes ?? MAX_JSON_BYTES,
     signal,
   );
-  if (!response.ok && !domainError(value)) refuse("http_error", response.status);
+  if (!response.ok && !domainError(value) && !(options.v2 && value?.status === response.status && typeof value.code === "string"))
+    refuse("http_error", response.status);
   return value;
 }
 

@@ -53,11 +53,14 @@ impl ReadTransaction<'_> {
                 values,
                 after.map(|p| p.value),
                 after.map(|p| &p.id),
-                limit
+                limit.min(super::MAX_SUMMARY_CANDIDATES) as i64
             ],
             |row| {
+                let number: i64 = row.get(0)?;
+                let number = u64::try_from(number)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, number))?;
                 Ok((
-                    row.get(0)?,
+                    number,
                     Position {
                         value: row.get(1)?,
                         id: row.get(2)?,
@@ -105,13 +108,13 @@ fn predicates(f: &Filters) -> String {
 }
 
 const ASSIGNEE: &str = "EXISTS(SELECT 1 FROM json_each(?2,'$.assignee') a WHERE CASE a.value
- WHEN 'any' THEN 1 WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
+ WHEN 'any' THEN s.assignee_kind IS NOT NULL OR s.pending_present WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
  WHEN 'dispatch_pending' THEN s.pending_present WHEN 'user' THEN s.assignee_kind='user'
  WHEN 'project_agent' THEN s.assignee_kind='project_agent'
  ELSE s.assignee_kind='agent' AND ('agent:'||s.assignee_agent_id)=a.value END)";
 const EXCLUDE_ASSIGNEE: &str =
     "NOT EXISTS(SELECT 1 FROM json_each(?2,'$.exclude_assignee') a WHERE CASE a.value
- WHEN 'any' THEN 1 WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
+ WHEN 'any' THEN s.assignee_kind IS NOT NULL OR s.pending_present WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
  WHEN 'dispatch_pending' THEN s.pending_present WHEN 'user' THEN s.assignee_kind='user'
  WHEN 'project_agent' THEN s.assignee_kind='project_agent'
  ELSE s.assignee_kind='agent' AND ('agent:'||s.assignee_agent_id)=a.value END)";

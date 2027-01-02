@@ -1,3 +1,4 @@
+import { privateReference } from "./spaceView.js";
 // The one index every written reference is resolved against (#229).
 //
 // Every markdown surface renders through core/markdown.js `markdownHtml`, and
@@ -59,4 +60,4 @@ export function subscribeReferenceIndex(listener) {
 }
 
 /** The resolver core/markdownLinks.js asks, for a reader at `place`. */
-export const referenceResolver = (options = {}) => resolverFor(tables, options);
+export const referenceResolver = (options = {}) => ({ ...resolverFor(tables, options), privateReference });

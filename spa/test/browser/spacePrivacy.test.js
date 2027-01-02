@@ -1,0 +1,251 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { alertOf } from "../alertsFixture.js";
+import { groupInboxBy, openInboxFilters, closeInboxFilters } from "./inboxGrouping.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+
+const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
+const modules = {
+  app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
+  settings: "src/core/settingsRecords.js", store: "src/core/spaces.js", alerts: "src/core/alertCache.js",
+  alertStore: "src/core/alertStore.js", theme: "src/core/theme.js", view: "src/core/spaceView.js",
+};
+const session = await useLayoutSession([], [Object.values(modules)]);
+const account = "8119b7b0-76c1-4b75-9d5e-914f95326da4";
+const work = "5158c012-b336-44a5-8826-023b2297bbfa";
+const device = "computer";
+const show = async page => {
+  if (!await page.locator("#inbox-header").isVisible() || await page.locator("#inbox-rail[inert]").count())
+    await page.locator("#inbox-open").click();
+};
+
+async function boot(page, basePath, seed = false, count = 0) {
+  page.setDefaultTimeout(5000);
+  await page.route("**/api/devices", route => route.abort());
+  await mountLayout(page, body, { basePath });
+  await page.evaluate(({ account, device, work, seed, count }) => {
+    const meta = document.createElement("meta");
+    meta.name = "build-account-id";
+    meta.content = account;
+    document.head.append(meta);
+    if (seed) {
+      localStorage["build.spaces.v1:" + account] = JSON.stringify({ version: 1, revision: 1, deletedIds: [], spaces: [
+        { id: "default", name: "Default", icon: { kind: "default" }, order: 0 },
+        { id: work, name: "Studio", icon: { kind: "emoji", emoji: "🌙" }, order: 1 },
+      ] });
+      localStorage["build.spaces.support:" + account + ":" + device] = "1";
+      if (count) {
+        const key = "build.spaces.v1:" + account;
+        const settings = JSON.parse(localStorage[key]);
+        if (count === 1) settings.spaces.pop();
+        const icons = ["🌱","🛶","🎨","💡","🪴","🧩","🍊","🪐","🎬","🧵","☕","🛠️","📚","🎒","🎯"];
+        while (settings.spaces.length < count) {
+          const order = settings.spaces.length;
+          settings.spaces.push({id:crypto.randomUUID(), name:order === 2 ? "Garden" : "Space " + order,
+            icon:{kind:"emoji",emoji:icons[order-2]}, order});
+        }
+        localStorage[key] = JSON.stringify(settings);
+      }
+    }
+    // Check every paint including the first one. HTML includes hidden nodes,
+    // tooltips, ARIA and the tab title. Check live form values separately.
+    window.leaks = [];
+    window.audit = () => {
+      if (!window.watch) return;
+      const current = window.__layoutModules?.store?.readSpaces().openId;
+      if (current) window.watch = current === work ? "PublicOnly" : "HiddenOnly";
+      const values = [...document.querySelectorAll("input,textarea,select")].map(el => el.value);
+      const html = [location.href, document.documentElement.outerHTML, ...values].join(" ");
+      const found = html.indexOf(window.watch);
+      if (found >= 0 && !window.leaks.length) window.leaks.push(html.slice(found - 80, found + 100));
+    };
+    window.watch = sessionStorage["build.spaces.open:" + account] === work ? "PublicOnly" : "HiddenOnly";
+    requestAnimationFrame(function scan() { window.audit(); requestAnimationFrame(scan); });
+  }, { account, device, work, seed, count });
+  await loadBrowserModules(page, modules, basePath);
+  if (seed) await seedCache(page, count);
+  await page.evaluate(async () => {
+    const { app, gate } = window.__layoutModules;
+    app.initRouter();
+    await gate.boot();
+  });
+  await show(page);
+}
+
+async function seedCache(page, count) {
+  await page.evaluate(async ({ deviceId, work, count }) => {
+    const { cache, tracker, settings, alerts } = window.__layoutModules;
+    const address = kind => ({ deviceId, kind, entityId: "" });
+    const now = new Date().toISOString();
+    const projects = (count ? ["Website","Field notes"] : ["PublicOnly", "HiddenOnly"]).map((name, index) => ({
+      name: count ? name : name + " project", id: "p" + index, project_id: "p" + index, projectKey: deviceId + "/p" + index,
+      deviceId, environment_id: "env", entity_id: "run" + index, ...(index && !count ? { space_id: work } : {}),
+    }));
+    const workspaces = projects.map(({ id, name, projectKey }) => ({ id: "w" + id, workspace_id: "w" + id,
+      deviceId, projectKey, name: name + " workspace", project_id: id, status: "ready", directories: [] }));
+    const items = projects.map(({ id, name, projectKey, entity_id }, index) => ({
+      kind: "branch", project_id: id, projectKey, deviceId, run_id: entity_id, last_activity_ms: Date.now(),
+      agents: [{ id: "a" + index, name: count ? (index ? "Research" : "Design review") : name + " agent", provider: "codex_app_server", watched: true, level: "messages",
+        unread_count: 1, last_message_at: now, inbox_pinned: true }],
+    }));
+    await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Computer" }]);
+    await cache.writeCached(address("projects"), projects);
+    await cache.writeCached(address("device-projects"), projects);
+    await cache.writeCached(address("archive"), {items:projects.map(({id,name})=>({
+      kind:"task",project_id:id,task_id:"archived-"+id,title:name+" archive",project:name
+    }))});
+    await cache.writeCached(address("workspaces"), workspaces);
+    await cache.writeCached(address("feed"), { items, projects, workspaces, runs: items });
+    await cache.writeCached(address("environment-support"), { list: true, createProject: true, projectOnly: true });
+    await cache.writeCached(address("environments"), [{environment_id:"env",name:"Development",project_ids:["p0","p1"]}]);
+    await alerts.rememberAlertSupport(deviceId, { alerts: { v1: true } });
+    for (const project of projects) {
+      await settings.writeProjectSetting(deviceId, project);
+      const task = { id: "task" + project.id, number: 1, project_id: project.id, title: count ? (project.id === "p0" ? "Review the new landing page" : "Organize interview notes") : project.name + " task",
+        state: "open", status: "in_progress", watched: true, updated_at: now, created_at: now };
+      await tracker.writeTasksRecord(deviceId, project.id, tracker.tasksRecord([task], []));
+      await tracker.writeTaskRecord(deviceId, project.id, task.id, { task, timeline: [] });
+    }
+  }, { deviceId: device, work, count });
+}
+
+async function clean(page) {
+  expect(await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    window.audit();
+    return window.leaks;
+  })).toEqual([]);
+}
+
+async function incoming(page) {
+  const alert = alertOf({ source: {kind:"agent",entity_id:"run1",agent_id:"a1",message_id:"m-1"},
+    place: {project_id:"p1",agent_id:"a1"}, title:"HiddenOnly alert",text:"HiddenOnly question" });
+  await page.evaluate(async ({ deviceId, alert }) => {
+    const { cache, alerts, tracker } = window.__layoutModules;
+    const address = { deviceId, entityId:"", kind:"feed" };
+    const feed = (await cache.readCached(address)).value;
+    Object.assign(feed.items[1].agents[0], { unread_count: 2, last_message_preview: "HiddenOnly incoming" });
+    await cache.writeCached(address,feed);
+    await alerts.writeAlerts(deviceId,[alert]);
+    const record = await tracker.readTasksRecord(deviceId,"p1");
+    record.tasks[0].title = "HiddenOnly task change";
+    await tracker.writeTasksRecord(deviceId,"p1",record);
+  }, {deviceId:device,alert});
+}
+
+const openId = page => page.evaluate(() => window.__layoutModules.store.readSpaces().openId);
+const route = async (page,hash) => {
+  await page.evaluate(hash => { location.hash = hash; }, hash);
+  await page.waitForFunction(hash => location.hash === hash, hash);
+  await clean(page);
+};
+
+for (const viewport of [{width:390,height:844,hasTouch:true},{width:1440,height:900}]) {
+  it(`isolates the cached shell, incoming work and two windows at ${viewport.width}px`, async () => {
+    await session.withPage(async ({page,basePath}) => {
+      await boot(page,basePath,true);
+      await groupInboxBy(page,"projects");
+      await page.getByText("PublicOnly project", {exact:true}).first().waitFor({state:"attached"});
+      await clean(page);
+      await incoming(page);
+      await openInboxFilters(page);
+      await clean(page);
+      await closeInboxFilters(page);
+      await page.locator("[data-inbox-search]").click();
+      for (const tab of await page.locator("[data-search-tab]:visible").all()) {
+        await tab.click();
+        await clean(page);
+      }
+      await page.keyboard.press("Escape");
+      await clean(page);
+      for (const kind of ["agent","task","workspace","project"]) {
+        await show(page);
+        await page.locator("#inbox-add button").first().click();
+        await page.locator(`[data-inbox-create="${kind}"]`).click();
+        const form = page.locator(kind === "agent" || kind === "task" ? "[data-create-project]" : "#create-scrim");
+        await form.waitFor();
+        await clean(page);
+        await page.keyboard.press("Escape");
+        await form.waitFor({state:"detached"});
+      }
+      await page.reload();
+      await boot(page,basePath);
+      await clean(page);
+      const other = await page.context().newPage();
+      await other.goto(page.url());
+      await boot(other,basePath);
+      await other.evaluate(() => { window.watch = "PublicOnly"; location.hash = "#/device/computer/project/p1"; });
+      await expect.poll(() => openId(other)).toBe(work);
+      await other.getByText("HiddenOnly project",{exact:true}).first().waitFor({state:"attached"});
+      await clean(other);
+      expect(await openId(page)).toBe("default");
+      await clean(page);
+      await other.reload();
+      await boot(other,basePath);
+      expect(await openId(other)).toBe(work);
+      await clean(other);
+      await other.evaluate(() => {
+        window.watch = "HiddenOnly";
+        document.querySelector('[data-space-id="default"]').click();
+        window.audit();
+      });
+      await expect.poll(() => openId(other)).toBe("default");
+      await clean(other);
+      expect(new URL(other.url()).hash).toBe("#/inbox");
+      await other.close();
+      for (const hash of ["#/account/settings/archive","#/account/settings/environments","#/account/settings/insights",
+        "#/device/computer/settings/projects","#/device/computer/overview","#/device/computer/project/p0",
+        "#/device/computer/project/p0/tasks/taskp0","#/device/computer/project/p0/settings"]) await route(page,hash);
+      await page.locator("#project-space").first().waitFor({state:"attached"});
+      await page.evaluate(async work => {
+        const {cache}=window.__layoutModules;
+        const address={deviceId:"computer",entityId:"",kind:"projects"};
+        const projects=(await cache.readCached(address)).value;
+        projects[0].space_id=work;
+        await cache.writeCached(address,projects);
+      },work);
+      await page.waitForFunction(() => location.hash === "#/inbox");
+      expect(await page.locator("body").textContent()).not.toContain("PublicOnly");
+      await clean(page);
+    }, viewport);
+  },60_000);
+}
+
+for (const [screen, viewport] of Object.entries({phone:{width:390,height:844,hasTouch:true},desktop:{width:1366,height:860}})) {
+  it.runIf(process.env.BUILD_LAYOUT_SCREENSHOTS)(`captures the space controls on ${screen}`, async () => {
+    for (const count of [1, 15, 3]) await session.withPage(async ({page,basePath}) => {
+      await page.emulateMedia({reducedMotion:"reduce"});
+      await boot(page,basePath,true,count);
+      await groupInboxBy(page,"projects");
+      await page.locator("[data-new-space]").waitFor();
+      async function shots(name) {
+        await page.mouse.move(0,0);
+        for (const theme of ["light","dark"]) {
+          await page.evaluate(async theme => {
+            window.__layoutModules.theme.applyTheme(theme);
+            await document.fonts.ready;
+            await new Promise(requestAnimationFrame);
+          },theme);
+          await captureLayout(page,`${screen}-${theme}-${name}.png`);
+        }
+      }
+      await shots("bar-"+count);
+      if (count !== 3) return;
+      await page.locator("[data-new-space]").click();
+      await page.getByLabel("Space name").fill("Research");
+      await shots("dialog");
+      await page.keyboard.press("Escape");
+      await page.locator(".space-dialog").waitFor({state:"detached"});
+      await page.locator(`[data-space-id="${work}"]`).click({button:"right"});
+      await page.locator(".space-menu").waitFor();
+      await shots("menu");
+      await page.getByRole("menuitem",{name:"Delete"}).click();
+      await page.locator("#confirm-scrim").waitFor();
+      await shots("delete");
+      await page.keyboard.press("Escape");
+      await route(page,"#/device/computer/project/p0/settings");
+      await page.locator("#project-space").waitFor();
+      await shots("project");
+    },viewport);
+  }, 90_000);
+}

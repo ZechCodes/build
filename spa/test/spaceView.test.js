@@ -52,3 +52,18 @@ describe("space projection", () => {
     off(); stop();
   });
 });
+
+it("redacts hidden project and workspace references including link labels in text previews", async () => {
+  const { expandReferences, plainReferences } = await import("../src/core/markdownLinks.js");
+  const { referenceResolver } = await import("../src/core/referenceIndex.js");
+  openSpace("default");
+  registerSpaceProjects("links", [{ id:"p",name:"HiddenProject",space_id:"work" }], [
+    { id:"w",name:"HiddenWorkspace",project_id:"p" }
+  ]);
+  const resolver = referenceResolver();
+  for (const ref of ["@project:HiddenProject", "@workspace:HiddenWorkspace", "[[HiddenWorkspace:path]]"]) {
+    expect(expandReferences(ref,resolver)).not.toContain("Hidden");
+    expect(plainReferences(ref,resolver)).not.toContain("Hidden");
+    expect(plainReferences("[Hidden label]("+ref+")",resolver)).not.toContain("Hidden");
+  }
+});

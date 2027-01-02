@@ -87,15 +87,41 @@ export function watchSpaceSelection(redraw) {
 
 // Refresh the index before anyone can receive the new snapshot. A move away
 // has to dismiss retained views too, even if this window made no selection.
-export function registerSpaceProjects(deviceId, projects) {
+export function registerSpaceProjects(deviceId, projects, workspaces = [], rows = []) {
   const prior = devices.get(deviceId);
-  if (prior?.projects === projects) return;
+  if (!prior && !projects) return;
   const membership = new Map((projects || []).map(row => [row.id || row.project_id, projectSpaceId(row)]));
-  if (projects) devices.set(deviceId, { projects, membership });
+  if (projects) devices.set(deviceId, { projects, membership, workspaces, rows });
   else devices.delete(deviceId);
   const changed = [...membership].filter(([key, space]) => prior?.membership.get(key) !== space);
   if (!changed.length && prior?.membership.size === membership.size) return;
   const removed = Boolean(projects && prior && [...prior.membership].some(([key, space]) =>
     space === readSpaces().openId && membership.get(key) !== space));
   publish({ switched: false, removed, deviceId });
+}
+
+// A named reference usually falls back to its literal spelling when a link
+// cannot be resolved. Keep private names out of that fallback and its tooltip.
+export function privateReference(ref) {
+  const workspace = ref.workspace || (ref.kind === "workspace" && ref.name);
+  if (!workspace && ref.kind !== "project" && ref.kind !== "agent") return false;
+  const { openId } = readSpaces();
+  for (const device of devices.values()) {
+    if (hiddenTarget(device, openId, ref, workspace)) return true;
+  }
+  return false;
+}
+
+function hiddenTarget({ projects, membership, workspaces, rows }, openId, ref, workspace) {
+  const hidden = id => membership.has(id) && membership.get(id) !== openId;
+  if (workspace) return workspaces.some(row => hidden(row.project_id)
+    && namesRow(workspace, row, row.workspace_id || row.id));
+  if (ref.kind === "project") return projects.some(row => hidden(row.project_id || row.id)
+    && namesRow(ref.name, row, row.project_id || row.id));
+  return rows.some(row => hidden(row.project_id) && row.agents?.some(agent => agent.id === ref.id));
+}
+
+function namesRow(said, row, id) {
+  const key = said.toLowerCase();
+  return [id, row.name].some(name => name && (key === name.toLowerCase() || key.startsWith(name.toLowerCase() + "/")));
 }

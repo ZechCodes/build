@@ -1,3 +1,4 @@
+import { projectVisible } from "./spaceView.js";
 // The capture decision page's wiring: one capture, every way of deciding what
 // happens to it, and the cache record that keeps its answer current.
 //
@@ -37,6 +38,16 @@ import {
   manualRouteParams,
 } from "./captureDecision.js";
 import "../styles/shell.css";
+
+function visibleCapture(capture, deviceId) {
+  if (!capture) return null;
+  const project = capture.routing?.project_id || capture.project_id;
+  if (project && !projectVisible(deviceId, project)) return null;
+  const question = capture.question;
+  if (!question?.options) return capture;
+  const options = question.options.filter(row => !row.project_id || projectVisible(deviceId, row.project_id));
+  return { ...capture, question: { ...question, options } };
+}
 
 const EDITABLE = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 
@@ -175,7 +186,7 @@ export function mountCaptureDecision(host, captureId) {
     const read = async () => {
       const held = await readCached(address);
       if (disposed || address !== cacheAddress) return;
-      record = held?.value || null;
+      record = visibleCapture(held?.value, captureDeviceId);
       if (record?.state === "routed") leaveForTheInbox();
       else if (record) drawFromPoll();
     };

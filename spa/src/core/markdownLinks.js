@@ -199,6 +199,7 @@ function anchorHtml(place, reference, words) {
 function markupFor(reference, links, words = {}) {
   const kind = KINDS[reference.kind];
   const found = kind?.find(reference, links);
+  if (!found && links.privateReference?.(reference)) return "Private reference";
   if (found === undefined) return null;
   if (!found) return missingHtml(words.label || reference.raw, kind.missing(reference));
   return anchorHtml(kind.link(found, reference), reference, words);
@@ -285,6 +286,7 @@ export function numberLinks(text, links = null) {
 function wordsFor(reference, links) {
   const kind = KINDS[reference.kind];
   const found = kind?.find(reference, links);
+  if (!found && links.privateReference?.(reference)) return "Private reference";
   return found ? unesc(kind.link(found, reference).label.replace(/<[^>]*>/g, "")) : null;
 }
 
@@ -296,7 +298,11 @@ const SET_APART = /`[^`\n]*`|(?<!!)\[((?:`[^`\n]*`|[^`[\]\n])+)\]\((\[\[[^[\]\n]
 
 /** A stretch SET_APART found, as a preview reads it: a link to a reference is
  *  its words, and anything else is as written. */
-const apartText = ([raw, words, address]) => (address && wholeReference(address) ? words : raw);
+function apartText([raw, words, address], links) {
+  const ref = address && wholeReference(address);
+  if (!ref) return raw;
+  return links.privateReference?.(ref) ? "Private reference" : words;
+}
 
 /** Every resolved reference in one stretch of plain text replaced by its words,
  *  right to left so the positions behind each splice still hold. */
@@ -322,7 +328,7 @@ export function plainReferences(text, links = null) {
   let at = 0;
   SET_APART.lastIndex = 0;
   for (let match = SET_APART.exec(source); match; match = SET_APART.exec(source)) {
-    out += labelRun(source.slice(at, match.index), links) + apartText(match);
+    out += labelRun(source.slice(at, match.index), links) + apartText(match, links);
     at = match.index + match[0].length;
   }
   return out + labelRun(source.slice(at), links);

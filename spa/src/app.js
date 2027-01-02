@@ -19,7 +19,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell, stopShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
@@ -40,12 +40,18 @@ import {
 import { isProjectSettings, projectSettingsLinkId } from "./core/projectSettingsRoute.js";
 import { elementById, returnFocus } from "./core/returnFocus.js";
 import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeSettingsHistory } from "./core/settingsHistory.js";
-import { deviceKey, routeProjectKey } from "./core/deviceKey.js";
+import { deviceKey, routeProjectKey, splitDeviceKey } from "./core/deviceKey.js";
 import {
   focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
   leaveProjectSettings, projectSettingsOrigin, rememberProjectSettingsRail,
   restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
+import { projectKeyVisible, projectSpace, subscribeSpaceView } from "./core/spaceView.js";
+import { openSpace, readSpaces, supportsSpaces } from "./core/spaces.js";
+import { clearConversation } from "./core/conversationHost.js";
+import { closeSpaceModals } from "./core/modal.js";
+import { closeCompose } from "./core/composeView.js";
+import { resetSpaceInbox } from "./core/inboxView.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
 import { forgetHomeFollow, forgetRendezvousSockets, forgetSecurityStops } from "./connection.js";
@@ -484,16 +490,83 @@ const hashIn = (url) => (url?.includes("#") ? url.slice(url.indexOf("#")) : "");
 // when it stops, and by then the document may be gone.
 let routerRuns = false;
 
+// A direct link selects its owner's space. An already mounted project moving
+// away is different: it must never pull a recording window along with it.
+let followingLink = false;
+let pendingSpaceRoute = null;
+
+export function requestSpace(id) {
+  if (readSpaces().openId === id) return;
+  const attempt = ++routeAttempt;
+  if (!App.routeLeaveGuard) return openSpace(id);
+  return mayLeaveRoute().then(allowed => {
+    if (allowed && routeAttempt === attempt) openSpace(id);
+  });
+}
+
+function followSpaceLink() {
+  const key = openProjectKey(App.route);
+  pendingSpaceRoute = null;
+  if (!key || App.route.name === "resolve") return true;
+  const { deviceId, projectId } = splitDeviceKey(key);
+  const id = projectSpace(deviceId, projectId);
+  if (!id && supportsSpaces(deviceId)) {
+    pendingSpaceRoute = App.route;
+    return false;
+  }
+  const desired = id || "default";
+  if (desired !== readSpaces().openId) {
+    followingLink = true;
+    try { openSpace(desired); }
+    finally { followingLink = false; }
+  }
+  return true;
+}
+
+function clearSpaceContent() {
+  notifyNavigationCommitted();
+  unmountView();
+  stopShell();
+  clearConversation();
+  closeSpaceModals();
+  closeCompose();
+  $("#scrim")?.classList.remove("show");
+  for (const id of ["sheet", "root", "dir-rail", "agent-rail", "task-chat", "console-region"]) {
+    document.getElementById(id)?.replaceChildren();
+  }
+  resetSpaceInbox();
+}
+
+function spaceChanged({ switched, removed }) {
+  if (!switched && !removed) {
+    if (pendingSpaceRoute === App.route) render();
+    return;
+  }
+  if (!mountedRoute && !pendingSpaceRoute) return;
+  const key = openProjectKey(App.route);
+  const leavePage = key && (switched || !projectKeyVisible(key));
+  if (!followingLink && (leavePage || App.route.name === "capture")) {
+    routeAttempt += 1;
+    acceptedHash = null;
+    forgetDeviceDialog();
+    history.replaceState(null, "", standOn({ name: "inbox" }));
+  }
+  clearSpaceContent();
+  if (!followingLink && mayRender()) render();
+}
+
 export function initRouter() {
   routerRuns = true;
   arrive();
   App.route = readRoute();
+  const stopSpaceWatch = subscribeSpaceView(spaceChanged);
   const stopDeviceWatch = onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
   window.addEventListener("hashchange", acceptHashChange);
   return () => {
     routerRuns = false;
     routeAttempt += 1;
+    stopSpaceWatch();
     stopDeviceWatch();
     document.removeEventListener("click", followRouteLink);
     window.removeEventListener("hashchange", acceptHashChange);
@@ -809,6 +882,11 @@ function pageFollows() {
 }
 
 export function render() {
+  if (!followSpaceLink()) {
+    unmountView();
+    $("#root").textContent = "Opening project…";
+    return;
+  }
   const drawn = drawPage();
   settleDeviceDialog();
   return drawn;

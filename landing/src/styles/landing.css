@@ -63,7 +63,7 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
   letter-spacing: -.02em;
 }
 .cta:hover { background: #124e3c; color: white; }
-.cta span { font-size: 23px; font-weight: 400; }
+.hero .cta svg { transform: translateY(.08em); }
 .hero {
   --hero-width: min(100vw, 2560px);
   display: grid;

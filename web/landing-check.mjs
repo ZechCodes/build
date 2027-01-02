@@ -414,6 +414,52 @@ async function checkTheme(width, mode) {
   await page.close();
 }
 
+// Compare the painted arrow with the lowercase “o”. Text boxes include
+// ascenders and descenders, so their centres miss a low glyph.
+async function checkWaitlistArrow(width, colorScheme) {
+  const page = await browser.newPage({
+    viewport: viewport(width), colorScheme, deviceScaleFactor: 4, reducedMotion: "reduce",
+  });
+  await page.goto(base);
+  await page.evaluate(() => document.fonts.ready);
+  const link = page.locator(".hero .cta");
+  const png = await link.screenshot();
+  const offset = await link.evaluate(async (button, data) => {
+    const label = button.firstChild;
+    const start = label.textContent.indexOf("o");
+    const letter = document.createRange();
+    letter.setStart(label, start);
+    letter.setEnd(label, start + 1);
+
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const left = Math.floor(button.getBoundingClientRect().left);
+    function center(rect) {
+      const x = Math.round((rect.left - left) * devicePixelRatio);
+      const w = Math.round(rect.width * devicePixelRatio);
+      // Stay inside the pill and sample its solid background above the ink.
+      const pixels = ctx.getImageData(x, image.height / 4, w, image.height / 2).data;
+      const ink = [];
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (Math.abs(pixels[i] - pixels[0]) > 128) ink.push(Math.floor(i / (4 * w)));
+      }
+      return (ink[0] + ink.at(-1)) / (2 * devicePixelRatio);
+    }
+    const arrow = button.querySelector("[aria-hidden]").getBoundingClientRect();
+    return center(arrow) - center(letter.getBoundingClientRect());
+  }, png.toString("base64"));
+  console.log(`Waitlist arrow at ${width}px (${colorScheme}): ${offset}px from lowercase centre`);
+  assert.ok(Math.abs(offset) <= 0.5, "Waitlist arrow should line up with the lowercase letters");
+  assert.equal(await link.locator('svg[aria-hidden="true"]').getAttribute("stroke"), "currentColor");
+  await page.close();
+}
+
 async function checkSignup() {
   const { page } = await open(390, "still");
   const attempts = [];
@@ -441,6 +487,9 @@ async function checkSignup() {
 
 try {
   await mkdir(output, { recursive: true });
+  for (const width of [390, 1440]) {
+    for (const theme of ["light", "dark"]) await checkWaitlistArrow(width, theme);
+  }
   await checkFirstScreen();
   await checkDispatch();
 

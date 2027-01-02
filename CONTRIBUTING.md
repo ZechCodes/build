@@ -193,8 +193,9 @@ The desktop release workflow and its signing secrets are in
 
 Every gate runs under `nice -n 10`, because it shares the machine with your
 bridge and your apps. **Judge each gate by its exit code**, not by its summary
-line: a suite can print "passed" and still exit non-zero. CI
-(`.github/workflows/ci.yml`) runs the same commands.
+line. A suite can print "passed" and still exit non-zero. The
+[release checks](docs/full-tests.md) use the commands in
+`.github/workflows/ci.yml` locally or on a full manual dispatch.
 
 | Tier | Directory | Commands |
 | --- | --- | --- |

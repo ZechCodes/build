@@ -73,6 +73,7 @@ export const EVENT_TYPES = Object.freeze([
   "bridge.update_status",
   "models.changed",
   "icons.changed",
+  "project.space_changed",
   "harnesses.changed",
   "compaction.changed",
   "secrets.changed",
@@ -208,16 +209,23 @@ function taskCapabilities(base, names, greeting, {
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", routes = {}) {
-  const { managementRoutes = true, iconRoutes } = routes;
+  const { managementRoutes = true, iconRoutes, spaceRoutes } = routes;
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
   return {
-    ...base, icons: { v1: supportsIcons(names, greeting, version, iconRoutes) },
+    ...base, spaces: { v1: supportsSpaces(names, greeting, version, spaceRoutes) },
+    icons: { v1: supportsIcons(names, greeting, version, iconRoutes) },
     rift: { install: names.has("rift.install") },
     tasks: taskCapabilities(base, names, greeting, routes),
     secrets: { ...base.secrets, management },
   };
+}
+
+function supportsSpaces(names, greeting, version, mounted = true) {
+  return mounted && satisfies(version, ">=3.96.0 <4.0.0")
+    && ["spaces.v1", "space.key_get", "space.key_install", "project.set_space"].every(name => names.has(name))
+    && eventsOf(greeting).includes("project.space_changed");
 }
 
 function supportsIcons(names, greeting, version, mounted = true) {

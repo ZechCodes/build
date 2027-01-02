@@ -38,6 +38,10 @@ pub const APP_URL_PREFIX: &str = "/app/#/";
 /// One push's words, already cut to their caps.
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct PushContent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub title: String,
     pub body: String,
     pub url: String,
@@ -63,6 +67,8 @@ impl PushContent {
             return None;
         }
         Some(PushContent {
+            space_id: None,
+            account_id: None,
             title: one_line(title, TITLE)?,
             body: one_line(body, BODY)?,
             url,

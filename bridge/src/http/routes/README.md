@@ -41,7 +41,7 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.95.0 has 232
+Manifest version 1 identifies the resource schema. Wire 3.96.0 has 235
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
@@ -64,6 +64,12 @@ Live transcription uses four optional `transcription.live_*` operations, all
 requiring `bridge:write` on the initiating Opening. The chunk POST carries at
 most one second of raw mono PCM16 in a 64 KiB JSON body. Polling for the
 result uses POST because it consumes the final answer.
+
+Wire 3.96.0 adds optional GET and PUT on `/v1/space-key` and PUT on
+`/v1/projects/{project_id}/space`. All three require `bridge:write`. Key
+export requires the same verified device user as installation. Both PUT
+bodies are bounded at 1 KiB. `project.space_changed` invalidates the project
+list. It contains just the project id and space id plus the event envelope.
 
 Wire 3.95.0 adds three optional icon operations. `GET /v1/icons` lists
 the device's overrides without images. `POST /v1/icon-queries` reads one

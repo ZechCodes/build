@@ -26,6 +26,7 @@ controllers:
   - buildapp.health_controller:ReadinessController
   - buildapp.devices_controller:DevicesController
   - buildapp.push_controller:PushController
+  - buildapp.spaces:SpaceController
   - buildapp.rtc_controller:RtcController
   - buildapp.usage_controller:UsageController
   - buildapp.usage_admin:UsageAdminController

@@ -15,8 +15,7 @@ const kinds = agent => agent ? ["harness", "project", "image", "emoji"] : ["defa
 const choiceRow = kind => `<div class="mi" role="menuitemradio" tabindex="-1" data-action="${kind}" aria-checked="false"><span
   aria-hidden="true"></span>${LABELS[kind]}<span class="icon-checked" aria-hidden="true">${ICON_CHECK}</span></div>`;
 
-function pickerHtml(agent) {
-  const label = agent ? "Agent icon" : "Project icon";
+function pickerHtml(label, agent, withActions) {
   const actions = `<div class="icon-picker-actions">
     <button type="button" class="btn" data-icon-cancel>Cancel</button>
     <button type="button" class="btn primary" data-icon-save>Save icon</button>
@@ -33,7 +32,7 @@ function pickerHtml(agent) {
     </div>
     <div data-icon-editor></div>
     <div role="alert" class="adderr"></div>
-    ${agent ? "" : actions}
+    ${withActions ? actions : ""}
   </fieldset>`;
 }
 
@@ -104,13 +103,42 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
     const choice = iconChoice(...owner);
     return choice.kind === "default" ? { kind: fallback } : choice;
   };
+  const picker = mountChoice(host, {
+    label: agent ? "Agent icon" : "Project icon", agent, withActions: !agent, fallback, saved,
+    enabled: () => iconsSupported(deviceId) && !projectIsArchived(project),
+    icons: () => marks({ deviceId, project, agent }), imageUrl: () => iconImageUrl(...owner),
+    commit: choice => saveIcon(...owner, choice), onChange,
+  });
+  const unwatch = watchIcons(deviceId, picker.paint);
+  return {
+    dirty: picker.dirty, valid: picker.valid, save: picker.save, isOpen: picker.isOpen,
+    repaint(nextProject = project, nextAgent = agent) {
+      project = nextProject;
+      agent = nextAgent;
+      picker.paint();
+    },
+    dispose() { unwatch(); picker.dispose(); },
+  };
+}
+
+/** Space icons are saved in the settings document alongside the name.
+ * This editor never reads or writes a device's icon directory. */
+export function mountSpaceIconPicker(host, { icon, defaultMark, imageUrl, onChange }) {
+  return mountChoice(host, {
+    label: "Space icon", fallback: "default", saved: () => icon, enabled: () => true,
+    icons: () => ({ default: defaultMark, image: ICON_IMAGE, emoji: ICON_SMILE }),
+    imageUrl: () => imageUrl, onChange,
+  });
+}
+
+function mountChoice(host, { label, agent, withActions, fallback, saved, enabled, icons, imageUrl, commit, onChange }) {
   let editor, mode, draft, menu;
   let busy = false;
   let reading = false;
   let disposed = false;
   const dirty = () => Boolean(draft && !sameChoice(draft, saved()));
   const valid = () => !busy && !reading && (!mode || mode === (draft || saved()).kind);
-  const enabled = () => iconsSupported(deviceId) && !projectIsArchived(project);
+  const value = () => draft?.canvas ? encodeIconImage(draft.canvas) : draft || saved();
 
   function clearEditor() {
     editor?.dispose();
@@ -121,8 +149,8 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
   }
 
   function openPicker() {
-    host.innerHTML = pickerHtml(agent);
-    if (!agent) projectActions(host, { save, reset });
+    host.innerHTML = pickerHtml(label, agent, withActions);
+    if (withActions) projectActions(host, { save, reset });
     menu = mountSplitMenu(host.querySelector("[data-icon-menu]"), { onChoose: choose });
   }
 
@@ -139,11 +167,11 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
     if (!enabled()) return clearPicker();
     if (!host.firstElementChild) openPicker();
     const choice = draft || saved();
-    const icons = marks({ deviceId, project, agent });
+    const choices = icons();
     host.querySelector("fieldset").disabled = busy;
-    paintChoices(host, icons, mode || choice.kind);
-    showPreview(host, choice, icons, fallback, iconImageUrl(...owner));
-    if (!agent) {
+    paintChoices(host, choices, mode || choice.kind);
+    showPreview(host, choice, choices, fallback, imageUrl());
+    if (withActions) {
       host.querySelector(".icon-picker-actions").hidden = !mode && !dirty();
       host.querySelector("[data-icon-save]").disabled = !dirty() || !valid();
     }
@@ -194,7 +222,7 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
     busy = true;
     paint();
     try {
-      await saveIcon(...owner, draft.canvas ? encodeIconImage(draft.canvas) : draft);
+      await commit(value());
       if (!disposed && enabled()) reset();
     } finally {
       busy = false;
@@ -202,7 +230,6 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
     }
   }
 
-  const unwatch = watchIcons(deviceId, paint);
   const escape = event => {
     if (event.key !== "Escape" || !mode || busy) return;
     event.preventDefault();
@@ -214,16 +241,10 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
   host.addEventListener("keydown", escape);
   paint();
   return {
-    dirty, valid, save,
+    dirty, valid, save, value, paint,
     isOpen: () => Boolean(menu?.isOpen() || host.querySelector("[data-icon-editor]:focus-within")),
-    repaint(nextProject = project, nextAgent = agent) {
-      project = nextProject;
-      agent = nextAgent;
-      paint();
-    },
     dispose() {
       disposed = true;
-      unwatch();
       host.removeEventListener("keydown", escape);
       clearPicker();
     },

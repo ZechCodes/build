@@ -9,6 +9,7 @@ import { levelOfOptionId } from "./attentionLevel.js";
 import { captureAgentRow, patchAgentIfUnwritten } from "./agentRowRecord.js";
 import { ROW_RECORD_KIND } from "./cachedRows.js";
 import { scopeFor } from "./cacheScope.js";
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { deviceMethodSupport, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { canRenameAgent, openAgentEditor } from "./editAgent.js";
@@ -102,6 +103,7 @@ const isChat = (row) => row.kind === CHAT_ROW;
  * watch. `follow(deviceIds)` keeps what each device serves, from the cache.
  */
 export function createInboxRowActions({ redraw, taskWatch }) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
   let followed = new Set(); // the devices whose cached methods were read
   const busy = new Set(); // keys of the rows a verb is in flight for
   // Also follows the cached capability list used by the other actions.
@@ -122,7 +124,7 @@ export function createInboxRowActions({ redraw, taskWatch }) {
     try {
       await run(row, action);
     } catch (error) {
-      notifyCommandFailure(error, words.failure, words.unsupported);
+      reportFailure(error, words.failure, words.unsupported);
     }
   }
 

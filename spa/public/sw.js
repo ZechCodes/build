@@ -208,7 +208,7 @@ function parseMessage(plaintext) {
   } catch {
     throw new SealFailure("malformed");
   }
-  const valid = message && message.v === 1 && typeof message.title === "string"
+  const valid = message && (message.v === 1 || message.v === 2 && Boolean(message.space_id)) && typeof message.title === "string"
     && typeof message.body === "string" && typeof message.iat === "number" && Number.isFinite(message.iat);
   if (!valid) throw new SealFailure("malformed");
   return message;
@@ -281,17 +281,64 @@ function cleartextOf(payload) {
   };
 }
 
+const silentWindow = Symbol("silent window");
+
+function windowChoice(client) {
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const finish = choice => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(choice);
+    };
+    const timer = setTimeout(() => finish(silentWindow), 700);
+    port1.onmessage = event => finish(event.data);
+    client.postMessage({ type: "build.spaces.query" }, [port2]);
+  });
+}
+
+function matchesChoice(choice, message) {
+  if (!choice?.account || choice.locked) return false;
+  if (message.v === 2 && !message.account_id) return false;
+  if (message.account_id && choice.account !== message.account_id) return false;
+  if (message.space_id) return choice.openId === message.space_id;
+  return choice.defaultOnly && choice.openId === "default";
+}
+
+async function lastChoice() {
+  const db = await openPushDb();
+  try { return await readKey(db, "spaces:last"); }
+  finally { db.close(); }
+}
+
+async function canShowWords(message) {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const windows = clients.filter(client => new URL(client.url).pathname.startsWith("/app"));
+  if (!windows.length) return matchesChoice(await lastChoice(), message);
+  let fallback;
+  const answers = await Promise.all(windows.map(async client => {
+    const choice = await windowChoice(client);
+    if (choice !== silentWindow) return choice;
+    if (client.visibilityState !== "hidden") return null;
+    // A suspended phone can be listed long after it stopped running JS.
+    fallback ??= lastChoice();
+    return fallback;
+  }));
+  return answers.every(choice => matchesChoice(choice, message) && choice.account === answers[0].account);
+}
+
 async function showPush(event) {
   const payload = readPayload(event);
   const meta = cleartextOf(payload);
   const opened = await openSealed(payload).catch(fellBack);
+  const showWords = opened && await canShowWords(opened).catch(() => false);
   const sealedUrl = opened && typeof opened.url === "string" && opened.url.startsWith(APP_LINK_PREFIX);
   // tag=task_id so repeated pushes for the same entity collapse into one
   // notification instead of stacking; a payload without an id falls back to a
   // single shared tag.
   const tag = meta.taskId ? `build-task-${meta.taskId}` : "build-attention";
-  return self.registration.showNotification(opened ? opened.title : "Build", {
-    body: opened ? opened.body : bodyForKind(meta.kind),
+  return self.registration.showNotification(showWords ? opened.title : "Build", {
+    body: showWords ? opened.body : bodyForKind(meta.kind),
     icon: NOTIFICATION_ICON,
     tag,
     renotify: true,

@@ -21,7 +21,7 @@
 import { mountTaskCommentStatus } from "./taskCommentStatus.js";
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { mountCommentReply } from "./taskCommentReplies.js";
 import { availableCommentDraft, commentReplyParams, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
@@ -95,6 +95,7 @@ function submittedReplies(state, reply, onResolved) {
  * way with, may have changed.
  */
 export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session, toEnd, readOnly, onSecrets, openStatus, reviewSupport }) {
+  const notifyError = spaceErrorNotice();
   const form = host.querySelector("[data-task-composer]");
   const field = form.querySelector("textarea");
   const send = form.querySelector("[data-task-chat-send]");

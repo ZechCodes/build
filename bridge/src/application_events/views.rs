@@ -7,7 +7,25 @@ use sha2::{Digest, Sha256};
 
 use super::{watch::Target, Delta};
 
-pub(crate) type ReadView = Arc<dyn Fn(&Target) -> Option<Snapshot> + Send + Sync>;
+pub(crate) type ReadView = Arc<dyn Fn(&Target) -> Option<ReadSnapshot> + Send + Sync>;
+
+pub(crate) struct ReadSnapshot {
+    view: Arc<Snapshot>,
+    valid: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl ReadSnapshot {
+    pub(crate) fn new(view: Snapshot, valid: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            view: Arc::new(view),
+            valid: Box::new(valid),
+        }
+    }
+
+    pub(crate) fn current(&self) -> Option<Arc<Snapshot>> {
+        (self.valid)().then(|| self.view.clone())
+    }
+}
 
 pub(crate) struct Snapshot {
     cursor: String,

@@ -8,7 +8,7 @@
 import { bubbleHtml } from "./attentionBubble.js";
 import { trackPanelEdge } from "./floatingPanelsMotion.js";
 import { mountFloatingPanels } from "./floatingPanels.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { patchList } from "./patchList.js";
 import { TASK_RELATIONS } from "./taskRelationSources.js";
 import { subtaskHref } from "./taskSubtaskSectionRender.js";
@@ -52,6 +52,7 @@ function followPinnedAuthor(host) {
 }
 
 export function mountTaskChatRelations(host, { deviceId, projectId, taskId, call }) {
+  const notifyError = spaceErrorNotice();
   let task = null, columns = [];
   let open = null; // { id, view }: the group whose panel stands open
   let asking = false;

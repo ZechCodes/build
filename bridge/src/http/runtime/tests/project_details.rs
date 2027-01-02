@@ -701,7 +701,14 @@ async fn v2_task_timeline_uses_the_live_view_sync_cursor() {
     assert_eq!(operations, [TASK_TIMELINE_CAPABILITY]);
 
     let read_view = fixture.intake.execution().event_views().unwrap();
-    let snapshot = read_view(&Target::Task { task_id }).unwrap().response();
+    let snapshot = read_view(&Target::Task { task_id })
+        .unwrap()
+        .current()
+        .unwrap();
+    let Ok(snapshot) = Arc::try_unwrap(snapshot) else {
+        panic!("comparison holds the only snapshot reference");
+    };
+    let snapshot = snapshot.response();
     let page = fixture.v2_answer("GET", &target, true, 200).await;
     assert_eq!(page["timeline_order"], "newest_first");
     assert_eq!(page["sync_cursor"], snapshot["sync_cursor"]);

@@ -2259,9 +2259,10 @@ impl DataChannelCarrier {
         clear: Option<(Arc<ClearPeer>, ChannelRole)>,
     ) -> Self {
         let text = ChannelText::of(clear.is_some());
-        let (carrier, envelopes) = match clear {
-            Some(_) => CarrierHandle::open_clear_channel(),
-            None => CarrierHandle::open_channel(),
+        let (carrier, envelopes) = match (label, clear.is_some()) {
+            ("app", clear) => CarrierHandle::open_app_channel(clear),
+            (_, true) => CarrierHandle::open_clear_channel(),
+            (_, false) => CarrierHandle::open_channel(),
         };
         let riding = RidingChannel {
             intake,
@@ -2501,6 +2502,9 @@ async fn write_envelopes(
                         send.age_ms().unwrap_or_default(),
                     ),
                 );
+                if carrier.is_app() {
+                    carrier.retire();
+                }
                 return;
             }
             // Handed over, not delivered: what the stall watch measures is how
@@ -2621,7 +2625,15 @@ async fn next_event(
     };
     tokio::select! {
         biased;
-        _ = carrier.retired() => Ok(None),
+        _ = carrier.retired() => {
+            if carrier.output_overflowed() {
+                Err("output_queue_overflow")
+            } else if carrier.is_app() {
+                Err("app_carrier_retired")
+            } else {
+                Ok(None)
+            }
+        }
         _ = expired => Err("bind_timed_out"),
         event = channel.poll() => Ok(event),
     }
@@ -2638,7 +2650,11 @@ async fn accept_while_open(
     // the event stream here would read past the backpressured ordered frame.
     tokio::select! {
         biased;
-        _ = carrier.retired() => Err("retired_while_parked"),
+        _ = carrier.retired() => Err(if carrier.output_overflowed() {
+            "output_queue_overflow"
+        } else {
+            "retired_while_parked"
+        }),
         accepted = reader.accept(reassembler, message) => accepted,
         _ = channel_closed(channel) => Err("closed_while_parked"),
     }
@@ -3238,6 +3254,7 @@ mod channel_writer_tests {
         let outbound = OutboundEnvelope::SessionAccept {
             session_id: "s-1".into(),
             envelope: envelope("s-1"),
+            unsent: Default::default(),
         };
 
         let text = ChannelText::of(false)

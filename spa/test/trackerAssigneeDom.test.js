@@ -15,7 +15,7 @@ import { cacheAlertSupport } from "./alertsFixture.js";
 import { called, painted } from "./waits.js";
 import { fakeSession } from "./deviceSessionFixture.js";
 import { greetBridge, resetChangeEvents } from "../src/core/changeEvents.js";
-import { adoptBridgeSelection, adoptDeviceSession, greetingInFlight, resetDeviceContexts } from "../src/core/deviceContexts.js";
+import { adoptBridgeSelection, adoptDeviceSession, greetingInFlight, resetDeviceContexts, retireDeviceContext } from "../src/core/deviceContexts.js";
 
 const DEVICE_ID = "dev-1";
 const PROJECT_KEY = "dev-1|proj-1";
@@ -467,6 +467,24 @@ describe("the inline task composer", () => {
     await flush();
     expect(document.activeElement).toBe(document.querySelector("#task-new-body"));
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("leaves a pending attachment behind when the device context is retired", async () => {
+    const upload = Promise.withResolvers();
+    const attach = vi.fn(() => upload.promise);
+    open({ deviceId: DEVICE_ID, callRpc: attach });
+    const picker = slot.querySelector("input[type=file]");
+    Object.defineProperty(picker, "files", { value: [new File(["a"], "private.txt")] });
+    picker.dispatchEvent(new Event("change"));
+    await called(attach);
+    handle.close();
+    retireDeviceContext(DEVICE_ID);
+    adoptDeviceSession(fakeSession(DEVICE_ID));
+    open({ deviceId: DEVICE_ID });
+    upload.resolve({ path: "/uploads/private.txt", name: "private.txt" });
+    await flush();
+    expect(slot.querySelector(".composer-chip")).toBeNull();
+    expect(slot.querySelector("[data-compose-file]").disabled).toBe(false);
   });
 
   it("does not file a partial task with ctrl+enter while a file is uploading", async () => {

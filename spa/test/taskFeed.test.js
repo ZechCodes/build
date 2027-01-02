@@ -707,3 +707,17 @@ describe("hiding a project", () => {
     expect(snapshot.items.map((item) => item.entity_id)).toEqual(["run-2"]);
   });
 });
+
+it("keeps unknown assignments visible to the push privacy check while hiding them on screen", async () => {
+  device("desk");
+  await writeDevice("desk", { projects: [{project_id:"p"}, {project_id:"q", space_id:"locked"}] });
+  await startFeed();
+  const screen = vi.fn(), observer = vi.fn();
+  const stopScreen = subscribeFeed(screen);
+  const stopObserver = subscribeFeed(observer, { allSpaces:true });
+  const ids = fn => fn.mock.calls.at(-1)[0].projects.map(project => project.project_id);
+  expect(ids(screen)).toEqual(["p"]);
+  expect(ids(observer)).toEqual(["p","q"]);
+  stopScreen();
+  stopObserver();
+});

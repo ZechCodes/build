@@ -5,6 +5,7 @@
 // This form only reads the draft, edits it and reports each change through
 // `onChange`.
 
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { notifyError } from "./notify.js";
 import { esc, messageOf } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
@@ -113,10 +114,10 @@ export function mountAgentForm(host, {
     errorLine.textContent = text;
     errorLine.hidden = !text;
   };
-  const report = (title, error) => {
+  const report = noticeInThisSpace((title, error) => {
     if (isDismissed()) notifyError(title, messageOf(error));
     else say(messageOf(error));
-  };
+  });
   const paintRecovery = () => {
     const text = busy ? "" : recovery();
     recoveryNote.querySelector("p").textContent = text;

@@ -25,6 +25,7 @@ import { App } from "../appState.js";
 import { liveContexts } from "./deviceContexts.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
 import { entityIdOf } from "./entityId.js";
+import { projectListChanging, registerSpaceProjects, spaceFeed, watchSpaceSelection } from "./spaceView.js";
 import { mergeFeeds, withoutProject } from "./feedMerge.js";
 import { onAlertsChanged } from "./alertStore.js";
 import { syncDevice } from "./cacheSync.js";
@@ -41,6 +42,7 @@ import { trailingRead } from "./trailingRead.js";
 import { createPace } from "./updatePace.js";
 
 const subscribers = new Set();
+let unwatchSpaces;
 const byDevice = new Map(); // deviceId → that device's last snapshot
 const lineageSupport = new Map();
 const watchers = new Map(); // deviceId → the cache subscription behind it
@@ -58,16 +60,19 @@ const FEED_KINDS = new Set(["project-agents", "project-agents-support", "feed", 
 /** Subscribe to feed snapshots ({items, plans, runs, externalWorktrees,
  *  pending, projects, devices}); the current snapshot (if any) is delivered
  *  immediately. Returns unsubscribe. */
-export function subscribeFeed(fn) {
+export function subscribeFeed(listener, { allSpaces = false } = {}) {
+  // Only the legacy URL resolver and the worker's notification privacy check
+  // need the full set of owners. Neither paints these records.
+  const fn = allSpaces ? () => listener(mergeFeeds(byDevice, App.devices.map(device => device.id))) : listener;
   subscribers.add(fn);
-  if (byDevice.size) fn(merged());
+  if (byDevice.size) fn(allSpaces ? undefined : merged());
   return () => subscribers.delete(fn);
 }
 
 const merged = () => {
   const isBeingRead = snapshotThreadReaders();
   const displayed = new Map([...byDevice].map(([deviceId, snapshot]) => [deviceId,
-    withFeedAgentRollups(snapshot, { namesMakers: lineageSupport.get(deviceId),
+    withFeedAgentRollups(spaceFeed(deviceId, snapshot), { namesMakers: lineageSupport.get(deviceId),
       isBeingRead: (identity) => isBeingRead({ ...identity, deviceId }) })]));
   return mergeFeeds(displayed, App.devices.map((device) => device.id));
 };
@@ -182,9 +187,14 @@ async function readDeviceOnce(deviceId, state) {
   const isKnown = alreadyDelivered(deviceId, state, snapshot, namesMakers);
   byDevice.set(deviceId, snapshot);
   lineageSupport.set(deviceId, namesMakers);
+  registerAssignments(deviceId, snapshot);
   if (isKnown) return;
   state.delivered = true;
   deliverFeed();
+}
+
+function registerAssignments(deviceId, { projects, workspaces, items, runs, listKnowledge }) {
+  registerSpaceProjects(deviceId, projects, workspaces, [...items, ...runs], listKnowledge.projects.present);
 }
 
 /** The one reader of a device's records. The cache keeps count of which moved,
@@ -233,6 +243,7 @@ function watchDevice(deviceId) {
   watchers.set(
     deviceId,
     subscribeCache({ deviceId }, (address) => {
+      if (address.kind === "projects") projectListChanging(deviceId);
       if (movesTheFeed(address)) hearWrite(deviceId);
     }),
   );
@@ -271,6 +282,7 @@ function startReferenceIndex() {
 export function startFeed() {
   stopFeed();
   running = true;
+  unwatchSpaces = watchSpaceSelection(deliverFeed);
   unwatchReaders = subscribeThreadReaders(deliverFeed);
   startReferenceIndex();
   unwatchDevices = subscribeCache(DEVICES_ADDRESS, () => void watchKnownDevices());
@@ -283,6 +295,8 @@ export function stopFeed() {
   watchers.clear();
   [...readers.keys()].forEach(dropReader);
   running = false;
+  unwatchSpaces?.();
+  unwatchSpaces = null;
   snoozes.dispose();
   if (unwatchDevices) unwatchDevices();
   unwatchDevices = null;
@@ -297,7 +311,10 @@ export function dropFeedDevice(deviceId) {
   watchers.delete(deviceId);
   dropReader(deviceId);
   lineageSupport.delete(deviceId);
-  if (byDevice.delete(deviceId)) deliverFeed();
+  if (byDevice.delete(deviceId)) {
+    registerSpaceProjects(deviceId, null);
+    deliverFeed();
+  }
 }
 
 /**
@@ -316,7 +333,9 @@ export function dropFeedDevice(deviceId) {
 export function dropFeedProject(deviceId, projectKey) {
   const view = byDevice.get(deviceId);
   if (!view || !projectKey) return null;
-  byDevice.set(deviceId, withoutProject(view, projectKey));
+  const next = withoutProject(view, projectKey);
+  byDevice.set(deviceId, next);
+  registerAssignments(deviceId, next);
   deliverFeed();
   return view;
 }

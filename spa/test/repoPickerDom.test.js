@@ -504,3 +504,14 @@ describe("the overlay's window listeners", () => {
     expect(after.filter((listener) => before.includes(listener))).toEqual([]);
   });
 });
+
+it("excludes hidden project remotes from repository suggestions without removing them from the cache", async () => {
+  const { registerSpaceProjects } = await import("../src/core/spaceView.js");
+  registerSpaceProjects("desk", [{ id: "p", space_id: "other", sources: [{ remote: "https://github.com/zech/build.git" }] }]);
+  await greet(["github.repos"]);
+  open(deskCall());
+  type(addRemote(), "");
+  await vi.waitFor(() => expect(options()).toContain("owner/repo"));
+  expect(options()).not.toContain("zech/build");
+  expect(heldGithubRepos("desk").repos).toEqual(REPOS);
+});

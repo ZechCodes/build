@@ -1,6 +1,7 @@
 import "../styles/workspaceReview.css";
 import { esc } from "./text.js";
 import { modalDialogHtml, openModal } from "./modal.js";
+import { projectVisible } from "./spaceView.js";
 import { watchReviewCreateDraft, watchReviewActionDraft, reviewCreateDraftAddress, reviewActionDraftAddress } from "./taskReviewDrafts.js";
 import { readUiRecord, writeUiRecordIfUnwritten } from "./localUiStore.js";
 import { createTaskReviewRepository, reviewFailure } from "./taskReviewCache.js";
@@ -138,7 +139,7 @@ function captureOpeningOwner({ deviceId }) {
 // Each explicit retry keeps the exact operation. Hydration never submits it.
 export async function openReviewCreateForm(scope) {
   const context = await readWorkspaceReviewContext(scope);
-  if (!context.support.open) return null;
+  if (!context.support.open || !projectVisible(scope.deviceId, scope.projectId)) return null;
   let draft = initialDraft(context);
   let hydrating = true;
   let busy = false;
@@ -292,6 +293,7 @@ function settleCreateDraft(scope, sent, captured, answer) {
 }
 
 export async function openReviewPushForm(scope, review, fact) {
+  if (!projectVisible(scope.deviceId, scope.projectId)) return null;
   const actionScope = { ...scope, taskId: review.task_id };
   let draft;
   let busy = false;

@@ -1,0 +1,60 @@
+/* The rail already ends above the phone controls and the bottom safe area. */
+.space-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px 8px calc(10px + env(safe-area-inset-left, 0px));
+  gap: 4px;
+}
+.space-list {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  gap: 4px;
+}
+.space-bar button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--secondary);
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.space-bar button:hover { background: var(--hover); color: var(--text); }
+.space-bar button[aria-pressed=true] {
+  color: var(--selected-text);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--selected-border);
+}
+.space-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.space-bar button:disabled { opacity: .5; cursor: default; }
+.space-bar button span {
+  display: grid;
+  place-items: center;
+  font: 22px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji;
+}
+.space-bar svg { width: 21px; height: 21px; }
+.space-bar img { width: 28px; height: 28px; border-radius: 7px; }
+.splitmenu.space-menu { min-width: 9rem; }
+
+.modal.space-dialog { max-width: 400px; max-height: 100%; overflow: auto; }
+.space-dialog h3 { margin-bottom: 20px; }
+.space-dialog label[for=space-label] { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; }
+.space-dialog #space-label { width: 100%; }
+.space-dialog .icon-picker { margin: 14px 0 10px; }
+.space-dialog .adderr:empty { display: none; }
+.space-dialog .row { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.space-dialog .btn { min-height: 44px; }
+@media (max-width: 760px) {
+  .modal.space-dialog { padding: 16px; }
+}

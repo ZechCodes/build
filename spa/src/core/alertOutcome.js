@@ -9,8 +9,8 @@ import "../styles/alerts.css";
 /** `alert` is the record's own field, or nothing. `nameOf(agentId)` names an
  *  agent as the surface does. */
 export function alertOutcomeHtml(deviceId, alert, nameOf) {
-  if (!alert) return "";
   const now = currentAlert(deviceId, alert);
+  if (!now) return "";
   if (isOpen(now)) return heldByUser(now) ? openMarkHtml(now, alertSnoozes(deviceId, now).length > 0) : "";
   const ending = endingText(now, nameOf);
   if (!ending) return "";

@@ -651,6 +651,7 @@ fn as_relay_wire_message(outbound: &OutboundEnvelope) -> Option<Message> {
         OutboundEnvelope::SessionAccept {
             session_id,
             envelope,
+            ..
         } => carrier::session_accept_message(session_id, envelope),
         OutboundEnvelope::Clear { .. } | OutboundEnvelope::Control { .. } => return None,
     };
@@ -709,6 +710,7 @@ mod writer_tests {
     fn the_writer_sends_an_accept_as_the_relay_s_session_accept() {
         let outbound = OutboundEnvelope::SessionAccept {
             session_id: "s-1".into(),
+            unsent: Default::default(),
             envelope: Envelope {
                 version: 1,
                 session_id: "s-1".into(),

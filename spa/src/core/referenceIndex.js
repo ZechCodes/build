@@ -1,3 +1,4 @@
+import { privateReference, privateReferenceSignature } from "./spaceView.js";
 // The one index every written reference is resolved against (#229).
 //
 // Every markdown surface renders through core/markdown.js `markdownHtml`, and
@@ -24,7 +25,7 @@ const listeners = new Set();
  *  same one resolve every reference the same way. */
 function signatureOf(held) {
   return JSON.stringify([
-    held.held, held.taskLookups, held.taskRowReads,
+    held.held, held.taskLookups, held.taskRowReads, privateReferenceSignature(),
     Object.entries(held.reviews).map(([key, reviews]) => [key, Object.entries(reviews).map(([id, review]) =>
       [id, review?.snapshots?.map((snapshot) => [snapshot.number, snapshot.directories?.map((directory) => directory.id)])])]),
     held.workspaces.map((row) => [row.projectKey, row.workspaceId, row.name, row.directories]),
@@ -59,4 +60,4 @@ export function subscribeReferenceIndex(listener) {
 }
 
 /** The resolver core/markdownLinks.js asks, for a reader at `place`. */
-export const referenceResolver = (options = {}) => resolverFor(tables, options);
+export const referenceResolver = (options = {}) => ({ ...resolverFor(tables, options), privateReference });

@@ -489,6 +489,7 @@ impl AppState {
         if params.get("sources").is_some() {
             return self.project_from_sources(params, Some(name));
         }
+        let space = crate::app::spaces::requested_space(params)?;
         let base_branch = params
             .get("base_branch")
             .and_then(Value::as_str)
@@ -527,9 +528,9 @@ impl AppState {
                 },
                 destination_claims,
             },
-            |state: &mut AppState, result: Result<PreparedRepository, String>| {
+            move |state: &mut AppState, result: Result<PreparedRepository, String>| {
                 let prepared = result?;
-                state.register_opened_repository(prepared.opened)
+                state.register_repository_in_space(prepared.opened, space)
             },
         )
     }
@@ -657,6 +658,7 @@ impl AppState {
             &planned_managed_root,
             &self.projects.registered_sources(),
         )?;
+        let space = crate::app::spaces::requested_space(params)?;
         let title = project_name;
         let mutation = self.reserve_source_opening(requests, managed_root.clone())?;
         self.defer_project(
@@ -664,9 +666,10 @@ impl AppState {
             title,
             PendingState::Creating,
             mutation,
-            |state: &mut AppState, result: Result<PreparedSources, String>| {
+            move |state: &mut AppState, result: Result<PreparedSources, String>| {
                 let prepared = result?;
                 state.register_opened_project_sources(
+                    space,
                     prepared.opened,
                     prepared.sources,
                     prepared.created_checkouts,
@@ -840,6 +843,30 @@ impl AppState {
         Ok(value)
     }
 
+    pub(crate) fn project_set_space(
+        &mut self,
+        id: &str,
+        space: &str,
+        expected: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        crate::app::spaces::validate_id(space).map_err(ApiError::invalid_params)?;
+        let previous = &self.project_for(id)?.space_id;
+        if expected.is_some_and(|value| value != previous) {
+            return Err(ApiError::invalid_params("Project space changed."));
+        }
+        let row = self.commit_project_configuration_with_observation(
+            id,
+            |projects| {
+                projects.set_space(id, space);
+                Ok(())
+            },
+            None,
+        )?;
+        self.note_board_lists_changed(crate::changes::BoardLists::PROJECTS);
+        self.notify_project_space(id, space);
+        Ok(row)
+    }
+
     pub(crate) fn project_set_task_stall_thresholds(
         &mut self,
         params: ProjectSetTaskStallThresholdsParams,
@@ -939,6 +966,7 @@ impl AppState {
             .sources
             .clone();
         let entries = params["sources"].as_array().cloned().unwrap_or_default();
+        let space = crate::app::spaces::requested_space(params)?;
         let key = format!("project:{}", uuid::Uuid::new_v4());
         if entries.is_empty() {
             let provisional = format!("proj-{}", self.projects.next_id());
@@ -946,7 +974,7 @@ impl AppState {
                 environment,
                 name,
                 &key,
-                &provisional,
+                (&provisional, space),
                 Vec::new(),
                 |_| Ok(()),
             )?;
@@ -993,7 +1021,7 @@ impl AppState {
                         &environment,
                         &name,
                         &key,
-                        &provisional,
+                        (&provisional, space),
                         added,
                         |_| Ok(()),
                     )?;

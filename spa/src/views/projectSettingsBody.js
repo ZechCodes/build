@@ -11,7 +11,7 @@ import { environmentsAddress } from "../core/environmentCache.js";
 import { environmentSupportAddress } from "../core/environmentSupport.js";
 import { mountIconPicker } from "../core/iconPicker.js";
 import { forgetInboxFold } from "../core/inboxFolds.js";
-import { notifyError } from "../core/notify.js";
+import { spaceErrorNotice } from "../core/spaceNotices.js";
 import { hideProject } from "../core/projectHide.js";
 import { focusSettingsHeading } from "../core/projectSettingsHistory.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
@@ -25,7 +25,7 @@ import { mountWebhookSettings } from "../core/webhookPanel.js";
 import { openEnvironmentSettings } from "../sheets/environmentSettings.js";
 import { mountProjectAgentDefaults, projectAgentDefaultsHtml } from "./projectAgentDefaults.js";
 import { mountProjectLifecycle } from "./projectLifecycle.js";
-import { manageProjectName, projectGeneralHtml } from "./projectSettingsGeneral.js";
+import { manageProjectName, mountProjectSpace, projectGeneralHtml } from "./projectSettingsGeneral.js";
 import { mountProjectSettingsInventory } from "./projectSettingsInventory.js";
 import { mountProjectSettingsSources } from "./projectSettingsSources.js";
 import { mountProjectWorkspaces } from "./projectWorkspaces.js";
@@ -122,7 +122,11 @@ function sectionMounts(page) {
   };
   const general = project => {
     const picker = mountIconPicker(target("icon"), { deviceId: route.deviceId, project });
-    return { repaint: () => picker.repaint(projectOf(state)), dispose: picker.dispose };
+    const space = mountProjectSpace(target("space"), route, () => projectOf(state));
+    return {
+      repaint() { picker.repaint(projectOf(state)); space.repaint(); },
+      dispose() { picker.dispose(); space.dispose(); },
+    };
   };
   const defaults = project => mountProjectAgentDefaults(host, { context, project, environments: () => state.environments, current });
   const inventory = () => mountProjectSettingsInventory(target("inventory"), {
@@ -193,6 +197,7 @@ export function mountProjectSettingsBody({
     mounts.paint(section, held);
     sources?.paint(state.project, missingProjectHtml(state));
   };
+  const notifyError = spaceErrorNotice();
   const finishDeletion = async () => {
     if (!context.active()) return;
     await onDeleted();

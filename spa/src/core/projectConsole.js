@@ -13,7 +13,7 @@ import { hasProjectTerminalSource } from "./projectTerminalCache.js";
 import { PROJECT_TERMINAL_SUPPORT_KIND, readProjectTerminalSupport } from "./projectTerminalSupport.js";
 import { patchElement } from "./domPatch.js";
 import { patchList } from "./patchList.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { ICON_FOLDER } from "./icons.js";
 import { keepPressOnMovedButton } from "./movedButtonPress.js";
 
@@ -23,6 +23,7 @@ const sourcesOf = (project) => project?.sources || (project?.path ? [{ id: "prim
 const labelOf = (source) => source.name || source.mount || source.id;
 
 export function mountProjectConsole(host, context) {
+  const notifyError = spaceErrorNotice();
   const manager = terminalManager();
   const key = consoleKey(context);
   const address = (scope) => ({ deviceId: context.deviceId, entityId: directoryCacheId(scope), kind: "terminals" });

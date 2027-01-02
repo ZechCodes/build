@@ -19,8 +19,9 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell, stopShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
+import { wipeSpaces } from "./core/spaces.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
 import { wipeUiRecords } from "./core/localUiStore.js";
@@ -40,12 +41,18 @@ import {
 import { isProjectSettings, projectSettingsLinkId } from "./core/projectSettingsRoute.js";
 import { elementById, returnFocus } from "./core/returnFocus.js";
 import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeSettingsHistory } from "./core/settingsHistory.js";
-import { deviceKey, routeProjectKey } from "./core/deviceKey.js";
+import { deviceKey, routeProjectKey, splitDeviceKey } from "./core/deviceKey.js";
 import {
   focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
   leaveProjectSettings, projectSettingsOrigin, rememberProjectSettingsRail,
   restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
+import { projectKeyVisible, projectSpace, projectsListed, subscribeSpaceView, workspaceProject } from "./core/spaceView.js";
+import { openSpace, readSpaces, supportsSpaces } from "./core/spaces.js";
+import { clearConversation } from "./core/conversationHost.js";
+import { closeSpaceModals } from "./core/modal.js";
+import { closeCompose } from "./core/composeView.js";
+import { resetSpaceInbox } from "./core/inboxView.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
 import { forgetHomeFollow, forgetRendezvousSockets, forgetSecurityStops } from "./connection.js";
@@ -124,6 +131,7 @@ export function resetApplication() {
   // conversations and diffs go with its devices. Not awaited: the reset is
   // synchronous, and every address it could be read through is already dead.
   // Its unsent drafts and UI state are in their own store, and go too.
+  wipeSpaces();
   void wipeCache();
   void wipeUiRecords();
 }
@@ -246,6 +254,8 @@ function commitRoute(route, options) {
 /** Draw the Device dialog the address bar names, or put it away. It stands only
  *  over a page: a gate screen that takes #root takes it down too. */
 function settleDeviceDialog() {
+  const key = dashboardProjectKey();
+  if (mountedRoute && key && !projectKeyVisible(key)) return render();
   if (mountedRoute && isOnDeviceDialog()) showDeviceDialog(closeDeviceDialog);
   else hideDeviceDialog();
 }
@@ -484,16 +494,123 @@ const hashIn = (url) => (url?.includes("#") ? url.slice(url.indexOf("#")) : "");
 // when it stops, and by then the document may be gone.
 let routerRuns = false;
 
+// A direct link selects its owner's space. An already mounted project moving
+// away is different: it must never pull a recording window along with it.
+let followingLink = false;
+let pendingSpaceRoute = null;
+
+export function requestSpace(id) {
+  if (readSpaces().openId === id) return;
+  const attempt = ++routeAttempt;
+  if (!App.routeLeaveGuard) return openSpace(id);
+  return mayLeaveRoute().then(allowed => {
+    if (allowed && routeAttempt === attempt) openSpace(id);
+  });
+}
+
+function dashboardProjectKey() {
+  if (!isOnDeviceDialog()) return null;
+  const dashboard = routeFromHash(location.hash);
+  return dashboard.project ? deviceKey(dashboard.id, dashboard.project) : null;
+}
+
+// A project activity dialog has its own address and keeps the page underneath.
+// If the dialog crosses spaces, replace the page it will uncover with Inbox.
+function linkProjectKey() {
+  const dialog = dashboardProjectKey();
+  const page = openProjectKey(App.route);
+  if (dialog && page && (!projectKeyVisible(dialog) || !projectKeyVisible(page))) {
+    replacePage(null, standOn({ name: "inbox" }));
+  }
+  return dialog || page;
+}
+
+function resumeSpaceRoute() {
+  if (routerRuns && pendingSpaceRoute && pendingSpaceRoute === App.route) render();
+}
+
+function missingSpaceProject(deviceId) {
+  if (!projectsListed(deviceId, resumeSpaceRoute)) {
+    pendingSpaceRoute = App.route;
+    return false;
+  }
+  // A real list, including an empty list, settles a missing link. Use the
+  // same fallback as Back or Forward after a local deletion.
+  forgetDeviceDialog();
+  history.replaceState(null, "", standOn(withoutProject(App.route)));
+  return true;
+}
+
+function followSpaceLink() {
+  const key = linkProjectKey();
+  pendingSpaceRoute = null;
+  if (!key || App.route.name === "resolve") return true;
+  const { deviceId, projectId } = splitDeviceKey(key);
+  const owner = App.route.name === "workspace" && workspaceProject(deviceId, App.route.workspaceId);
+  if (owner && owner !== projectId) {
+    history.replaceState(null, "", standOn({ name: "inbox" }));
+    return true;
+  }
+  const id = projectSpace(deviceId, projectId);
+  if (!id && supportsSpaces(deviceId)) return missingSpaceProject(deviceId);
+  const desired = id || "default";
+  if (desired !== readSpaces().openId) {
+    followingLink = true;
+    try { openSpace(desired); }
+    finally { followingLink = false; }
+  }
+  return true;
+}
+
+function clearSpaceContent() {
+  notifyNavigationCommitted();
+  unmountView();
+  stopShell();
+  clearConversation();
+  closeSpaceModals();
+  closeCompose();
+  // The composer fades file details out in a body-level popover.
+  document.querySelectorAll(".composer-popover").forEach(node => node.remove());
+  $("#scrim")?.classList.remove("show");
+  for (const id of ["sheet", "root", "dir-rail", "agent-rail", "task-chat", "console-region"]) {
+    document.getElementById(id)?.replaceChildren();
+  }
+  resetSpaceInbox();
+}
+
+function leavingSpacePage(switched) {
+  if (App.route.name === "capture") return true;
+  return [dashboardProjectKey(), openProjectKey(App.route)].some(key => key && (switched || !projectKeyVisible(key)));
+}
+
+function spaceChanged({ switched, removed }) {
+  if (!switched && !removed) return resumeSpaceRoute();
+  // The rail can already be painted while a deep link waits for its
+  // project list or during cold boot, even though no page is mounted.
+  if (followingLink) return clearSpaceContent();
+  if (!mountedRoute && !pendingSpaceRoute) return;
+  if (leavingSpacePage(switched)) {
+    routeAttempt += 1;
+    acceptedHash = null;
+    forgetDeviceDialog();
+    history.replaceState(null, "", standOn({ name: "inbox" }));
+  }
+  clearSpaceContent();
+  if (mayRender()) render();
+}
+
 export function initRouter() {
   routerRuns = true;
   arrive();
   App.route = readRoute();
+  const stopSpaceWatch = subscribeSpaceView(spaceChanged);
   const stopDeviceWatch = onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
   window.addEventListener("hashchange", acceptHashChange);
   return () => {
     routerRuns = false;
     routeAttempt += 1;
+    stopSpaceWatch();
     stopDeviceWatch();
     document.removeEventListener("click", followRouteLink);
     window.removeEventListener("hashchange", acceptHashChange);
@@ -809,6 +926,11 @@ function pageFollows() {
 }
 
 export function render() {
+  if (!followSpaceLink()) {
+    unmountView();
+    $("#root").textContent = "Opening project…";
+    return;
+  }
   const drawn = drawPage();
   settleDeviceDialog();
   return drawn;

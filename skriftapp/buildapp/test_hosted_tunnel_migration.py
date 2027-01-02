@@ -51,12 +51,18 @@ async def test_hosted_mode_upgrade_and_downgrade(target_metadata):
 
 def test_hosted_mode_advances_only_the_buildapp_migration_head():
     skrift_versions = Path(skrift.__file__).parent / "alembic" / "versions"
+    skrift_head = ScriptDirectory(str(skrift_versions.parent)).get_current_head()
     revisions = ScriptDirectory(
         str(MIGRATIONS_DIR.parent), version_locations=[str(MIGRATIONS_DIR), str(skrift_versions)],
     )
-    # Skrift's parallel content-areas branch still has its own head.
-    assert set(revisions.get_heads()) == {"ce359d17a944", "b0c1d2e3f4a5"}
-    assert revisions.get_revision("4ac3e7d238b1").down_revision == "c3d4e5f6a7b8"
+    # Skrift keeps its own head as later Build migrations follow hosted mode.
+    heads = set(revisions.get_heads())
+    assert len(heads) == 2
+    assert skrift_head in heads
+    (buildapp_head,) = heads - {skrift_head}
+    hosted = revisions.get_revision("4ac3e7d238b1")
+    assert hosted.down_revision == "c3d4e5f6a7b8"
+    assert hosted in revisions.iterate_revisions(buildapp_head, "base")
 
 
 def check_upgrade_and_downgrade(db, target_metadata):

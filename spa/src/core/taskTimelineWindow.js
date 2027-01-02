@@ -15,11 +15,6 @@ const sameGeneration = (held, incoming) => !held?.timeline_incarnation || !incom
 const rowKey = (row) => `${row?.type}:${row?.id}`;
 export const taskTimelineOrderKey = (row) => `${row.created_at || row.at || ""}\0${row.id}\0${row.type}`;
 const historyOffset = (held, row) => row?.id ? (held?.timeline || []).findIndex((entry) => rowKey(entry) === rowKey(row)) : -1;
-function overlapOffset(held, timeline) {
-  if (!held?.timeline?.length) return -1;
-  const keys = new Set(timeline.filter((row) => row?.id).map(rowKey));
-  return held.timeline.findIndex((row) => keys.has(rowKey(row)));
-}
 const canPrependHeld = (held, incoming) => held.has_more !== true || (Object.hasOwn(held, "next_cursor")
   && held.timeline_incarnation === incoming.timeline_incarnation);
 
@@ -58,7 +53,7 @@ function askCompatibleHistory(held, incoming) {
   if (!held || sameTimelineAskCoverage(held, incoming)) return held;
   if (incoming.task?.has_pending_asks !== true) return clearTimelineAsks(held);
   const possiblyPending = taskAskCoverage(held) ? hasPendingAsk : hasMention;
-  const offset = overlapOffset(held, incoming.timeline || []);
+  const offset = historyOffset(held, incoming.timeline?.[0]);
   const suspectPrefix = offset > 0 && held.timeline.slice(0, offset).some(possiblyPending);
   const anchors = Object.entries(held.timeline_anchor_pages || {}).filter(([, page]) => !page.timeline?.some(possiblyPending));
   return { ...held, timeline: suspectPrefix ? [] : held.timeline,
@@ -71,10 +66,13 @@ export const sameTimelineAskCoverage = (held, incoming) => timelineAskResolution
 // overlapping window, but walk the new snapshot before calling it complete.
 const samePagingBasis = (next, held) => !next.timeline_history_basis
   || next.timeline_history_basis === held.timeline_history_basis;
+const canInheritCursor = (next, held) => !next.timeline_retained_before && samePagingBasis(next, held)
+  && !(held.has_more === true && held.next_cursor === null);
+const needsVisibleHistory = (next, held, renew) => renew
+  || (held?.timeline_retained_before && !samePagingBasis(next, held));
 
 function retainHistoryCursor(next, held) {
-  if (next.timeline_retained_before || !samePagingBasis(next, held)) return;
-  if (held.has_more === true && held.next_cursor === null) return;
+  if (!canInheritCursor(next, held)) return;
   if (held.timeline_history_basis) next.timeline_history_basis = held.timeline_history_basis;
   if (held.timeline_retained_before) next.timeline_retained_before = held.timeline_retained_before;
   next.has_more = held.has_more === true;
@@ -86,9 +84,7 @@ function prependHeldPrefix(next, held, offset, inheritCursor = true) {
   // Older scoped heads have no continuation. Only a complete legacy history
   // or a paged window from this incarnation can extend the arriving page.
   if (!canPrependHeld(held, next)) return;
-  const boundary = taskTimelineOrderKey(next.timeline[0]);
-  const prefix = held.timeline.slice(0, offset).filter((row) => taskTimelineOrderKey(row) < boundary);
-  next.timeline = [...prefix, ...copyCommentSecrets(next.timeline, held.timeline)];
+  next.timeline = [...held.timeline.slice(0, offset), ...copyCommentSecrets(next.timeline, held.timeline)];
   if (inheritCursor) retainHistoryCursor(next, held);
   next.timeline_identities = { ...held.task?.identities, ...held.timeline_identities, ...next.task?.identities, ...next.timeline_identities };
 }
@@ -116,9 +112,9 @@ export function mergeTaskTimeline(held, incoming, { renew = false } = {}) {
   const cached = cachedTaskComments(held);
   next.timeline = preserveCommentReads(copyCommentSecrets(next.timeline, cached), cached);
   if (incoming.has_more !== true) return next;
-  if (renew || (held?.timeline_retained_before && !samePagingBasis(next, held))) return retainVisibleHistory(next, held);
+  if (needsVisibleHistory(next, held, renew)) return retainVisibleHistory(next, held);
   const compatible = askCompatibleHistory(held, incoming);
-  const offset = overlapOffset(compatible, next.timeline);
+  const offset = historyOffset(compatible, next.timeline[0]);
   if (offset >= 0) prependHeldPrefix(next, compatible, offset);
   return attachTaskTimelineAnchors(next, compatible?.timeline_anchor_pages);
 }

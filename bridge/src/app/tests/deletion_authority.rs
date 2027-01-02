@@ -379,3 +379,76 @@ fn assert_missing_source_deletion(app: &mut AppState, project: String, task: Str
         1
     );
 }
+
+/// The event names the changed resource and carries none of its contents.
+fn assert_link_only(event: &serde_json::Value, carried: &serde_json::Value) {
+    assert_eq!(event["resource"], carried["resource"]);
+    for field in ["data", "before", "after"] {
+        assert!(event.get(field).is_none(), "{field}: {event}");
+    }
+}
+
+#[test]
+fn application_event_batch_refuses_a_shared_snapshot_after_a_project_deletion_claim() {
+    use crate::application_events::{
+        rtc::{BatchViews, Projection},
+        watch::Target,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let task = filed(&mut app, &project, "Watched task");
+    app.initialize_read_context();
+    let read = app.read_service().event_views();
+    let target = Target::Task {
+        task_id: task["id"].as_str().unwrap().into(),
+    };
+    let watch = |id: &str| {
+        Projection::new(
+            id.into(),
+            target.clone(),
+            None,
+            Some("db".into()),
+            Some(read.clone()),
+        )
+    };
+    let a = watch("a");
+    let b = watch("b");
+    call(
+        &mut app,
+        "tasks.comment",
+        json!({"task_id":task["id"],"body":"Before the deletion claim"}),
+    );
+    let note =
+        json!({"type":"changes","items":[{"entity_id":project,"tasks":{"task_ids":[task["id"]]}}]});
+    let mut batch = BatchViews::default();
+    let first = a.prepare(&note, &mut batch).unwrap();
+    assert_eq!(
+        first["data"]["items"][0]["body"],
+        "Before the deletion claim"
+    );
+
+    app.project_deletion_failure = Some("record");
+    let params = json!({"project_id":project,"confirm":true});
+    let (admitted, job) = app.dispatch_deferring("project.delete", &params);
+    assert!(admitted.is_ok(), "{admitted:?}");
+    assert!(app.project(&project).is_some());
+    assert!(!app.project_deletion_in_progress);
+    assert!(read(&target)
+        .and_then(|snapshot| snapshot.current())
+        .is_none());
+
+    let second = b.prepare(&note, &mut batch).unwrap();
+    assert_eq!(second["subscription"], "b");
+    assert_link_only(&second, &first);
+
+    let finished = app.apply_deferred_stage("project.delete", &params, job.unwrap().run());
+    assert!(matches!(
+        finished,
+        crate::app::DeferredNext::Answered(Err(_))
+    ));
+    let repaired = b.prepare(&note, &mut BatchViews::default()).unwrap();
+    assert_eq!(repaired["before"], first["before"], "{repaired}");
+    assert_eq!(repaired["after"], first["after"], "{repaired}");
+    assert_eq!(repaired["data"], first["data"]);
+}

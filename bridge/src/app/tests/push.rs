@@ -269,6 +269,7 @@ async fn the_greeting_announces_push_events() {
             "writes.progress",
             "bridge.update_status",
             "models.changed",
+            "project.space_changed",
             "icons.changed",
             "rtc.diagnostics",
             "harnesses.changed",

@@ -160,13 +160,13 @@ export function readCachedOutcome(address) {
   return transact("readonly", (store) => store.get(recordKey(address)));
 }
 
-// A device capture and its conditional publication each read hundreds of
-// sibling records. Batch only these bounded families. Keep the same transaction
-// and the original positions, including absent keys and duplicate guards.
+// Sync publication and task panes can read hundreds of sibling records.
+// Batch only these bounded families, preserving the transaction and the
+// original positions, including absent keys and duplicate guards.
 const batchKinds = new Set(["sync-device-record", "tracker-summary", "tracker-summary-identity", "tracker-task", "tracker-task-reads"]);
 const MIN_BATCH = 12;
 
-function readSyncKeys(store, keys, records, complete) {
+function readBatchedKeys(store, keys, records, complete) {
   let left = keys.length;
   function land(index, record) {
     records[index] = record;
@@ -219,7 +219,7 @@ export function readCanonicalCachedMany(addresses) {
   const records = new Array(keys.length);
   return inStore("readonly", (store) => {
     records.fill(undefined);
-    readSyncKeys(store, keys, records, () => {});
+    readBatchedKeys(store, keys, records, () => {});
     return null;
   }).then(() => records);
 }
@@ -227,9 +227,12 @@ export function readCanonicalCachedMany(addresses) {
 /** Read base and accepted layers in one snapshot, including after reload. */
 export async function readCachedMany(addresses) {
   if (!addresses.length) return [];
+  const keys = addresses.map(recordKey);
   let canonical = [], operations = [];
   await transactWriteOperations("readonly", (stores) => {
-    readRecordsInStore(stores.records, addresses.map(recordKey), (records) => { canonical = records; });
+    const records = new Array(keys.length);
+    canonical = [];
+    readBatchedKeys(stores.records, keys, records, () => { canonical = records; });
     operations = [];
     for (const namespace of activeOperationNamespaces(addresses)) {
       const read = stores.operations.index("overlayNamespace").getAll(namespace);
@@ -608,7 +611,7 @@ function mergeTogetherInStore(addresses, keys, merge, handed, onCommit, notify =
   return wroteStore((store) => {
     changed = [];
     const held = new Array(keys.length);
-    readSyncKeys(store, keys, held, () => {
+    readBatchedKeys(store, keys, held, () => {
       try {
         const next = merge(held.map(handed));
         const present = new Set(keys.filter((_key, index) => held[index] !== undefined));

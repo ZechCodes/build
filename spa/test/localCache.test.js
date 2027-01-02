@@ -520,6 +520,32 @@ describe("readCachedMany", () => {
     expect(records.map((record) => record?.value)).toEqual([["a.js"], undefined, { head: "abc" }]);
   });
 
+  it("batches the task detail lookup without losing missing or repeated rows", async () => {
+    const rows = Array.from({ length: 40 }, (_, id) => (
+      { deviceId: "d", entityId: "project", kind: "tracker-task", sub: String(id + 100) }
+    ));
+    await cache.writeCached(rows[1], { task: { title: "Materialized detail" }, timeline: [] });
+    const { createWriteOperationCache } = await import("../src/core/writeOperationCache.js");
+    const operations = createWriteOperationCache({ accountId: "account", deviceId: "d", principalId: "principal" });
+    operations.activateProjection();
+    await operations.put({ operationId: "edit", revision: 0, request: { method: "tasks.update", params: { task_id: rows[1].sub } } });
+    const task = { title: "Accepted title" };
+    await operations.accept("edit", { ack: {}, revision: 1, overlay: [{ address: rows[1], kind: "merge", value: { task } }] });
+    const wanted = [rows[1], ...rows.slice().reverse()];
+    const expected = wanted.map((row) => row === rows[1] ? { task, timeline: [] } : undefined);
+    const get = vi.spyOn(IDBObjectStore.prototype, "get");
+    const getAllKeys = vi.spyOn(IDBObjectStore.prototype, "getAllKeys");
+    try {
+      const records = await cache.readCachedMany(wanted);
+      expect(records.map((record) => record?.value)).toEqual(expected);
+      expect(getAllKeys).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      getAllKeys.mockRestore();
+      get.mockRestore();
+    }
+  });
+
   it("answers nothing for no addresses", async () => {
     expect(await cache.readCachedMany([])).toEqual([]);
   });

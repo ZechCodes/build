@@ -22,7 +22,7 @@ use crate::{
 };
 
 use super::super::{
-    auth_refusal, bearer, body_refusal, grant_expiry, resource_opening, resource_session_id,
+    auth_refusal, bearer, body_refusal, grant_expiry, resource_session_id, resume_resource_opening,
     subscriptions::{stream_refusal, subscription_header, Streams},
     HttpResult, HttpState, VerifiedAuthority, LIFECYCLE_BYTES,
 };
@@ -178,7 +178,8 @@ pub(super) async fn issue(state: &HttpState, request: Request<Body>) -> HttpResu
     if !origin.matches_bridge(&authority.identity.origin) {
         return Err(policy::authority_mismatch().into());
     }
-    let opening = resource_opening(state, session_id, &authority)?;
+    let opening =
+        resume_resource_opening(state, session_id, &authority).map_err(super::session_refusal)?;
     let caller_origin = origin.caller().to_owned();
     let predecessor = subscription_header(request.headers())?.map(str::to_owned);
     let output = request

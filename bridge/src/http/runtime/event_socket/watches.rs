@@ -18,8 +18,8 @@ use crate::{
 };
 
 use super::super::{
-    api_refusal, auth_refusal, bearer, body_refusal, exact_header, refusal, resource_opening,
-    resource_session_id,
+    api_refusal, auth_refusal, bearer, body_refusal, exact_header, refusal, resource_session_id,
+    resume_resource_opening,
     subscriptions::{stream_refusal, subscription_header},
     HttpResult, HttpState, ResourceOpening,
 };
@@ -83,7 +83,8 @@ impl Client {
         authority
             .ensure_scope("bridge:read")
             .map_err(auth_refusal)?;
-        let opening = resource_opening(state, session_id, &authority)?;
+        let opening =
+            resume_resource_opening(state, session_id, &authority).map_err(session_refusal)?;
         let handle = subscription_header(&request.headers)?
             .ok_or_else(|| stream_refusal(StreamError::Required))?;
         let stream = opening

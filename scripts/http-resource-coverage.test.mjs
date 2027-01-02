@@ -626,7 +626,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["494ed162", "86b9c350", "a4aa37e7", "35b899e2", "5f844d07", "9f2a7872", "1aa51eb1", "ab80303f"],
+  "core/agentRail.js": ["4904ae83", "93620c3b", "cf53a362", "099d0f64", "3b07e195", "f57dbf74", "61efa906", "25334481"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],

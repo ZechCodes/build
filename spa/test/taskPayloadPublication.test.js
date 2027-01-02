@@ -1009,7 +1009,7 @@ it.each([true, false])("refreshes every task and thread target of a mixed named 
   expect((await writer.local.readCanonicalCached(target.address)).value.task.body).toBe("Admitted body");
   expect(authority.call).toHaveBeenCalledWith("thread.page", { entity_id: mixed.params.entity_id,
     conversation_id: mixed.params.conversation_id, thread_id: mixed.params.thread_id,
-    thread_generation_revision: 3, newest: true, limit: 100 });
+    thread_generation_revision: 3, limit: 100 });
   expect(authority.call).toHaveBeenCalledTimes(2);
   const thread = await writer.local.readCanonicalCached(mixed.address);
   expect(thread.value.items).toEqual(mixed.page.items);

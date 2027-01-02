@@ -79,7 +79,7 @@ describe("conversation reads alongside real local writes", () => {
       items: [arrived], has_more: false, thread_last_sequence: 2 })) };
     await expect(refreshWriteOperation({ cache: operations, frame, record, authority })).resolves.toBeUndefined();
     expect(authority.call).toHaveBeenCalledWith("thread.page", { entity_id: address.entityId, agent_id: "agent-concurrency",
-      conversation_id: address.sub, newest: true, limit: 100 });
+      conversation_id: address.sub, limit: 100 });
     const canonical = await cache.readCanonicalCached(address);
     expect(canonical.value.items).toContainEqual(arrived);
     expect(canonical.publication).toEqual(publication);

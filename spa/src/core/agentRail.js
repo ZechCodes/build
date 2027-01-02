@@ -1993,7 +1993,8 @@ function mountRailOnContext(host, context, swap) {
     agentId: agent?.id,
   });
   const answerLostTheAgents = (answered) => {
-    if (answered.agents.length || !visibleAgents().length || agentlessOnce) return false;
+    // An optimistic first agent can be visible before the cached owner is known.
+    if (answered.agents.length || !entity.entityId || !visibleAgents().length || agentlessOnce) return false;
     agentlessOnce = true;
     return true;
   };
@@ -4731,6 +4732,8 @@ function mountRailOnContext(host, context, swap) {
   /** The entity a message is posted to, adopting the checkout first when Build
    *  owns nothing here yet — an agent needs an owner for `done` to report to. */
   const ensureEntity = async (call) => {
+    // The composer can accept a draft before the cached owner has reached the rail.
+    if (!entity.entityId && !rosterRead) await initialWorkItemRead;
     if (entity.entityId && !entity.adoptable) return entity.entityId;
     if (!ensuringConversation) {
       const ensureConversation = railContext.ensureConversation(call);
@@ -4750,8 +4753,9 @@ function mountRailOnContext(host, context, swap) {
       return ensuringConversation;
     }
     const adopt = adoptingCall(call);
-    if (!adopt) return entity.entityId;
-    return adopt.adopt();
+    if (adopt) return adopt.adopt();
+    if (entity.entityId) return entity.entityId;
+    throw new Error("Could not find the work item for this chat");
   };
 
   const repaintComposerFromDraft = () => {
@@ -5436,7 +5440,7 @@ function mountRailOnContext(host, context, swap) {
   }
   firstPaintDone = true;
   paint();
-  refresh();
+  const initialWorkItemRead = refresh();
   const stopFollowingProjects = followProjectList();
   // The harnesses and their models, asked of the machine this rail is mounted
   // on and held there (core/modelCatalog.js). The new-agent view leads with

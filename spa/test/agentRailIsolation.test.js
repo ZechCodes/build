@@ -411,8 +411,18 @@ describe("agent rail chat ownership", () => {
     });
   });
 
-  it("keeps the provisional composer and its next draft while agent creation is pending", async () => {
+  it("keeps the provisional composer and its next draft while agent creation is pending", async ({ onTestFinished }) => {
     payload = { ...branchPayload(), agents: [] };
+    const routes = await import("../src/core/cachedRows.js");
+    const readRoute = routes.cachedRouteEntry;
+    const ownerRead = Promise.withResolvers();
+    const releaseOwner = Promise.withResolvers();
+    const heldRoute = vi.spyOn(routes, "cachedRouteEntry").mockImplementationOnce(async (...args) => {
+      ownerRead.resolve();
+      await releaseOwner.promise;
+      return readRoute(...args);
+    });
+    onTestFinished(() => { releaseOwner.resolve(); heldRoute.mockRestore(); });
     let resolveAdd;
     const baseCall = call;
     call = vi.fn(async (method, params = {}) => {
@@ -422,12 +432,18 @@ describe("agent rail chat ownership", () => {
     });
     bridgeAnswersWith(call);
     await mountBranch();
+    await waitForStep("the initial cached owner read", ownerRead.promise);
 
     const provisionalInput = input();
     provisionalInput.focus();
     writeDraft("create this agent");
     host().querySelector("#railsend").click();
     await flush();
+    expect(calls.filter(({ method }) => method === "agent.add")).toEqual([]);
+
+    releaseOwner.resolve();
+    await waitForStep("the agent creation request", called(call, () => Boolean(resolveAdd)));
+    expect(calls.find(({ method }) => method === "agent.add").params.entity_id).toBe("run-1");
     writeDraft("send this when ready");
 
     expect(input()).toBe(provisionalInput);
@@ -437,10 +453,11 @@ describe("agent rail chat ownership", () => {
     await flush();
 
     resolveAdd({ entity_id: "run-1", agent: agent("created-agent", 1) });
-    // The queued draft is drawn once its own receipt lands, however many turns
-    // that takes, so the case waits for its row rather than counting turns.
+    // The queued draft can paint from the cache before it reaches the bridge.
     const messages = () => [...host().querySelectorAll(".thread-message")].map((node) => node.textContent);
     await painted(() => messages().some((text) => text.includes("send this when ready")));
+    await waitForStep("the queued draft post", called(call, () =>
+      calls.some(({ method, params }) => method === "thread.post" && params.body === "send this when ready")));
     expect(calls.filter((entry) => entry.method === "agent.add")).toHaveLength(1);
     expect(calls.filter((entry) => entry.method === "thread.post").map((entry) => entry.params.body)).toEqual([
       "create this agent",

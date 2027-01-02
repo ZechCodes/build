@@ -18,6 +18,7 @@ mod anchor_commits;
 mod mcp_lists;
 mod mcp_reads;
 mod reconnect;
+mod task_board_profile;
 mod writers_40;
 
 const WORKTREES: usize = 190;

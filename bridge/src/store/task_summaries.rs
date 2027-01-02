@@ -197,12 +197,11 @@ impl ReadTransaction<'_> {
     ) -> Result<Option<(crate::tracker::TaskAgentIdentity, Option<String>)>, StoreError> {
         let raw: Option<(String, Option<String>, bool)> = self
             .connection()
-            .query_row(
+            .prepare_cached(
                 "SELECT record,owner_worktree_path,owner_path_invalid
                  FROM tracker_task_summary_identities WHERE agent_id=?1",
-                [agent],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
+            )?
+            .query_row([agent], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .optional()?;
         raw.map(|(raw, path, invalid)| {
             if invalid {

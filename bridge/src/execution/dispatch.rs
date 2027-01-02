@@ -365,7 +365,14 @@ impl FrameHandler {
                 .clock
                 .queued_since(Priority::Foreground, arrived)
                 .start(method);
-            dispatch(frame.clone())
+            #[cfg(test)]
+            {
+                _timer.sample_read_work(|| dispatch(frame.clone()))
+            }
+            #[cfg(not(test))]
+            {
+                dispatch(frame.clone())
+            }
         }))
     }
 

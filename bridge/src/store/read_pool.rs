@@ -70,6 +70,21 @@ fn open_read_connection(path: &Path) -> Result<Connection, StoreError> {
 }
 
 impl ReadPool {
+    #[cfg(test)]
+    pub(crate) fn profile_idle_connections(&self, callback: fn(rusqlite::trace::TraceEvent<'_>)) {
+        let mask = rusqlite::trace::TraceEventCodes::SQLITE_TRACE_PROFILE;
+        for connection in self.inner.available.lock().unwrap().iter() {
+            connection.trace_v2(mask, Some(callback));
+        }
+        for connection in self.inner.overflow.lock().unwrap().iter() {
+            connection.trace_v2(mask, Some(callback));
+        }
+        self.inner
+            ._writer_lifetime
+            .lock()
+            .trace_v2(mask, Some(callback));
+    }
+
     pub(super) fn open(
         path: &Path,
         writer: Arc<WriterMutex<Connection>>,

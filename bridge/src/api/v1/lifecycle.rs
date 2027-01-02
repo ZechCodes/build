@@ -105,11 +105,33 @@ pub type AgentDigest = crate::api::v1::thread::AgentDigest;
 ///
 /// Reads either spelling — `task_id` (canonical) or `plan_id` (the pre-2.0
 /// name) — and writes BOTH back to the implementation underneath, which is
-/// what the legacy route's `alias_param` did by hand at each call site.
+/// what the legacy route's `alias_param` did by hand at each call site. HTTPS
+/// params are decoded again after being written, so both names may arrive
+/// together; they must then name the same task.
 #[derive(Debug, Deserialize)]
+#[serde(try_from = "TaskNames")]
 pub struct TaskRef {
-    #[serde(alias = "plan_id")]
     pub task_id: String,
+}
+
+#[derive(Deserialize)]
+struct TaskNames {
+    task_id: Option<String>,
+    plan_id: Option<String>,
+}
+
+impl TryFrom<TaskNames> for TaskRef {
+    type Error = &'static str;
+
+    fn try_from(names: TaskNames) -> Result<Self, Self::Error> {
+        match (names.task_id, names.plan_id) {
+            (Some(task), Some(plan)) if task != plan => {
+                Err("`task_id` and `plan_id` name different tasks")
+            }
+            (Some(task_id), _) | (None, Some(task_id)) => Ok(Self { task_id }),
+            (None, None) => Err("missing field `task_id`"),
+        }
+    }
 }
 
 impl Serialize for TaskRef {
@@ -520,6 +542,23 @@ mod task_plan_tests {
         let expected = serde_json::json!({ "task_id": "task-7", "plan_id": "task-7" });
         assert_eq!(canonical.wire(), expected);
         assert_eq!(deprecated.wire(), expected);
+    }
+
+    /// The HTTPS carrier decodes what this writes, so it has to read its own
+    /// output. Two different ids are still refused.
+    #[test]
+    fn a_task_id_sent_under_both_names_has_to_be_the_same_id() {
+        let both = serde_json::json!({ "task_id": "task-7", "plan_id": "task-7" });
+        let read: TaskRefParams = parse_params(&both).unwrap();
+        assert_eq!(read.wire(), both);
+
+        for refused in [
+            serde_json::json!({ "task_id": "task-7", "plan_id": "task-8" }),
+            serde_json::json!({}),
+        ] {
+            let error = parse_params::<TaskRefParams>(&refused).unwrap_err();
+            assert_eq!(error.code(), "invalid_params");
+        }
     }
 
     /// A limit nobody can read still says "this client can page", so the

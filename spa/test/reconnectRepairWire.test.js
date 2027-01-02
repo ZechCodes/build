@@ -101,6 +101,17 @@ async function eventually(read, holds, waitMs = 20000) {
   return seen;
 }
 
+it("refreshes the latest chat page with a request the bridge accepts", async () => {
+  const { refreshThreadWindow } = await import("../src/core/threadSync.js");
+  const address = { entity_id: ready.run_id, agent_id: ready.agent_id, conversation_id: ready.conversation_id };
+  await expect(bridge.direct("thread.page", { ...address, newest: true })).rejects.toThrow("newest must be used with after_sequence");
+  const saved = await refreshThreadWindow(undefined, (selection) => bridge.direct("thread.page", {
+    ...address, ...selection, limit: 100,
+  }));
+  expect(saved.items.some((item) => item.data.operation_id === "setup-start")).toBe(true);
+  expect(saved.deliveredSequence).toBeGreaterThan(0);
+}, BRIDGE_FIXTURE_TEST_MS);
+
 it("repairs a loaded message whose delivery changed while the device was away", async () => {
   const { run_id: entityId, agent_id: agentId, conversation_id: conversationId } = ready;
   // The running session was started on another model, so a message to it

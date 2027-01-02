@@ -43,7 +43,9 @@ const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agent
 const { resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { resetOptimistic } = await import("../src/core/optimistic.js");
 const { createChatRepository } = await import("../src/core/chatRepository.js");
-const { wipeCache } = await import("../src/core/localCache.js");
+const cache = await import("../src/core/localCache.js");
+const { wipeCache } = cache;
+const routes = await import("../src/core/cachedRows.js");
 const { pushRailThreadItems, writeRailWorkItem } = await import("./railCacheFixture.js");
 
 const CATALOG = {
@@ -120,7 +122,7 @@ const device = () => contextFor(DEVICE_ID);
 const bridgeAnswersWith = (answer) =>
   adoptBridgeSelection(adoptDeviceSession({ deviceId: DEVICE_ID, call: answer }), { version: "3.24.0" }, null);
 
-const mountBranch = async ({ repository = device().chatRepository } = {}) => {
+const mountBranch = async ({ repository = device().chatRepository, projectAgent } = {}) => {
   // The work item is read off this machine's disk, so that is where a case
   // puts it before the rail goes up.
   await writeRailWorkItem(payload, { deviceId: DEVICE_ID });
@@ -129,6 +131,7 @@ const mountBranch = async ({ repository = device().chatRepository } = {}) => {
     deviceId: DEVICE_ID,
     projectId: "project-1",
     branch: "build/isolation",
+    projectAgent,
     autofocusComposer: true,
     cacheScope: device().cacheScope,
     chatRepository: repository,
@@ -411,8 +414,38 @@ describe("agent rail chat ownership", () => {
     });
   });
 
-  it("keeps the provisional composer and its next draft while agent creation is pending", async () => {
+  it.for([
+    { outcome: "stalled", entityId: "run-1" },
+    { outcome: "rejected", entityId: "run-1" },
+    { outcome: "stalled alongside", entityId: "run-project" },
+  ])("posts both drafts in order when a roster read is $outcome", async ({ outcome, entityId }, { onTestFinished }) => {
     payload = { ...branchPayload(), agents: [] };
+    const readRoute = routes.cachedRouteEntry;
+    const ownerRead = Promise.withResolvers();
+    const releaseOwner = Promise.withResolvers();
+    const heldRoute = vi.spyOn(routes, "cachedRouteEntry").mockImplementationOnce(async (...args) => {
+      ownerRead.resolve();
+      await releaseOwner.promise;
+      return readRoute(...args);
+    });
+    const readCached = cache.readCached;
+    const rosterRead = Promise.withResolvers();
+    let readingRoster = false;
+    const releaseRoster = Promise.withResolvers();
+    const heldRoster = vi.spyOn(cache, "readCached").mockImplementation((address, ...args) => {
+      if (address?.entityId !== entityId || address.kind !== "row" || readingRoster) {
+        return readCached(address, ...args);
+      }
+      readingRoster = true;
+      rosterRead.resolve();
+      return releaseRoster.promise;
+    });
+    onTestFinished(() => {
+      releaseOwner.resolve();
+      releaseRoster.resolve(null);
+      heldRoute.mockRestore();
+      heldRoster.mockRestore();
+    });
     let resolveAdd;
     const baseCall = call;
     call = vi.fn(async (method, params = {}) => {
@@ -421,13 +454,21 @@ describe("agent rail chat ownership", () => {
       return new Promise((resolve) => (resolveAdd = resolve));
     });
     bridgeAnswersWith(call);
-    await mountBranch();
+    await mountBranch({ projectAgent: entityId === "run-project" ? { projectId: "project-1", entityId } : undefined });
+    await waitForStep("the initial cached owner read", ownerRead.promise);
 
     const provisionalInput = input();
     provisionalInput.focus();
     writeDraft("create this agent");
     host().querySelector("#railsend").click();
     await flush();
+    expect(calls.filter(({ method }) => method === "agent.add")).toEqual([]);
+
+    releaseOwner.resolve();
+    await waitForStep("the roster read", rosterRead.promise);
+    if (outcome === "rejected") releaseRoster.reject(new Error("Could not read the roster"));
+    await waitForStep("the agent creation request", called(call, () => Boolean(resolveAdd)));
+    expect(calls.find(({ method }) => method === "agent.add").params.entity_id).toBe("run-1");
     writeDraft("send this when ready");
 
     expect(input()).toBe(provisionalInput);
@@ -437,10 +478,11 @@ describe("agent rail chat ownership", () => {
     await flush();
 
     resolveAdd({ entity_id: "run-1", agent: agent("created-agent", 1) });
-    // The queued draft is drawn once its own receipt lands, however many turns
-    // that takes, so the case waits for its row rather than counting turns.
+    // The queued draft can paint from the cache before it reaches the bridge.
     const messages = () => [...host().querySelectorAll(".thread-message")].map((node) => node.textContent);
     await painted(() => messages().some((text) => text.includes("send this when ready")));
+    await waitForStep("the queued draft post", called(call, () =>
+      calls.some(({ method, params }) => method === "thread.post" && params.body === "send this when ready")));
     expect(calls.filter((entry) => entry.method === "agent.add")).toHaveLength(1);
     expect(calls.filter((entry) => entry.method === "thread.post").map((entry) => entry.params.body)).toEqual([
       "create this agent",
@@ -448,6 +490,76 @@ describe("agent rail chat ownership", () => {
     ]);
     expect(messages().filter((text) => text.includes("create this agent"))).toHaveLength(1);
     expect(messages().filter((text) => text.includes("send this when ready"))).toHaveLength(1);
+  });
+
+  it.for(["original draft", "newer draft"])("retries once after the cached owner lookup fails (%s)", async (draft, { onTestFinished }) => {
+    payload = { ...branchPayload(), agents: [] };
+    const readRoute = routes.cachedRouteEntry;
+    const firstRead = Promise.withResolvers();
+    const releaseOwner = Promise.withResolvers();
+    let available = false;
+    const route = vi.spyOn(routes, "cachedRouteEntry")
+      .mockImplementation((...args) => available ? readRoute(...args) : Promise.resolve(null))
+      .mockImplementationOnce(() => {
+        firstRead.resolve();
+        return releaseOwner.promise;
+      });
+    onTestFinished(() => { releaseOwner.resolve(null); route.mockRestore(); });
+    const baseCall = call;
+    call = vi.fn(async (method, params = {}) => {
+      if (method !== "agent.add") return baseCall(method, params);
+      calls.push({ method, params });
+      return { entity_id: "run-1", agent: agent("created-agent", 1) };
+    });
+    bridgeAnswersWith(call);
+    await mountBranch();
+    await waitForStep("the first owner lookup", firstRead.promise);
+
+    writeDraft("keep this message");
+    host().querySelector("#railsend").click();
+    await flush();
+    const newer = draft === "newer draft";
+    if (newer) writeDraft("keep this new draft too");
+    releaseOwner.reject(new Error("The cache read failed"));
+    const retry = await waitForStep("the retry control", painted(() => {
+      if (!newer) return input()?.value === "keep this message" && host().querySelector("#railsend");
+      const recovery = host().querySelector(".chat-recovery-entry");
+      if (!recovery?.textContent.includes("Message not sent") || !recovery.textContent.includes("keep this message")) return null;
+      return recovery.querySelector('[data-recovery-action="retry"]');
+    }));
+    expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "Could not find the work item for this chat");
+    const sends = () => calls.filter(({ method }) => method === "agent.add" || method === "thread.post");
+    expect(sends()).toEqual([]);
+
+    const readCached = cache.readCached;
+    const releaseRoster = Promise.withResolvers();
+    const heldRoster = vi.spyOn(cache, "readCached").mockImplementation((address, ...args) =>
+      address?.entityId === "run-1" && address.kind === "row" ? releaseRoster.promise : readCached(address, ...args));
+    onTestFinished(() => { releaseRoster.resolve(null); heldRoster.mockRestore(); });
+    available = true;
+    retry.click();
+    await waitForStep("the retried send", called(call, () => sends().some(({ method }) => method === "thread.post")));
+    expect(sends().map(({ method, params }) => [method, params.entity_id, params.body])).toEqual([
+      ["agent.add", "run-1", undefined],
+      ["thread.post", "run-1", "keep this message"],
+    ]);
+    if (newer) expect(input().value).toBe("keep this new draft too");
+  });
+
+  it("posts to a branch row that names a task as its owner", async () => {
+    payload = { ...branchPayload(), agents: [], run_id: null, run: null, worktree_id: null, task_id: "task-9" };
+    const baseCall = call;
+    call = vi.fn(async (method, params = {}) => {
+      if (method !== "agent.add") return baseCall(method, params);
+      calls.push({ method, params });
+      return { entity_id: "task-9", agent: agent("created-agent", 1) };
+    });
+    bridgeAnswersWith(call);
+    await mountBranch();
+    writeDraft("send to the task");
+    host().querySelector("#railsend").click();
+    await waitForStep("the send", called(call, () => calls.some(({ method }) => method === "thread.post")));
+    expect(calls.find(({ method }) => method === "agent.add").params.entity_id).toBe("task-9");
   });
 
   it("draws a creation message once when its cached echo arrives before its receipt", async () => {

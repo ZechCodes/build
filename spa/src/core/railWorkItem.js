@@ -139,15 +139,16 @@ export function createRailWorkItem({
   /// named by a route and resolved against the device's own rows: a branch by
   /// its project and name, a workspace by the conversation it holds, which is
   /// not the workspace's id (core/cachedRows.js).
-  const entityIdFor = async (standing) => {
+  const routeEntryFor = async (standing) => {
     if (!canRead()) return null;
-    if (standing.entityId) return standing.entityId;
-    if (standing.kind === "task") return standing.taskId || null;
+    if (standing.entityId) return { entityId: standing.entityId };
+    if (standing.kind === "task") return { entityId: standing.taskId || null };
     const entry = await cachedRouteEntry(context.deviceId, standing.feedRoute());
     if (!canRead()) return null;
     learnWorkspaceFacts(standing, entry);
-    return entry?.entityId || null;
+    return entry;
   };
+  const entityIdFor = async (standing) => (await routeEntryFor(standing))?.entityId || null;
 
   /// Tasks have no board row. Their detail pull is a writer to the task's
   /// durable get record; its announcement makes this reader take it up. A
@@ -252,6 +253,7 @@ export function createRailWorkItem({
 
   return {
     entityIdFor,
+    routeEntryFor,
     read,
     cachedRow,
     rowAddress,

@@ -474,6 +474,67 @@ describe("a message sent from this panel", () => {
     repository.dispose();
   });
 
+  it("continues the saved first-unread walk after a write confirmation", async () => {
+    const { refreshWriteOperation } = await import("../src/core/writeOperationRefresh.js");
+    const target = threadAddress;
+    const generation = { thread_id: "thread-A", thread_generation_revision: 3 };
+    const thread = { deviceId: target.deviceId, operationId: "confirmed-post",
+      request: { method: "thread.post", params: { entity_id: target.entityId, conversation_id: target.sub, ...generation } },
+      overlay: [{ address: target }] };
+    await cache.writeCached(target, { ...generation, items: [item(14), item(15)], forwardFrom: 13, catchingUpThrough: 227,
+      deliveredSequence: 15, olderItemsRemain: true });
+    const held = await cache.readCanonicalCached(target);
+    const operationCache = { observePublication: vi.fn(async ({ canonical }) => canonical.map(({ address }) => address)),
+      get: async () => undefined };
+    const frame = { state: "succeeded", published: [] };
+    const edited = { type: "message", data: { ...item(16).data, updated_sequence: 228 } };
+    const authority = { active: () => true, call: vi.fn(async (_method, params) => ({
+      ...generation, items: params.newest ? [item(227), item(229)] : [edited, item(17)],
+      thread_last_sequence: 229, has_more: true,
+    })) };
+    await refreshWriteOperation({ cache: operationCache, frame, record: thread, authority });
+
+    expect(authority.call).toHaveBeenCalledExactlyOnceWith("thread.page", expect.objectContaining({
+      ...generation, after_sequence: 15,
+    }));
+    const [published] = operationCache.observePublication.mock.calls[0][0].canonical;
+    expect(published.guard).toEqual({ written: cache.recordWriteOf(held) });
+    expect(published.value).toMatchObject({
+      items: [item(14), item(15), edited, item(17)], forwardFrom: 13, catchingUpThrough: 229,
+      deliveredSequence: 17, olderItemsRemain: true,
+    });
+  });
+
+  it("does not widen the saved window when a late dismissal lands behind it", async () => {
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+    const threadId = "thread-generation";
+    const failed = { type: "message", data: { ...item(13).data, role: "user", delivery_status: "failed" } };
+    const marker = { ...failed, data: { ...failed.data, delivery_status: "dismissed", updated_sequence: 228 } };
+    await cache.writeCached(threadAddress, { thread_id: threadId, items: [failed], deliveredSequence: 13 });
+    const requested = Promise.withResolvers();
+    const receipt = Promise.withResolvers();
+    const call = vi.fn(async () => { requested.resolve(); return receipt.promise; });
+    const repository = createChatRepository({ scope, call });
+    repository.configureCapabilities({ api_version: "3.52.0", capabilities: ["threads.dismissFailed"] });
+    const controller = repository.controller({ entityId: "run-3", agentId: "ag-1", conversationId: "ag-1", threadId });
+
+    try {
+      const dismissed = controller.resolveFailedPost({ sequence: 13, edit: false });
+      await requested.promise;
+      const items = Array.from({ length: 50 }, (_, index) => item(178 + index));
+      await cache.writeCached(threadAddress, { thread_id: threadId, items, deliveredSequence: 227, olderItemsRemain: true });
+      receipt.resolve({ item: marker, thread_id: threadId });
+
+      await expect(dismissed).resolves.toBe(true);
+      expect(await sentItems()).toEqual(items);
+      expect((await cache.readCached(threadAddress)).value.deliveredSequence).toBe(227);
+    } finally {
+      receipt.resolve({ item: marker, thread_id: threadId });
+      repository.dispose();
+    }
+  });
+
   it("retries a bridge dismissal with Edit after the replacement draft has committed", async () => {
     const { createChatRepository } = await import("../src/core/chatRepository.js");
     const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };

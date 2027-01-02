@@ -25,10 +25,11 @@ import {
   isDismissedPost,
   isProvisionalItem,
   latestItemSequence,
+  mergeHeldDismissals,
   mergeThreadItems,
-  provisionalItemKey,
   threadItemKey,
   threadPageFloor,
+  threadWindowFloor,
   windowFromThreadPayload,
 } from "./thread.js";
 import { digestCovering, mergeActivityDigests } from "./activityDigest.js";
@@ -132,7 +133,7 @@ export async function syncThreadWindow(request) {
  * Use ordinary forward pages and let them update only rows already held. */
 async function revalidateHeldWindow(request, target) {
   const held = (await readCached(target))?.value;
-  const floor = firstWireSequence(held);
+  const floor = threadWindowFloor(held);
   return !floor || revalidateThreadSpan(request, target, held, floor, highestCreationSequence(held.items));
 }
 
@@ -155,7 +156,7 @@ async function commitRevalidatedCopies(request, target, page, floor) {
   let sameWindow = false;
   const committed = await mergeCachedAtomically(target, (current) => {
     sameWindow = requestIsActive(request) && !differentThreadGeneration(current, page)
-      && firstWireSequence(current) >= floor && !current.catchingUpThrough;
+      && threadWindowFloor(current) >= floor && !current.catchingUpThrough;
     return sameWindow ? repairedThreadWindow(current, page) : null;
   }, { reportCommit: true });
   return sameWindow && committed;
@@ -168,7 +169,7 @@ async function walkThreadPages(request, target, held) {
     const { page, progress } = step;
     if (!progress.more && needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page);
     const committed = await mergeCachedAtomically(target, (current) =>
-      mergedThreadPage(request, current, page, progress), { reportCommit: true });
+      requestIsActive(request) ? mergedThreadPage(current, page, progress) : null, { reportCommit: true });
     if (!committed) return false;
     if (!progress.more) return true;
     held = (await readCached(target))?.value;
@@ -198,6 +199,21 @@ async function nextThreadPage(request, held) {
   const append = holdsAWindow(held) && !selection.restart;
   const progress = pageProgress(page, selection, lean, append);
   return progress && { page, progress };
+}
+
+/** A confirmation may read the newest page unless an unread walk still
+ *  owns the saved window. Apply its next page with the usual coverage cut. */
+export async function refreshThreadWindow(held, read) {
+  if (!held?.catchingUpThrough) {
+    // An unqualified backwards read starts at the newest stored message.
+    const page = threadPageWithDismissals(await read({}));
+    return threadWindow(held, page, { newest: true });
+  }
+  const selection = pageSelection(held, undefined);
+  const page = threadPageWithDismissals(await read({ after_sequence: selection.after }), selection.after);
+  const progress = pageProgress(page, selection, false, holdsAWindow(held));
+  if (!progress) throw new Error("Conversation refresh did not advance the saved window");
+  return mergedThreadPage(held, page, progress);
 }
 
 function pageProgress(page, { after, newest, restart }, lean, append) {
@@ -477,11 +493,17 @@ const holdsAWindow = (held) => Number(held?.deliveredSequence || 0) > 0;
  * page whose `has_more` says it skipped a gap replaces the stale window with
  * the returned tip, leaving that gap behind the ordinary load-older path.
  */
-export function threadWindow(held, page, { newest = false, lean = false } = {}) {
+export function threadWindow(held, page, { newest = false, lean = false, carried } = {}) {
   if (differentThreadGeneration(held, page)) return null;
   const arrived = windowFromThreadPayload(page);
   if (!held) return trimThreadHistory(arrived, page);
   if (!arrived) return trimThreadHistory(held, page);
+  // A tip can certify that a change was consumed without covering the older
+  // page that contains its original row. Keep its cursor and the old floor.
+  if (carried) {
+    const floor = threadWindowFloor(held);
+    arrived.items = arrived.items.filter((item) => item.data?.sequence >= floor);
+  }
   const next = newest && pageSkipsWindow(page, lean)
     ? newestThreadWindow(held, arrived, page) : appendedThreadWindow(held, arrived, page);
   return trimThreadHistory(withoutDismissedMarks({ ...next, ...carriedBeyondTheWindow(held) }, page), page);
@@ -547,17 +569,12 @@ const highestCreationSequence = (items) =>
 
 
 const threadIdFor = (request, held) => request.threadId || held?.thread_id;
-function mergedThreadPage(request, current, page, progress) {
-  if (!requestIsActive(request) || differentThreadGeneration(current, page)) return null;
+function mergedThreadPage(current, page, progress) {
+  if (differentThreadGeneration(current, page)) return null;
   const next = progress.after === null ? mergeLatestPage(current, page) : mergeForwardPage(current, page, progress);
   if (!next) return null;
   const dismissed = withDismissals(next, page);
   return owingRepair(current, dismissed ? trimThreadHistory(dismissed, page) : next, progress.debt);
-}
-
-function firstWireSequence(window) {
-  const first = window?.items?.find((item) => !isProvisionalItem(item));
-  return first ? threadPageFloor([first], window.activityDigests) : 0;
 }
 
 // Newest paging may omit a whole middle span. Check the returned coverage
@@ -566,7 +583,7 @@ function firstWireSequence(window) {
 function mergeLatestPage(current, page) {
   if (current?.catchingUpThrough) return null;
   const pageEnd = Number(page.thread_last_sequence || highestCreationSequence(page.items));
-  if (pageEnd && pageEnd + 1 < firstWireSequence(current)) return trimThreadHistory(current, page);
+  if (pageEnd && pageEnd + 1 < threadWindowFloor(current)) return trimThreadHistory(current, page);
   const start = page.has_more ? threadPageFloor(page.items, page.activity_digests) : 1;
   const next = threadWindow(current, page, { newest: start > delivered(current) + 1 });
   const joined = retainNewerPageMetadata(current, next, pageEnd);
@@ -582,7 +599,7 @@ function forwardBase(current, page, { after, through, more, restart }) {
   // Recheck against the actual record. If a parallel read has already
   // bridged the gap, keep that context. Otherwise start a separate window.
   const gap = restart && current && delivered(current) < after;
-  if (!gap && (!through || through + 1 >= firstWireSequence(current))) return current;
+  if (!gap && (!through || through + 1 >= threadWindowFloor(current))) return current;
   return { ...current, items: current.items.filter(isProvisionalItem), deliveredSequence: 0, activityDigests: [] };
 }
 
@@ -625,15 +642,8 @@ function retainNewerPageMetadata(current, joined, pageEnd) {
 /** The window with this page's dismissals taken in, or null where they touch
  *  neither a held item nor a message listed above the window. */
 function withDismissals(window, page) {
-  const merged = withDismissedItems(window, page.dismissed_items) || window;
+  const items = mergeHeldDismissals(window, page.dismissed_items);
+  const merged = items === window.items ? window : { ...window, items };
   const settled = withoutDismissedMarks(merged, page);
   return settled === window ? null : settled;
-}
-
-function withDismissedItems(window, dismissedItems) {
-  if (!window || !dismissedItems?.length) return null;
-  const keys = new Set(window.items.map(threadItemKey));
-  const matching = dismissedItems.filter((item) => isDismissedPost(item) && (keys.has(threadItemKey(item))
-    || keys.has(provisionalItemKey(item.data.operation_id))));
-  return matching.length ? { ...window, items: mergeThreadItems(window.items, matching) } : null;
 }

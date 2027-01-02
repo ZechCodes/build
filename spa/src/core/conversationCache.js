@@ -20,6 +20,7 @@ import {
   acknowledgeProvisionalItem,
   isProvisionalItem,
   isUndeliveredPost,
+  mergeHeldDismissals,
   mergeThreadItems,
   provisionalThreadItem,
   retryableLocalPost,
@@ -244,7 +245,8 @@ export async function removeFailedPost(address, operationId) {
 export function cacheDismissedPost(address, item) {
   return mergeCachedAtomically(address, (held) => {
     if (!held || !acceptsProvisionalWrite(address, held)) return null;
-    return withItems(held, mergeThreadItems(held.items, [item]));
+    const items = mergeHeldDismissals(held, [item]);
+    return items === held.items ? null : withItems(held, items);
   }, { reportCommit: true });
 }
 

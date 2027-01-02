@@ -689,6 +689,8 @@ function toEntry(item, projects) {
     key: entryKeyOf(item),
     entityId,
     kind: item.kind,
+    runId: item.run_id || null,
+    worktreeId: item.worktree_id || null,
     deviceId: item.deviceId,
     projectKey: item.projectKey,
     projectId: item.project_id,

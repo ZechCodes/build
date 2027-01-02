@@ -100,7 +100,9 @@ function tailOf(entries) {
 function firstAppend(entries, tail) {
   if (!tail) return -1;
   const pending = new Set(tail.pending);
-  return entries.findIndex((entry) => entry.through > tail.sequence && !pending.has(entry.anchor));
+  // A new local post must be drawn even if it has no wire sequence yet.
+  return entries.findIndex((entry) => !pending.has(entry.anchor)
+    && (Number.isFinite(entry.through) ? entry.through > tail.sequence : entry.anchor != null));
 }
 
 /// Pending rows have no sequence yet. Remember their identities until they do,

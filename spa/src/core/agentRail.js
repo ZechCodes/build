@@ -154,6 +154,7 @@ import {
   paintThreadEntries,
   paintThreadKeepingPlace,
   goToMessage, goToUserMessage,
+  isWireItem,
   jumpToUserMessage,
   showUserTickLoading,
   scheduleUserMessageTickSync,
@@ -360,7 +361,7 @@ const recoveryAction = (recovery) => {
   return `<button type="button" data-recovery-action="retry">${label}</button>`;
 };
 
-const recoveryNeedsRefresh = (recovery) => recovery?.kind === "creation" || (recovery?.durable && recovery.status === "rejected");
+const recoveryNeedsRefresh = (recovery) => recovery.durable && recovery.status === "rejected";
 
 const chatRecoveryHtml = (controller) => controller.recoveries().map((recovery) =>
   `<div class="chat-recovery-entry" data-operation="${esc(recovery.operationId)}">
@@ -1903,10 +1904,10 @@ function mountRailOnContext(host, context, swap) {
    *  checkout once between them. Standing alone, the rail makes its own once
    *  the payload says which checkout it is, and keeps it — it holds the run it
    *  mints. */
-  const adoptingCall = (call) => {
+  const adoptingCall = (call, checkout) => {
     if (context.adopting) return context.adopting() || null;
-    if (!adopting && entity.adoptable && entity.projectId) {
-      adopting = createAdoptingCall(call, entity.projectId, entity.worktreeId);
+    if (!adopting && checkout.projectId && checkout.worktreeId) {
+      adopting = createAdoptingCall(call, checkout.projectId, checkout.worktreeId);
     }
     return adopting;
   };
@@ -1992,7 +1993,8 @@ function mountRailOnContext(host, context, swap) {
     agentId: agent?.id,
   });
   const answerLostTheAgents = (answered) => {
-    if (answered.agents.length || !visibleAgents().length || agentlessOnce) return false;
+    // An optimistic first agent can be visible before the cached owner is known.
+    if (answered.agents.length || !entity.entityId || !visibleAgents().length || agentlessOnce) return false;
     agentlessOnce = true;
     return true;
   };
@@ -2055,11 +2057,23 @@ function mountRailOnContext(host, context, swap) {
     if (panelOut()) syncChatSecretGrants();
   };
 
+  // The route lookup names the owner independently of the roster and the
+  // conversation alongside. The first send can share this cache read.
+  let workItemRoute = null;
+  let readingWorkItemRoute = null;
+  const readWorkItemRoute = () => {
+    readingWorkItemRoute ??= records.routeEntryFor(railContext).then((entry) => {
+      workItemRoute = entry;
+      return entry;
+    }, () => workItemRoute).finally(() => { readingWorkItemRoute = null; });
+    return readingWorkItemRoute;
+  };
+
   /// The rail's own work item, read again. Called on mount, whenever the record
   /// moves, and after a mutation this rail made — a verb answers before the push
   /// that says what it did, and the record is where that lands.
   const refresh = async () => {
-    const entityId = await records.entityIdFor(railContext);
+    const entityId = (await readWorkItemRoute())?.entityId || null;
     if (!railReadCurrent()) return;
     const ownerChanged = records.entityId() !== entityId;
     records.watch(entityId);
@@ -3447,7 +3461,7 @@ function mountRailOnContext(host, context, swap) {
   // Push bodies can precede the roster count. Only rows added since
   // this visit's first paint are evidence of a new reply in that case.
   function replyBoundary(agent, items) {
-    if (liveCursor === null) liveCursor = newestRowSequence(items) ?? null;
+    if (liveCursor === null) liveCursor = items.findLast(isWireItem)?.data.sequence ?? null;
     const read = agentUnreadCursor(agent);
     if (agent?.unread_count) return { cursor: read, unreadCount: agent.unread_count };
     if (read === null && !agent?.watched) return { cursor: null, unreadCount: 0 };
@@ -3500,7 +3514,7 @@ function mountRailOnContext(host, context, swap) {
     const floor = timelineSlice.drawnFloor();
     const drawn = loadedConversationItems().filter((item) => {
       const sequence = Number(item.data?.sequence ?? NaN);
-      return floor === null || !Number.isFinite(sequence) || sequence >= floor;
+      return floor === null || !isWireItem(item) || !Number.isFinite(sequence) || sequence >= floor;
     });
     return JSON.stringify(drawn);
   };
@@ -4708,7 +4722,7 @@ function mountRailOnContext(host, context, swap) {
     // question. The marker still anchors on agent MESSAGES alone, and the walk
     // stops at the first drawn row the reader has not reached, so nothing a
     // view hides can carry the line past something they have yet to read.
-    const read = readThroughHiddenItems(readThroughSequence(body), threadItems(thread), conversationDetail());
+    const read = readThroughHiddenItems(readThroughSequence(body), threadItems(thread).filter(isWireItem), conversationDetail());
     unreadFrom = unreadLineFor(thread, read);
     if (!hasReadProgress(agent, read)) return;
     if (!controller.identity.entityId || !controller.identity.agentId) return;
@@ -4727,30 +4741,38 @@ function mountRailOnContext(host, context, swap) {
 
   // ---- sending --------------------------------------------------------------
 
+  const routeOwner = (route) => context.kind === "branch" && route?.kind === "branch" && !route.runId
+    ? null : route?.entityId;
+
+  const ensureConversationOwner = (call) => {
+    if (ensuringConversation) return ensuringConversation;
+    const requested = railContext.ensureConversation(call);
+    if (!requested) return null;
+    ensuringConversation = Promise.resolve(requested).then((answer) => {
+      const entityId = answer?.entity_id || answer?.run_id;
+      if (!entityId) throw new Error("workspace.ensure_conversation did not return an entity id");
+      entity = { ...entity, entityId, chatCapable: true };
+      return entityId;
+    }).catch((error) => {
+      ensuringConversation = null;
+      throw error;
+    });
+    return ensuringConversation;
+  };
+
+  const adoptOwner = (call, route) => {
+    const adopt = adoptingCall(call, entity.worktreeId ? entity : route || entity);
+    return adopt ? adopt.adopt() : entity.entityId || route?.entityId;
+  };
+
   /** The entity a message is posted to, adopting the checkout first when Build
    *  owns nothing here yet — an agent needs an owner for `done` to report to. */
   const ensureEntity = async (call) => {
+    const route = workItemRoute || (!entity.entityId && await readWorkItemRoute());
     if (entity.entityId && !entity.adoptable) return entity.entityId;
-    if (!ensuringConversation) {
-      const ensureConversation = railContext.ensureConversation(call);
-      if (ensureConversation) {
-        ensuringConversation = Promise.resolve(ensureConversation).then((answer) => {
-          const entityId = answer?.entity_id || answer?.run_id;
-          if (!entityId) throw new Error("workspace.ensure_conversation did not return an entity id");
-          entity = { ...entity, entityId, chatCapable: true };
-          return entityId;
-        }).catch((error) => {
-          ensuringConversation = null;
-          throw error;
-        });
-      }
-    }
-    if (ensuringConversation) {
-      return ensuringConversation;
-    }
-    const adopt = adoptingCall(call);
-    if (!adopt) return entity.entityId;
-    return adopt.adopt();
+    const owner = routeOwner(route) || ensureConversationOwner(call) || adoptOwner(call, route);
+    if (!owner) throw new Error("Could not find the work item for this chat");
+    return owner;
   };
 
   const repaintComposerFromDraft = () => {
@@ -4900,6 +4922,8 @@ function mountRailOnContext(host, context, swap) {
     };
     const onRevert = (error) => {
       creationError = error;
+      // Retry is offered from here, and must not join the attempt that failed.
+      if (!controller.isBound()) creating = null;
       if (operationIsUncertain(error)) {
         controller.recordOperationFailure(submission, error);
         if (leaveProvisional()) { selectKind("add"); paint(); }
@@ -5435,7 +5459,7 @@ function mountRailOnContext(host, context, swap) {
   }
   firstPaintDone = true;
   paint();
-  refresh();
+  void refresh().catch(() => {});
   const stopFollowingProjects = followProjectList();
   // The harnesses and their models, asked of the machine this rail is mounted
   // on and held there (core/modelCatalog.js). The new-agent view leads with

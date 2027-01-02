@@ -187,7 +187,8 @@ export const provisionalItemKey = (operationId) => `${PROVISIONAL_KEY_PREFIX}${o
 /** Whether an item is this tab's own stand-in rather than the conversation's.
  *  An item off the wire names the operation that made it too; what makes this
  *  one provisional is that nothing has confirmed it yet. */
-export const isProvisionalItem = (item) => item?.data?.provisional === true && !!item?.data?.operation_id;
+const isProvisionalMessage = (message) => message?.provisional === true && Boolean(message.operation_id);
+export const isProvisionalItem = (item) => isProvisionalMessage(item?.data);
 
 /** A send the reader can still take back: one the bridge never confirmed, or
  *  one it recorded as failed. An uncertain message the bridge has numbered is
@@ -292,6 +293,28 @@ export function mergeThreadItems(held = [], arriving = []) {
   return [...byKey.values()].sort((one, other) => orderingSequence(one) - orderingSequence(other));
 }
 
+/** A dismissal replaces a held copy. Later paging will find dismissals
+ *  outside the window as part of the page that covers them. */
+export function mergeHeldDismissals(window, dismissals) {
+  const held = window.items;
+  if (!dismissals?.length) return held;
+  const floor = threadWindowFloor(window);
+  const through = held.findLast(isWireItem)?.data?.sequence ?? 0;
+  const covered = (item) => item.data.sequence >= floor && item.data.sequence <= through;
+  const markers = dismissals.filter(isDismissedPost);
+  const detached = markers.filter((item) => !covered(item));
+  // A receipt can settle a local send even after a newer window moved past it.
+  // The marker will arrive with the page covering the original creation.
+  const standIns = held.filter(isProvisionalItem);
+  const kept = detached.length ? held.filter((item) =>
+    !isProvisionalItem(item) || !detached.some((marker) => standsInFor(item, marker))) : held;
+  const keys = new Set(held.map(threadItemKey));
+  const matching = markers.filter((item) => covered(item)
+    && (keys.has(threadItemKey(item)) || standIns.some((post) => standsInFor(post, item))));
+  if (matching.length) return mergeThreadItems(kept, matching);
+  return kept.length === held.length ? held : kept;
+}
+
 /** The items without one operation's stand-in — a send the bridge refused. The
  *  list itself where it holds none, so a caller can tell nothing happened. */
 export function withoutProvisionalItem(items = [], operationId, { keepRetired = false } = {}) {
@@ -353,7 +376,7 @@ export function createThreadCache() {
 
   const highestCursorSequence = (items) =>
     items.reduce(
-      (highest, item) => Math.max(highest, item.data?.sequence || 0, item.data?.updated_sequence || 0),
+      (highest, item) => isWireItem(item) ? Math.max(highest, latestItemSequence(item)) : highest,
       0,
     );
 
@@ -370,8 +393,8 @@ export function createThreadCache() {
     // Extra params for the next thread.page: the seek for the page above the
     // window, or nothing while there is no window to widen.
     olderPageParam() {
-      if (!accumulatedItems.length) return null;
-      return { before_sequence: threadPageFloor(accumulatedItems, activityDigests) };
+      const before_sequence = threadPageFloor(accumulatedItems, activityDigests);
+      return before_sequence == null ? null : { before_sequence };
     },
     // Whether asking for that page is worth it — the daemon's own answer.
     hasOlderItems() {
@@ -383,8 +406,7 @@ export function createThreadCache() {
     // conversation below. Null is the honest answer for a conversation that
     // arrived whole, where the end of what is held IS the end.
     windowFloorSequence() {
-      if (!accumulatedItems.length) return null;
-      return accumulatedItems[0].data?.sequence ?? null;
+      return accumulatedItems.find(isWireItem)?.data?.sequence ?? null;
     },
     reset() {
       forgetTheWindow();
@@ -405,7 +427,7 @@ export function createThreadCache() {
       }
       accumulatedItems = [...saved.items];
       olderItemsRemain = !!saved.olderItemsRemain;
-      deliveredSequence = saved.deliveredSequence || highestCursorSequence(accumulatedItems);
+      deliveredSequence = saved.deliveredSequence ?? highestCursorSequence(accumulatedItems);
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
@@ -417,12 +439,19 @@ export function createThreadCache() {
 
 /** The page above a folded run starts before the run itself, so scrolling
  * history never walks through the activity rows its digest already covers. */
+export const isWireItem = (item) => Boolean(item?.data) && !isProvisionalItem(item);
+
 export function threadPageFloor(items = [], digests = []) {
-  const first = items[0];
+  const first = items.find(isWireItem);
   const sequence = first?.data?.sequence;
   const digest = first?.type === "event" && activityMetaOf(first.data)
     ? digestCovering(digests, sequence) : null;
   return digest ? digest.from_sequence : sequence;
+}
+
+/** The oldest wire coverage. A local stand-in does not establish it. */
+export function threadWindowFloor(window) {
+  return threadPageFloor(window?.items, window?.activityDigests) ?? 0;
 }
 
 /** A bare thread payload (a first page fetched out of band, with no cache in
@@ -1608,7 +1637,9 @@ function eventRowHtml(event, look, line, body) {
 }
 
 function sequenceAttribute(event) {
-  return Number.isFinite(event.sequence) ? ` data-sequence="${esc(event.sequence)}"` : "";
+  if (!Number.isFinite(event.sequence)) return "";
+  const local = isProvisionalMessage(event) ? " data-thread-provisional" : "";
+  return ` data-sequence="${esc(event.sequence)}"${local}`;
 }
 
 /// The activity meta for an event kind, or nothing for a kind that is not
@@ -1750,6 +1781,7 @@ export function firstSequenceInView(scroller) {
   if (!timeline) return null;
   const view = scroller.getBoundingClientRect();
   for (const row of timeline.children) {
+    if (row.hasAttribute("data-thread-provisional")) continue;
     const box = row.getBoundingClientRect();
     if (box.bottom <= view.top || box.top >= view.bottom) continue;
     const own = Number(row.getAttribute("data-sequence") ?? NaN);
@@ -1763,6 +1795,7 @@ export function firstSequenceInView(scroller) {
 /// the whole folded span for a run, and nothing for a row
 /// nobody said (the unread line).
 function rowReachesSequence(row) {
+  if (row.hasAttribute("data-thread-provisional")) return 0;
   const own = Number(row.getAttribute("data-sequence") ?? NaN);
   if (Number.isFinite(own)) return own;
   return runSpanAttribute(row, ACTIVITY_RUN_THROUGH_ATTRIBUTE) || 0;
@@ -2262,7 +2295,7 @@ function entrySpansOf(topLevelItems, view) {
     const message = item.type === "message";
     if (message && drawsNoRow(data)) return;
     rows += 1;
-    const sequence = Number(data.sequence ?? NaN);
+    const sequence = isWireItem(item) ? Number(data.sequence ?? NaN) : NaN;
     const activity = itemIsFoldable(item, view);
     if (activity && run) {
       if (Number.isFinite(sequence)) run.through = sequence;

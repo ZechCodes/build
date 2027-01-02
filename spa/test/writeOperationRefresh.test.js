@@ -20,8 +20,7 @@ vi.mock("../src/core/conversationCache.js", () => ({
 }));
 vi.mock("../src/core/threadSync.js", () => ({
   threadDismissalsParam: () => ({}),
-  threadPageWithDismissals: (page) => page,
-  threadWindow: vi.fn(() => null),
+  refreshThreadWindow: async (_held, read) => { await read({}); return null; },
 }));
 import { refreshWriteOperation } from "../src/core/writeOperationRefresh.js";
 

@@ -106,6 +106,7 @@ Wire 3.95.0.
 
 ### Fixed
 
+- Pi agents no longer fail to start or resume when another process inherits the session lock during launch.
 - The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
 - In Backlog, the Queue button disables immediately when you move a task out of Later, even while the list refreshes.
 

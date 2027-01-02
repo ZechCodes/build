@@ -1,0 +1,87 @@
+import { expect, it, vi } from "vitest";
+import { followThreadEvents } from "../src/core/liveThreadWatch.js";
+
+function fixture(read, initial = null) {
+  let saved = initial;
+  let listener;
+  const watch = { binding: "b", databaseId: "db", carriedData: true, request: vi.fn(read) };
+  const live = followThreadEvents({
+    watch, threadId: "thread:a", active: () => true, bootstrap: () => true,
+    subscribe: (accept) => { listener = accept; return () => { listener = undefined; }; },
+    current: async () => saved,
+    write: async (merge) => {
+      const next = merge(saved);
+      if (!next) return false;
+      saved = next;
+      return true;
+    },
+    clear: vi.fn(),
+  });
+  const emit = (before, after, items) => listener?.({ type: "changed", subscription: live.id,
+    resource: "/v2/threads/thread:a/messages", before, after, data: { items, removed: [] } });
+  return { live, watch, emit, saved: () => saved };
+}
+
+const message = (id, position, body = "reply") => ({ id, position: String(position), updated_position: String(position), author: "agent", body });
+
+it("buffers before PUT settles and applies a complete matching delta without another GET", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const { live, watch, saved, emit } = fixture(async (_path, method) => {
+    if (method === "PUT") { await held; return { read: "/v2/threads/thread:a/messages" }; }
+    return { items: [message("m1", 1), message("m2", 2)], change_cursor: "c2" };
+  });
+  emit("c1", "c2", [message("m2", 2)]);
+  release();
+  await live.ready;
+  expect(watch.request.mock.calls.filter(([, method]) => method === "GET")).toHaveLength(1);
+  const reads = watch.request.mock.calls.length;
+  await emit(saved().v2Messages.cursor, "c3", [message("m3", 3)]);
+  expect(saved().items.map(({ data }) => data.id)).toEqual(["m1", "m2", "m3"]);
+  expect(saved().v2Messages.cursor).toBe("c3");
+  expect(watch.request).toHaveBeenCalledTimes(reads);
+  live.dispose();
+});
+
+it("replays from the committed cursor and replaces the stale history after expiry", async () => {
+  const result = fixture(async (path, method) => {
+    if (method === "PUT") return { read: "/v2/threads/thread:a/messages" };
+    if (path.includes("changed_since=")) throw Object.assign(new Error("expired"), { httpStatus: 410, code: "cursor_expired" });
+    return { items: [message("new", 5)], change_cursor: "fresh" };
+  }, { thread_id: "thread:a", items: [{ type: "message", data: { id: "stale", sequence: 1 } }],
+    v2Messages: { databaseId: "db", resource: "/v2/threads/thread%3Aa/messages", cursor: "saved" } });
+  expect(await result.live.ready).toBe(true);
+  const requests = result.watch.request.mock.calls.filter(([, method]) => method === "GET");
+  expect(requests.map(([path]) => path)).toEqual(["/v2/threads/thread%3Aa/messages?changed_since=saved", "/v2/threads/thread%3Aa/messages"]);
+  expect(result.saved().items.map(({ data }) => data.id)).toEqual(["new"]);
+  expect(result.saved().v2Messages.cursor).toBe("fresh");
+  result.live.dispose();
+});
+
+it.each(["task", "agent"])("commits an exact %s view delta without requesting its resource again", async (topic) => {
+  const resource = topic === "task" ? "/v2/tasks/view/timeline?include=task" : "/v2/agents/view";
+  let listener;
+  let saved;
+  const request = vi.fn(async (_path, method) => method === "PUT" ? { read: resource } : { items: [{ id: "previous" }], sync_cursor: "before" });
+  const live = followThreadEvents({
+    watch: { databaseId: "db", binding: "one", carriedData: true, request },
+    definition: { resource, field: "appCursor", target: { topic }, validData: (data) => Array.isArray(data?.items) },
+    active: () => true, bootstrap: () => {}, clear: () => {},
+    subscribe: (accept) => { listener = accept; return () => { listener = undefined; }; },
+    current: async () => saved,
+    write: async (merge) => {
+      const next = merge(saved);
+      if (!next) return false;
+      saved = next;
+      return true;
+    },
+    apply: (held, data) => ({ ...held, items: [...(held?.items || []).filter((row) => !data.removed?.includes(row.id)), ...data.items] }),
+  });
+  await live.ready;
+  await listener({ type: "changed", subscription: live.id, resource, before: "before", after: "after",
+    data: { items: [{ id: "fresh" }], removed: ["previous"] } });
+  expect(saved.appCursor.cursor).toBe("after");
+  expect(saved.items).toEqual([{ id: "fresh" }]);
+  expect(request.mock.calls.filter(([, method]) => method === "GET")).toHaveLength(1);
+  live.dispose();
+});

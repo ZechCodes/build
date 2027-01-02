@@ -2,17 +2,17 @@ import { REQUEST_V2, v2Refusal } from "./taskListV2.js";
 
 // The existing bound carrier supplies ordering, correlation and chunking.
 export function rtcResourceRequest(resource, id, priority) {
-  return {
-    id, type: REQUEST_V2,
-    request: JSON.stringify({
-      method: resource.method, path: resource.path, length: 0,
-      headers: {
-        accept: "application/json",
-        "x-build-request-id": id,
-        "x-build-priority": priority === "background" ? "background" : "user",
-      },
-    }),
-  };
+  const body = resource.body === undefined ? "" : JSON.stringify(resource.body);
+  const metadata = JSON.stringify({
+    method: resource.method, path: resource.path, length: new TextEncoder().encode(body).byteLength,
+    headers: {
+      accept: "application/json",
+      "x-build-request-id": id,
+      "x-build-priority": priority === "background" ? "background" : "user",
+      ...resource.headers,
+    },
+  });
+  return { id, type: REQUEST_V2, request: body ? `${metadata}\n${body}` : metadata };
 }
 
 export function rtcResourceResult(frame, id) {
@@ -24,8 +24,11 @@ export function rtcResourceResult(frame, id) {
   if (meta?.headers?.["x-build-request-id"] !== id || meta.length !== new TextEncoder().encode(body).byteLength) {
     throw new Error("Invalid v2 resource reply");
   }
+  if (emptyResourceReply(meta.status, body)) return null;
   const answer = JSON.parse(body);
-  if (meta.status >= 400) throw v2Refusal(answer);
-  if (meta.status !== 200) throw new Error("Invalid v2 resource reply");
+  if (meta.status >= 400) throw Object.assign(v2Refusal(answer), { httpStatus: meta.status });
+  if (![200, 201].includes(meta.status)) throw new Error("Invalid v2 resource reply");
   return answer;
 }
+
+const emptyResourceReply = (status, body) => status === 204 && body === "";

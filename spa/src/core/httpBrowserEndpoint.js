@@ -214,9 +214,10 @@ export function createBrowserHttpEndpoint({
       return deleteQuietly(`/v1/subscriptions/${segment(binding.subscription_id)}`, { "X-Build-Session": opening.session_id });
     };
     stream = { binding: binding.subscription_id, close: stop };
+    const offered = heldOpening.transport?.application_events?.changed_data === true;
     const read = async () => {
       const response = await fetchImpl(origin + path, { method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
-        headers: headers({ Accept: "text/event-stream", "X-Build-Session": opening.session_id }, false) });
+        headers: headers({ Accept: offered ? "text/event-stream; build-events=2" : "text/event-stream", "X-Build-Session": opening.session_id }, false) });
       if (signal.aborted) {
         void response.body?.cancel().catch(() => {});
         return;
@@ -225,7 +226,12 @@ export function createBrowserHttpEndpoint({
         check();
         if (event.event === "hello" && event.data?.subscription_id !== binding.subscription_id) throw httpFailure("protocol");
         await consume(event);
-        if (event.event === "hello") resolveReady();
+        if (event.event === "hello") {
+          if (offered && event.data.changed_data === true && typeof event.data.database_id === "string") {
+            Object.assign(stream, { kind: "sse-v2", databaseId: event.data.database_id, carriedData: true });
+          }
+          resolveReady();
+        }
       }, watch.activity, signal);
       throw httpFailure("stream_reset");
     };

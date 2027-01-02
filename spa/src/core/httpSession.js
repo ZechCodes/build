@@ -139,7 +139,7 @@ function assetAccess({ endpoint, opening, closeListeners }) {
 }
 
 function applicationWatchStream(endpoint, opening, subscription, check) {
-  if (subscription.kind !== "websocket" || typeof endpoint.requestV2 !== "function") return null;
+  if (!["websocket", "sse-v2"].includes(subscription.kind) || typeof endpoint.requestV2 !== "function") return null;
   return {
     binding: subscription.binding, databaseId: subscription.databaseId, carriedData: subscription.carriedData,
     request(path, method, body, options) {

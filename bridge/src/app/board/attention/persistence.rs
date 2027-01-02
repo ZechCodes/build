@@ -132,33 +132,6 @@ impl AttentionRecovery {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn storage_errors_back_off_to_the_cap_and_reset_after_recovery() {
-        let mut recovery = AttentionRecovery::default();
-        for millis in [500, 1_000, 2_000, 4_000, 8_000, 8_000] {
-            let error = std::io::Error::other("attention store refused").into();
-            assert_eq!(
-                recovery.retry_delay(Some(error), false, RETRY_DELAY),
-                Duration::from_millis(millis)
-            );
-        }
-        assert_eq!(
-            recovery.retry_delay(None, true, RETRY_DELAY),
-            MAX_ERROR_DELAY
-        );
-        assert_eq!(recovery.retry_delay(None, false, RETRY_DELAY), RETRY_DELAY);
-        let error = std::io::Error::other("attention store refused").into();
-        assert_eq!(
-            recovery.retry_delay(Some(error), false, RETRY_DELAY),
-            FIRST_ERROR_DELAY
-        );
-    }
-}
-
 async fn attention_attempt_due(
     wake: &tokio::sync::Notify,
     signals: &DeviceSignals,
@@ -381,5 +354,32 @@ impl AppState {
         self.pending_attention_saves
             .retain(|pending| owner != pending);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_errors_back_off_to_the_cap_and_reset_after_recovery() {
+        let mut recovery = AttentionRecovery::default();
+        for millis in [500, 1_000, 2_000, 4_000, 8_000, 8_000] {
+            let error = std::io::Error::other("attention store refused").into();
+            assert_eq!(
+                recovery.retry_delay(Some(error), false, RETRY_DELAY),
+                Duration::from_millis(millis)
+            );
+        }
+        assert_eq!(
+            recovery.retry_delay(None, true, RETRY_DELAY),
+            MAX_ERROR_DELAY
+        );
+        assert_eq!(recovery.retry_delay(None, false, RETRY_DELAY), RETRY_DELAY);
+        let error = std::io::Error::other("attention store refused").into();
+        assert_eq!(
+            recovery.retry_delay(Some(error), false, RETRY_DELAY),
+            FIRST_ERROR_DELAY
+        );
     }
 }

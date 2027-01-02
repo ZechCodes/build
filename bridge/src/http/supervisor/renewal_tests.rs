@@ -96,7 +96,7 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
     let mut issuer = Issuer::start().await;
     let mut primary = Listener::start(&directory, &ca, &issuer, "localhost", "127.0.0.1", false);
     let initial = issuer.next(&primary, true).await;
-    primary.assert_not_listening().await;
+    primary.assert_reserved().await;
     let original_epoch = initial.acknowledge();
     primary.wait_ready(true).await;
     assert!(crate::http::connections::probe::reached(primary.route.clone(), true).await);
@@ -140,7 +140,7 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
         .unwrap()
         .contains(&json!(original_epoch)));
     primary.wait_ready(false).await;
-    primary.assert_not_listening().await;
+    primary.assert_reserved().await;
     assert!(*sibling.ready.borrow());
     sibling
         .assert_serves(&ca, &sibling.leaf, &sibling_epoch)
@@ -254,7 +254,7 @@ async fn check_expiry_and_recovery(
         .as_array()
         .unwrap()
         .contains(&json!(uncertain)));
-    listener.assert_not_listening().await;
+    listener.assert_reserved().await;
     let epoch = registration.acknowledge();
     listener.wait_ready(true).await;
     listener.assert_serves(ca, &recovered, &epoch).await;
@@ -415,6 +415,38 @@ impl Listener {
             .await
             .expect("readiness should follow the registration fence")
             .unwrap();
+    }
+
+    async fn assert_reserved(&self) {
+        assert!(!*self.ready.borrow());
+        #[cfg(not(target_os = "macos"))]
+        self.assert_not_listening().await;
+        #[cfg(target_os = "macos")]
+        {
+            // macOS can time out a connect to a bound socket before listen().
+            // Compare against a real bound-only socket on the same interface,
+            // without using up the pending registration's response budget.
+            tokio::time::pause();
+            with_manual_time(async {
+                let control = tokio::net::TcpSocket::new_v4().unwrap();
+                control.bind(SocketAddr::new(self.address.ip(), 0)).unwrap();
+                let (reference, actual) = tokio::join!(
+                    TcpStream::connect(control.local_addr().unwrap()),
+                    TcpStream::connect(self.address),
+                );
+                let expected = reference.unwrap_err().kind();
+                assert!(matches!(
+                    expected,
+                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut
+                ));
+                assert_eq!(
+                    actual.expect_err("listening before acknowledgment").kind(),
+                    expected
+                );
+            })
+            .await;
+            tokio::time::resume();
+        }
     }
 
     async fn assert_not_listening(&self) {

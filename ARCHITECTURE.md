@@ -11780,7 +11780,12 @@ Agent and project chats, task chats and task timelines share a visit's
 opening position (`spa/src/core/openingPosition.js`). The first paint places
 Unread below the visible header and activity panel, leaving 12 pixels of
 context in chat. A short last reply gets enough scroll range to land there
-on opening or an explicit jump. A read chat opens at the end.
+on opening or an explicit jump. When actions fold at the divider or in
+the unread rows, a short opening instead keeps the reply above the composer
+and fills the space above it with earlier history. The rail finishes forward
+paging before it asks for context. Task chat uses the same landing and
+its existing history cursor. Both cap automatic context reads at ten pages.
+A read chat opens at the end.
 A cached window missing its read boundary shows its start without a guessed
 line. Once history reaches the boundary the view lands there unless the
 reader took over. The read cursor can be a number or a device journal decimal

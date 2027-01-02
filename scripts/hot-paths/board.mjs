@@ -21,7 +21,8 @@ const publish = {
     if (id.endsWith("/src/core/cacheSync.js")) return code + `
       export { createScopedTaskSyncCache } from "./scopedTaskSyncCache.js";
       export { createScopedSyncEngine } from "./scopedSyncEngine.js";
-      export { projectSyncScope } from "./scopedSyncRegistry.js";
+      export { projectSyncScope, registerScopedSync, deviceSyncScope } from "./scopedSyncRegistry.js";
+      export { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
     `;
   },
 };
@@ -94,16 +95,24 @@ async function install({ variant, legacy, board, sibling, allOpen, trace }) {
       const rpc = window.__flowCall;
       window.__flowCall = async (...args) => {
         const answer = await rpc(...args);
-        if (args[1] === "session.hello") answer.capabilities.push("sync.projectTasks", "tasks.listSummaries", "tasks.listPaged");
+        if (args[1] === "session.hello") {
+          answer.api_version = "3.93.0";
+          answer.capabilities.push("sync.projectTasks", "tasks.listSummaries", "tasks.listPaged");
+          if (variant !== "partial") answer.capabilities.push("sync.device", "sync.task");
+        }
         return answer;
       };
       await window.__flowGreet(device);
+      if (variant !== "partial") {
+        sync.registerScopedSync({ deviceId: device, scope: sync.deviceSyncScope() });
+        if (!sync.lazyViewReadsEnabled(device)) throw new Error("Missing lazy view reads");
+      }
       if (!events.bridgeCapabilities(device).sync.projectTasks) throw new Error("Missing sync capability");
     }
     const other = sibling ? await seed(tasks.slice(0, sibling).map((task, i) =>
       ({ ...task, id: "other-" + i })), device, "other") : null;
     const result = await seed(tasks, device, project);
-    window.__census = { variant, ...result, other };
+    window.__census = { variant, lazy: sync.lazyViewReadsEnabled(device), ...result, other };
     window.__verifyBoard = async () => {
       const rows = (await tracker.readTasksRecord(device, project))?.tasks;
       if (rows?.length !== board) throw new Error("Cache membership changed");
@@ -159,7 +168,7 @@ async function install({ variant, legacy, board, sibling, allOpen, trace }) {
 const variants = {
   active: { board: 14 }, unfinished: { board: 166 }, mixed: { board: 2222 },
   open: { board: 2222, allOpen: true }, total: { board: 2222, sibling: 1378 },
-  files: { board: 2222, tab: "files" }, legacy: { board: 2222, legacy: true },
+  partial: { board: 2222 }, files: { board: 2222, tab: "files" }, legacy: { board: 2222, legacy: true },
 };
 const [cpu = "1", repeat = "1", ...cases] = process.argv.slice(2);
 const rate = Number(cpu);
@@ -218,6 +227,7 @@ try {
   for (let i = 0; i < +repeat; i++) {
     for (let j = 0; j < keys.length; j++) {
       const variant = keys[(i + j) % keys.length];
+      while (loadavg()[0] >= 7) await new Promise((resolve) => setTimeout(resolve, 5000));
       const before = loadavg();
       const result = await session.withPage(({ page, basePath }) => run(variant, page, basePath), viewport);
       console.log(JSON.stringify({ variant, rate, before, after: loadavg(), ...result }));

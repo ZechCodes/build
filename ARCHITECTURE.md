@@ -11359,15 +11359,23 @@ Words written beside a staged secret are never sent without it.
   atomic record-write fences; ordinary file recovery debt does not re-arm them.
   Late background subscription coverage re-arms this validation to close the
   gap between a recovery read and the bridge holding its subscription.
-  A conversation's forward read (`syncThreadWindow` in
-  `spa/src/core/threadSync.js`) only
-  carries items made past the cursor. When its page shows the conversation's
-  counter moved on a value none of its items wears, an item under the cursor
-  changed in place. The record then owes a repair (`repairThrough`, written
-  with the cursor) until the newest `REPAIRED_THREAD_ITEMS` (50) held items
-  have been read again at or past that counter.
-  Only the forward page's snapshot counter advances delivery coverage; a
-  later repair or exact-copy read cannot advance it over unseen creations.
+  Conversation catch-up (`syncThreadWindow` in `spa/src/core/threadSync.js`)
+  asks `thread.page` for the oldest items after the cache's `deliveredSequence`.
+  A cold chat with unread messages starts after the greater of the read and
+  watch cursors, including zero. Without a known boundary it gets the latest
+  page. The forward request omits `newest` regardless of activity projection.
+  Each page commits to the cache before the next request. A partial page only
+  advances coverage through the last creation it proves. The final page also
+  covers the snapshot counter. Neither a later edit nor a repair can skip
+  intervening creations. `forwardFrom` records the starting cursor even when
+  edits leave no creation at the next sequence. `catchingUpThrough` records
+  the outstanding snapshot so a disconnect leaves a resumable prefix and
+  Mark all read waits for coverage. A push checks adjacency again at commit.
+  When the counter advances past a value none of the items accounts for,
+  an item under the cursor may have changed in place. The record then owes
+  a repair (`repairThrough`, written with the cursor) until the newest
+  `REPAIRED_THREAD_ITEMS` (50) held items have been read again at or past
+  that counter.
   Empty in-place-only forward pages commit that coverage together with repair
   debt. Capped sparse repairs fetch omitted held representatives through exact
   one-item, unprojected pages (at most 50); failed or mismatched copies leave
@@ -11684,26 +11692,30 @@ them into new code; each is a candidate to bring under the rule.
     read. A surface stood up on a machine's records after that read shows no
     strip until the next one.
 
-Chat openings use a visit state (`spa/src/core/openingPosition.js`) independently
-of the retained transcript DOM. They land on New with 12 pixels of headroom,
-or at the end when nothing is unread; scroll positions are never restored on
-open. While the cached window cannot reach the read cursor (the cursor is
-missing, or older unread history is still on the bridge), no New line is drawn
-and the opening lands at the end (#1211); a line at the window floor would
-claim everything above it was read. The cursor may be a number or a device
-journal decimal string (`agentReadCursor`). Once a page covers the cursor the
-opening moves to the real line, unless the reader has moved. The first transcript paint applies the position
-synchronously. The visit holds the original line or the bottom through later
-transcript paints and observes timeline and viewport resizing for layout
-changes such as image decoding. Reader input releases that opening position
-and hands back to the ordinary reading and stick-to-bottom policies.
-`agentRail.js` loads older cached transcript pages back to the read cursor.
-Its call sites wait for initial layout and
-history before reporting read, bounded by `OPENING_READ_WAIT_MS` (5 seconds);
-settlement, reader takeover (even input without scrolling) or timeout releases
-reports of the rows the viewport has reached. The read calculation
-itself is unchanged. Roster hydration rebinds the transcript subscription when
+Agent and project chats, task chats and task timelines share a visit's
+opening position (`spa/src/core/openingPosition.js`). The first paint places
+Unread below the visible header and activity panel, leaving 12 pixels of
+context in chat when the scroll range permits. A read chat opens at the end.
+A cached window missing its read boundary shows its start without a guessed
+line. Once history reaches the boundary the view lands there unless the
+reader took over. The read cursor can be a number or a device journal decimal
+string. The rail waits for initial layout and history before reporting reads,
+bounded by `OPENING_READ_WAIT_MS` (5 seconds). Read observations exclude rows
+below the composer. Roster hydration rebinds the transcript subscription when
 the transient reader becomes the canonical history, even at the same address.
+
+Task history still pages backwards. While the oldest unread entry is missing,
+the task description stays at the top and the divider waits for coverage.
+A saved task chat position still applies when nothing new was said. A link to
+one message takes precedence over the opening position.
+
+At the end, short arrivals keep the end visible. A taller burst stops at the
+divider. The visit keeps that landing through later pages, activity panel
+changes and delayed media layout. Reader input releases the hold. If the
+divider is below the reading area, `newMessagesPill.js` offers a counted jump
+back to it. On the task page this shares the existing bottom button. Sending
+returns to the end. Scroll compensation waits for touch and fling motion to
+settle.
 
 ### Sync timing diagnostics (#873)
 
@@ -12389,7 +12401,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; live dictation in `composerDictation.js`, `dictationCapture.js`, `liveTranscription.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit opens there unless the watched task already has unread entries. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Activity bar under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a full-width, opaque bar with counted categories. One panel opens below the bar and overlays the transcript. The caller supplies the categories and paints the open panel's rows. When the words no longer fit, the bar shows icons and counts and the panel title offers a category menu. |
 | Agent activity and related tasks | `spa/src/core/agentActivity.js` mounts the bar in `#rail-activity` and pairs the kinds of `agentSurfacesModel.js` with the viewers of `agentSurfaces.js`. `taskChatRelations.js` uses the same bar for related tasks in task chat. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |

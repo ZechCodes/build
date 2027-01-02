@@ -4,8 +4,7 @@ use super::*;
 fn committed_identity_uses_captured_association_and_retains_missing_history() {
     let agent = "agent-committed";
     let mut context = TaskIdentityContext::default();
-    context
-        .workspaces
+    Arc::make_mut(&mut context.workspaces)
         .insert(PathBuf::from("/current"), "current-workspace".into());
     let mut retained = unknown_identity(agent);
     retained.workspace_id = Some("retained-workspace".into());

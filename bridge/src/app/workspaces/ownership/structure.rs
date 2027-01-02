@@ -26,7 +26,7 @@ pub(in crate::app) struct ProjectionStructure {
     surviving_workspaces: BTreeMap<String, String>,
     compaction_workspaces: BTreeMap<String, String>,
     task_workspaces: HashMap<String, String>,
-    task_paths: HashMap<PathBuf, String>,
+    task_paths: Arc<HashMap<PathBuf, String>>,
 }
 
 impl ProjectionStructure {
@@ -128,7 +128,7 @@ impl ProjectionStructure {
         self.task_workspaces.get(owner).map(String::as_str)
     }
 
-    pub(in crate::app) fn task_paths(&self) -> &HashMap<PathBuf, String> {
+    pub(in crate::app) fn task_paths(&self) -> &Arc<HashMap<PathBuf, String>> {
         &self.task_paths
     }
 
@@ -158,10 +158,11 @@ impl ProjectionStructure {
         }
         self.workspace_owners
             .insert(workspace.id.clone(), owner.map(str::to_owned));
-        self.task_paths
+        let task_paths = Arc::make_mut(&mut self.task_paths);
+        task_paths
             .entry(workspace.root.clone())
             .or_insert_with(|| workspace.id.clone());
-        self.task_paths
+        task_paths
             .entry(inputs.workspace_roots[index].clone())
             .or_insert_with(|| workspace.id.clone());
     }
@@ -195,7 +196,7 @@ impl ProjectionStructure {
                 .insert(run.owner.into(), inputs.workspaces[index].id.clone());
         }
         if let Some(workspace) = self.task_paths.get(&run.root).cloned() {
-            self.task_paths
+            Arc::make_mut(&mut self.task_paths)
                 .entry(run.raw_root.to_owned())
                 .or_insert(workspace);
         }

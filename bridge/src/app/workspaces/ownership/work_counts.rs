@@ -4,6 +4,7 @@ use std::cell::Cell;
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::app) struct Counts {
     pub input_builds: usize,
+    pub validations: usize,
     pub map_builds: usize,
     pub render_index_builds: usize,
     pub source_rows: usize,
@@ -11,7 +12,7 @@ pub(in crate::app) struct Counts {
 
 thread_local! {
     static COUNTS: Cell<Counts> = const { Cell::new(Counts {
-        input_builds: 0, map_builds: 0, render_index_builds: 0, source_rows: 0,
+        input_builds: 0, map_builds: 0, render_index_builds: 0, source_rows: 0, validations: 0,
     }) };
 }
 
@@ -31,6 +32,10 @@ fn change(update: impl FnOnce(&mut Counts)) {
 
 pub(in crate::app::workspaces) fn input_build() {
     change(|counts| counts.input_builds += 1);
+}
+
+pub(in crate::app::workspaces) fn validate() {
+    change(|counts| counts.validations += 1);
 }
 
 pub(in crate::app::workspaces) fn map_build() {

@@ -8,11 +8,12 @@ use crate::tracker::{Task, TaskAgentIdentity, TimelineEntry};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub(super) struct TaskIdentityContext {
     live: HashMap<String, LiveTaskLocation>,
-    workspaces: HashMap<PathBuf, String>,
+    workspaces: Arc<HashMap<PathBuf, String>>,
     coordinator_by_project: HashMap<String, String>,
 }
 
@@ -50,7 +51,7 @@ impl AppState {
                     .map(|location| (agent.id.clone(), location))
             })
             .collect();
-        let workspaces = context.task_paths().clone();
+        let workspaces = Arc::clone(context.task_paths());
         let coordinator_by_project = self
             .projects
             .iter()

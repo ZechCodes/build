@@ -90,7 +90,7 @@ import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
 import { composerHtml, mountComposerModelMenu } from "./composer.js";
 import { catalogForProvider, creatableCatalog, effortLevels, effortSupported, matchCatalogModel } from "./modelPicker.js";
 import { markSeen } from "./inboxView.js";
-import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
+import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProgress, unreadPageCursor } from "./chatReadReporter.js";
 import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
@@ -1384,7 +1384,6 @@ function mountRailOnContext(host, context, swap) {
   const controllerForAgent = (agent) => isProvisionalKey(agent?.id) ? null : chatOwnership.controllerFor(agent);
   const provisionalController = () => chatOwnership.provisional();
 
-  const unreadAfter = (agent) => agent?.unread_count ? agentUnreadCursor(agent) : null;
   const cacheIdentity = () => {
     if (!standing()) return null;
     const addressed = addressedCacheIdentity({
@@ -1397,7 +1396,7 @@ function mountRailOnContext(host, context, swap) {
     if (!addressed) return null;
     return {
       ...addressed,
-      unreadAfter: unreadAfter(agentOf(selectedId)),
+      unreadAfter: unreadPageCursor(agentOf(selectedId)),
       surfaceSessionGeneration: surfaceSessionGeneration(agentOf(selectedId)?.surface_session_generation),
     };
   };
@@ -3430,6 +3429,7 @@ function mountRailOnContext(host, context, swap) {
     if (liveCursor === null) liveCursor = newestRowSequence(items) ?? null;
     const read = agentUnreadCursor(agent);
     if (agent?.unread_count) return { cursor: read, unreadCount: agent.unread_count };
+    if (read === null && !agent?.watched) return { cursor: null, unreadCount: 0 };
     const cursor = Math.max(read ?? 0, liveCursor);
     const arrived = items.some(item => isAgentMessage(item) && item.data.sequence > cursor);
     return { cursor, unreadCount: Number(arrived) };
@@ -3658,7 +3658,7 @@ function mountRailOnContext(host, context, swap) {
 
   const chatIsVisible = () => standing() && hostShown() && panelVisible && !document.hidden && shownPanelMode() === "chat";
   const unregisterSyncThread = registerSyncThread(
-    () => ({ ...controllerInFocus().identity, deviceId: context.deviceId, unreadAfter: unreadAfter(agentInFocus()) }),
+    () => ({ ...controllerInFocus().identity, deviceId: context.deviceId, unreadAfter: unreadPageCursor(agentInFocus()) }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
       && !grantsAreShown() && chatIsVisible() && syncPaneShown(host),
     () => conversationOpening,

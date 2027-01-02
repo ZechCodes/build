@@ -2868,9 +2868,9 @@ function restoreActivityToggle(scroller, anchor) {
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
-export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false, activityChanged = true } = {}) {
+export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, unreadTop, fallbackToStart = false, activityChanged = true } = {}) {
   const opens = (element) => opening ?? !element.querySelector(".review-thread");
-  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
+  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, unreadTop, fallbackToStart });
   let motion;
   paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, () => paint(motion)), {
     opening: opens,

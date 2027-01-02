@@ -394,6 +394,57 @@ async function arrive(page, { sequence = 31, tall = true, unread = 1, role = "ag
 
 for (const size of [viewport, { width: 390, height: 844 }]) {
   const check = (label, run) => it(`${label} at ${size.width}px`, () => session.withPage(run, size), 30_000);
+  for (const { read, newest, requests, first } of [
+    { read: 5000, newest: 5200, requests: [5000, 5100], first: 5001 },
+    { read: 5200, newest: 5200, requests: [30], first: 5101 },
+    { read: 40, newest: 60, requests: [30], first: 2 },
+  ]) {
+    check(`opens after reading through ${read} elsewhere without walking read history`, async ({ page, basePath }) => {
+      await openWith(page, basePath, { readThrough: read, unread: newest - read, activity: true });
+      const result = await page.evaluate(async ({ address, newest, read }) => {
+        const { sync, cache } = window.__layoutModules;
+        const asked = [];
+        const call = async (_, { after_sequence: after, limit, newest: tail }) => {
+          asked.push(after);
+          if (asked.length > 2) throw new Error("walked already-read history");
+          const start = tail ? Math.max(newest - limit, after) : after;
+          const items = Array.from({ length: Math.min(limit, newest - start) }, (_, i) => ({
+            type: "message", data: { sequence: start + i + 1, role: "agent", body: "Another device" },
+          }));
+          return { items, has_more: newest - after > limit, thread_last_sequence: newest };
+        };
+        await sync.syncThreadWindow({ ...address, agentId: address.sub, unreadAfter: newest > read ? read : null, call });
+        return { asked, floor: (await cache.readCached(address)).value.items[0].data.sequence };
+      }, { address: longAddress, newest, read });
+      expect(result).toEqual({ asked: requests, floor: first });
+      await page.locator(`#rail-body [data-sequence="${newest}"]`).waitFor();
+      await frames(page);
+      const position = await longPosition(page);
+      if (newest === read) {
+        expect(position.lines).toBe(0);
+        expect(position.bottomGap).toBeLessThanOrEqual(1);
+      } else {
+        expect(position.lineBefore).toBe(read + 1);
+        expectNewHeadroom(await lineGap(page));
+      }
+    });
+  }
+
+  check("leaves room to open and jump to one short unread reply", async ({ page, basePath }) => {
+    await openWith(page, basePath, { readThrough: 29, activity: true });
+    expectNewHeadroom(await lineGap(page));
+    await page.locator("#rail-body").evaluate(el => { el.scrollTop = 600; });
+    await page.getByRole("button", { name: "Jump to unread (1)" }).click();
+    await frames(page);
+    expectNewHeadroom(await lineGap(page));
+  });
+
+  check("keeps the very first message clear of expanded activity", async ({ page, basePath }) => {
+    await openWith(page, basePath, { readThrough: 1, activity: true });
+    await activityBar(page, true);
+    expectNewHeadroom(await lineGap(page));
+  });
+
   check("keeps Unread visible when activity appears and grows", async ({ page, basePath }) => {
     await openWith(page, basePath, { readThrough: 11 });
     await activityBar(page);

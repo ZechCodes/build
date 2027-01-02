@@ -211,7 +211,12 @@ function restoreReadingAnchor(scroller, held) {
 // A short reply can follow all the way to the end. For a longer burst
 // the same clamp stops at the first unread line, including when layout
 // catches up after the initial paint.
-export function unreadLineTop(scroller, line) {
+// Opening and explicitly jumping to a divider should also work with a
+// single short reply. The divider owns just enough extra scroll range
+// for this landing. A live arrival uses the natural end instead.
+export const chatOpeningTop = (scroller, line) => unreadLineTop(scroller, line, true);
+
+export function unreadLineTop(scroller, line, opening = false) {
   const viewport = scroller.getBoundingClientRect();
   // The rail can scale while it opens. Convert viewport coordinates back to
   // layout pixels before adding the distance to scrollTop.
@@ -220,7 +225,17 @@ export function unreadLineTop(scroller, line) {
   const above = (line.getBoundingClientRect().top - viewport.top) / scale;
   const inset = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
   const clearance = Math.max(inset, (readingViewport(scroller).top - viewport.top) / scale);
-  const wanted = scroller.scrollTop + above - clearance - LINE_HEADROOM_PX;
+  const insetTop = clearance + LINE_HEADROOM_PX;
+  const wanted = scroller.scrollTop + above - insetTop;
+  if (opening) {
+    // An expanded activity panel can reach beyond the first row. The
+    // margin shrinks again as earlier history is added or the panel closes.
+    const margin = parseFloat(line.style.marginTop) || 0;
+    const extra = Math.ceil(Math.max(0, margin - wanted));
+    if (extra !== margin) line.style.marginTop = extra ? `${extra}px` : "";
+    line.style.setProperty("--unread-range", `${Math.max(0, scroller.clientHeight - insetTop)}px`);
+    return Math.max(0, Math.min(wanted - margin, scroller.scrollHeight - scroller.clientHeight));
+  }
   return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
 }
 

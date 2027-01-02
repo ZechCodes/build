@@ -1,7 +1,7 @@
 // A visit owns its opening position even when it reuses a mounted scroller.
 // Pair it with paintKeepingPlace and followConversation, which supplies the
 // placement callback through onLand.
-import { isAtBottom, readerIsMoving, unreadLineTop, whenReaderSettles, writeScrollTop } from "./paintKeepingPlace.js";
+import { chatOpeningTop, isAtBottom, readerIsMoving, whenReaderSettles, writeScrollTop } from "./paintKeepingPlace.js";
 
 // The activity layer is a sibling, outside the observed transcript. When
 // its inset changes, give the held landing first claim on the new geometry.
@@ -31,6 +31,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   let cancelJump;
   let content = null;
   let resizeObserver = null;
+  const active = () => !abandoned && !resolved && !disposed;
   const waiting = () => !expired && !abandoned && !resolved && (awaiting || framePending);
   const stopWatchingLayout = () => {
     cancelJump?.();
@@ -176,7 +177,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   return {
     reset,
     waiting,
-    jumpToUnread(line, top = unreadLineTop) {
+    jumpToUnread(line, top = chatOpeningTop) {
       jump(() => {
         if (!body.contains(line)) return false;
         writeScrollTop(body, top(body, line));
@@ -189,7 +190,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
         return true;
       });
     },
-    active: () => !abandoned && !resolved && !disposed,
+    active,
     /** Whether a layout change still puts the opening back where it landed:
      *  until the reader moves, or uses anything in the scroller. */
     holding: () => place !== null && !abandoned && !disposed,
@@ -213,7 +214,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
       const wasAwaiting = awaiting;
       awaiting = waitingForHistory || body.clientHeight <= 0;
       const changedTarget = targetArrived(hasItems, target, nextTarget, wasAwaiting, awaiting);
-      const opening = arrival || (!abandoned && !resolved && (first || changedTarget));
+      const opening = arrival || (active() && (first || changedTarget));
       if (hasItems) {
         first = false;
         target = nextTarget;
@@ -221,7 +222,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
       if (opening) generation += 1;
       const ticket = generation;
       return {
-        opening, arrival,
+        opening, arrival, unreadTop: arrival ? undefined : chatOpeningTop,
         canLand: () => {
           if (disposed || abandoned || generation !== ticket) return false;
           if (moved()) takeOver();

@@ -108,6 +108,9 @@ impl TaskReadContext {
                 .task_summary_by_number(project, number)
                 .map_err(Error::store)?
                 .ok_or(Error::Internal)?;
+            if candidate.row["id"].as_str() != Some(position.id.as_str()) {
+                return Err(Error::Internal);
+            }
             self.prepare_summary(read, &list.project, &mut candidate, &page.identities)
                 .map_err(Error::projection)?;
             if matches!(list.sort, Sort::Anchor | Sort::AnchorDescending) {

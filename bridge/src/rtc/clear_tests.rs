@@ -26,9 +26,9 @@ fn first_offer() -> OfferBinding {
     }
 }
 
-struct Page {
+struct Page<'a> {
     intake: Arc<FrameIntake>,
-    relay: RelayWire<'static>,
+    relay: RelayWire<'a>,
     peer: Arc<ClearPeer>,
     transcript: Transcript,
 }
@@ -51,14 +51,14 @@ fn open_on(relay: &mut RelayWire<'_>, intake: &FrameIntake, session_id: &str) ->
 }
 
 /// An app session on a verified rendezvous, and the clear peer it negotiated.
-fn page() -> (Page, String) {
-    page_with(intake())
+fn page() -> (Page<'static>, String) {
+    page_with(Box::leak(Box::new(intake())))
 }
 
-fn page_with(intake: Arc<FrameIntake>) -> (Page, String) {
-    let mut relay = RelayWire::new(Box::leak(Box::new(intake.clone())));
+fn page_with(intake: &Arc<FrameIntake>) -> (Page<'_>, String) {
+    let mut relay = RelayWire::new(intake);
     relay.authenticate();
-    let key = open_on(&mut relay, &intake, APP);
+    let key = open_on(&mut relay, intake, APP);
     let offer = first_offer();
     let peer = ClearPeer::first(&offer, &intake.sender_of(APP)).expect("the relay vouched for it");
     let (offered, answered) = (sdp("AA"), sdp("BB"));
@@ -66,7 +66,7 @@ fn page_with(intake: Arc<FrameIntake>) -> (Page, String) {
     let token = peer.tag().peer_token;
     let transcript = Transcript::new(&offered, &answered, &offer.peer_nonce, &token).unwrap();
     let page = Page {
-        intake,
+        intake: intake.clone(),
         relay,
         peer: Arc::new(peer),
         transcript,
@@ -74,7 +74,7 @@ fn page_with(intake: Arc<FrameIntake>) -> (Page, String) {
     (page, key)
 }
 
-impl Page {
+impl Page<'_> {
     fn ride(&self, role: ChannelRole) -> Riding {
         let (carrier, outbound) = CarrierHandle::open_clear_channel();
         let riding = RidingChannel {
@@ -150,7 +150,7 @@ impl Riding {
 }
 
 pub(crate) async fn v2_resource_reply(intake: Arc<FrameIntake>, request: Value) -> String {
-    let (page, key) = page_with(intake);
+    let (page, key) = page_with(&intake);
     let mut app = page.ride(ChannelRole::App);
     app.reader.opened().unwrap();
     let mut codec = app
@@ -172,10 +172,9 @@ pub(crate) async fn v2_resource_reply(intake: Arc<FrameIntake>, request: Value) 
     )
     .await
     .unwrap();
-    read_application_reply(&mut app, &mut codec, "parity").await["resource"]
-        .as_str()
-        .unwrap()
-        .into()
+    let response = read_application_reply(&mut app, &mut codec, "parity").await;
+    page.intake.close_carrier(&app.carrier);
+    response["resource"].as_str().unwrap().into()
 }
 
 async fn say_app(

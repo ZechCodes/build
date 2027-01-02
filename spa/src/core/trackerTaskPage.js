@@ -782,6 +782,7 @@ export function mountTaskPage(host, options) {
    *  through the cache as the value already in the box — so a restored or
    *  cleared draft lands and a typed one is never touched. */
   function syncCommentBox() {
+    if (state.disposed) return;
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     if (!field) return;
     const send = field.form.querySelector('button[type="submit"]');

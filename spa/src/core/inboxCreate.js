@@ -174,7 +174,7 @@ export function openInboxCreate(kind, options = {}) {
     fitKeyboard: true,
     initialFocus: "[data-create-project]",
     trap: true,
-    onClose: teardown,
+    onClosing: teardown,
     restoreFocus: () => opener,
   });
   const dialog = modal.body;

@@ -23,6 +23,15 @@ class ReportChecks(unittest.TestCase):
         self.assertEqual(data["samples"]["board.list.rtc"]["bytes"]["total"], 117)
         self.assertEqual(data["samples"]["board.list.rtc"]["wall_ms"]["p50"], 3)
 
+    def test_split_board_and_page(self):
+        rows = parse("""
+            HP pressure rtc 1048576 true 4000000 32900
+            HP pressure rtc 1048576 false 12000000 1398255
+            HP pressure https 1048576 true 900000 32900
+        """)["samples"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows["pressure.rtc.1048576.true"]["wall_ms"]["p99"], 4)
+
     def test_omits_text_and_unrelated_fields(self):
         data = parse(
             'unrelated\nCLIENT_WAITS_40 {"measurements":{},"freeform":"unrelated"}'

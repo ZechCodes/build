@@ -110,6 +110,7 @@ def parse(text):
                 record = json.loads(line.split(marker, 1)[1])
                 if marker.startswith("CLIENT"):
                     # Exclude request traces, string diagnostics, and thresholds.
+                    record["violation_count"] = len(record.get("budget_violations", []))
                     record = {
                         k: v
                         for k, v in record.items()
@@ -151,6 +152,10 @@ def run(binary, case):
     env = {
         k: v for k, v in os.environ.items() if k in ("PATH", "TMPDIR", "LANG", "LC_ALL")
     }
+    # Optional host-specific admission threshold for serial runs on a shared host.
+    limit = float(os.environ.get("HOT_PATH_MAX_LOAD", "7"))
+    while limit > 0 and os.getloadavg()[0] >= limit:
+        time.sleep(5)
     with tempfile.TemporaryDirectory() as root:
         env.update(
             HOME=root,

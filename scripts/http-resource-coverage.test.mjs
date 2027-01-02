@@ -711,11 +711,11 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["a6e8d4be", "6506387b", "3e47d484", "2a5268cb", "1ace733f", "3fb0a782", "d024fb45", "1824f8d3"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #956 The dialog passes owner actions to the setup callback and shares the #967 disclosure with suggestions.
-  "core/directHttpsEditor.js": ["cd27f4f1", "3bc7799c", "bda9a9d6", "aa538657", "1e71f17a", "1948d6f1", "5ee2eee5", "55d3c66e"],
+  "core/directHttpsEditor.js": ["edfd2ccb", "fcbafe8f", "4ccc33fd", "7e645711", "4d6af24b", "38882e4d", "377268ca", "891b8b37"],
   // #956 A single anonymous image GET checks a sealed draft. No application method.
   "core/directHttpsProbe.js": ["e6faad56", "0d1fe832", "8e4f543b", "a98a53ee", "b695e56e", "1618e2da", "1cc203b3", "9c0373fc"],
   // #956 Both the proposed test and Tailscale issuance use the same sealed setup operation.
-  "core/directHttpsSuggestions.js": ["a440df0e", "82450ea0", "6a075714", "08f80159", "ae8c4e28", "113e98d9", "81391016", "8f179915"],
+  "core/directHttpsSuggestions.js": ["ed57297b", "c913e90b", "87f2bcfe", "63a6dd13", "514bb268", "8d23f863", "7db5f34c", "13913caa"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -770,7 +770,8 @@ const sourceFingerprintParts = {
   // #956 Pinned failure text reads the local selection. Cached connections.setup support gates the editor.
   "core/httpTransportControls.js": ["6d55314e", "37ac7c4b", "28cc9f27", "d2c4e2f0", "acedbb8b", "386dc1f2", "96e30b08", "63024a6a"],
   // #956 Test diagnostics, provisioning and renewal use connections.setup through challenge, sealed submit and poll.
-  "directHttpsSetup.js": ["dfdd6c24", "80b81b88", "297cb541", "9327d8f5", "37e4f0b6", "c3de5efb", "55b732e7", "c11cb7cc"],
+  // A slow certificate is followed by listings through the same exchange.
+  "directHttpsSetup.js": ["cd30e69b", "e583d93f", "acb23385", "6416d127", "b3358c36", "9b4956bd", "810a2bdb", "86808bd1"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.

@@ -74,7 +74,8 @@ connection to the bridge while you set this up.
    internet. If you’re comfortable publishing the name, press
    **Get certificate, test and save**. The bridge gets and renews the
    certificate on this computer. No certificate files or commands are
-   needed in the app.
+   needed in the app. The first certificate can take a few minutes. Keep
+   Build open and connected until it’s ready.
 4. Allow local network access if your browser asks. Build checks the
    address from the bridge and from this browser. After registration,
    choose **Tailscale** in **Connection**. Check the address underneath.
@@ -100,6 +101,9 @@ when TLS ends at your bridge. Your app and bridge can read the traffic.
   For a packaged service using `/etc/default/tailscaled`, set
   `TS_PERMIT_CERT_UID` there to the bridge user’s numeric ID, then restart
   `tailscaled`. This can interrupt Tailscale connections.
+- **Tailscale took too long** — The bridge waits up to three minutes for a
+  certificate. Check the internet connection on the bridge computer, then
+  try again.
 - **Name not found** — Check MagicDNS and the DNS settings on the bridge.
   If nothing answers, check Tailscale access rules, the firewall and the
   listener. A certificate warning means the name, validity or trust chain

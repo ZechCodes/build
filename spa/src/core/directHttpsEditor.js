@@ -349,7 +349,7 @@ function openEditor({ trigger, title, current, request, didSave, done, activeOri
       view.busy = true;
       view.content.inert = true;
       view.clearProblem();
-      status.textContent = { write: "Saving…", list: "Reading bridge settings…", tailscale: "Requesting a certificate…" }[stage] || "";
+      status.textContent = { write: "Saving…", list: "Reading bridge settings…", tailscale: "Requesting a certificate… This can take a few minutes." }[stage] || "";
       try {
         const result = await request(payload, { signal: view.signal });
         status.textContent = "";

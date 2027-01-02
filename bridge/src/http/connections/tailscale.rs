@@ -5,13 +5,15 @@ use crate::http::tls;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
-use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod tests;
@@ -21,7 +23,11 @@ const FAILED: &str = "tailscale_failed";
 const HTTPS: &str = "tailscale_https";
 const RENEW_BEFORE: Duration = Duration::from_secs(30 * 86400);
 const PORT: u16 = 9443;
-const MAX_STATUS: u64 = 256 * 1024;
+const MAX_OUTPUT: usize = 256 * 1024;
+const STATUS_DEADLINE: Duration = Duration::from_secs(2);
+// A first certificate waits for a public DNS record and for the authority to
+// check it. Newer Tailscale versions spend 30 seconds on the record alone.
+const CERT_DEADLINE: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::http) struct Offer {
@@ -124,7 +130,7 @@ fn parse_status(data: &[u8]) -> Result<Offer> {
     })
 }
 
-fn program() -> Result<&'static Path> {
+pub(in crate::http) fn program() -> Result<&'static Path> {
     // A service's PATH may include user workspaces or omit Homebrew entirely.
     #[cfg(target_os = "macos")]
     let candidates = [
@@ -175,57 +181,61 @@ fn cli_error(bytes: &[u8]) -> &'static str {
 
 // A timeout or cancellation drops the child. Never surface CLI text, the
 // machine inventory or any certificate output to logs or the caller.
-async fn run(command: &mut Command, staging: Option<&Path>) -> Result<Vec<u8>> {
-    let status = staging.is_none();
-    let seconds = if status { 2 } else { 12 };
+async fn run(binary: &Path, args: &[&str], limit: Duration) -> Result<Zeroizing<Vec<u8>>> {
+    let mut command = Command::new(binary);
     command
+        .args(args)
         .kill_on_drop(true)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
+        // The Mac app is also its CLI. Without a terminal it opens a window
+        // unless this is set.
+        .env("TAILSCALE_BE_CLI", "1")
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
-        .stdout(if status {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-    if let Some(directory) = staging {
-        command.env("TMPDIR", directory);
-    }
+        .stdout(Stdio::piped());
     if let Some(home) = std::env::var_os("HOME") {
         command.env("HOME", home);
     }
     let mut child = command.spawn().map_err(|_| "tailscale_missing")?;
-    let mut err = child.stderr.take().ok_or(FAILED)?.take(4096);
-    let out = child.stdout.take();
+    let mut err = child.stderr.take().ok_or(FAILED)?;
+    let out = child.stdout.take().ok_or(FAILED)?;
     let mut error = Vec::new();
-    let mut data = Vec::new();
-    let exit = tokio::time::timeout(Duration::from_secs(seconds), async {
+    // Reserve the limit now. Growing would leave copies of a key behind.
+    let mut data = Zeroizing::new(Vec::with_capacity(MAX_OUTPUT + 1));
+    let exit = tokio::time::timeout(limit, async {
         let read = async {
-            if let Some(out) = out {
-                out.take(MAX_STATUS + 1).read_to_end(&mut data).await?;
+            out.take(MAX_OUTPUT as u64 + 1)
+                .read_to_end(&mut data)
+                .await?;
+            if data.len() > MAX_OUTPUT {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
             }
-            Ok::<_, std::io::Error>(())
+            Ok(())
         };
-        tokio::try_join!(child.wait(), err.read_to_end(&mut error), read)
+        let problem = async {
+            (&mut err).take(4096).read_to_end(&mut error).await?;
+            tokio::io::copy(&mut err, &mut tokio::io::sink()).await
+        };
+        tokio::try_join!(child.wait(), problem, read)
     })
     .await
-    .map_err(|_| FAILED)?
+    .map_err(|_| "tailscale_timeout")?
     .map_err(|_| FAILED)?
     .0;
     if !exit.success() {
         return Err(cli_error(&error));
     }
-    if data.len() as u64 > MAX_STATUS {
-        return Err(FAILED);
-    }
     Ok(data)
 }
 
-async fn discover_with(binary: &Path) -> Result<Offer> {
-    let mut command = Command::new(binary);
-    command.args(["status", "--json", "--peers=false"]);
-    parse_status(&run(&mut command, None).await?)
+pub(in crate::http) async fn discover_with(binary: &Path) -> Result<Offer> {
+    let args = ["status", "--json", "--peers=false"];
+    let status = run(binary, &args, STATUS_DEADLINE).await;
+    parse_status(&status.map_err(|reason| match reason {
+        "tailscale_timeout" => FAILED,
+        other => other,
+    })?)
 }
 
 pub(in crate::http) async fn discover() -> Result<Offer> {
@@ -277,25 +287,26 @@ fn private(path: &Path) -> bool {
     })
 }
 
+// Dropping this future stops the CLI and removes everything it staged.
 pub(in crate::http) async fn issue(
     root: &Path,
     offer: &Offer,
     id: &str,
+    binary: &Path,
 ) -> Result<(PathBuf, PathBuf)> {
-    let binary = program()?;
     if !super::canonical_id(id) || !root.is_absolute() || !private(root) {
         return Err(FAILED);
     }
-    let dir = directory(root, offer, id);
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
+    let path = directory(root, offer, id);
+    let dir = tempfile::Builder::new()
+        .prefix(path.file_name().ok_or(FAILED)?)
+        .rand_bytes(0)
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(root)
         .map_err(|_| FAILED)?;
     let route = offer.route(root, id);
-    if let Err(error) = replace(&dir, &route, binary).await {
-        let _ = fs::remove_dir_all(dir);
-        return Err(error);
-    }
+    replace(dir.path(), &route, binary).await?;
+    let _ = dir.keep();
     Ok((route.settings.tls_cert, route.settings.tls_key))
 }
 
@@ -349,18 +360,16 @@ async fn replace(dir: &Path, route: &Direct, binary: &Path) -> Result<()> {
     let mut candidate = route.clone();
     candidate.settings.tls_cert = staged.path().join("cert.pem");
     candidate.settings.tls_key = staged.path().join("key.pem");
-    let mut command = Command::new(binary);
-    command.args(["cert", "--min-validity=720h"]);
-    for (flag, path) in [
-        ("--cert-file=", &candidate.settings.tls_cert),
-        ("--key-file=", &candidate.settings.tls_key),
-    ] {
-        let mut arg = std::ffi::OsString::from(flag);
-        arg.push(path);
-        command.arg(arg);
-    }
-    command.arg(name);
-    run(&mut command, Some(staged.path())).await?;
+    // Take the pair over a pipe. The sandboxed Mac app can't write here.
+    let args = [
+        "cert",
+        "--min-validity=720h",
+        "--cert-file=-",
+        "--key-file=-",
+        name,
+    ];
+    let pair = run(binary, &args, CERT_DEADLINE).await?;
+    write_pair(staged.path(), &pair)?;
     let next = tokio::task::spawn_blocking(move || tls::validate(&candidate))
         .await
         .map_err(|_| FAILED)?
@@ -371,6 +380,33 @@ async fn replace(dir: &Path, route: &Direct, binary: &Path) -> Result<()> {
         return Err("tailscale_changed");
     }
     publish(dir, staged)
+}
+
+// The CLI prints the certificate chain, then its private key.
+fn write_pair(dir: &Path, output: &[u8]) -> Result<()> {
+    let text = std::str::from_utf8(output).map_err(|_| FAILED)?;
+    let key = text
+        .match_indices("-----BEGIN ")
+        .map(|(start, _)| start)
+        .find(|start| {
+            text[*start..]
+                .lines()
+                .next()
+                .is_some_and(|line| line.ends_with("PRIVATE KEY-----"))
+        })
+        .ok_or(FAILED)?;
+    let (cert, key) = text.split_at(key);
+    for (name, body) in [("cert.pem", cert), ("key.pem", key)] {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(name))
+            .map_err(|_| FAILED)?;
+        file.write_all(body.as_bytes()).map_err(|_| FAILED)?;
+        file.sync_all().map_err(|_| FAILED)?;
+    }
+    Ok(())
 }
 
 // Publish both files in one rename. The listener's normal reload path handles

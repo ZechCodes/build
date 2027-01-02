@@ -69,7 +69,7 @@ fn cli(root: &Path, script: &str) -> PathBuf {
 async fn discovery_is_read_only_and_failures_are_bounded_and_redacted() {
     let root = crate::test_support::private_tempdir();
     let script = format!(
-        "[ \"$*\" = 'status --json --peers=false' ]; echo '{}'",
+        "[ \"$*\" = 'status --json --peers=false' ]; [ \"$TAILSCALE_BE_CLI\" = 1 ]; echo '{}'",
         status()
     );
     assert_eq!(discover_with(&cli(root.path(), &script)).await, Ok(offer()));
@@ -78,8 +78,11 @@ async fn discovery_is_read_only_and_failures_are_bounded_and_redacted() {
         "echo 'access denied: private path' >&2; exit 1",
     );
     assert_eq!(discover_with(&denied).await, Err("tailscale_permission"));
-    let oversized = cli(root.path(), "head -c 300000 /dev/zero");
+    // Refuse oversized output at once instead of waiting for the deadline.
+    let oversized = cli(root.path(), "head -c 300000 /dev/zero; exec sleep 10");
+    let started = std::time::Instant::now();
     assert_eq!(discover_with(&oversized).await, Err("tailscale_failed"));
+    assert!(started.elapsed() < STATUS_DEADLINE);
     let stall = cli(root.path(), "exec sleep 10");
     assert_eq!(discover_with(&stall).await, Err("tailscale_failed"));
 }
@@ -126,19 +129,21 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
     changed.enabled = false;
     assert!(!managed(root, &changed));
 
+    let live = directory(root, &expected, ID).join("current");
+    let live = live.display();
     let script = format!(
         r#"
       base=$(dirname "$0")
       if [ "$1" = status ]; then cat "$base/status"; exit; fi
-      [ "$1" = cert ] && [ "$2" = "--min-validity=720h" ] && [ "$5" = "{HOST}" ] || exit 1
-      [ "$TMPDIR/cert.pem" = "${{3#--cert-file=}}" ] || exit 1
-      umask 077
-      cp "$base/cert" "${{3#--cert-file=}}"
-      cp "$base/key" "${{4#--key-file=}}"
+      # The Mac app runs sandboxed. It can't write to the bridge's folder,
+      # and opens a window unless told that it's a command.
+      [ "$TAILSCALE_BE_CLI" = 1 ] || exit 1
+      [ "$*" = "cert --min-validity=720h --cert-file=- --key-file=- {HOST}" ] || exit 1
       if [ -f "$base/manual" ]; then
-          cp "$base/cert" "$TMPDIR/../current/cert.pem"
-          cp "$base/key" "$TMPDIR/../current/key.pem"
+          cp "$base/cert" "{live}/cert.pem"
+          cp "$base/key" "{live}/key.pem"
       fi
+      cat "$base/cert" "$base/key"
     "#
     );
     let program = cli(root, &script);
@@ -162,6 +167,9 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
         0
     );
     assert!(tls::validate(&route).is_ok());
+    assert!(!fs::read_to_string(&route.settings.tls_cert)
+        .unwrap()
+        .contains("PRIVATE KEY"));
     let mut other = status();
     other["Self"]["TailscaleIPs"] = json!(["100.81.80.47"]);
     fs::write(root.join("status"), other.to_string()).unwrap();
@@ -201,4 +209,29 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
     assert!(!dir.join(before).exists());
     assert!(matches!(predecessor(&dir, &route), Predecessor::Issued(_)));
     assert!(tls::validate(&route).is_ok());
+}
+
+#[tokio::test]
+async fn a_first_certificate_may_take_longer_than_a_signed_request() {
+    // Tailscale waits up to 30 seconds for a new DNS record to spread. The
+    // approval that started it lasts just as long.
+    assert!(CERT_DEADLINE >= Duration::from_secs(120));
+    let root = crate::test_support::private_tempdir();
+    let stall = cli(root.path(), "exec sleep 10");
+    let limit = Duration::from_millis(200);
+    assert_eq!(
+        run(&stall, &["cert"], limit).await.map(|_| ()),
+        Err("tailscale_timeout")
+    );
+}
+
+#[test]
+fn incomplete_certificate_output_is_refused() {
+    let root = crate::test_support::private_tempdir();
+    certificate(root.path(), HOST);
+    let cert = fs::read(root.path().join("cert")).unwrap();
+    for output in [&b""[..], b"\xff", &cert] {
+        assert!(write_pair(root.path(), output).is_err());
+        assert!(!root.path().join("key.pem").exists());
+    }
 }

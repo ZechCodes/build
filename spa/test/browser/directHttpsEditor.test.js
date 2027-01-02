@@ -264,6 +264,8 @@ it.each(layouts)("offers published addresses and shows setup failures at %s px i
       ["tailscale_permission", /needs permission/],
       ["tailscale_off", /Open Tailscale/],
       ["tailscale_failed", /get the Tailscale details/],
+      ["tailscale_pending", /still getting the Tailscale certificate/],
+      ["tailscale_timeout", /took too long/],
       ["tailscale_changed", /Tailscale address changed/],
     ]) {
       await page.evaluate((reason) => {

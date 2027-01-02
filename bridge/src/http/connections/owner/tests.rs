@@ -1,7 +1,7 @@
 use super::*;
 use crate::http::connections::tailscale::{directory, Offer};
 
-fn manual(root: &Path) -> (Connections, Offer) {
+pub(super) fn manual(root: &Path) -> (Connections, Offer) {
     let mut state = Connections::initialize(root, |_| None).unwrap();
     let offer = Offer {
         origin: "https://desk.tail1234.ts.net:9443".into(),

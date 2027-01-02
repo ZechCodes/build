@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+mod issuance;
 #[cfg(test)]
 mod tests;
 
@@ -357,7 +358,10 @@ pub(in crate::http) async fn list(root: PathBuf, request: Value) -> Result<Value
     if !matches!(parse(request), Ok(Request::List {})) {
         return Err(());
     }
-    let discovered = super::tailscale::discover().await;
+    let discovered = match issuance::progress(&root) {
+        Some(reason) => Err(reason),
+        None => tailscale::discover().await,
+    };
     tokio::task::spawn_blocking(move || {
         let state = Connections::load(&root).map_err(|_| ())?;
         let mut result = snapshot(&root, &state);
@@ -394,63 +398,18 @@ pub(in crate::http) async fn provision(
     else {
         return Err(());
     };
-    let requested = tailscale::Offer { origin, bind };
-    let path = root.clone();
-    let Some((mut state, requested, target)) = tokio::task::spawn_blocking(move || {
-        let state = current(&path, revision).ok()?;
-        let target = target(&path, &state, &requested)?;
-        (target.renew_id(&state) == renew_id.as_deref()).then_some((state, requested, target))
+    let session = opening.clone();
+    let approved = tokio::task::spawn_blocking(move || {
+        let offer = Offer { origin, bind };
+        issuance::Approved::check(root, opening, revision, offer, renew_id.as_deref())
     })
     .await
-    .map_err(|_| ())?
-    else {
-        return Ok(json!({"reason":"changed"}));
-    };
-    if !opening.is_open() {
+    .map_err(|_| ())?;
+    if !session.is_open() {
         return Err(());
     }
-    let offer = match tailscale::discover().await {
-        Ok(offer) if offer == requested => offer,
-        Ok(_) => return Ok(json!({"reason":"tailscale_changed"})),
-        Err(reason) => return Ok(json!({"reason":reason})),
-    };
-    if !opening.is_open() {
-        return Err(());
-    }
-    let id = uuid::Uuid::new_v4().to_string();
-    let (tls_cert, tls_key) = match tailscale::issue(&root, &offer, &id).await {
-        Ok(pair) => pair,
-        Err(reason) => return Ok(json!({"reason":reason})),
-    };
-    tokio::task::spawn_blocking(move || {
-        let directory = tailscale::directory(&root, &offer, &id);
-        target.install(
-            &mut state,
-            Profile {
-                id,
-                label: "Tailscale".into(),
-                bind: offer.bind,
-                tls_cert,
-                tls_key,
-                ca: None,
-            },
-        );
-        // A new profile still needs a separate approved add/edit. Renewal
-        // only changes the credentials of the explicitly selected route.
-        if !opening.is_open() || state.commit(&root).is_err() {
-            // A durability error after rename can leave a committed profile.
-            if Connections::load(&root).is_ok_and(|s| {
-                !s.profiles
-                    .iter()
-                    .any(|p| p.tls_cert.starts_with(&directory))
-            }) {
-                let _ = std::fs::remove_dir_all(directory);
-            }
-            return Ok(json!({"reason":"changed"}));
-        }
-        state.revision += 1;
-        Ok(snapshot(&root, &state))
+    Ok(match approved {
+        Some(approved) => issuance::request(approved).await,
+        None => json!({"reason":"changed"}),
     })
-    .await
-    .map_err(|_| ())?
 }

@@ -11970,6 +11970,17 @@ signed `tailscale` request binds the origin, bind, revision and explicit
 client tests and then adds or edits the address with a fresh sealed owner
 authorization at each step. Provisioning alone starts no listener.
 
+A first certificate can take longer than the signed approval lasts, since
+Tailscale waits for a DNS record before the authority checks it. The bridge
+allows three minutes and runs one request at a time. If there’s no result
+within 12 seconds, it replies `{"reason":"tailscale_pending"}` and keeps
+working. The app then reads the inventory every five seconds, each time
+with a fresh approval. `tailscale.reason` stays `tailscale_pending` until the
+request ends. The next listing reports a failure once. Ending the session
+that approved the request, or restarting the bridge, stops the request and
+saves nothing. The CLI returns the certificate and key over a pipe because
+the sandboxed Mac app can’t write to the bridge’s folder.
+
 For a matching manually configured address, the offer includes its
 `renew_id`. The owner can sign that ID to switch an enabled, directly
 terminated route to automatic renewal. The bridge verifies the same

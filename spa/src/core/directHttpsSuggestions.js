@@ -27,6 +27,8 @@ const problems = new Map([
   ["tailscale_https", "In the Tailscale admin console, open DNS. Turn on MagicDNS and choose Enable HTTPS under HTTPS Certificates."],
   ["tailscale_permission", "The bridge needs permission to request Tailscale certificates. On Linux, ask an administrator to set TS_PERMIT_CERT_UID to the bridge user’s numeric ID for tailscaled and restart tailscaled. On Mac, run Tailscale and the bridge as the same user."],
   ["tailscale_failed", "The bridge couldn’t get the Tailscale details. Check that Tailscale is running and up to date on the bridge computer."],
+  ["tailscale_pending", "The bridge is still getting the Tailscale certificate. This can take a few minutes. Try again soon to see the result."],
+  ["tailscale_timeout", "Tailscale took too long to get a certificate. Check the internet connection on the bridge computer, then try again."],
   ["tailscale_changed", "This computer’s Tailscale address changed. Check the new name before requesting a certificate."],
 ]);
 

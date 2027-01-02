@@ -87,3 +87,53 @@ test("a refused owner check is actionable and never submitted", async () => {
     expect(call).toHaveBeenCalledOnce();
   } finally { vi.unstubAllGlobals(); }
 });
+
+test("a slow certificate request is followed with fresh approvals until the bridge finishes", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({token:"token",challenge_id:"id"})));
+  const replies = (...list) => {
+    call.mockReset();
+    for (const sealed of list) call.mockResolvedValueOnce({nonce:"n"}).mockResolvedValueOnce({sealed});
+  };
+  const pending = {reason:"tailscale_pending"};
+  const waiting = {revision:1, tailscale:pending};
+  const request = {action:"tailscale", revision:1};
+  const run = async () => {
+    const result = directHttpsSetup("id", request);
+    await vi.runAllTimersAsync();
+    return result;
+  };
+  try {
+    const finished = {revision:2, tailscale:{origin:"https://desk.example:9443"}};
+    replies(pending, waiting, finished);
+    expect(await run()).toBe(finished);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    replies(pending, {revision:1, tailscale:{reason:"tailscale_permission"}});
+    expect(await run()).toEqual({reason:"tailscale_permission"});
+
+    // A failure on the first answer needs no follow-up.
+    replies({reason:"tailscale_https"});
+    expect(await run()).toEqual({reason:"tailscale_https"});
+    expect(call).toHaveBeenCalledTimes(2);
+
+    // Stop asking eventually. The bridge may still finish on its own.
+    replies(pending, ...Array(100).fill(waiting));
+    expect(await run()).toEqual(pending);
+    expect(call.mock.calls.length).toBeLessThan(100);
+
+    // Closing the editor stops asking at once.
+    replies(pending, ...Array(100).fill(waiting));
+    const controller = new AbortController();
+    const closed = directHttpsSetup("id", request, {signal:controller.signal});
+    const stopped = expect(closed).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1000);
+    controller.abort();
+    await vi.runAllTimersAsync();
+    await stopped;
+    expect(call).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

@@ -18,7 +18,24 @@ function needsBrowserCheck(request, reply) {
   return request.action === "test" && request.diagnostics === true && reply.ok === true;
 }
 
+const pendingReason = "tailscale_pending";
+
+// A first certificate can outlast one approval. The bridge keeps working on
+// it, so read the inventory with fresh approvals until it reports a result.
 export async function directHttpsSetup(deviceId, request, { signal } = {}) {
+  let reply = await exchange(deviceId, request, { signal });
+  if (request.action !== "tailscale" || reply.reason !== pendingReason) return reply;
+  const deadline = performance.now() + 200000;
+  while (performance.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    reply = await exchange(deviceId, { action: "list" }, { signal });
+    const reason = reply.tailscale?.reason;
+    if (reason !== pendingReason) return reason ? { reason } : reply;
+  }
+  return { reason: pendingReason };
+}
+
+async function exchange(deviceId, request, { signal }) {
   const epoch = App.accountEpoch;
   const row = () => App.devices.find(d => d.id === deviceId && d.approved !== false);
   const { pairing_generation: generation, transport_public_key_b64: transportKey } = row() || {};

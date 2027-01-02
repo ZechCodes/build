@@ -380,6 +380,14 @@ fn assert_missing_source_deletion(app: &mut AppState, project: String, task: Str
     );
 }
 
+/// The event names the changed resource and carries none of its contents.
+fn assert_link_only(event: &serde_json::Value, carried: &serde_json::Value) {
+    assert_eq!(event["resource"], carried["resource"]);
+    for field in ["data", "before", "after"] {
+        assert!(event.get(field).is_none(), "{field}: {event}");
+    }
+}
+
 #[test]
 fn application_event_batch_refuses_a_shared_snapshot_after_a_project_deletion_claim() {
     use crate::application_events::{
@@ -432,10 +440,7 @@ fn application_event_batch_refuses_a_shared_snapshot_after_a_project_deletion_cl
 
     let second = b.prepare(&note, &mut batch).unwrap();
     assert_eq!(second["subscription"], "b");
-    assert_eq!(second["resource"], first["resource"]);
-    assert!(second.get("data").is_none(), "{second}");
-    assert!(second.get("before").is_none(), "{second}");
-    assert!(second.get("after").is_none(), "{second}");
+    assert_link_only(&second, &first);
 
     let finished = app.apply_deferred_stage("project.delete", &params, job.unwrap().run());
     assert!(matches!(

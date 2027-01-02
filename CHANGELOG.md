@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [0.2.18] - 2027-01-02
 
-Wire 3.93.0.
+Wire 3.94.0.
 
 ### Before you update
 
@@ -81,6 +81,8 @@ Wire 3.93.0.
 - Choose **Suspend** in **Workspace settings** to see how much space
   you could free before confirming. You can suspend and resume a workspace
   manually even with automatic suspension off (#2196).
+- Rename an agent from its Inbox row or conversation menu, even after it
+  finishes. The agent keeps your choice until you clear the name (#949).
 - Pin agents and tasks above the Inbox groups on every client. Pins stay
   in the order you chose, even while snoozed or after completion (#948).
 

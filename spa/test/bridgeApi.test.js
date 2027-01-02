@@ -145,7 +145,7 @@ describe("adapter selection", () => {
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
-      agents: { createdBy: false, projectWorkers: false, projectWorkerSurfaces: false },
+      agents: { createdBy: false, projectWorkers: false, projectWorkerSurfaces: false, rename: false },
       alerts: { v1: false, snooze: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
@@ -595,6 +595,13 @@ it("requires both API 3.90 or later and the named setup capability", () => {
   expect(supports(["connections.setup"])).toBe(true);
   expect(supports(["connections.list"])).toBe(false);
   expect(supports([])).toBe(false);
+});
+
+it("offers Rename only with the 3.94 agent.rename capability", () => {
+  const supports = (api_version, capabilities) => v1.capabilitiesOf({ api_version, capabilities }).agents.rename;
+  expect(supports("3.93.0", ["agent.rename"])).toBe(false);
+  expect(supports("3.94.0", [])).toBe(false);
+  expect(supports("3.94.0", ["agent.rename"])).toBe(true);
 });
 
 it("requires both 3.92 and inbox.pin", () => {

@@ -2980,7 +2980,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.93.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.94.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.94.0 adds `agent.rename` for user-chosen agent names (#949). Its HTTPS
+  operation is optional for clients opening sessions on earlier bridges.
   3.93.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for
   older HTTP openings. The workspace row and bridge settings expose their
   respective suspension preferences as optional fields.
@@ -10066,6 +10068,20 @@ and rechecks membership/location and current capabilities at dispatch, including
 after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project Builders and rosters
+
+The Inbox action strip and the conversation menu open the same **Edit
+agent** dialog. They read `agent.rename` from the device's cached methods.
+Saving checks the current greeting and sends the roster owner, agent ID
+and normalized name. A reply updates the captured roster only if nothing
+else has written it meanwhile. A push updates the same cache, including
+on other clients. A rename leaves message dates, unread markers and
+the harness session alone.
+
+A user name overrides the previous automatic name on the agent record.
+It survives restart, reset and provider changes. The agent's `set_name`
+cannot replace it. Clearing it with an empty name allows self-naming again
+and restores the previous automatic name when available. Older records
+have no attribution, so saving an existing name also establishes ownership.
 
 A Project Builder is the pinned coordinator and uses its chosen name when
 present. Otherwise the bridge derives the full project name plus ` Builder` at read time

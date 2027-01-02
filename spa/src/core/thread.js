@@ -825,8 +825,8 @@ const speakingAt = (speakers, agentLabel, place, now) => ({
 
 /// The face of an agent that wrote in from elsewhere: its name's initial,
 /// squared off when it stands in the project.
-const senderAvatarHtml = (sender) =>
-  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
+const senderAvatarHtml = (sender, agent) =>
+  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender, agent) });
 
 /// What a conversation nobody has named is called, so the second half of a
 /// reference is always something a reader can aim at.
@@ -837,7 +837,10 @@ const UNTITLED_CONVERSATION = "Untitled conversation";
 /// tells them what that agent is on, and the name is the better answer to "who
 /// is this".
 function topicLabel(reference, agent) {
-  if (agentName(reference)) return agentName(reference);
+  // A roster can explicitly clear a name. Only an absent agent needs the
+  // sender or recipient snapshot captured with the message.
+  const name = agentName(agent || reference);
+  if (name) return name;
   if (agent?.project_role === "coordinator") return projectAgentName(reference.owner?.name, agent);
   return String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
 }
@@ -1033,7 +1036,7 @@ function arrivedMessageHtml(message, context, { written, actions, card }) {
   const cardId = `thread-arrival-${esc(key)}`;
   const long = !context.compact && bodyRunsLong(written);
   const open = !long || context.threadState.arrivalIsOpen(key);
-  const sender = `${senderAvatarHtml(message.from_agent)}
+  const sender = `${senderAvatarHtml(message.from_agent, context.agentModels[message.from_agent.id])}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>`;
   return `<article class="thread-message thread-comment from-agent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(sender, actions)}
@@ -1054,7 +1057,8 @@ const agentMessageSequenceAttribute = (message, { compact }) => compact ? "" : s
 function compactMessagePreview(message, { agentLabels, agentModels, place }) {
   const other = message.sent_to || message.from_agent;
   const direction = message.sent_to ? "To" : "From";
-  const name = agentName(other) || agentLabels[other.id] || topicLabel(other, agentModels[other.id]);
+  const agent = agentModels[other.id];
+  const name = agentName(agent || other) || agentLabels[other.id] || topicLabel(other, agent);
   const preview = message.body || message.attachments?.length
     ? replyExcerpt(firstLine(message.body), message.attachments, place, undefined, message.secrets)
     : secretSummary(message.secrets);

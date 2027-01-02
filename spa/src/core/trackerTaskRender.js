@@ -164,7 +164,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && mentionsSta
 const commentHeaderHtml = (row, context, opening = false) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${commentStampHtml(row, whenHtml(row))}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row, context)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
+    ${commentStampHtml(row, whenHtml(row), context)}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row, context)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as

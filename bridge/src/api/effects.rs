@@ -154,6 +154,7 @@ const WRITE_METHODS: &[&str] = &[
     "agent.choose",
     "agent.interrupt",
     "agent.remove",
+    "agent.rename",
     "agent.start",
     "alerts.answer",
     "alerts.clear",

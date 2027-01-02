@@ -4039,6 +4039,16 @@ describe("reading back past the top of a paged conversation", () => {
     ]);
   });
 
+  it("repaints previous speakers when only the cached name changes", async () => {
+    pagedConversation(false, true, [agent({ name: "Scout" })]);
+    await mount();
+    const author = () => railBody().querySelector(".thread-message.agent .chat-author").textContent;
+    expect(author()).toBe("Scout");
+    await writeRailRow(branchRow({ agents: [agent({ name: "Guide" })] }));
+    await waitForRailPaint(() => expect(author()).toBe("Guide"));
+    expect(callsTo("thread.page")).toEqual([]);
+  });
+
   // The head names the harness a reader knows the agent by, not the carrier
   // it happens to run on, and the face beside it is that harness's mark.
   it("heads the agent's words with its harness's name and mark", async () => {

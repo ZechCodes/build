@@ -1,0 +1,13 @@
+{
+  "method": "agent.rename",
+  "since": "3.94.0",
+  "params": { "entity_id": "run-7", "agent_id": "agent-2", "name": "Design review" },
+  "result": { "agent_id": "agent-2", "name": "Design review" },
+  "examples": [
+    {
+      "params": { "entity_id": "run-7", "agent_id": "agent-2", "name": "" },
+      "result": { "agent_id": "agent-2", "name": null }
+    }
+  ],
+  "errors": ["not_found", "invalid_params", "conflict", "busy", "project_archived", "internal"]
+}

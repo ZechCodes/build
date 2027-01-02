@@ -1,5 +1,6 @@
 {
   "legacy_client_optional": [
+    "agent_rename",
     "conversation_set_inbox_pin",
     "tasks_set_inbox_pin",
     "workspace_resume",

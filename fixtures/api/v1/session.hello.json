@@ -27,7 +27,7 @@
     "capabilities": ["inbox.pin"]
   },
   "result": {
-    "api_version": "3.93.0",
+    "api_version": "3.94.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -40,6 +40,7 @@
       "agent.interrupt",
       "agent.list",
       "agent.remove",
+      "agent.rename",
       "agent.start",
       "agents.createdBy",
       "agents.names",

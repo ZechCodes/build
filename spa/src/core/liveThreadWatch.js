@@ -1,4 +1,4 @@
-import { isProvisionalItem, latestItemSequence, mergeThreadItems, threadPageFloor } from "./thread.js";
+import { isDismissedPost, isProvisionalItem, latestItemSequence, mergeThreadItems, threadPageFloor } from "./thread.js";
 
 const RETRY_MS = 750;
 const CHANGE_PAGE_LIMIT = 8;
@@ -6,6 +6,7 @@ const cursor = (value) => typeof value === "string" && value.length > 0 && value
 const refused = (error) => [401, 403].includes(error?.httpStatus);
 
 class ResumeLegacy extends Error {}
+const needsLegacy = (error) => error instanceof ResumeLegacy || error?.httpStatus === 410 || error?.code === "invalid_cursor";
 
 export function followThreadEvents(options) {
   return new ThreadWatch(options);
@@ -30,8 +31,9 @@ class ThreadWatch {
   async install() {
     try {
       const target = { topic: "thread", thread_id: this.threadId, kinds: ["messages", "delivery"] };
-      const watch = await this.watch.request(this.route, "PUT", target, { ...this.binding, createOnly: true });
-      if (!this.stands()) { this.remove(); return false; }
+      this.registration = this.watch.request(this.route, "PUT", target, { ...this.binding, createOnly: true });
+      const watch = await this.registration;
+      if (!this.stands()) { void this.dispose(); return false; }
       if (!matchesResource(watch?.read, this.resource)) throw new Error("Unexpected thread resource");
       await this.start();
       return this.stands();
@@ -105,28 +107,33 @@ class ThreadWatch {
   }
 
   async pointBeforeWalk(epoch) {
-    const { value } = await this.current();
+    const { value, stamp } = await this.current();
     const saved = !epoch.revalidate && this.saved(value);
     if (saved) {
       epoch.baseline = saved.cursor;
       epoch.generation = saved.generation;
+      epoch.revalidate = saved.recheck === true;
       return;
     }
     const page = await this.get(epoch, "?limit=1");
     if (!cursor(page?.change_cursor)) throw new Error("Missing thread change cursor");
-    if (value?.v2Messages) {
-      epoch.revalidate = true;
-      await this.forget(epoch);
-    }
+    const baseline = { databaseId: this.watch.databaseId, resource: this.resource, cursor: page.change_cursor,
+      generation: Number(page.thread_generation_revision || 0), pending: true };
+    const stored = await this.write((held) => {
+      if (!this.stands(epoch) || (stamp === undefined && held?.v2Messages)) return null;
+      epoch.revalidate ||= recheckRetainedRows(held);
+      return { ...held, v2Messages: { ...baseline, recheck: epoch.revalidate } };
+    }, stamp);
+    if (!stored) throw new Error("Could not save the start of thread recovery");
     epoch.baseline = page.change_cursor;
-    epoch.generation = Number(page.thread_generation_revision || 0);
+    epoch.generation = baseline.generation;
   }
 
   forget(epoch) {
     return this.write((held) => {
       if (!this.stands(epoch) || !held?.v2Messages) return null;
-      const { v2Messages: _retired, ...window } = held;
-      return window;
+      const { cursor: _retired, ...view } = held.v2Messages;
+      return { ...held, v2Messages: { ...view, pending: true, recheck: true } };
     });
   }
 
@@ -178,12 +185,12 @@ class ThreadWatch {
   saved(held) {
     const view = held?.v2Messages;
     return view?.databaseId === this.watch.databaseId && view.resource === this.resource && cursor(view.cursor)
-      && held.thread_id === this.threadId && Number(held.thread_generation_revision || 0) === view.generation ? view : null;
+      && matchesGeneration(held, this.threadId, view.generation) ? view : null;
   }
 
   usable(held) {
     const saved = this.saved(held);
-    return saved && readyWindow(held, this.threadId, saved.generation);
+    return saved && !saved.pending && readyWindow(held, this.threadId, saved.generation);
   }
 
   async readPages(before, epoch) {
@@ -217,7 +224,7 @@ class ThreadWatch {
     if (!this.stands(epoch)) return;
     const status = error?.httpStatus;
     if (refused(error) || [404, 405, 501].includes(status)) { this.fail(error); return; }
-    if (error instanceof ResumeLegacy || status === 410) {
+    if (needsLegacy(error)) {
       void this.start(true, epoch.revalidate && !epoch.cursor);
       return;
     }
@@ -233,18 +240,16 @@ class ThreadWatch {
     this.dispose();
   }
 
-  remove() {
-    void this.watch.request(this.route, "DELETE", undefined, this.binding).catch(() => {});
-  }
-
   dispose() {
-    if (this.disposed) return;
+    if (this.disposed) return this.closed;
     this.disposed = true;
     this.epoch?.aborted.abort();
     clearTimeout(this.epoch?.timer);
     this.unlisten();
     this.unobserve();
-    this.remove();
+    this.closed = Promise.resolve(this.registration).catch(() => {})
+      .then(() => this.watch.request(this.route, "DELETE", undefined, this.binding)).catch(() => {});
+    return this.closed;
   }
 }
 
@@ -256,6 +261,9 @@ export function matchesResource(resource, expected) {
 
 const readyWindow = (held, threadId, generation) => held?.thread_id === threadId
   && Number(held.thread_generation_revision || 0) === generation && !held.catchingUpThrough && !held.repairThrough;
+const matchesGeneration = (held, threadId, generation) => !held.thread_id
+  || held.thread_id === threadId && Number(held.thread_generation_revision || 0) === generation;
+const recheckRetainedRows = (held) => Boolean(held?.v2Messages || held?.items?.some((item) => !isProvisionalItem(item)));
 
 const validChanges = (data) => Array.isArray(data?.items) && data.items.every(validMessage)
   && (data.removed === undefined || Array.isArray(data.removed) && data.removed.every((id) => typeof id === "string"));
@@ -272,11 +280,13 @@ function patchThread(held, data) {
   const first = previous.find((item) => !isProvisionalItem(item));
   const floor = first ? threadPageFloor([first], held.activityDigests) : 0;
   const existing = new Map(previous.filter((item) => !isProvisionalItem(item)).map((item) => [item.data?.id, item]));
+  const dismissed = new Set(previous.filter(isDismissedPost).map(({ data: item }) => item.id));
   const removed = new Set(data.removed || []);
-  const updates = data.items.filter((item) => !removed.has(item.id) && Number(item.position) >= floor);
+  // A versioned v1 dismissal must still win over an older page on the wire.
+  if ([...removed].some((id) => existing.has(id) && !dismissed.has(id))) return null;
+  const updates = data.items.filter((item) => !removed.has(item.id) && !dismissed.has(item.id) && Number(item.position) >= floor);
   if (updates.some((item) => Number(item.position) <= held.deliveredSequence && !existing.has(item.id))) return null;
-  const kept = previous.filter((item) => isProvisionalItem(item) || !removed.has(item.data?.id));
-  return { ...held, items: mergeThreadItems(kept, updates.map((item) => liveMessage(item, existing.get(item.id)))) };
+  return { ...held, items: mergeThreadItems(previous, updates.map((item) => liveMessage(item, existing.get(item.id)))) };
 }
 
 function liveMessage(item, previous) {

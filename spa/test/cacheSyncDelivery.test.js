@@ -227,7 +227,11 @@ it.each([2240, 87, 6103])("keeps the v1 window through shuffled event takeovers 
     expect(history.every(({ position }) => position <= 12 || position > readPosition || observed.has(position))).toBe(true);
   };
   const reply = () => { const row = { position: ++head, version: head, body: `Reply ${head}` }; history.push(row); return row; };
-  const waitForCursor = () => vi.waitFor(async () => expect((await current()).v2Messages?.cursor).toBe(expected()), { timeout: 3000 });
+  const waitForCursor = () => vi.waitFor(async () => {
+    const held = (await current()).v2Messages;
+    expect(held?.cursor).toBe(expected());
+    expect(held.pending).toBeUndefined();
+  }, { timeout: 3000 });
   const operations = [
     async () => { const prior = (await current()).v2Messages.cursor; const item = reply();
       await changed({ before: prior, after: expected(), data: { items: [wire(item)] } }); },
@@ -259,6 +263,78 @@ it.each([2240, 87, 6103])("keeps the v1 window through shuffled event takeovers 
     stop();
   }
 }, 30_000);
+
+it("keeps one watch pair across settled passes and follows the next chat before another pass", async () => {
+  lazyReads = true;
+  const deviceId = "dev-1";
+  const context = contexts.get(deviceId);
+  const live = new Map();
+  const recent = [];
+  const closing = new Set();
+  let maxActive = 0;
+  const opening = {};
+  const identity = (agentId) => ({ deviceId, entityId: "run-1", agentId, conversationId: agentId, threadId: `thread-${agentId}` });
+  Object.assign(context.session, {
+    bridgeEpoch: { current: () => ({ opening }) },
+    onPush: () => () => {},
+    onClose(fn) { closing.add(fn); return () => closing.delete(fn); },
+    watchStream: { binding: "b", databaseId: "db", carriedData: true, async request(path, method, body) {
+      if (method === "PUT") {
+        const target = body.thread_id || body.agent_id;
+        recent.push([method, target]);
+        live.set(path, target);
+        maxActive = Math.max(maxActive, live.size);
+        return { read: body.thread_id ? `/v2/threads/${body.thread_id}/messages` : `/v2/agents/${body.agent_id}` };
+      }
+      if (method === "DELETE") {
+        await Promise.resolve();
+        recent.push([method, live.get(path)]);
+        live.delete(path);
+        return null;
+      }
+      return { items: [], change_cursor: "c0", sync_cursor: "c0", thread_generation_revision: 1 };
+    } },
+  });
+  bridge.call = vi.fn(async (method, params) => {
+    if (method === "session.hello") return { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true };
+    if (method === "thread.page") return { items: [], has_more: false, thread_last_sequence: 0,
+      thread_id: params.thread_id, thread_generation_revision: 1 };
+    return answer(method, params);
+  });
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  let stop = registerSyncThread(() => identity("a"));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  try {
+    const row = branchItem({ agents: ["a", "b"].map((agent) => ({ id: agent, thread_id: `thread-${agent}` })) });
+    await cache.writeCached({ deviceId, entityId: "run-1", kind: "row" }, row);
+    await boot([row]);
+    await vi.waitFor(() => expect([...live.values()].sort()).toEqual(["a", "thread-a"]));
+    await recoverySettled();
+    expect(sync.passInFlight(deviceId)).toBeNull();
+    stop();
+    stop = registerSyncThread(() => identity("b"));
+    await vi.waitFor(() => expect([...live.values()].sort()).toEqual(["b", "thread-b"]));
+    const firstB = recent.findIndex(([, target]) => target === "b" || target === "thread-b");
+    expect(recent.slice(0, firstB).filter(([method]) => method === "DELETE").map(([, target]) => target).sort())
+      .toEqual(["a", "thread-a"]);
+    for (let visit = 0; visit < 40; visit += 1) {
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await recoverySettled();
+      expect([...live.values()].sort()).toEqual(["b", "thread-b"]);
+    }
+    expect(recent.filter(([method]) => method === "PUT")).toHaveLength(4);
+    expect(maxActive).toBe(2);
+    for (const fn of [...closing]) fn();
+    await vi.waitFor(() => expect(live.size).toBe(0));
+  } finally {
+    hidden.mockRestore();
+    stop();
+  }
+}, 120_000);
 
 describe("a flush arriving at the real subscriptions", () => {
   it.each(["webrtc", "http"])("delivers every routed source's terminal pushes and keeps the mounted thread live over %s", async (transport) => {

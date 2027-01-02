@@ -4,6 +4,7 @@ import { deleteCached, readCached, writeCached } from "../src/core/localCache.js
 import { followProjectedView } from "../src/core/liveProjectedView.js";
 import { createThreadCache, threadHtml } from "../src/core/thread.js";
 import { syncThreadWindow } from "../src/core/threadSync.js";
+import { cacheDismissedPost } from "../src/core/conversationCache.js";
 
 const address = { deviceId: "thread-watch", entityId: "owner", kind: "thread", sub: "a" };
 const resource = "/v2/threads/a/messages";
@@ -64,7 +65,7 @@ function open(model, { unreadAfter, request = (path) => model.get(path), call = 
   };
 }
 
-it("takes its baseline before the unread walk, keeps an early link-only edit, and retries a refused cursor save", async () => {
+it.each([false, true])("keeps the pre-walk edit after a refused first save with restart %s", async (restart) => {
   const model = source(1, 226);
   const next = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -81,7 +82,7 @@ it("takes its baseline before the unread walk, keeps an early link-only edit, an
     }
     return put.call(this, record, key);
   });
-  const active = open(model, { unreadAfter: 12, call });
+  let active = open(model, { unreadAfter: 12, call });
   try {
     await next.promise;
     expect(active.http.mock.calls.map(([path]) => path)).toEqual([
@@ -91,11 +92,16 @@ it("takes its baseline before the unread walk, keeps an early link-only edit, an
     model.edit(13, "Edited while v1 was paging");
     const notify = active.change();
     expect((await read()).items[0].data.body).toBe("Reply 13");
-    expect((await read()).v2Messages).toBeUndefined();
+    expect((await read()).v2Messages).toMatchObject({ cursor: "c226", pending: true });
     release.resolve();
     expect(await active.view.ready).toBe(true);
     await notify;
     expect(refused).toBe(true);
+    if (restart) {
+      active.view.dispose();
+      active = open(model, { unreadAfter: 12, call });
+      await active.view.ready;
+    }
     await vi.waitFor(async () => {
       const held = await read();
       expect(held.v2Messages.cursor).toBe("c227");
@@ -104,10 +110,66 @@ it("takes its baseline before the unread walk, keeps an early link-only edit, an
       expect(held.items.map(({ data }) => data.sequence)).toEqual(messages(13, 226).map(({ position }) => Number(position)));
     }, { timeout: 2500 });
     expect(active.http.mock.calls.filter(([path]) => path.includes("changed_since")).map(([path]) => path))
-      .toEqual([resource + "?changed_since=c226", resource + "?changed_since=c226"]);
+      .toEqual(Array.from({ length: restart ? 1 : 2 }, () => resource + "?changed_since=c226"));
   } finally {
     release.resolve();
     fault.mockRestore();
+    await active.dispose();
+  }
+});
+
+it("revalidates the displayed rows after the app stops during a 410 hand-back", async () => {
+  const model = source(1, 226);
+  const startBaseline = Promise.withResolvers();
+  const heldBaseline = Promise.withResolvers();
+  await writeCached(address, { ...thread, items: model.items.map(legacy), deliveredSequence: 226, v2Messages: saved("c226") });
+  const old = open(model, { request(path) {
+    if (path.endsWith("changed_since=c226")) throw Object.assign(new Error("Expired"), { httpStatus: 410 });
+    if (path.endsWith("limit=1")) { startBaseline.resolve(); return heldBaseline.promise; }
+    return model.get(path);
+  } });
+  let reopened;
+  try {
+    await startBaseline.promise;
+    old.view.dispose();
+    expect((await read()).v2Messages).toMatchObject({ recheck: true });
+    model.edit(13, "Edited before the app reopened");
+    reopened = open(model);
+    expect(await reopened.view.ready).toBe(true);
+    expect((await read()).items[12].data.body).toBe("Edited before the app reopened");
+    expect((await read()).v2Messages).toEqual(saved("c227"));
+  } finally {
+    heldBaseline.resolve(model.get(resource));
+    if (reopened) await reopened.dispose();
+    else await old.dispose();
+  }
+});
+
+it("keeps a v1 dismissal after its v2 removal and a delayed v1 page", async () => {
+  const model = source(1, 41);
+  const failed = { type: "message", data: { ...legacy(model.items[40]).data, role: "user", delivery_status: "failed" } };
+  const marker = { ...failed, data: { ...failed.data, delivery_status: "dismissed", updated_sequence: 42 } };
+  const page = { ...thread, items: [failed], has_more: false, thread_last_sequence: 41 };
+  const started = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  await writeCached(address, { ...thread, items: model.items.slice(0, 40).map(legacy), deliveredSequence: 40 });
+  const oldPage = syncThreadWindow({ ...address, agentId: "a", threadId: "a", call: async () => {
+    started.resolve();
+    return delayed.promise;
+  } });
+  await started.promise;
+  const active = open(model, { call: async (_method, { after_sequence: after }) => after === 40 ? page : model.range(after, 50) });
+  try {
+    expect(await active.view.ready).toBe(true);
+    expect(await cacheDismissedPost(address, marker)).toBe(true);
+    await active.change({ before: "c41", after: "c42", data: { items: [], removed: ["m41"] } });
+    delayed.resolve(page);
+    await oldPage;
+    const held = await read();
+    expect(held.items.filter(({ data }) => data.id === "m41")).toEqual([marker]);
+    expect(held.v2Messages.cursor).toBe("c42");
+  } finally {
+    delayed.resolve(page);
     await active.dispose();
   }
 });
@@ -151,7 +213,7 @@ it("loads the v1 window when the first cursor request is temporarily unavailable
     expect(await active.view.ready).toBe(true);
     expect((await read()).items).toHaveLength(40);
     expect((await read()).v2Messages).toBeUndefined();
-    await vi.waitFor(async () => expect((await read()).v2Messages?.cursor).toBe("c40"), { timeout: 2500 });
+    await vi.waitFor(async () => expect((await read()).v2Messages).toEqual(saved("c40")), { timeout: 2500 });
   } finally {
     await active.dispose();
   }
@@ -177,14 +239,17 @@ it.each([60, 3600])("recovers older edits from the saved cursor after %i seconds
   }
 });
 
-it.each(["expired cursor", "changed database"])("uses v1 to revalidate retained rows after a %s", async (kind) => {
+it.each(["expired cursor", "invalid cursor", "changed database"])("uses v1 to revalidate retained rows after a %s", async (kind) => {
   const model = source(1, 226);
   await writeCached(address, { ...thread, items: model.items.map(legacy), deliveredSequence: 226,
     v2Messages: saved("c226", kind === "changed database" ? "previous-db" : "db") });
   model.edit(13, "Edited before the fresh baseline");
   const active = open(model, {
     request(path) {
-      if (path.endsWith("changed_since=c226")) throw Object.assign(new Error("Expired"), { httpStatus: 410 });
+      if (path.endsWith("changed_since=c226")) {
+        throw Object.assign(new Error("Cursor unavailable"), kind === "invalid cursor"
+          ? { httpStatus: 400, code: "invalid_cursor" } : { httpStatus: 410 });
+      }
       return model.get(path);
     },
   });
@@ -215,7 +280,7 @@ it("hands a long change backlog back to v1 without saving a partial cursor", asy
   } });
   try {
     await active.view.ready;
-    await vi.waitFor(async () => expect((await read()).v2Messages?.cursor).toBe("c56"));
+    await vi.waitFor(async () => expect((await read()).v2Messages).toEqual(saved("c56")));
     expect(replayed).toBe(8);
     expect((await read()).items[0].data.body).toBe("Revalidated by v1");
   } finally {
@@ -238,8 +303,8 @@ it("refuses the first v2 save if a v1 page replaced the window during changed_si
     await writeCached(address, { ...window, items: window.items.slice(10), olderItemsRemain: true });
     response.resolve({ ...thread, items: [wire(1, "From the replaced window", 51)], change_cursor: "stale-first" });
     await active.view.ready;
-    expect((await read()).v2Messages).toBeUndefined();
-    await vi.waitFor(async () => expect((await read()).v2Messages?.cursor).toBe("c50"), { timeout: 2500 });
+    expect((await read()).v2Messages).toMatchObject({ cursor: "c50", pending: true });
+    await vi.waitFor(async () => expect((await read()).v2Messages).toEqual(saved("c50")), { timeout: 2500 });
     expect((await read()).items[0].data.sequence).toBe(11);
   } finally {
     response.resolve(model.get(resource));
@@ -264,7 +329,7 @@ it("drops a delayed v2 read after the same thread hands back to v1", async () =>
     model.reply("Saved by v1 during the hand-back");
     const { v2Messages: _retired, ...window } = await read();
     await writeCached(address, { ...window, catchingUpThrough: 81 });
-    await vi.waitFor(async () => expect((await read()).v2Messages?.cursor).toBe("c81"), { timeout: 2500 });
+    await vi.waitFor(async () => expect((await read()).v2Messages).toEqual(saved("c81")), { timeout: 2500 });
     late.resolve({ ...thread, items: [wire(5, "Late old takeover", 82)], change_cursor: "stale-late" });
     await outstanding;
     const held = await read();

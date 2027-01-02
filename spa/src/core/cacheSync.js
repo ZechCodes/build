@@ -199,6 +199,8 @@ const syncedSessions = new Map(); // deviceId → the session its last pass ran 
 // short pass that finishes before their replies return.
 const warmWindows = new WeakMap();
 const passes = new Map(); // deviceId → the pass running on it, so triggers never stack
+const liveChatOwners = new Map();
+const liveChatClosures = new WeakMap();
 const connectionPassRequests = new Map();
 const connectionSyncListeners = new Set();
 const connectionPeriods = new Map();
@@ -386,6 +388,7 @@ function threadReadIsVisible(context, scope) {
 
 function wakeThreadReads() {
   for (const deviceId of subscriptions.keys()) followVisibleThread(deviceId);
+  if (holdingLock) for (const { deviceId } of liveContexts()) followLiveChat(deviceId);
   for (const queues of pushQueues.values()) queues.scope.wake();
   for (const pass of passes.values()) {
     pass.visibleChat?.follow();
@@ -621,6 +624,7 @@ function diagnosticStage(turn, name) {
 async function prepareReads(context, turn, reason) {
   const { deviceId } = context;
   diagnosticStage(turn, "subscriptions");
+  followLiveChat(deviceId);
   const early = lazyViewReadsEnabled(deviceId) && (turn.connection || reason === "visibility");
   if (early) {
     turn.visibleChat = startVisibleChat(context);
@@ -1917,22 +1921,48 @@ function followVisibleThread(deviceId) {
 const recoverScopes = (deviceId, reason) =>
   reason === "visibility" ? wakeScopedSync(deviceId) : captureScopedSync(deviceId);
 
+function followLiveChat(deviceId) {
+  const previous = liveChatOwners.get(deviceId);
+  if (previous?.owns()) { previous.follow(); return; }
+  previous?.dispose();
+  liveChatOwners.delete(deviceId);
+  const context = syncContext(contextFor(deviceId));
+  if (context?.active() && context.session.watchStream?.carriedData && lazyViewReadsEnabled(deviceId)) {
+    liveChatOwners.set(deviceId, startVisibleChat(context, true));
+  }
+}
+
 // Start before subscription settlement. A subscription ACK still owns its
 // independent gap repair. Changing visits releases the wait on the old page
 // without granting its late answer permission to write.
-function startVisibleChat(context) {
+function startVisibleChat(context, application = false) {
   const { deviceId } = context;
   const opening = context.session.bridgeEpoch?.current()?.opening;
-  let current;
-  function follow(refresh = false) {
-    if ((!refresh && current?.active()) || !context.active()) return;
+  let current, stop;
+  let disposed = false;
+  let closing = liveChatClosures.get(context.session) || Promise.resolve();
+  const owns = () => !disposed && context.active() && context.session.bridgeEpoch?.current()?.opening === opening;
+  function retire() {
     const previous = current;
-    previous?.release();
     current = null;
+    previous?.release();
+    if (application && previous) {
+      closing = Promise.all([closing, previous.live?.dispose()]).then(() => {});
+      liveChatClosures.set(context.session, closing);
+    }
+  }
+  function dispose() {
+    disposed = true;
+    stop?.();
+    retire();
+  }
+  function follow(refresh = false) {
+    if ((!refresh && current?.active()) || !owns()) return;
+    retire();
     const captured = captureVisibleSyncThread(deviceId);
-    if (!captured) return retireVisibleChat(previous);
+    if (!captured) return;
     const { entityId, agentId, conversationId, threadId } = captured.identity;
-    const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
+    const active = () => owns() && captured.active();
     const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
     const read = ({ revalidate = false, active: takeover = active } = {}) =>
       syncThread({ ...context, active: () => active() && takeover(), revalidateThread: revalidate }, entityId, agent, "foreground").catch(() => false);
@@ -1940,27 +1970,28 @@ function startVisibleChat(context) {
       acknowledgeThreadCoverage(context.session);
       return read(options);
     };
-    const live = liveVisibleThread(context, entityId, agent, active, bootstrap);
-    retireVisibleChat(previous, live);
-    const page = live ? live.ready.then((ok) => ok || (active() && read())) : read();
     let release;
     const retired = new Promise((resolve) => { release = resolve; });
+    const visit = { active, entityId, agent, release, pending: true };
+    const page = application ? closing.then(async () => {
+      if (!active() || current !== visit) return false;
+      visit.live = liveVisibleThread(context, entityId, agent, active, bootstrap);
+      return await visit.live?.ready || (active() && read());
+    }) : liveChatOwners.get(deviceId)?.pendingPage(entityId, agent) || read();
     trackVisibleRead(context.adapter, Promise.race([page, retired]));
-    current = { active, entityId, agent, page, release, dispose: () => live?.dispose() };
+    visit.page = page.finally(() => { visit.pending = false; });
+    current = visit;
   }
   async function thread(reader, entity, agent, priority) {
     const visit = current;
     if (visit && matchesVisit(visit, entity, agent) && await visit.page && visit.active()) return;
     return syncThread(reader, entity, agent, priority);
   }
+  if (application) stop = context.session.onClose?.(dispose);
   follow();
-  return { follow, readers: { ...workspaceReaders, thread } };
-}
-
-function retireVisibleChat(previous, replacement) {
-  if (!previous) return;
-  if (replacement) void replacement.ready.then(previous.dispose);
-  else previous.dispose();
+  const pendingPage = (entityId, agent) => current?.active() && current.pending && matchesVisit(current, entityId, agent)
+    ? current.page : null;
+  return { owns, dispose, follow, pendingPage, readers: { ...workspaceReaders, thread } };
 }
 
 function liveVisibleThread(context, entityId, agent, active, bootstrap) {
@@ -1977,7 +2008,7 @@ function liveVisibleThread(context, entityId, agent, active, bootstrap) {
     },
     apply: (held, data) => held && { ...held, agents: patchViewItems(Array.isArray(held.agents) ? held.agents : [], data.items, data.removed || []) },
   });
-  return { ready: live.ready, dispose() { live.dispose(); status?.dispose(); } };
+  return { ready: live.ready, dispose: () => Promise.all([live.dispose(), status?.dispose()]) };
 }
 
 function matchesVisit({ entityId, agent }, entity, next) {
@@ -3078,6 +3109,10 @@ function takeLock(scopedEligible = false) {
  *  announced nothing, so it is read whatever the last one said. */
 function considerDevices() {
   if (!holdingLock) return;
+  for (const [deviceId, owner] of liveChatOwners) if (!owner.owns()) {
+    owner.dispose();
+    liveChatOwners.delete(deviceId);
+  }
   for (const context of liveContexts()) {
     if (syncedSessions.get(context.deviceId) === context.session) continue;
     syncedSessions.set(context.deviceId, context.session);
@@ -3169,6 +3204,8 @@ export function stopCacheSync() {
   if (stopLandingWatch) stopLandingWatch();
   stopLandingWatch = null;
   disposeCacheWatches();
+  for (const owner of liveChatOwners.values()) owner.dispose();
+  liveChatOwners.clear();
   for (const held of subscriptions.values()) disposeDeviceSubscription(held);
   subscriptions.clear();
   for (const queues of pushQueues.values()) { queues.body.clear(); queues.background.clear(); queues.catchups.clear(); }

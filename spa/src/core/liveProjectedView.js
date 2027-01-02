@@ -20,7 +20,7 @@ export function followProjectedView({ session, address, active, definition, appl
         ? mergeCachedAtomically(address, merge) : mergeCachedIfUnwritten(address, stamp, merge),
     });
   const stop = session.onClose?.(() => live.dispose());
-  return { ready: live.ready, active: () => live.stands(), dispose() { stop?.(); live.dispose(); } };
+  return { ready: live.ready, active: () => live.stands(), dispose() { stop?.(); return live.dispose(); } };
 }
 
 function followReadView({ session, watch, address, active, definition, apply, onFailure, clear }) {
@@ -29,15 +29,17 @@ function followReadView({ session, watch, address, active, definition, apply, on
   const route = `/v2/subscriptions/${id}`;
   const binding = { binding: watch.binding };
   const abort = new AbortController();
+  let registration, closed;
   const stands = () => !abort.signal.aborted && active();
   const stored = (held) => held?.[field]?.databaseId === watch.databaseId && held[field].resource === resource ? held[field].cursor : null;
   const current = async () => (await readCached(address))?.value;
-  const remove = () => { void watch.request(route, "DELETE", undefined, binding).catch(() => {}); };
   const dispose = () => {
-    if (abort.signal.aborted) return;
+    if (abort.signal.aborted) return closed;
     abort.abort();
     stop();
-    remove();
+    closed = Promise.resolve(registration).catch(() => {})
+      .then(() => watch.request(route, "DELETE", undefined, binding)).catch(() => {});
+    return closed;
   };
   const fail = (error) => {
     if (stands()) {
@@ -63,8 +65,9 @@ function followReadView({ session, watch, address, active, definition, apply, on
   }
   async function start() {
     try {
-      const response = await watch.request(route, "PUT", target, { ...binding, createOnly: true });
-      if (!stands()) { remove(); return false; }
+      registration = watch.request(route, "PUT", target, { ...binding, createOnly: true });
+      const response = await registration;
+      if (!stands()) { void dispose(); return false; }
       if (!matchesResource(response?.read, resource)) throw new Error("Unexpected application resource");
       await recover();
       return stands();

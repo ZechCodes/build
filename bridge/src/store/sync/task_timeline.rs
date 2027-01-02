@@ -1,4 +1,7 @@
 //! Bounded timeline windows and authenticated task-specific older-page cursors.
+
+#[path = "task_history_v2.rs"]
+mod v2;
 use super::schema;
 use crate::store::secrets::TaskSecretDescriptors;
 use crate::store::{ReadTransaction, Store, StoreError};
@@ -6,7 +9,7 @@ use crate::tracker::TimelineEntry;
 use aws_lc_rs::hmac;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
 pub const TASK_TIMELINE_DEFAULT_LIMIT: usize = 50;
@@ -51,6 +54,10 @@ fn invalid_cursor() -> StoreError {
 }
 
 fn encode(position: &Position, key: &[u8]) -> String {
+    sign_cursor(position, key)
+}
+
+fn sign_cursor(position: &impl Serialize, key: &[u8]) -> String {
     let bytes = serde_json::to_vec(position).expect("timeline cursor fields serialize");
     let signature = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), &bytes);
     format!(
@@ -61,19 +68,7 @@ fn encode(position: &Position, key: &[u8]) -> String {
 }
 
 fn decode(raw: &str, task: &str, incarnation: &str, key: &[u8]) -> Result<Position, StoreError> {
-    if raw.len() > CURSOR_BYTES {
-        return Err(invalid_cursor());
-    }
-    let (payload, signature) = raw.split_once('.').ok_or_else(invalid_cursor)?;
-    let bytes = URL_SAFE_NO_PAD
-        .decode(payload)
-        .map_err(|_| invalid_cursor())?;
-    let signature = URL_SAFE_NO_PAD
-        .decode(signature)
-        .map_err(|_| invalid_cursor())?;
-    hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, key), &bytes, &signature)
-        .map_err(|_| invalid_cursor())?;
-    let position: Position = serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())?;
+    let position: Position = signed_cursor(raw, key)?;
     if position.purpose != "task-timeline-v1"
         || position.incarnation != incarnation
         || position.task != task
@@ -86,7 +81,38 @@ fn decode(raw: &str, task: &str, incarnation: &str, key: &[u8]) -> Result<Positi
     Ok(position)
 }
 
+fn signed_cursor<T: DeserializeOwned>(raw: &str, key: &[u8]) -> Result<T, StoreError> {
+    if raw.len() > CURSOR_BYTES {
+        return Err(invalid_cursor());
+    }
+    let (payload, signature) = raw.split_once('.').ok_or_else(invalid_cursor)?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|_| invalid_cursor())?;
+    let signature = URL_SAFE_NO_PAD
+        .decode(signature)
+        .map_err(|_| invalid_cursor())?;
+    hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, key), &bytes, &signature)
+        .map_err(|_| invalid_cursor())?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())
+}
+
 type Row = (String, String, &'static str, usize, Option<String>);
+
+#[derive(Serialize, Deserialize)]
+struct HistoryKey {
+    at: String,
+    id: String,
+    kind: String,
+}
+
+struct PageProjection<'a> {
+    limit: usize,
+    incarnation: String,
+    secret_project: Option<&'a str>,
+    include_task_secrets: bool,
+    reverse: bool,
+}
 
 impl Store {
     pub(crate) fn timeline_page(
@@ -201,16 +227,54 @@ impl ReadTransaction<'_> {
         key: Vec<u8>,
         secret_project: Option<&str>,
     ) -> Result<TaskTimelinePage, StoreError> {
-        let mut rows = self.timeline_candidates(task, position.as_ref(), limit)?;
+        let rows = self.timeline_candidates(task, position.as_ref(), limit)?;
+        let cursor_incarnation = incarnation.clone();
+        self.project_timeline(
+            task,
+            rows,
+            PageProjection {
+                limit,
+                incarnation,
+                secret_project,
+                include_task_secrets: true,
+                reverse: true,
+            },
+            |last| {
+                encode(
+                    &Position {
+                        purpose: "task-timeline-v1".into(),
+                        incarnation: cursor_incarnation,
+                        task: task.into(),
+                        at: last.at,
+                        id: last.id,
+                        kind: last.kind,
+                        inclusive: false,
+                    },
+                    &key,
+                )
+            },
+        )
+    }
+
+    fn project_timeline(
+        &self,
+        task: &str,
+        mut rows: Vec<Row>,
+        view: PageProjection<'_>,
+        next: impl FnOnce(HistoryKey) -> String,
+    ) -> Result<TaskTimelinePage, StoreError> {
         let available = rows.len();
-        rows.truncate(limit);
+        rows.truncate(view.limit);
         let comments: Vec<_> = rows
             .iter()
             .filter(|row| row.2 == "comment")
             .map(|row| row.1.as_str())
             .collect();
-        let secrets = secret_project
-            .map(|project| self.task_secret_descriptors(project, task, true, &comments))
+        let secrets = view
+            .secret_project
+            .map(|project| {
+                self.task_secret_descriptors(project, task, view.include_task_secrets, &comments)
+            })
             .transpose()?;
         let mut alerts = self.alerts_carried(task, &comments)?;
         let mut readers = self.comment_readers(&comments)?;
@@ -245,20 +309,18 @@ impl ReadTransaction<'_> {
             }
             bytes += entry_bytes + beside_bytes + 1;
             timeline.push(entry);
-            last = Some(Position {
-                purpose: "task-timeline-v1".into(),
-                incarnation: incarnation.clone(),
-                task: task.into(),
+            last = Some(HistoryKey {
                 at,
                 id,
                 kind: kind.into(),
-                inclusive: false,
             });
         }
         let has_more = available > timeline.len();
         let next_cursor =
-            has_more.then(|| encode(&last.expect("a nonempty bounded row fits the page"), &key));
-        timeline.reverse();
+            has_more.then(|| next(last.expect("a nonempty bounded row fits the page")));
+        if view.reverse {
+            timeline.reverse();
+        }
         let included = |id: &str| timeline.iter().any(|entry| entry.ordering_key().1 == id);
         alerts.retain(|id, _| included(id));
         readers.retain(|id, _| included(id));
@@ -272,7 +334,7 @@ impl ReadTransaction<'_> {
             has_more,
             next_cursor,
             timeline_read_through,
-            timeline_incarnation: incarnation,
+            timeline_incarnation: view.incarnation,
             last_reviewed_snapshot_id,
         })
     }
@@ -305,7 +367,7 @@ impl ReadTransaction<'_> {
         }
     }
 
-    fn last_reviewed_snapshot(&self, task: &str) -> Result<Option<String>, StoreError> {
+    pub(crate) fn last_reviewed_snapshot(&self, task: &str) -> Result<Option<String>, StoreError> {
         let opinion: Option<Option<String>> = self.connection().prepare_cached("SELECT CASE WHEN length(CAST(json_extract(record,'$.opinion.snapshot_id') AS BLOB))<=256 THEN json_extract(record,'$.opinion.snapshot_id') END FROM tracker_comments WHERE task_id=?1 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.author.kind')='user' AND json_type(record,'$.opinion.snapshot_id')='text' ELSE 0 END ORDER BY created_at DESC,id DESC LIMIT 1")?.query_row([task],|row|row.get(0)).optional()?;
         match opinion {
             Some(Some(id)) => Ok(Some(id)),

@@ -413,6 +413,7 @@ export function createBridgeHttp({
       fail("unsupported_operation");
     const route = buildRoute(manifest, operationId, params);
     const extra = requestOptions(options);
+    if (route.ifNoneMatch) extra["If-None-Match"] = route.ifNoneMatch;
     if (route.dynamicModels) {
       const capabilities = handle.opening.greeting?.capabilities;
       if (!Array.isArray(capabilities) || !capabilities.includes("models.dynamicCatalog"))

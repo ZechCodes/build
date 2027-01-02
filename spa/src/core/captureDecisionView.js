@@ -1,3 +1,4 @@
+import { projectVisible } from "./spaceView.js";
 // The capture decision page's wiring: one capture, every way of deciding what
 // happens to it, and the cache record that keeps its answer current.
 //
@@ -17,7 +18,7 @@ import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { creationDevice, deviceFeedView } from "./deviceContexts.js";
 import { confirmAction, isConfirmOpen } from "./confirm.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { branchOptions } from "./compose.js";
 import { esc, messageOf } from "./text.js";
 import { deviceCall } from "./inboxDevices.js";
@@ -37,6 +38,16 @@ import {
   manualRouteParams,
 } from "./captureDecision.js";
 import "../styles/shell.css";
+
+function visibleCapture(capture, deviceId) {
+  if (!capture) return null;
+  const project = capture.routing?.project_id || capture.project_id;
+  if (project && !projectVisible(deviceId, project)) return null;
+  const question = capture.question;
+  if (!question?.options) return capture;
+  const options = question.options.filter(row => !row.project_id || projectVisible(deviceId, row.project_id));
+  return { ...capture, question: { ...question, options } };
+}
 
 const EDITABLE = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 
@@ -58,6 +69,7 @@ const deviceOfCapture = (feed, captureId) =>
  * the cadence), `dispose` stops it caring about anything that lands later.
  */
 export function mountCaptureDecision(host, captureId) {
+  const notifyError = spaceErrorNotice();
   let record = null; // the capture last read from the local cache
   let paintedFrom = null; // what the host currently stands on
   let disposed = false;
@@ -175,7 +187,7 @@ export function mountCaptureDecision(host, captureId) {
     const read = async () => {
       const held = await readCached(address);
       if (disposed || address !== cacheAddress) return;
-      record = held?.value || null;
+      record = visibleCapture(held?.value, captureDeviceId);
       if (record?.state === "routed") leaveForTheInbox();
       else if (record) drawFromPoll();
     };

@@ -1,3 +1,4 @@
+import { noticeInThisSpace } from "../spaceNotices.js";
 import { sharesDevices } from "./context.js";
 import { delivered, isNamed, namedAnswer } from "./delivery.js";
 import { watchLateChange } from "./lateChange.js";
@@ -120,6 +121,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     if (unasked) return unasked;
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
     if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
+    const showResult = noticeInThisSpace(report);
+    const showLate = noticeInThisSpace(reportLate);
     const held = revision();
     const current = () => lifetime.isCurrent() && (call.name === READS_SCREEN || revision() === held);
     const owned = { ...lifetime, current, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt,
@@ -134,8 +137,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const plan = await planNow();
     if (!current()) return refusal("stale");
     if (!plan?.execute && !plan?.confirm) return delivered(await refusalOf(plan, gate, owned.fit), mayTell);
-    const execute = (tell) => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned,
-      fit: tell ? tellingFit(tell, owned.fit) : owned.fit });
+    const execute = (tell) => executePlan({ call, gate, plan, planNow, initial, preview,
+      report: showResult, reportLate: showLate, owned, fit: tell ? tellingFit(tell, owned.fit) : owned.fit });
     return delivered(await (plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute()), mayTell);
   };
 }

@@ -1,7 +1,7 @@
 // Review drafts stay with their saved revision; verdicts end an ordered batch.
 import { messageOf, esc } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { confirmReviewVerdict } from "./taskReviewVerdictConfirm.js";
 import { createTaskReviewBatch } from "./taskReviewBatch.js";
 import { createReviewInlineComposer } from "./taskReviewInlineComposer.js";
@@ -43,6 +43,7 @@ function submissionMessage(state, sending) {
 }
 
 export function mountTaskReviewFeedback(host, options) {
+  const notifyError = spaceErrorNotice();
   const { deviceId, projectId, taskId, snapshot, callRpc, writeOperations, taskNumber, priorAnchors,
     verdictHost = host, allowOpinion = true, reviewMode, support = {}, task = null, reviewer = { kind: "user" }, latestSnapshotId = () => null, onSent, onJump,
     onCount = () => {}, placeComposer } = options;

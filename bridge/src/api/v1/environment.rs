@@ -100,6 +100,8 @@ fn environment_list(
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreateProjectParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
     pub environment_id: String,
     pub name: String,
     #[serde(
@@ -164,6 +166,8 @@ fn create_project(
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirstProjectParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
     pub name: String,
     #[serde(
         default,

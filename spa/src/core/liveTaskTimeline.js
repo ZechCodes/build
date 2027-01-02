@@ -2,7 +2,9 @@ import { deviceSession } from "./deviceReconnect.js";
 import { followProjectedView, patchViewItems, validViewItems } from "./liveProjectedView.js";
 import { preserveCommentReads } from "./commentReadCache.js";
 import { cachedTaskComments, copyCommentSecrets } from "./taskSecretCoverage.js";
-import { mergeTaskTimeline } from "./taskTimelineWindow.js";
+import { mergeTaskTimeline, taskTimelineFields } from "./taskTimelineWindow.js";
+import { withTaskContentComponents } from "./taskContentAuthority.js";
+import { readTaskTimelineV2 } from "./taskHistoryV2.js";
 import { taskAddress } from "./trackerCache.js";
 
 export function createLiveTaskTimeline(state, fallback) {
@@ -38,14 +40,24 @@ export function createLiveTaskTimeline(state, fallback) {
   };
 }
 
+function projectedTask(held, task) {
+  const projected = { ...held?.task, ...task };
+  return held?.sync_body_basis && held.task
+    ? withTaskContentComponents(projected, held.task) : projected;
+}
+
 function taskView(held, data, _cursor, _database, replace, snapshot) {
-  const task = { ...held?.task, ...data.task };
-  const cached = cachedTaskComments(held);
-  if (snapshot) return mergeTaskTimeline(replace ? null : held, {
-    ...held, task, timeline: data.items, next_cursor: data.next_cursor, has_more: data.has_more === true,
-    timeline_incarnation: data.timeline_incarnation,
-  });
+  const current = replace ? null : held;
+  const task = projectedTask(current, data.task);
+  const cached = cachedTaskComments(current);
+  if (snapshot) {
+    const page = data.timeline_order === "newest_first" ? readTaskTimelineV2(data, task.id) : {
+      timeline: data.items, next_cursor: data.next_cursor, has_more: data.has_more === true,
+      timeline_incarnation: data.timeline_incarnation,
+    };
+    return mergeTaskTimeline(current, { ...current, task, ...taskTimelineFields(page) });
+  }
   const items = preserveCommentReads(copyCommentSecrets(data.items, cached), cached);
-  const timeline = patchViewItems(held?.timeline || [], items, data.removed || []);
-  return { ...held, task, timeline };
+  const timeline = patchViewItems(current?.timeline || [], items, data.removed || []);
+  return { ...current, task, timeline };
 }

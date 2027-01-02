@@ -481,8 +481,11 @@ export function mergeCached(address, merge) {
  * serializes this tab's writers; this one also keeps a monotonic value safe
  * when another tab writes the same address at the same time. `merge` is sync
  * and returns null to leave the record alone. */
-export function mergeCachedAtomically(address, merge, { reportCommit = false } = {}) {
-  return mergeRecordAtomically(address, (record) => merge(record?.value), reportCommit);
+export function mergeCachedAtomically(address, merge, { reportCommit = false, atWrite } = {}) {
+  return mergeRecordAtomically(address, (record) => {
+    if (atWrite !== undefined && atWrite !== recordWriteOf(record)) return null;
+    return merge(record?.value);
+  }, reportCommit);
 }
 
 /** Which write a record is, as `readCached` answered it: to find the record

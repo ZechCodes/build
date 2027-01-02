@@ -401,7 +401,7 @@ export function createSessionRpc({
           ok: (payload) => {
             settleTiming("reply");
             if (resource) {
-              try { resolve(rtcResourceResult(payload.resource, id)); }
+              try { resolve(rtcResourceResult(payload.resource, id, resource)); }
               catch (error) { reject(error); }
             } else if (payload.ok) resolve(write ? payload : payload.result);
             else reject(refusalError(payload));

@@ -50,9 +50,12 @@ Expect the release run for `BRIDGE_TAG` to succeed, the flag check to print
 tag check to exit 0. Keep this `PROD_SHA` for step 1 and record `BRIDGE_TAG`
 in the rollout notes for step 5.
 
-1. Capture rollback revisions, fast-forward `main`, and watch production CI.
+1. Run the [full release checks](../docs/full-tests.md) on the exact candidate.
+   Stop on failure. Capture rollback revisions, fast-forward `main`, and watch
+   production CI verify the status and remaining hosted checks.
 
    ```bash
+   scripts/full-tests.sh "$PROD_SHA" || exit 1
    PROD_CONTEXT=do-nyc1-production-hosting
    k() { kubectl --context "$PROD_CONTEXT" --namespace 8ly "$@"; }
    revision() { k get deployment "$1" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'; }

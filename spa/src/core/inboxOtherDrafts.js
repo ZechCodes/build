@@ -1,3 +1,4 @@
+import { projectKeyVisible } from "./spaceView.js";
 // The drafts a create modal is not showing: the slot's when another tab has
 // saved a newer one, and those on the shelf (core/inboxDraftStore.js). Each can
 // be shown in the form or discarded. The form never changes on its own.
@@ -47,7 +48,7 @@ export function mountOtherDrafts(host, { slot, address, onShow, focusHome }) {
     const read = ++reads;
     const next = await slot.others();
     if (disposed || read !== reads) return;
-    others = next;
+    others = next.filter(({ draft }) => projectKeyVisible(draft.projectKey));
     host.hidden = others.length === 0;
     paint(others.map(({ draft }, index) => rowHtml(draft, index)).join(""));
     holdButtons();

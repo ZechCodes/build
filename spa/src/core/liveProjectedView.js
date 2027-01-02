@@ -1,15 +1,17 @@
-import { cachedWriteOf, deleteCached, mergeCachedAtomically, mergeCachedIfUnwritten, readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
+import { cachedWriteOf, deleteCached, mergeCachedAtomically, mergeCachedIfUnwritten, readCanonicalCached, recordWriteOf, subscribeCache } from "./localCache.js";
 import { followThreadEvents, matchesResource } from "./liveThreadWatch.js";
+import { nextWatchId, removeWatch } from "./liveWatchRegistration.js";
 
 /** Install the interest before reading the independent view it describes. */
 export function followProjectedView({ session, address, active, definition, apply, onFailure, threadId, bootstrap }) {
   const watch = session?.watchStream;
   if (!watch?.carriedData) return null;
   const clear = () => deleteCached([address], { still: active });
+  const id = nextWatchId(session);
   const live = definition
-    ? followReadView({ session, watch, address, active, definition, apply, onFailure, clear })
+    ? followReadView({ id, session, watch, address, active, definition, apply, onFailure, clear })
     : followThreadEvents({
-      watch, threadId, active, bootstrap, clear,
+      id, watch, threadId, active, bootstrap, clear,
       subscribe: (accept) => session.onPush(accept),
       observe: (accept) => subscribeCache(address, accept),
       current: async () => {
@@ -23,22 +25,20 @@ export function followProjectedView({ session, address, active, definition, appl
   return { ready: live.ready, active: () => live.stands(), dispose() { stop?.(); return live.dispose(); } };
 }
 
-function followReadView({ session, watch, address, active, definition, apply, onFailure, clear }) {
+function followReadView({ id, session, watch, address, active, definition, apply, onFailure, clear }) {
   const { field, resource, target, validData } = definition;
-  const id = crypto.randomUUID();
   const route = `/v2/subscriptions/${id}`;
   const binding = { binding: watch.binding };
   const abort = new AbortController();
   let registration, closed;
   const stands = () => !abort.signal.aborted && active();
   const stored = (held) => held?.[field]?.databaseId === watch.databaseId && held[field].resource === resource ? held[field].cursor : null;
-  const current = async () => (await readCached(address))?.value;
+  const current = () => readCanonicalCached(address);
   const dispose = () => {
     if (abort.signal.aborted) return closed;
     abort.abort();
     stop();
-    closed = Promise.resolve(registration).catch(() => {})
-      .then(() => watch.request(route, "DELETE", undefined, binding)).catch(() => {});
+    closed = removeWatch(watch, route, binding, registration);
     return closed;
   };
   const fail = (error) => {
@@ -48,19 +48,21 @@ function followReadView({ session, watch, address, active, definition, apply, on
     }
     dispose();
   };
-  const commit = (before, data, cursor, snapshot) => mergeCachedAtomically(address, (held) => {
+  const commit = (before, data, cursor, snapshot, atWrite) => mergeCachedAtomically(address, (held) => {
     if (!stands() || stored(held) !== before) return null;
     const replace = Boolean(held?.[field]?.databaseId && held[field].databaseId !== watch.databaseId);
     const value = apply(held, data, cursor, watch.databaseId, replace, snapshot);
     return value && { ...value, [field]: { databaseId: watch.databaseId, resource, cursor } };
-  });
+  }, { atWrite });
   async function recover() {
     while (stands()) {
-      const before = stored(await current());
+      const held = await current();
+      const before = stored(held?.value);
+      const written = recordWriteOf(held);
       const data = await watch.request(resource, "GET", undefined, { signal: abort.signal });
       if (!validData(data) || !isCursor(data.sync_cursor)) throw new Error("Unexpected application view");
-      if (await commit(before, data, data.sync_cursor, true) || !stands()) return;
-      if (stored(await current()) === before) throw new Error("Could not save the application view");
+      if (await commit(before, data, data.sync_cursor, true, written) || !stands()) return;
+      if (recordWriteOf(await current()) === written) throw new Error("Could not save the application view");
     }
   }
   async function start() {

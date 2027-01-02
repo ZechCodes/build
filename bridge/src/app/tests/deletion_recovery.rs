@@ -296,14 +296,21 @@ fn project_deletion_fences_rpc_mcp_and_registration_after_config_removal() {
         .is_err());
     assert!(app.refuse_deleting_identity("proj-999", &key).is_err());
     assert!(app
-        .create_environment_project("env-1", "Refused", &key, "proj-999", vec![], |_| Ok(()))
+        .create_environment_project(
+            "env-1",
+            "Refused",
+            &key,
+            ("proj-999", "default".into()),
+            vec![],
+            |_| Ok(())
+        )
         .is_err());
     assert!(app
         .create_environment_project(
             "env-1",
             "Refused",
             "project:other",
-            &project,
+            (&project, "default".into()),
             vec![],
             |_| Ok(())
         )

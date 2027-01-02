@@ -49,7 +49,11 @@ impl AppState {
     fn task_push_content(&self, write: &TaskWrite) -> Option<PushContent> {
         let title = format!("#{} {}", write.task.number, write.task.title);
         let body = self.task_news_line(write)?;
-        PushContent::new(&title, &body, task_url(&write.task.id))
+        let project = self.project_by_key(&write.task.project_path)?;
+        let mut content = PushContent::new(&title, &body, task_url(&write.task.id))?;
+        content.space_id = Some(project.space_id.clone());
+        content.account_id = self.space_account();
+        Some(content)
     }
 
     /// The newest comment from somebody else, as `<name>: <first line>`;

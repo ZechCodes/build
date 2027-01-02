@@ -17,6 +17,7 @@
 import "../styles/repoPicker.css";
 import { retainMarkup } from "../core/retainedMarkup.js";
 import { esc } from "../core/text.js";
+import { visibleRepositories } from "../core/spaceSources.js";
 import { ICON_LOCK } from "../core/icons.js";
 import { heldGithubRepos, rankRepos, watchGithubRepos } from "../core/githubRepos.js";
 
@@ -144,7 +145,7 @@ export function attachRepoPicker(input, deviceId) {
 
   const paintList = (repos, fromCache) => {
     const highlighted = state.matches[state.active]?.name_with_owner;
-    state.matches = state.open ? rankRepos(input.value, repos) : [];
+    state.matches = state.open ? rankRepos(input.value, visibleRepositories(deviceId, repos)) : [];
     if (fromCache) state.active = state.matches.findIndex(repo => repo.name_with_owner === highlighted);
     if (state.active >= state.matches.length) state.active = -1;
     const updated = renderOptions(state.matches.map(optionHtml(listId, state.active)).join(""));

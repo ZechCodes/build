@@ -231,6 +231,15 @@ function focusList(origin) {
   moveFocus(() => focusQuietly(target()), () => Boolean($("#inbox-rail")?.contains(document.activeElement)));
 }
 
+export function clearConversation() {
+  dropTask();
+  focusIntent += 1;
+  unpark();
+  listReturn = null;
+  closeAttachmentLightboxes();
+  sync();
+}
+
 function dropTask() {
   if (!task) return;
   const leaving = task;

@@ -18,7 +18,7 @@ use crate::{
 };
 
 use super::{
-    views::{ReadView, Snapshot},
+    views::{ReadSnapshot, ReadView, Snapshot},
     watch::{valid_id, Install, Target, WatchError, Watches},
 };
 
@@ -49,7 +49,33 @@ pub(crate) struct Projection {
 
 struct LiveView {
     read: ReadView,
-    previous: Mutex<Option<Snapshot>>,
+    previous: Mutex<Option<Arc<Snapshot>>>,
+}
+
+// A batch shares only the public view from the same reader and database.
+// Each watch retains its own predecessor and receives a separately fenced send.
+type ReadKey<'a> = (*const (), &'a str, &'a str);
+
+#[derive(Default)]
+pub(crate) struct BatchViews<'a>(HashMap<ReadKey<'a>, Option<ReadSnapshot>>);
+
+impl<'a> BatchViews<'a> {
+    fn current(
+        &mut self,
+        read: &'a ReadView,
+        database: &'a str,
+        target: &'a Target,
+    ) -> Option<Arc<Snapshot>> {
+        let Target::Task { task_id } = target else {
+            return read(target)?.current();
+        };
+        let key = (Arc::as_ptr(read).cast::<()>(), database, task_id.as_str());
+        self.0
+            .entry(key)
+            .or_insert_with(|| read(target))
+            .as_ref()?
+            .current()
+    }
 }
 
 impl Projection {
@@ -65,7 +91,7 @@ impl Projection {
                 database.is_some() && matches!(target, Target::Task { .. } | Target::Agent { .. })
             })
             .map(|read| {
-                let previous = Mutex::new(read(&target));
+                let previous = Mutex::new(read(&target).and_then(|view| view.current()));
                 Arc::new(LiveView { read, previous })
             });
         Self {
@@ -77,7 +103,11 @@ impl Projection {
         }
     }
 
-    pub(crate) fn prepare(&self, payload: &Value) -> Option<Value> {
+    pub(crate) fn prepare<'a>(
+        &'a self,
+        payload: &Value,
+        views: &mut BatchViews<'a>,
+    ) -> Option<Value> {
         let fallback = self.target.frame(
             &self.id,
             self.entity.as_deref(),
@@ -87,7 +117,8 @@ impl Projection {
         let Some(snapshot) = &self.snapshot else {
             return Some(fallback.into_payload());
         };
-        let Some(next) = (snapshot.read)(&self.target) else {
+        let database = self.database.as_deref()?;
+        let Some(next) = views.current(&snapshot.read, database, &self.target) else {
             return Some(fallback.into_payload());
         };
         let mut previous = snapshot.previous.lock().unwrap();
@@ -344,3 +375,7 @@ fn register(
     binding.registered.store(true, Ordering::Release);
     Response::ok(id, json!({"binding":binding.handle}))
 }
+
+#[cfg(test)]
+#[path = "rtc_projection_tests.rs"]
+mod projection_tests;

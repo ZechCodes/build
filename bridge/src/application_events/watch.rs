@@ -1,6 +1,9 @@
 //! Exact watch interests mapped to the existing ChangeBus subscriptions.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::Mutex,
+};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -16,6 +19,8 @@ use crate::{
 
 const MAX_WATCHES_PER_BINDING: usize = 32;
 const MAX_IDS_PER_BINDING: usize = 512;
+const RETIRED_SEQUENCE_WINDOW: u64 = 128;
+const SEQUENCE_PREFIX: &str = "watch-seq:";
 const PREFIX: &str = "application-watch-";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -158,9 +163,71 @@ impl Target {
 }
 
 #[derive(Default)]
-pub(crate) struct Watches(Mutex<HashMap<String, Option<Watch>>>);
+pub(crate) struct Watches(Mutex<WatchState>);
+
+#[derive(Default)]
+struct WatchState {
+    active: HashMap<String, Watch>,
+    opaque_retired: HashSet<String>,
+    retired_sequence: u64,
+    recent_retired: BTreeSet<u64>,
+}
+
+impl WatchState {
+    fn oldest_permitted_sequence(&self) -> u64 {
+        self.retired_sequence
+            .saturating_sub(RETIRED_SEQUENCE_WINDOW)
+            + 1
+    }
+
+    fn was_retired(&self, id: &str, sequence: Option<u64>) -> bool {
+        match sequence {
+            Some(sequence) => {
+                sequence < self.oldest_permitted_sequence()
+                    || self.recent_retired.contains(&sequence)
+            }
+            None => self.opaque_retired.contains(id),
+        }
+    }
+
+    fn has_capacity(&self, sequence: Option<u64>) -> bool {
+        self.active.len() < MAX_WATCHES_PER_BINDING
+            && (sequence.is_some()
+                || self.opaque_retired.len()
+                    + self
+                        .active
+                        .values()
+                        .filter(|watch| watch.sequence.is_none())
+                        .count()
+                    < MAX_IDS_PER_BINDING)
+    }
+
+    fn retire(&mut self, id: &str, sequence: Option<u64>) {
+        let Some(sequence) = sequence else {
+            self.opaque_retired.insert(id.to_owned());
+            return;
+        };
+        self.retired_sequence = self.retired_sequence.max(sequence);
+        let floor = self.oldest_permitted_sequence();
+        // PUTs for independent views may reach the bridge out of order. Keep
+        // exact retirement within the window and reject all older sequences.
+        self.recent_retired.retain(|retired| *retired >= floor);
+        if sequence >= floor {
+            self.recent_retired.insert(sequence);
+        }
+    }
+}
+
+fn watch_sequence(id: &str) -> Option<u64> {
+    let value = id.strip_prefix(SEQUENCE_PREFIX)?;
+    if !matches!(value.as_bytes().first(), Some(b'1'..=b'9')) {
+        return None;
+    }
+    value.parse().ok()
+}
 
 struct Watch {
+    sequence: Option<u64>,
     target: Target,
     token: String,
     entity: Option<String>,
@@ -187,48 +254,49 @@ impl Watches {
         entity: Option<String>,
     ) -> Result<Install, WatchError> {
         let mut watches = self.0.lock().unwrap();
-        if let Some(existing) = watches.get(id) {
-            return match existing {
-                Some(watch)
-                    if watch.confirmed && watch.target == target && watch.entity == entity =>
-                {
-                    Ok(Install::Existing)
-                }
-                _ => Err(WatchError::Conflict),
+        if let Some(watch) = watches.active.get(id) {
+            return if watch.confirmed && watch.target == target && watch.entity == entity {
+                Ok(Install::Existing)
+            } else {
+                Err(WatchError::Conflict)
             };
         }
-        if watches.len() >= MAX_IDS_PER_BINDING
-            || watches.values().flatten().count() >= MAX_WATCHES_PER_BINDING
-        {
+        let sequence = watch_sequence(id);
+        if watches.was_retired(id, sequence) {
+            return Err(WatchError::Conflict);
+        }
+        if !watches.has_capacity(sequence) {
             return Err(WatchError::Full);
         }
         let token = format!("{PREFIX}{}", uuid::Uuid::new_v4());
-        watches.insert(
+        watches.active.insert(
             id.to_owned(),
-            Some(Watch {
+            Watch {
+                sequence,
                 target,
                 token: token.clone(),
                 entity,
                 confirmed: false,
-            }),
+            },
         );
         Ok(Install::New(token))
     }
 
     pub(crate) fn confirm(&self, id: &str) {
-        if let Some(Some(watch)) = self.0.lock().unwrap().get_mut(id) {
+        if let Some(watch) = self.0.lock().unwrap().active.get_mut(id) {
             watch.confirmed = true;
         }
     }
 
     pub(crate) fn remove(&self, id: &str) -> Option<String> {
         let mut watches = self.0.lock().unwrap();
-        let watch = watches.get_mut(id)?.take()?;
+        let watch = watches.active.remove(id)?;
+        watches.retire(id, watch.sequence);
         Some(watch.token)
     }
 
     pub(crate) fn contains(&self, id: &str) -> bool {
-        self.0.lock().unwrap().get(id).is_some_and(Option::is_some)
+        self.0.lock().unwrap().active.contains_key(id)
     }
 
     /// True means the bus event belonged to our namespace. A retired watch
@@ -266,8 +334,8 @@ impl Watches {
         }
         let watches = self.0.lock().unwrap();
         if let Some((id, watch)) = watches
+            .active
             .iter()
-            .filter_map(|(id, watch)| Some((id, watch.as_ref()?)))
             .find(|(_, watch)| watch.token == token)
         {
             if let Some(frame) = watch

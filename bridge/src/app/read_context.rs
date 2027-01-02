@@ -55,8 +55,9 @@ pub(crate) struct ReadService {
     admission: Option<Arc<crate::update::AdmissionGate>>,
     writer: Option<crate::store::StoreWriter>,
     device_ready: bool,
+    task_secret_refs: bool,
     pub(crate) event_bus: Arc<crate::changes::ChangeBus>,
-    event_pool: Option<crate::store::ReadPool>,
+    event_views: crate::application_events::views::ReadView,
 }
 
 impl ReadContext {
@@ -471,13 +472,20 @@ impl AppState {
     }
 
     pub(in crate::app) fn read_service(&self) -> ReadService {
+        let event_bus = self.changes();
+        let event_views = event_view_reader(
+            self.read_context.clone(),
+            self.store.as_ref().map(crate::store::Store::read_pool),
+            event_bus.facts_reader(),
+        );
         ReadService {
             context: Arc::clone(&self.read_context),
             admission: self.update_admission(),
             writer: self.store.as_ref().map(crate::store::Store::writer),
             device_ready: self.snapshot_projection_initialized(),
-            event_bus: self.changes(),
-            event_pool: self.store.as_ref().map(crate::store::Store::read_pool),
+            task_secret_refs: self.secret_service().is_some(),
+            event_bus,
+            event_views,
         }
     }
 }
@@ -544,18 +552,7 @@ impl ReadService {
     }
 
     pub(crate) fn event_views(&self) -> crate::application_events::views::ReadView {
-        let context = self.context.clone();
-        let pool = self.event_pool.clone();
-        let facts = self.event_bus.facts_reader();
-        Arc::new(move |target| {
-            let connection = match target {
-                crate::application_events::watch::Target::Task { .. } => {
-                    Some(pool.as_ref()?.try_acquire()?)
-                }
-                _ => None,
-            };
-            event_view(&context, facts.as_ref(), target, connection)
-        })
+        self.event_views.clone()
     }
 
     pub(crate) fn v2_event_view(
@@ -565,7 +562,8 @@ impl ReadService {
     ) -> Result<Value, crate::api::v2::Error> {
         let facts = self.event_bus.facts_reader();
         event_view(&self.context, facts.as_ref(), target, connection)
-            .map(crate::application_events::views::Snapshot::response)
+            .filter(|(_, fence)| fence.valid(&self.context))
+            .map(|(view, _)| view.response())
             .ok_or(crate::api::v2::Error::NotFound)
     }
 
@@ -578,6 +576,52 @@ impl ReadService {
         let Input::ListTasks(list) = input else {
             return Err(Error::Internal);
         };
+        self.v2_task_read(connection, |tasks, read| {
+            let (page, fence) =
+                tasks.v2_list(read, &list, crate::execution::session::DEVICE_PRINCIPAL)?;
+            let page = serde_json::to_value(page).map_err(|_| Error::Internal)?;
+            Ok((page, fence))
+        })
+    }
+
+    pub(crate) fn v2_task_detail(
+        &self,
+        input: crate::api::v2::Input,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::{Error, Input};
+        let Input::GetTask(task_id) = input else {
+            return Err(Error::Internal);
+        };
+        self.v2_task_read(connection, |tasks, read| tasks.v2_detail(read, &task_id))
+    }
+
+    pub(crate) fn v2_task_history(
+        &self,
+        input: crate::api::v2::Input,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::{Error, Input};
+        let Input::TaskHistory(request) = input else {
+            return Err(Error::Internal);
+        };
+        if request.view.include_secret_refs && !self.task_secret_refs {
+            return Err(Error::Forbidden);
+        }
+        self.v2_task_read(connection, |tasks, read| {
+            tasks.v2_history(read, &request, crate::execution::session::DEVICE_PRINCIPAL)
+        })
+    }
+
+    fn v2_task_read(
+        &self,
+        connection: Option<ReadConnection>,
+        project: impl FnOnce(
+            &TaskReadContext,
+            &ReadTransaction<'_>,
+        ) -> Result<(Value, TaskReadFence), crate::api::v2::Error>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::Error;
         let _lease = self
             .admission
             .as_ref()
@@ -589,21 +633,17 @@ impl ReadService {
         }
         let mut connection = connection.ok_or(Error::Unavailable)?;
         let (page, fence) = connection
-            .read(|read| {
-                context
-                    .tasks
-                    .v2_list(read, &list, crate::execution::session::DEVICE_PRINCIPAL)
-            })
+            .read(|read| project(&context.tasks, read))
             .map_err(Error::store)??;
         let current = self.context.load_full().ok_or(Error::Unavailable)?;
-        if current.deleting_project {
+        if current.deleting_project || fence.deletion_pending(&current.deletion_addresses) {
             return Err(Error::Unavailable);
         }
         current
             .tasks
             .validate_fence(&fence)
             .map_err(|_| Error::NotFound)?;
-        serde_json::to_value(page).map_err(|_| Error::Internal)
+        Ok(page)
     }
 
     pub(crate) fn v2_thread_messages(
@@ -953,12 +993,46 @@ impl ReadContext {
     }
 }
 
+fn event_view_reader(
+    context: ReadContextSlot,
+    pool: Option<crate::store::ReadPool>,
+    facts: Option<crate::changes::FactsSource>,
+) -> crate::application_events::views::ReadView {
+    use crate::application_events::{views::ReadSnapshot, watch::Target};
+    Arc::new(move |target| {
+        let connection = match target {
+            Target::Task { .. } => Some(pool.as_ref()?.try_acquire()?),
+            _ => None,
+        };
+        let (view, fence) = event_view(&context, facts.as_ref(), target, connection)?;
+        let context = context.clone();
+        Some(ReadSnapshot::new(view, move || fence.valid(&context)))
+    })
+}
+
+enum EventViewFence {
+    Agent { id: String, owner: String },
+    Task(TaskReadFence),
+}
+
+impl EventViewFence {
+    fn valid(&self, context: &ReadContextSlot) -> bool {
+        let Some(held) = context.load_full().filter(|held| !held.deleting_project) else {
+            return false;
+        };
+        match self {
+            Self::Agent { id, owner } => held.addresses.agent_owner(id) == Some(owner.as_str()),
+            Self::Task(fence) => held.tasks.event_fence_is_live(fence),
+        }
+    }
+}
+
 fn event_view(
     context: &ReadContextSlot,
     facts: Option<&crate::changes::FactsSource>,
     target: &crate::application_events::watch::Target,
     connection: Option<ReadConnection>,
-) -> Option<crate::application_events::views::Snapshot> {
+) -> Option<(crate::application_events::views::Snapshot, EventViewFence)> {
     use crate::{
         application_events::{views::Snapshot, watch::Target},
         changes::FactsRequest,
@@ -980,9 +1054,14 @@ fn event_view(
                 .find(|record| record.entity_id == owner && !record.withdrawn)?
                 .state
                 .as_ref()?;
-            (context.load_full()?.addresses.agent_owner(agent_id)? == owner)
-                .then(|| Snapshot::agent(agent_id, row))
-                .flatten()
+            let view = Snapshot::agent(agent_id, row)?;
+            Some((
+                view,
+                EventViewFence::Agent {
+                    id: agent_id.clone(),
+                    owner: owner.to_owned(),
+                },
+            ))
         }
         Target::Task { task_id } => {
             let params = serde_json::json!({"scope":{"kind":"task","task_id":task_id}});
@@ -993,10 +1072,114 @@ fn event_view(
             let ReadFence::Task(fence) = fence else {
                 return None;
             };
-            context.load_full()?.tasks.validate_fence(&fence).ok()?;
-            Snapshot::task(&response)
+            Some((Snapshot::task(&response)?, EventViewFence::Task(fence)))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod v2_task_fence_tests {
+    use super::*;
+    use crate::api::v2::{match_request, Input, RequestId, Response};
+    use axum::http::{header::IF_NONE_MATCH, HeaderMap, StatusCode};
+
+    #[test]
+    fn v2_task_reads_refuse_either_published_deletion_address_after_sql() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = crate::git_fixture::init_repo_named(home.path(), "repo");
+        let context = crate::harness::HarnessContext::resolved(
+            home.path().join("mcp.sock"),
+            home.path().to_path_buf(),
+        )
+        .unwrap();
+        let mut app =
+            AppState::new_unrooted_configured(home.path().join("worktrees"), "main", true, context)
+                .with_task_store(home.path().join("store"))
+                .unwrap();
+        let project = app.add_project(repo, "main".into());
+        let key = app.project(&project).unwrap().project_key.clone();
+        let store = app.attached_store_for_test().unwrap();
+        let [task]: [crate::tracker::Task; 1] = store
+            .seed_tracker_tasks_for_test([crate::tracker::Task::drafted(
+                &key,
+                "guarded task",
+                crate::tracker::Actor::User,
+                "2027-01-01T00:00:00Z",
+            )])
+            .unwrap()
+            .try_into()
+            .unwrap();
+        app.initialize_read_context();
+        let reads = app.read_service();
+        let pool = store.read_pool();
+        let mut db = rusqlite::Connection::open(home.path().join("store/build.db")).unwrap();
+        let reference = crate::store::secrets::task_detail_testing::seed_bindings(
+            &mut db,
+            crate::store::secrets::TaskSecretOwner {
+                project_id: &project,
+                task_id: &task.id,
+                comment_id: None,
+            },
+            1,
+        )
+        .remove(0);
+        let target = format!("/v2/tasks/{}", task.id);
+        let history_target = format!("{target}/timeline?include=task,secret_refs");
+        let id = RequestId::new(Some("fence")).unwrap();
+        let baseline = reads
+            .v2_task_detail(Input::GetTask(task.id.clone()), pool.try_acquire())
+            .unwrap();
+        let baseline = Response::ok(&id, baseline).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(IF_NONE_MATCH, baseline.headers["etag"].parse().unwrap());
+
+        let attempt = |path: &str, address: &String| {
+            let mut matched = match_request("GET", path).unwrap();
+            matched.read_headers(&headers).unwrap();
+            let receipt = reads.v2_task_read(pool.try_acquire(), |tasks, read| {
+                let projection = match matched.input {
+                    Input::GetTask(id) => tasks.v2_detail(read, &id)?,
+                    Input::TaskHistory(request) => {
+                        let page = tasks.v2_history(
+                            read,
+                            &request,
+                            crate::execution::session::DEVICE_PRINCIPAL,
+                        )?;
+                        assert_eq!(page.0["task"]["secrets"][0]["secret_id"], reference);
+                        page
+                    }
+                    _ => panic!("expected a task detail or history read"),
+                };
+                app.update_read_overlay(|current| {
+                    let mut next = current.clone();
+                    next.deletion_addresses.insert(address.clone());
+                    next
+                });
+                Ok(projection)
+            });
+            let response = receipt
+                .and_then(|value| Response::ok(&id, value))
+                .map(|value| value.conditional(matched.if_none_match.as_ref()))
+                .unwrap_or_else(|error| error.respond(&id));
+            app.update_read_overlay(|current| {
+                let mut next = current.clone();
+                next.deletion_addresses.clear();
+                next
+            });
+            (
+                response.status,
+                response.body["code"].as_str().map(str::to_owned),
+            )
+        };
+        let result = [
+            attempt(&target, &project),
+            attempt(&history_target, &project),
+            attempt(&target, &key),
+            attempt(&history_target, &key),
+        ];
+        let refused = (StatusCode::SERVICE_UNAVAILABLE, Some("unavailable".into()));
+        assert_eq!(result, std::array::from_fn(|_| refused.clone()));
     }
 }
 

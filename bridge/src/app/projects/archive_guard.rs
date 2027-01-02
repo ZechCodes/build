@@ -72,6 +72,14 @@ impl AppState {
         params: &Value,
     ) -> Result<(), ApiError> {
         self.guard_deleting_rpc(method, params)?;
+        // A deleted space can still own archived projects. Permit only the
+        // conditional cleanup, which checks the original ID at commit time.
+        if method == "project.set_space"
+            && params["space_id"] == "default"
+            && params["if_space_id"].is_string()
+        {
+            return Ok(());
+        }
         if method == "secrets.edit" {
             // A receipt settles an existing operation even after archive. A
             // fresh apply still needs an active source; the writer rechecks it.

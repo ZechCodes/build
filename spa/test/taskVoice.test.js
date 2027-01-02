@@ -60,6 +60,30 @@ it("asks the task's own machine which models can listen, with no chat open", () 
   expect(deviceCatalog.mock.calls).toEqual([["dev-1"]]);
 });
 
+it("keeps a stopped recording out of a task with the same ID on another device", async () => {
+  const { openSpace } = await import("../src/core/spaces.js");
+  const { voiceRecorderFor } = await import("../src/core/voiceRecordings.js");
+  voice.dispose();
+  const original = voiceRecorderFor(JSON.stringify([state.deviceId, state.projectId, state.taskId]), fakeRecorder);
+  recorder = undefined; // let each mount look up its own recorder
+  voice = mount();
+  original.move(RECORDING);
+  openSpace("other");
+  voice.dispose();
+  expect(original.stop).toHaveBeenCalledOnce();
+  state.deviceId = "dev-2";
+  voice = mount();
+  original.move(READY);
+  expect(voice.active()).toBe(false);
+  openSpace("default");
+  voice.dispose();
+  state.deviceId = "dev-1";
+  voice = mount();
+  expect(voice.ready()).toBe(true);
+  expect(post).not.toHaveBeenCalled();
+  voice.discard();
+});
+
 describe("the primary button beside a recording", () => {
   it("sends nothing while recording, whatever else the box holds", () => {
     recorder.move(RECORDING);

@@ -52,7 +52,12 @@ impl TaskReadContext {
         let task = self
             .identities
             .read_task_bounded(source, task, &page.timeline)?;
-        let mut row = self.bounded_task_row(source, &project, &task, &page)?;
+        let mut row = self.bounded_task_row(
+            source,
+            &project,
+            &task,
+            page.last_reviewed_snapshot_id.as_deref(),
+        )?;
         let mut timeline = views::timeline_json(&page.timeline, &page.alerts, &page.readers);
         if let Some(descriptors) = page.secrets {
             row["secrets"] = json!(descriptors.body);
@@ -101,12 +106,12 @@ fn page_selectors(params: &Value) -> Result<(Option<&str>, Option<&str>, usize),
 }
 
 impl TaskReadContext {
-    fn bounded_task_row(
+    pub(super) fn bounded_task_row(
         &self,
         source: &impl TaskReadSource,
         project: &str,
         task: &crate::tracker::Task,
-        page: &crate::store::sync::TaskTimelinePage,
+        last_reviewed_snapshot_id: Option<&str>,
     ) -> Result<Value, String> {
         let mut row = views::task_json(project, task);
         let summary = source
@@ -129,7 +134,7 @@ impl TaskReadContext {
                 row[key] = value.clone();
             }
         }
-        row["last_reviewed_snapshot_id"] = json!(page.last_reviewed_snapshot_id);
+        row["last_reviewed_snapshot_id"] = json!(last_reviewed_snapshot_id);
         self.extend_task_summary(source, task, &mut row, super::read::Parent::Include)?;
         let (linked, truncated) = source
             .load_linked_review_summaries(&task.project_path, &task.id)

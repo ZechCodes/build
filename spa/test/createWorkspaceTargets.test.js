@@ -110,3 +110,21 @@ it.each([true,false])('sends the project agent choice alongside the optional wor
    ...(kind==='environment'?{environment_id:'e1'}:{}),...(withoutWorkspace?{}:{workspace:{name:'Release'}})});
  }
 });
+
+it('sends space membership on both forms of project creation and hides other targets', async () => {
+ const spaces = await import('../src/core/spaces.js');
+ vi.spyOn(spaces,'supportsSpaces').mockReturnValue(true);
+ vi.spyOn(spaces,'readSpaces').mockReturnValue({openId:'team', spaces:[{id:'default'},{id:'team'}]});
+ try {
+   await writeCached({deviceId:'d1',entityId:'',kind:'projects'},[{id:'p1',name:'Private'},{id:'p2',space_id:'team'}]);
+   await writeCached({deviceId:'d1',entityId:'',kind:'workspaces'},[{id:'w1',project_id:'p1'},{id:'w2',project_id:'p2'}]);
+   const snapshot=await readCreateWorkspaceTargets();
+   expect(snapshot.projects.map(p=>p.id)).toEqual(['p2']);
+   expect(snapshot.workspaces.map(w=>w.id)).toEqual(['w2']);
+   for (const kind of ['environment','new-environment']) {
+     submitCreateWorkspace({target:{kind,deviceId:'d1',id:'env'},name:'Next',environmentDraft:{name:'Env',sources:[]}});
+     const {params}=mocked.service.submit.mock.calls.at(-1)[0];
+     expect(params.project || params).toMatchObject({space_id:'team'});
+   }
+ } finally { vi.restoreAllMocks(); }
+});

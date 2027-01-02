@@ -24,7 +24,7 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { messageOf } from "./text.js";
 import { onBridgeGreeted, watchChanges } from "./changeEvents.js";
 import { tasksPushKinds } from "./trackerPush.js";
-import { notifyError } from "./notify.js";
+import { noticeInThisSpace, spaceErrorNotice } from "./spaceNotices.js";
 import {
   captureTaskDetailRead,
   taskAddress,
@@ -112,7 +112,7 @@ import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
-import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
+import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, renewTaskTimelineCursor, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK, matchingTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
@@ -195,6 +195,8 @@ export function focusTaskComment(host, commentId, { scroll = true } = {}) {
 }
 
 export function mountTaskPage(host, options) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
+  const notifyError = spaceErrorNotice();
   const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged() {
     reviewPage?.archiveChanged?.();
     paint();
@@ -781,6 +783,7 @@ export function mountTaskPage(host, options) {
    *  through the cache as the value already in the box — so a restored or
    *  cleared draft lands and a typed one is never touched. */
   function syncCommentBox() {
+    if (state.disposed) return;
     const field = host.querySelector(`#${COMMENT_INPUT_ID}`);
     if (!field) return;
     const send = field.form.querySelector('button[type="submit"]');
@@ -1192,19 +1195,32 @@ export function mountTaskPage(host, options) {
   function readOlderHistory({ quiet = false } = {}) {
     if (olderHistoryRead) return olderHistoryRead;
     if (state.disposed || !state.timelineCursor) return Promise.resolve(false);
-    olderHistoryRead = readHistoryPage({ before: state.timelineCursor }).catch((error) => olderHistoryFailure(error, quiet))
+    const before = state.timelineCursor;
+    const owner = captureTaskAction(state);
+    olderHistoryRead = readHistoryPage({ before }).catch((error) => olderHistoryFailure(error, quiet, before, owner))
       .finally(() => { olderHistoryRead = null; });
     return olderHistoryRead;
   }
 
-  function olderHistoryFailure(error, quiet) {
-    if (state.disposed) return false;
+  async function olderHistoryFailure(error, quiet, before, owner) {
+    if (state.disposed || !owner.accept()) return false;
     if (isTaskTimelineCursorFence(error)) {
-      void Promise.resolve(refresh()).catch(() => {});
-      return false;
+      try { return await renewOlderHistory(before, owner); }
+      catch (retryError) {
+        if (isTaskTimelineCursorFence(retryError)) return false;
+        error = retryError;
+      }
     }
     if (!quiet) notifyError("Could not load older history", messageOf(error));
     return false;
+  }
+
+  async function renewOlderHistory(before, owner) {
+    const address = taskAddress(owner.deviceId, owner.projectId, owner.taskId);
+    const active = () => !state.disposed && owner.accept();
+    const renewed = await renewTaskTimelineCursor(address, before, { ...owner, active });
+    if (!renewed) return false;
+    return renewed.cursor ? readHistoryPage({ before: renewed.cursor }, active) : paintCachedHistory(owner);
   }
 
   function readCommentAnchor(anchor) {
@@ -1659,7 +1675,7 @@ export function mountTaskPage(host, options) {
       // Watch and unwatch share the mutation fence. The committed toggle
       // determines which verb to send.
       void wrapTaskMutationCall(state.deviceId, "tasks.watch", () =>
-        dispatchTaskWatchPress(authority).catch((error) => notifyCommandFailure(
+        dispatchTaskWatchPress(authority).catch((error) => reportFailure(
           error, "Could not change whether you are watching this task", "This bridge does not support watching tasks.",
         )));
     };

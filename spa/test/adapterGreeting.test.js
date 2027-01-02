@@ -111,6 +111,7 @@ describe("the adapter a greeting selects", () => {
       github: { repos: false },
       inbox: { messageFacts: false, pin: false },
       icons: { v1: false },
+      spaces: { v1: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false, userMessages: false, replies: false },
       branches: { finishDelete: false },

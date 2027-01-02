@@ -1,3 +1,4 @@
+import { subscribeSpaceView } from "../spaceView.js";
 import { App } from "../../appState.js";
 import { isDotenvPath } from "../secrets.js";
 import { readAloud } from "./announcement.js";
@@ -239,6 +240,11 @@ function bindSelection(account, context, liveSession, selected) {
 }
 
 export function mountBuildVoiceTools(account, selected = () => true) {
+  // The live model may remember a previous answer even after every panel
+  // has cleared. Retire that session together with its pending previews.
+  const stopWatchingSpace = subscribeSpaceView(({ switched, removed }) => {
+    if (switched || removed) voiceController.stop();
+  });
   const context = createVoiceContext();
   const { preview, confirm } = createVoiceConfirmations(account);
   const filings = createVoiceFilingRecovery(account);
@@ -277,6 +283,7 @@ export function mountBuildVoiceTools(account, selected = () => true) {
   return () => {
     session = null;
     voiceController.setToolCallHandler(null);
+    stopWatchingSpace();
     context.dispose();
     stopReconciling();
     filings.dispose();

@@ -27,6 +27,8 @@ fn fixture_binding(vector: &Value) -> Binding<'_> {
 fn fixture_content(vector: &Value) -> (PushContent, i64) {
     let plaintext: Value = serde_json::from_str(vector["plaintext"].as_str().unwrap()).unwrap();
     let content = PushContent {
+        space_id: None,
+        account_id: None,
         title: plaintext["title"].as_str().unwrap().into(),
         body: plaintext["body"].as_str().unwrap().into(),
         url: plaintext["url"].as_str().unwrap().into(),
@@ -222,6 +224,8 @@ fn the_padding_is_trailing_spaces() {
 fn plaintext_over_its_cap_is_refused() {
     let (_, public) = random_recipient();
     let oversized = PushContent {
+        space_id: None,
+        account_id: None,
         title: "t".into(),
         body: "b".into(),
         url: format!("/app/#/{}", "x".repeat(PLAINTEXT_MAX_BYTES)),
@@ -277,4 +281,20 @@ fn errors_name_the_failure_and_nothing_else() {
         let said = error.to_string();
         assert!(!said.contains("banner") && !said.contains(SID), "{said}");
     }
+}
+
+#[test]
+fn spaces_scope_is_inside_the_padded_plaintext_and_requires_a_current_worker() {
+    let mut scoped = content();
+    scoped.space_id = Some(uuid::Uuid::new_v4().to_string());
+    scoped.account_id = Some(uuid::Uuid::new_v4().to_string());
+    scoped.url = format!("/app/#/{}", "x".repeat(URL_MAX_BYTES - 7));
+    scoped.title = "😀".repeat(40);
+    scoped.body = "😀".repeat(120);
+    let bytes = plaintext_json(&scoped, 1_800_000_000).unwrap();
+    assert_eq!(bytes.len(), PLAINTEXT_MAX_BYTES);
+    let fields: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(fields["v"], 2);
+    assert_eq!(fields["space_id"], scoped.space_id.unwrap());
+    assert_eq!(fields["account_id"], scoped.account_id.unwrap());
 }

@@ -133,6 +133,10 @@ const LEGACY_READ_METHODS: &[&str] = &["archived.list", super::v1::voice_service
 
 const WRITE_METHODS: &[&str] = &[
     "environment.delete",
+    // A key export grants future access to settings. Require write authority.
+    "space.key_get",
+    "space.key_install",
+    "project.set_space",
     "icon.set",
     "project.rename",
     "environment.rename",

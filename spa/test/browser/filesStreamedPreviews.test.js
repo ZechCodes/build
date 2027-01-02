@@ -1,9 +1,10 @@
-// Pictures and videos in Files over the bridge's authorized asset GET.
+// Files previews and edits over the bridge's authorized asset GET.
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { assetServer, signInDevice } from "./assetServer.mjs";
 import { downloadWorker, useDownloadWorker } from "./downloadWorker.mjs";
-import { SHELL_HTML, SHELL_STYLES, openFile } from "./filesExplorerSeed.mjs";
+import { SHELL_HTML, SHELL_STYLES, openFile, row } from "./filesExplorerSeed.mjs";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const MIB = 1024 * 1024;
@@ -19,10 +20,12 @@ const LARGE_PICTURE = Buffer.concat([picture, Buffer.alloc(3 * MIB)]);
 
 let session;
 let read;
+let fileRanges;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [downloadWorker, server.plugin] }); });
 afterAll(async () => { await session?.close(); });
 beforeEach(() => {
   read = [];
+  fileRanges = [];
   server.requests.length = 0;
   server.files.clear();
   server.files.set("clip.webm", { bytes: LARGE, etag: '"v1"', mime: "video/webm" });
@@ -58,18 +61,23 @@ const countBodyBytes = (page) => page.evaluate((deviceId) => {
   };
 }, deviceId);
 
-const withFiles = ({ worker = true, streams = true } = {}, check) => session.withPage(async ({ page, basePath }) => {
+const withFiles = ({ worker = true, streams = true, pushes = false } = {}, check) => session.withPage(async ({ page, basePath }) => {
   page.setDefaultTimeout(10_000);
   await page.exposeFunction("diskRpc", async (method, { path, range }) => {
     if (method === "fs.tree") return { path, entries: [...server.files.keys()].map((name) => ({ name, kind: "file" })) };
     if (method !== "fs.read") throw new Error(`Unexpected RPC ${method}`);
     read.push(path);
-    const { bytes, mime, etag, held } = server.files.get(path);
+    fileRanges.push({ path, range });
+    const { bytes, mime, etag, rpcMime = mime, rpcVersion = etag, revision, held, afterProbe, readError } = server.files.get(path);
     await held;
+    if (!range && readError) throw new Error(readError);
     const { offset = 0, bytes: count = bytes.length } = range || {};
     const part = bytes.subarray(offset, offset + count);
-    return { path, mime, size: bytes.length, offset, total: bytes.length, next_offset: offset + part.length, of: etag,
-      version: etag, content_b64: part.toString("base64"), truncated: false };
+    if (range?.offset === 0 && range.bytes === 4096) afterProbe?.();
+    return { path, mime: rpcMime, size: bytes.length, offset, total: bytes.length, next_offset: offset + part.length, of: etag,
+      version: etag, content_b64: part.toString("base64"), truncated: false,
+      ...(range && { range: { offset, end: offset + part.length, total: bytes.length, version: rpcVersion } }),
+      ...(!range && revision && { revision, editable: true, encoding: "utf-8" }) };
   });
   await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
@@ -79,16 +87,250 @@ const withFiles = ({ worker = true, streams = true } = {}, check) => session.wit
   if (worker) await useDownloadWorker(page);
   if (streams) await signInDevice(page);
   if (streams) await countBodyBytes(page);
-  await page.evaluate(({ deviceId, scope }) => {
-    const { files, scope: { scopeFor } } = window.__layoutModules;
+  await page.evaluate(async ({ deviceId, scope, pushes }) => {
+    const { files, scope: { scopeFor }, events } = window.__layoutModules;
+    const subscriptions = new Map();
+    const callRpc = async (method, params) => {
+      if (method === "session.hello") return { api_version: "3.52.0", push_events: true,
+        capabilities: ["bodies.pages", "changes.subscriptions", "changes.filesHints", "changes.projectSources"],
+        changes: { subscriptions: true, mode: "subscriptions", kinds: ["files", "files.hints"], batch_ms: { min: 1000, max: 600000 } } };
+      if (method === "changes.subscribe") {
+        subscriptions.set(params.subscription_id, params);
+        return { subscription_id: params.subscription_id, watch: "live" };
+      }
+      if (method === "changes.unsubscribe") {
+        subscriptions.delete(params.subscription_id);
+        return { ok: true };
+      }
+      return window.diskRpc(method, params);
+    };
+    if (pushes) await events.greetBridge(callRpc, { deviceId });
     window.mountFiles = () => {
       window.view?.dispose?.();
-      window.view = files.renderFilesTab(document.querySelector("#tabbody"), { scope, callRpc: window.diskRpc, cacheScope: scopeFor(deviceId) });
+      window.view = files.renderFilesTab(document.querySelector("#tabbody"), { scope, callRpc, cacheScope: scopeFor(deviceId) });
+    };
+    window.pushFile = (path) => {
+      const subscription = [...subscriptions.values()].find((entry) => entry.scope?.kind === "project_source");
+      if (!subscription) return false;
+      events.dispatchChangeEvent({ type: "changes", subscription_id: subscription.subscription_id,
+        items: [{ project_source: scope, files: { paths: [path], truncated: false } }] }, deviceId);
+      return true;
     };
     window.mountFiles();
-  }, { deviceId, scope });
+    if (pushes) await events.subscriptionsSettled();
+  }, { deviceId, scope, pushes });
   await check(page);
 }, { width: 1024, height: 768 });
+
+it("uses a pinned asset for editable text and preserves its exact write revision", async () => {
+  const bytes = Buffer.from("An editor line with café and CRLF.\r\n".repeat(2000));
+  const revision = createHash("sha256").update(bytes).digest("hex");
+  const rpcVersion = "file:version:1";
+  const etag = `"${createHash("sha256").update(rpcVersion).digest("hex")}"`;
+  server.files.set("notes.txt", { bytes, etag, mime: "application/octet-stream", rpcMime: "text/plain", rpcVersion });
+  await withFiles({}, async (page) => {
+    await openFile(page, "notes.txt");
+    await page.waitForFunction(() => document.querySelector(".fsrc")?.textContent.includes("café"));
+    expect(fileRanges).toEqual([{ path: "notes.txt", range: { offset: 0, bytes: 4096 } }]);
+    expect(asked("notes.txt")).toEqual([{ path: "notes.txt", range: undefined, ifMatch: etag }]);
+    const { value: { file } } = await recordOf(page, "notes.txt");
+    expect(file).toMatchObject({ mime: "text/plain", editable: true, encoding: "utf-8", revision,
+      content_b64: bytes.toString("base64") });
+    await page.getByRole("tab", { name: "Edit", exact: true }).click();
+    expect(await page.getByRole("tab", { name: "Edit", exact: true }).getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+it("pages a large text preview through pinned asset ranges", async () => {
+  const bytes = Buffer.from(("Large text " + "é".repeat(510) + "\n").repeat(1200));
+  server.files.set("large.txt", { bytes, etag: '"text-pages"', mime: "text/plain" });
+  await withFiles({}, async (page) => {
+    await openFile(page, "large.txt");
+    await page.waitForFunction(() => document.querySelector(".fsrc")?.textContent.includes("Large text"));
+    expect(fileRanges).toEqual([{ path: "large.txt", range: { offset: 0, bytes: 4096 } }]);
+    expect(asked("large.txt")[0]).toEqual({ path: "large.txt", range: "bytes=0-262143", ifMatch: '"text-pages"' });
+    const { value: { file } } = await recordOf(page, "large.txt");
+    expect(file).toMatchObject({ paged: true, editable: false, of: '"text-pages"', size: bytes.length });
+    expect(file.content_b64).toBeUndefined();
+  });
+});
+
+for (const replacement of ["assets", "paging"]) {
+  it(`continues a held text preview after reconnect with ${replacement}`, async () => {
+    const prefixSize = 262144;
+    const prefix = Buffer.alloc(prefixSize, 97);
+    for (let offset = 255; offset < prefixSize; offset += 256) prefix[offset] = 10;
+    const distinct = "Continuation after reconnect";
+    const bytes = Buffer.concat([prefix, Buffer.from(distinct + "\n"), Buffer.alloc(MIB, 98)]);
+    const rpcVersion = "plain-file:unchanged-version";
+    const etag = `"${createHash("sha256").update(rpcVersion).digest("hex")}"`;
+    const path = "continuation.txt";
+    server.files.set(path, { bytes, mime: "application/octet-stream", rpcMime: "text/plain", etag, rpcVersion });
+    await withFiles({}, async (page) => {
+      await openFile(page, path);
+      expect((await recordOf(page, path)).value.file.of).toBe(rpcVersion);
+      expect(asked(path)).toEqual([{ path, range: "bytes=0-262143", ifMatch: etag }]);
+      await page.evaluate((deviceId) => {
+        window.__layoutModules.contexts.contextFor(deviceId).session.assets.open = () => {
+          throw new Error("The previous opening closed.");
+        };
+      }, deviceId);
+      if (replacement === "assets") await signInDevice(page);
+      else {
+        await reconnectWithoutStreams(page);
+        await page.evaluate((deviceId) => window.__layoutModules.events.greetBridge(async () => ({}), {
+          deviceId,
+          receivedGreeting: { api_version: "3.52.0", capabilities: ["bodies.pages"] },
+        }), deviceId);
+      }
+      await page.locator(".fpmore").scrollIntoViewIfNeeded();
+      await page.locator(".fpmore").click();
+      await page.getByText(distinct, { exact: true }).waitFor();
+      const pages = fileRanges.slice(1);
+      const ranges = asked(path).slice(1);
+      if (replacement === "paging") {
+        expect(ranges).toEqual([]);
+        expect(pages[0]?.range.offset).toBe(prefixSize);
+        expect(pages.every(({ range }) => range?.offset >= prefixSize)).toBe(true);
+      } else {
+        expect(pages).toEqual([]);
+        expect(ranges[0]?.range).toBe("bytes=262144-524287");
+        expect(ranges.every(({ range, ifMatch }) => !range?.startsWith("bytes=0-") && ifMatch === etag)).toBe(true);
+      }
+    });
+  });
+}
+
+it("updates the size of an open metadata-only PDF on a file push", async () => {
+  const path = "paper.pdf";
+  server.files.set(path, { bytes: Buffer.from("pdf"), etag: '"small-pdf"', rpcVersion: "pdf:small", mime: "application/pdf" });
+  await withFiles({ pushes: true }, async (page) => {
+    await openFile(page, path);
+    expect(await page.locator(".fpsize").textContent()).toBe("3 bytes");
+    expect((await recordOf(page, path)).value.file.of).toBe("pdf:small");
+    server.files.set(path, { bytes: Buffer.from("larger pdf"), etag: '"larger-pdf"', rpcVersion: "pdf:larger", mime: "application/pdf" });
+    expect(await page.evaluate((path) => window.pushFile(path), path)).toBe(true);
+    await page.getByText("10 bytes", { exact: true }).waitFor();
+    expect((await recordOf(page, path)).value.file.of).toBe("pdf:larger");
+    expect(asked(path)).toEqual([]);
+  });
+});
+
+it("keeps the JSON editor read on a connection without asset streams", async () => {
+  server.files.set("legacy.txt", { bytes: Buffer.from("Legacy text"), etag: '"old"', mime: "text/plain", revision: "legacy-rev" });
+  await withFiles({ streams: false, worker: false }, async (page) => {
+    await openFile(page, "legacy.txt");
+    const edit = page.getByRole("tab", { name: "Edit", exact: true });
+    await edit.click();
+    expect(await edit.getAttribute("aria-selected")).toBe("true");
+    expect(fileRanges).toEqual([{ path: "legacy.txt", range: undefined }]);
+    expect(asked("legacy.txt")).toEqual([]);
+    expect((await recordOf(page, "legacy.txt")).value.file.revision).toBe("legacy-rev");
+  });
+});
+
+const logText = (firstLine) => firstLine + "\n" + ("Long line of log output. ".repeat(19) + "\n").repeat(2500);
+
+const textVersion = (name, text, options = {}) => {
+  const rpcVersion = `text:${name}`;
+  const etag = `"${createHash("sha256").update(rpcVersion).digest("hex")}"`;
+  return { bytes: Buffer.from(text), mime: "text/plain", rpcVersion, etag, ...options };
+};
+
+it("checks the version again when a text file changes before the stream opens", async () => {
+  const path = "moved.txt";
+  const newer = textVersion("new", "New text");
+  const older = textVersion("old", "Old text", { afterProbe: () => server.files.set(path, newer) });
+  server.files.set(path, older);
+  await withFiles({}, async (page) => {
+    await openFile(page, path);
+    await page.getByText("New text", { exact: true }).waitFor();
+    expect(fileRanges.map(({ range }) => range)).toEqual(Array(2).fill({ offset: 0, bytes: 4096 }));
+    expect(asked(path).map(({ ifMatch }) => ifMatch)).toEqual([older.etag, newer.etag]);
+  });
+});
+
+const changingText = (path, { readError } = {}) => {
+  const versions = [];
+  const rewrite = () => {
+    const version = textVersion(versions.length, `Version ${versions.length}`, { afterProbe: rewrite, readError });
+    versions.push(version);
+    server.files.set(path, version);
+  };
+  rewrite();
+  return versions;
+};
+
+it("reads through JSON after three version conflicts", async () => {
+  const path = "changing.txt";
+  const versions = changingText(path);
+  await withFiles({}, async (page) => {
+    await openFile(page, path);
+    await page.getByText("Version 3", { exact: true }).waitFor();
+    expect(fileRanges.map(({ range }) => range)).toEqual([...Array(3).fill({ offset: 0, bytes: 4096 }), undefined]);
+    expect(asked(path).map(({ ifMatch }) => ifMatch)).toEqual(versions.slice(0, 3).map(({ etag }) => etag));
+  });
+});
+
+it("offers Retry when the file keeps changing and JSON fails", async () => {
+  const path = "retry.txt";
+  changingText(path, { readError: "Transient RPC failure" });
+  await withFiles({}, async (page) => {
+    await row(page, path).dblclick();
+    await page.getByText("Could not read this file.", { exact: true }).waitFor();
+    expect(asked(path)).toHaveLength(3);
+    expect(fileRanges.at(-1)).toEqual({ path, range: undefined });
+    server.files.set(path, textVersion("stable", "Readable again"));
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByText("Readable again", { exact: true }).waitFor();
+  });
+});
+
+it("recovers when an open large text file changes again during a scroll restart", async () => {
+  const path = "rewritten.txt";
+  const initial = textVersion("initial", logText("First log"));
+  const latest = textVersion("latest", logText("Latest log"));
+  const intermediate = textVersion("intermediate", logText("Intermediate log"), {
+    afterProbe: () => server.files.set(path, latest),
+  });
+  server.files.set(path, initial);
+  await withFiles({}, async (page) => {
+    await openFile(page, path);
+    await page.getByText("First log", { exact: true }).waitFor();
+    server.files.set(path, intermediate);
+    await page.locator(".fpmore").scrollIntoViewIfNeeded();
+    await page.getByText("Latest log", { exact: true }).waitFor({ state: "attached" });
+    expect((await recordOf(page, path)).value.file.of).toBe(latest.rpcVersion);
+    expect(fileRanges.map(({ range }) => range)).toEqual(Array(3).fill({ offset: 0, bytes: 4096 }));
+    expect(asked(path).slice(0, 4).map(({ range, ifMatch }) => [range, ifMatch])).toEqual([
+      ["bytes=0-262143", initial.etag],
+      ["bytes=262144-524287", initial.etag],
+      ["bytes=0-262143", intermediate.etag],
+      ["bytes=0-262143", latest.etag],
+    ]);
+  });
+});
+
+it("can restart a large preview after a refused restart", async () => {
+  const path = "restart.txt";
+  server.files.set(path, textVersion("first", logText("First log")));
+  await withFiles({}, async (page) => {
+    await openFile(page, path);
+    await page.getByText("First log", { exact: true }).waitFor();
+    const denied = textVersion("denied", logText("Denied log"), {
+      afterProbe: () => { denied.refusal = [403, "access_denied"]; },
+    });
+    server.files.set(path, denied);
+    const refusal = page.waitForResponse((response) => response.url().endsWith("/v1/assets") && response.status() === 403);
+    await page.locator(".fpmore").scrollIntoViewIfNeeded();
+    await refusal;
+    expect(fileRanges.map(({ range }) => range)).toEqual(Array(2).fill({ offset: 0, bytes: 4096 }));
+    server.files.set(path, textVersion("allowed", logText("Readable log")));
+    await page.locator(".fpmore").click();
+    await page.getByText("Readable log", { exact: true }).waitFor({ state: "attached" });
+    expect(fileRanges.map(({ range }) => range)).toEqual(Array(3).fill({ offset: 0, bytes: 4096 }));
+  });
+});
 
 it("plays a large video from its first parts and seeks to 70%, keeping none of it", async () => {
   await withFiles({}, async (page) => {

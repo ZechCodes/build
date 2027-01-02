@@ -233,6 +233,18 @@ impl ReadConnection {
         self.observer = Some(Box::new(observer));
     }
 
+    #[cfg(test)]
+    pub(crate) fn trace_for_test(
+        &self,
+        events: rusqlite::trace::TraceEventCodes,
+        trace: Option<fn(rusqlite::trace::TraceEvent<'_>)>,
+    ) {
+        self.connection
+            .as_ref()
+            .expect("borrowed connection exists")
+            .trace_v2(events, trace);
+    }
+
     /// One snapshot covers all rows the request needs. Results cannot borrow
     /// from the transaction, which ends before the connection becomes reusable.
     pub fn read<T>(

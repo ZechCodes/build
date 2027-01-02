@@ -16,6 +16,81 @@ fn seed_comment(store: &crate::store::Store, task: &crate::tracker::Task, index:
 }
 
 #[tokio::test]
+async fn v2_task_history_projects_secret_references_only_when_requested() {
+    let f = Fixture::new();
+    let store = crate::store::Store::new(f.root.path().join("store")).unwrap();
+    let task = store.load_tracker_task(&f.task).unwrap().unwrap();
+    let comment = seed_comment(&store, &task, 1);
+    let mut db = rusqlite::Connection::open(f.root.path().join("store/build.db")).unwrap();
+    let reference = seed_bindings(
+        &mut db,
+        TaskSecretOwner {
+            project_id: &f.project,
+            task_id: &f.task,
+            comment_id: Some(&comment),
+        },
+        1,
+    )
+    .remove(0);
+    let runtime = runtime_with(
+        f.intake.execution(),
+        Arc::new(WitnessVerifier {
+            calls: Arc::new(AtomicUsize::new(0)),
+            authority: Some(authority()),
+        }),
+    );
+    let router = runtime.router();
+    let opened = router
+        .clone()
+        .oneshot(open_request(Body::from(r#"{"api_range":">=3 <4"}"#)))
+        .await
+        .unwrap();
+    let session = assert_opening(opened).await;
+    for (fields, projected) in [("task", false), ("task,secret_refs", true)] {
+        let target = format!(
+            "/v2/tasks/{}/timeline?include={fields}&anchor={comment}",
+            f.task
+        );
+        let mut request = Request::get(target.as_str())
+            .header(AUTHORIZATION, "Bearer account-bound-token")
+            .header("X-Build-Session", session.as_str())
+            .header("X-Build-Request-Id", "parity")
+            .body(Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(crate::http::listener::OutputAuthority::default());
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::OK);
+        let rtc = crate::rtc::clear_tests::v2_resource_reply(
+            f.intake.clone(),
+            json!({"method":"GET","path":target,"headers":{"x-build-request-id":"parity"},"length":0}),
+        ).await;
+        let (metadata, rtc_body) = rtc.split_once('\n').unwrap();
+        let metadata: Value = serde_json::from_str(metadata).unwrap();
+        assert_eq!(metadata["status"], status.as_u16());
+        assert_eq!(
+            metadata["headers"]["x-build-request-id"],
+            headers["x-build-request-id"].to_str().unwrap()
+        );
+        assert_eq!(body.as_ref(), rtc_body.as_bytes());
+        let page: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(page["items"][0]["id"], comment);
+        assert_eq!(rtc_body.contains(&reference), projected);
+        if projected {
+            assert_eq!(page["items"][0]["secrets"][0]["secret_id"], reference);
+            assert!(page["items"][0]["secrets"][0].get("value").is_none());
+        }
+    }
+    runtime.shutdown();
+}
+
+#[tokio::test]
 async fn task_secret_detail_routes_keep_legacy_get_path_only_and_page_on_both_carriers() {
     let f = Fixture::new();
     let store = crate::store::Store::new(f.root.path().join("store")).unwrap();

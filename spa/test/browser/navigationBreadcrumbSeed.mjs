@@ -51,6 +51,7 @@ export const navigationAppShim = {
   load(id) {
     if (id !== "\0navigation-breadcrumb-app") return null;
     return `import { App } from '/src/appState.js'; export { App };
+      export { openSpace as requestSpace } from '/src/core/spaces.js';
       export function go(route, options = {}) {
         if (window.__navigationHarness.go) return window.__navigationHarness.go(route, options);
         const navigate = () => window.__navigationHarness.navigate(route, options);

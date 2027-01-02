@@ -1,5 +1,7 @@
 // M1 settings observes environments and their project boards on every device.
 // Cache records own paint; pulls merely refresh those records.
+import { visibleProjects } from "../core/spaceView.js";
+import { visibleEnvironments } from "../core/spaceEnvironments.js";
 import { openCreateWorkspaceWizard } from "../core/createWorkspaceWizard.js";
 import { openCreatedProject } from "../core/inboxView.js";
 import { openNewRepo } from "../sheets/newRepo.js";
@@ -128,12 +130,14 @@ function listErrors(projectList, environmentError) {
 }
 
 function deviceListHtml({ support, environments, projects: settingsProjects, journalProjects, error, projectList }, device) {
-  const listing = projectListing(settingsProjects, journalProjects);
+  const raw = projectListing(settingsProjects, journalProjects);
+  const listing = raw.rows ? { ...raw, rows: visibleProjects(raw.rows, device.id) } : raw;
   const errors = listErrors(projectList, error);
   const rows = support?.list ? environments : listing.rows;
   if (!Array.isArray(rows)) return listStatusHtml(errors.empty);
   if (!support?.list) return legacyProjectsHtml(listing, device, errors.project);
-  return environments.map(environment => environmentHtml(environment, listing, device, errors.project, support)).join("")
+  return visibleEnvironments(environments, raw.rows, device.id)
+    .map(environment => environmentHtml(environment, listing, device, errors.project, support)).join("")
     || '<p class="dim">No environments on this device yet</p>';
 }
 

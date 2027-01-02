@@ -16,6 +16,7 @@ import { installPushOpenListener, registerPushWorker } from "./push.js";
 import { startPushKeySync } from "./core/pushKeySync.js";
 import { startAlertSync } from "./core/alertSync.js";
 import { startIconSync } from "./core/iconSync.js";
+import { startSpaceSync } from "./core/spacesSync.js";
 import { installAlertLinks } from "./core/alertWanted.js";
 import { createVersionWatcher, fetchServedVersion } from "./core/version.js";
 import { requestSheetDismiss } from "./core/sheetDismiss.js";
@@ -40,6 +41,7 @@ import { resumeAddByUrl } from "./sheets/addByUrl.js";
 import httpManifest from "../../fixtures/api/http/resource-manifest.json";
 
 configureHttpManifest(httpManifest);
+startSpaceSync();
 
 initBuildChannel();
 installWindowControlsOverlay();

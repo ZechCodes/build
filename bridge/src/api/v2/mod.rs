@@ -17,6 +17,9 @@ use route::{match_path, Query};
 use std::collections::BTreeMap;
 
 pub(crate) const TASK_LIST_CAPABILITY: &str = "v2.tasks.list";
+pub(crate) const TASK_DETAIL_CAPABILITY: &str = "v2.tasks.detail";
+pub(crate) const TASK_TIMELINE_CAPABILITY: &str = "v2.tasks.timeline";
+pub(crate) const TASK_COMMENTS_CAPABILITY: &str = "v2.tasks.comments";
 pub(crate) const REQUEST_FRAMING_CAPABILITY: &str = "v2.request";
 pub(crate) const MAX_TARGET_BYTES: usize = 8192;
 
@@ -27,6 +30,8 @@ pub(crate) enum Execution {
 
 pub(crate) enum Input {
     ListTasks(Box<tasks::ListTasks>),
+    GetTask(String),
+    TaskHistory(tasks::TaskHistory),
     ListMessages(threads::ListMessages),
     EventView(crate::application_events::watch::Target),
 }
@@ -62,6 +67,17 @@ pub(crate) struct Matched {
     pub operation: &'static Operation,
     pub input: Input,
     pub priority: crate::timing::Priority,
+    pub if_none_match: Option<request::IfNoneMatch>,
+}
+
+impl Matched {
+    pub(crate) fn read_headers(&mut self, headers: &axum::http::HeaderMap) -> Result<(), Error> {
+        self.priority = request_priority(headers)?;
+        if matches!(self.input, Input::GetTask(_)) {
+            self.if_none_match = request::if_none_match(headers)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn match_request(method: &str, target: &str) -> Result<Matched, Error> {
@@ -77,6 +93,7 @@ pub(crate) fn match_request(method: &str, target: &str) -> Result<Matched, Error
                 operation,
                 input,
                 priority: crate::timing::Priority::Foreground,
+                if_none_match: None,
             });
         }
         allowed.push(operation.method);

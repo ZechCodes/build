@@ -239,7 +239,7 @@ async fn parked_writer(
     let transport = crate::transport::generate_transport_keypair();
     let (handler, _) = crate::carrier::testing::reporting_handler();
     let intake = FrameIntake::new(handler, transport.clone());
-    let (carrier, outbound) = CarrierHandle::open_channel();
+    let (carrier, outbound) = CarrierHandle::open_app_channel(false);
     let key = crate::transport::generate_session_key();
     intake
         .open(
@@ -274,9 +274,13 @@ async fn parked_writer(
 }
 
 #[tokio::test]
-async fn failed_writer_releases_asset_budget() {
-    let (_carrier, send, writer) = parked_writer(true).await;
+async fn failed_writer_retires_app_before_a_close_event_and_releases_asset_budget() {
+    // There is no reader in this fixture to process a close event.
+    let (carrier, send, writer) = parked_writer(true).await;
     writer.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), carrier.retired())
+        .await
+        .unwrap();
     assert!(!send.writing.load(Ordering::Acquire));
 }
 

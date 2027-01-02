@@ -96,9 +96,13 @@ ship it to dev promptly so it gets dogfooded, then check the changed behavior
 there; a green rollout alone is not that check. If it fails, fix forward with a
 reviewed change or roll back. Validate changes on
 `https://dev.getbuild.ing/app/` and `wss://relay-dev.getbuild.ing` before
-promotion. Once validated there, promote `dev` to `main` by fast-forward;
-main's `CI and deploy` runs the full validation graph, and both production
-rollouts require every test job to succeed or skip through its path filter.
+promotion. Before an authorized fast-forward to `main`, run
+[`scripts/full-tests.sh <full-sha>`](docs/full-tests.md) on the exact reviewed
+dev commit. A successful run writes its GitHub status. Use `--no-publish`
+for local verification without status-write authorization. On push, main's
+`CI and deploy` requires that status, hosted platform checks, the secret scan
+and the change filter before either image builds. Manual dispatch runs all
+checks on GitHub.
 See [`deploy/k8s/dev/README.md`](deploy/k8s/dev/README.md#automatic-deployment-and-branch-ownership)
 for branch ownership and rollout safety. Push only where your task authorizes.
 
@@ -344,8 +348,8 @@ schedules them. Don't run them for each small change.
 
 Every change, whatever its size, still needs its review, the scans below, the
 security checklists and the heavy-build gate. Production rules don't change:
-main's full validation graph must pass, and production rollouts need Zech's
-authorization.
+the exact commit must pass full validation, and production rollouts need
+Zech's authorization.
 
 ### Running gates
 

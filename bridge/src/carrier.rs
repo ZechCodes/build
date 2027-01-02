@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::execution::terminal_queue::{QueueCharge, TerminalQueue};
 use serde_json::{json, value::RawValue, Value};
@@ -29,10 +29,12 @@ use crate::timing::WaitTimer;
 use crate::transport::{self, Envelope, Frame, KeyPairB64, OuterFields, SessionInit};
 use crate::transport_ledger::{StderrLedger, TransportEvent, TransportLedger};
 
+mod app_output;
 pub(crate) mod asset_cipher;
 pub(crate) mod clear;
 #[cfg(test)]
 mod epoch_tests;
+mod large_reads;
 #[cfg(test)]
 mod observation_tests;
 #[cfg(test)]
@@ -50,6 +52,8 @@ use crate::execution::dispatch::Dispatcher;
 use crate::execution::session::DeliveryError;
 #[cfg(test)]
 use crate::execution::sql;
+use app_output::Outbox;
+use large_reads::LargeReads;
 
 /// One thing bound for a carrier's wire, before any wire wrapper exists: an
 /// encrypted frame for a client session, or the `session_accept` answering an
@@ -74,6 +78,7 @@ pub enum OutboundEnvelope {
     SessionAccept {
         session_id: String,
         envelope: Envelope,
+        unsent: Unsent,
     },
     /// One payload for a clear channel, under the binding its sender was built
     /// for. The channel's writer numbers it, and drops it once another binding
@@ -90,6 +95,7 @@ pub enum OutboundEnvelope {
         session_id: String,
         message: Value,
         binds: Option<Arc<str>>,
+        unsent: Unsent,
     },
 }
 
@@ -103,12 +109,12 @@ pub struct QueuedFrame {
     unsent: Unsent,
 }
 
-/// What a frame still counts against its terminal's budget. Whoever writes the
-/// frame keeps this until the last of it is sent: the count ends when nothing
-/// holds it. Empty for everything that no budget limits.
+/// Output charges held through the final send.
 #[derive(Debug, Clone, Default)]
 pub struct Unsent {
     _charge: Option<Arc<QueueCharge>>,
+    _app_charge: Option<Arc<QueueCharge>>,
+    _slot: Option<Arc<tokio::sync::OwnedSemaphorePermit>>,
 }
 
 impl Unsent {
@@ -116,6 +122,7 @@ impl Unsent {
     fn reserve(queue: &Arc<TerminalQueue>, bytes: usize) -> Result<Self, DeliveryError> {
         Ok(Self {
             _charge: Some(Arc::new(queue.reserve(bytes)?)),
+            ..Self::default()
         })
     }
 }
@@ -139,14 +146,7 @@ impl OutboundEnvelope {
         queue: Option<&Arc<TerminalQueue>>,
     ) -> Result<Self, DeliveryError> {
         let unsent = if let Some(queue) = queue {
-            // Base64 needs no JSON escaping. Measure only the small header
-            // with serde, without copying or scanning the entire ciphertext.
-            let ciphertext = std::mem::take(&mut envelope.ciphertext);
-            let header =
-                serde_json::to_vec(&envelope).map_err(|_| DeliveryError::InvalidPayload)?;
-            let bytes = header.len() + ciphertext.len();
-            envelope.ciphertext = ciphertext;
-            Unsent::reserve(queue, bytes)?
+            Unsent::reserve(queue, envelope_size(&mut envelope)?)?
         } else {
             Unsent::default()
         };
@@ -158,8 +158,9 @@ impl OutboundEnvelope {
     pub(crate) fn unsent(&self) -> Unsent {
         match self {
             Self::Frame(frame) => frame.unsent.clone(),
-            Self::Clear { unsent, .. } => unsent.clone(),
-            Self::SessionAccept { .. } | Self::Control { .. } => Unsent::default(),
+            Self::Clear { unsent, .. }
+            | Self::SessionAccept { unsent, .. }
+            | Self::Control { unsent, .. } => unsent.clone(),
         }
     }
 
@@ -200,6 +201,14 @@ impl OutboundEnvelope {
             }
         }
     }
+}
+
+fn envelope_size(envelope: &mut Envelope) -> Result<usize, DeliveryError> {
+    // Base64 needs no escaping. Count the header without scanning its body.
+    let ciphertext = std::mem::take(&mut envelope.ciphertext);
+    let bytes = app_output::json_size(envelope).map(|header| header + ciphertext.len());
+    envelope.ciphertext = ciphertext;
+    bytes
 }
 
 /// The JSON an accept goes out as, written once so every carrier sends the
@@ -245,15 +254,10 @@ impl SessionSender {
         (sender, move || binding.release())
     }
 
-    fn keyed(
-        session_id: &str,
-        session_key: String,
-        out: mpsc::UnboundedSender<OutboundEnvelope>,
-        opening: Opening,
-    ) -> Self {
+    fn keyed(session_id: &str, session_key: String, out: Outbox, opening: Opening) -> Self {
         let session = session_id.to_owned();
         let output_opening = opening.clone();
-        Self::queued(session_id, opening, move |payload, queue| {
+        Self::queued(session_id, opening, move |payload, queue, slot| {
             output_opening
                 .while_open(|| {
                     let envelope = transport::encrypt_frame(
@@ -273,7 +277,7 @@ impl SessionSender {
                     )
                     .map_err(|_| DeliveryError::InvalidPayload)?;
                     let frame = OutboundEnvelope::frame(envelope, queue)?;
-                    out.send(frame).map_err(|_| DeliveryError::Closed)
+                    out.send_reply(frame, slot)
                 })
                 .unwrap_or(Err(DeliveryError::Closed))
         })
@@ -286,7 +290,12 @@ impl SessionSender {
         let (out, rx) = mpsc::unbounded_channel();
         let key = transport::generate_session_key();
         (
-            Self::keyed(&session_id.into(), key.clone(), out, Opening::new()),
+            Self::keyed(
+                &session_id.into(),
+                key.clone(),
+                Outbox::new(out),
+                Opening::new(),
+            ),
             rx,
             key,
         )
@@ -448,7 +457,8 @@ pub(crate) struct CarrierHandle {
     kind: CarrierKind,
     /// Whether this wire carries clear frames, and so no sealed ones.
     clear: bool,
-    out: mpsc::UnboundedSender<OutboundEnvelope>,
+    out: Outbox,
+    large_reads: Option<Arc<OnceLock<LargeReads>>>,
     released: Arc<AtomicBool>,
     retired: Arc<tokio::sync::Notify>,
 }
@@ -479,6 +489,32 @@ impl CarrierHandle {
         Self::open_as(CarrierKind::Channel)
     }
 
+    pub(crate) fn open_app_channel(
+        clear: bool,
+    ) -> (Self, mpsc::UnboundedReceiver<OutboundEnvelope>) {
+        let (mut carrier, envelopes) = Self::open_as(CarrierKind::Channel);
+        carrier.clear = clear;
+        carrier.large_reads = Some(Arc::default());
+        carrier
+            .out
+            .limit_app(carrier.released.clone(), carrier.retired.clone());
+        (carrier, envelopes)
+    }
+
+    pub(crate) fn output_overflowed(&self) -> bool {
+        self.out.overflowed()
+    }
+
+    pub(crate) fn is_app(&self) -> bool {
+        self.large_reads.is_some()
+    }
+
+    fn wake_large_reads(&self) {
+        if let Some(reads) = self.large_reads.as_ref().and_then(|reads| reads.get()) {
+            reads.wake();
+        }
+    }
+
     fn takes_sealed(&self) -> Result<(), CarrierError> {
         if self.clear {
             return Err(CarrierError::SealedOnClearChannel);
@@ -494,7 +530,8 @@ impl CarrierHandle {
                 id: CarrierId(NEXT_CARRIER_ID.fetch_add(1, Ordering::Relaxed)),
                 kind,
                 clear: false,
-                out,
+                out: Outbox::new(out),
+                large_reads: None,
                 released: Arc::new(AtomicBool::new(false)),
                 retired: Arc::default(),
             },
@@ -759,6 +796,7 @@ impl SessionRegistry {
             return Vec::new();
         };
         left.release();
+        carrier.wake_large_reads();
         let left = left.kind;
         crate::rtc::diagnostic(
             session_id,
@@ -1071,6 +1109,7 @@ impl FrameIntake {
         let _ = carrier.out.send(OutboundEnvelope::SessionAccept {
             session_id: session_id.to_string(),
             envelope,
+            unsent: Unsent::default(),
         });
         Ok(())
     }
@@ -1113,6 +1152,7 @@ impl FrameIntake {
         if frame.frame_type == transport::CLOSE_FRAME_TYPE {
             crate::rtc::diagnostic(sender.session_id(), "client_close_frame");
             self.close_ended(self.registry.end(sender.session_id()));
+            carrier.wake_large_reads();
             return Ok(());
         }
         if carrier.kind == CarrierKind::Relay && !is_signaling(&frame) {
@@ -1168,6 +1208,20 @@ impl FrameIntake {
         // `tasks.list` was a phone giving up on the device (task #128).
         if writes_a_file(&frame) || is_signaling(&frame) {
             self.answer_without_queueing(sender, frame, arrived);
+            return Ok(());
+        }
+        if let Some(reads) = carrier
+            .large_reads
+            .as_ref()
+            .filter(|_| large_reads::can_be_large(&frame.payload))
+        {
+            reads
+                .get_or_init(|| LargeReads::start(carrier.clone(), self.dispatcher.clone()))
+                .admit(Admitted {
+                    sender,
+                    frame,
+                    arrived,
+                });
             return Ok(());
         }
         if crate::api::effects::is_observation_read(&frame.payload)
@@ -1996,6 +2050,7 @@ mod intake_tests {
             OutboundEnvelope::SessionAccept {
                 session_id,
                 envelope,
+                ..
             } => (session_id, envelope),
             other => panic!("the carrier was handed {other:?}, not an accept"),
         }

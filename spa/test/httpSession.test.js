@@ -8,6 +8,7 @@ import optional from "../../fixtures/api/http/optional-operations.json";
 import { createHttpRoutes } from "../src/core/httpRoutes.js";
 import { selectAdapter } from "../src/core/bridgeApi/index.js";
 
+const spaceOperations = ["project_set_space", "space_key_get", "space_key_install"];
 const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const pinOperations = ["conversation_set_inbox_pin", "tasks_set_inbox_pin"];
 const inventoryOperation = "secrets_inventory";
@@ -209,8 +210,10 @@ describe("HTTP session adapter and fences", () => {
   it("accepts the current and older operation sets while enforcing baseline operations", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(232);
-    const beforeIcons = all.filter(id => !iconOperations.includes(id));
+    expect(all).toHaveLength(235);
+    const beforeSpaces = all.filter(id => !spaceOperations.includes(id));
+    expect(beforeSpaces).toHaveLength(232);
+    const beforeIcons = beforeSpaces.filter(id => !iconOperations.includes(id));
     expect(beforeIcons).toHaveLength(229);
     const beforeRename = beforeIcons.filter(id => id !== "agent_rename");
     expect(beforeRename).toHaveLength(228);
@@ -288,7 +291,7 @@ describe("HTTP session adapter and fences", () => {
 
   it("refuses an opening missing any operation outside the shared optional fixture", () => {
     expect(optional.legacy_client_optional).toEqual([
-      ...iconOperations, "agent_rename", ...pinOperations, ...suspensionOperations, "connections_setup", "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview",
+      ...spaceOperations, ...iconOperations, "agent_rename", ...pinOperations, ...suspensionOperations, "connections_setup", "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview",
     ]);
     expect(optional.bridge_withheld).toEqual([...alertOperations.slice(0, 3), ...snoozeOperations, ...alertOperations.slice(3), "voice_services_list", ...webhookOperations]);
     const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
@@ -299,7 +302,19 @@ describe("HTTP session adapter and fences", () => {
     };
     const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
     expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
-    expect(accepted).toHaveLength(60);
+    expect(accepted).toHaveLength(63);
+  });
+
+  it("hides spaces on an opening missing any one of the optional routes", async () => {
+    const offered = { ...currentGreeting.result, bridge_epoch: "epoch" };
+    for (const missing of [null, ...spaceOperations]) {
+      const transport = { ...resources.transport, operation_ids: resources.transport.operation_ids.filter((id) => id !== missing) };
+      const { endpoint } = make({ open: vi.fn().mockResolvedValue({ ...opening, transport, greeting: offered }) });
+      const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+      const adapter = session.installAdapter(selectAdapter(offered));
+      expect(adapter.capabilities.spaces.v1).toBe(missing === null);
+      session.close();
+    }
   });
 
   it("hides icons on an opening missing any one of the optional routes", async () => {
@@ -317,7 +332,7 @@ describe("HTTP session adapter and fences", () => {
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![...iconOperations, "agent_rename", ...pinOperations, ...suspensionOperations, "connections_setup", readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...webhookOperations, ...alertOperations, ...snoozeOperations, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "voice_services_list"].includes(operationId));
+      ![...spaceOperations, ...iconOperations, "agent_rename", ...pinOperations, ...suspensionOperations, "connections_setup", readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, "tasks_file", ...webhookOperations, ...alertOperations, ...snoozeOperations, ...riftInstallOperations, "device_metrics", ...detailOperations, ...inboxActionOperations, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "voice_services_list"].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };
@@ -710,6 +725,34 @@ it("selects filtered task v2 reads only when the bridge and HTTP endpoint suppor
       expect(route.operationId).toBe(nativeSupportsV2 ? v2 : "tasks_list");
       expect(result.tasks).toEqual(nativeSupportsV2 ? [{ id: "task" }] : []);
       if (nativeSupportsV2) expect(route.path).toBe("/v2/projects/p/tasks?status=ready");
+    } finally { session.close(); }
+  }
+});
+
+it("uses the same cache page shape for v2 history and the existing authorized HTTP read", async () => {
+  const v2 = "v2.tasks.timeline";
+  const greetingV2 = { ...greeting, capabilities: [...greeting.capabilities, v2] };
+  const transport = { ...resources.transport, operation_ids: [...resources.transport.operation_ids, v2] };
+  const task = { id: "task" };
+  const timeline = [{ id: "old" }, { id: "new" }];
+  for (const taskHistoryV2 of [false, true]) {
+    const { endpoint } = make({
+      resourceV2: true,
+      taskHistoryV2,
+      open: vi.fn().mockResolvedValue({ ...opening, greeting: greetingV2, transport }),
+      request: vi.fn().mockResolvedValue(taskHistoryV2
+        ? { task, items: timeline.toReversed(), next_cursor: "v2-page" }
+        : { ok: true, result: { task, timeline, has_more: true, next_cursor: "v1-page" }, bridge_epoch: "epoch" }),
+    });
+    const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+    session.allowRefresh();
+    try {
+      const result = await session.rawCall("tasks.secretDetail", { task_id: task.id, limit: 2 });
+      const route = endpoint.request.mock.calls[0][1];
+      expect(route.operationId).toBe(taskHistoryV2 ? v2 : "tasks_secretDetail");
+      if (taskHistoryV2) expect(route.path).toBe("/v2/tasks/task/timeline?include=task%2Csecret_refs&limit=2");
+      expect(result).toMatchObject({ task, timeline, has_more: true,
+        next_cursor: taskHistoryV2 ? "v2-secret:v2-page" : "v1-page" });
     } finally { session.close(); }
   }
 });

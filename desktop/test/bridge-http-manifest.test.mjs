@@ -10,7 +10,7 @@ import {
   buildRoute,
   compatibleTransport,
 } from "../src/bridge-http-contract.mjs";
-import { networkOptions } from "../src/bridge-http-network.mjs";
+import { jsonRequest, networkOptions } from "../src/bridge-http-network.mjs";
 
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 // Since 3.93.0: keeping one workspace out of the daily automatic suspension.
@@ -35,9 +35,12 @@ const engineOperations = ["transcription_engine_cancel", "transcription_engine_i
 const liveOperations = ["transcription_live_append", "transcription_live_cancel", "transcription_live_start", "transcription_live_status"];
 const alertSnoozeOperations = ["alerts_snooze", "alerts_unsnooze"];
 const voiceServicesOperation = "voice_services_list";
+const spaceOperations = ["project_set_space", "space_key_get", "space_key_install"];
 const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const expectedHash =
-  "a73cf3badfcb4197d8bb9f0afa67e308f741feb5805d3e66e57f3908b5cbfe2c";
+  "7988763fefa4e0859bacff62901454d03e2f48f1991a3265955b3ea8ecef9835";
+const v2TaskOperations = ["v2.tasks.list", "v2.tasks.detail", "v2.tasks.timeline", "v2.tasks.comments"];
+const bridgeV2Operations = [...v2TaskOperations, "v2.threads.messages", "v2.agents.status"];
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -53,22 +56,22 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 949,
-    sourceCommit: "3e3d4e07dce30c66df5dd7091649080f47bf68f9",
-    sha256: "eb8f372b0a79d33d35918bb748a42af539110beb6aac1d37383154a482792adc",
+    sourceTask: 950,
+    sourceCommit: "52ddfd2c81caefe040cded3139bd41caa143363b",
+    sha256: "a73cf3badfcb4197d8bb9f0afa67e308f741feb5805d3e66e57f3908b5cbfe2c",
   });
-  assert.equal(provenance.sourceTask, 950);
-  assert.equal(provenance.sourceCommit, "52ddfd2c81caefe040cded3139bd41caa143363b");
-  assert.deepEqual(provenance.v2Operations, ["v2.tasks.list"]);
-  assert.deepEqual(provenance.bridgeV2Operations, ["v2.tasks.list", "v2.threads.messages", "v2.tasks.timeline.live", "v2.agents.status"]);
+  assert.equal(provenance.sourceTask, 1049);
+  assert.equal(provenance.sourceCommit, "2acc8597e0040db923490ed85361ffe9b6346b13");
+  assert.deepEqual(provenance.v2Operations, v2TaskOperations);
+  assert.deepEqual(provenance.bridgeV2Operations, bridgeV2Operations);
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 232 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 235 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 232);
+  assert.equal(m.operations.length, 235);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -123,7 +126,7 @@ test("all 232 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalOperations = [...iconOperations, "agent_rename", ...pinOperations, autoSuspendOperation, "workspace_resume", "workspace_suspend", "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+  const optionalOperations = [...spaceOperations, ...iconOperations, "agent_rename", ...pinOperations, autoSuspendOperation, "workspace_resume", "workspace_suspend", "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
     "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations, ...alertSnoozeOperations, voiceServicesOperation];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
@@ -152,7 +155,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 60);
+  assert.equal(accepted.length, 63);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -181,10 +184,12 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 232);
+  assert.equal(current.transport.operation_ids.length, 235);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const beforeIcons = current.transport.operation_ids.filter(id => !iconOperations.includes(id));
+  const beforeSpaces = current.transport.operation_ids.filter(id => !spaceOperations.includes(id));
+  assert.equal(beforeSpaces.length, 232);
+  const beforeIcons = beforeSpaces.filter(id => !iconOperations.includes(id));
   assert.equal(beforeIcons.length, 229);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforeIcons }));
   const beforeRename = beforeIcons.filter(id => id !== "agent_rename");
@@ -336,8 +341,35 @@ test("the v2 task list adds an opt-in operation with bound project and query fie
   assert.equal(route.method, "GET");
   assert.equal(route.body, undefined);
   assert.equal(route.v2, true);
-  assert.equal(manifest().operations.length + 1, 233);
+  assert.equal(manifest().operations.length + bridgeV2Operations.length, 241);
   assert.throws(() => buildRoute(manifest(), "v2.tasks.list", {
     project: "project", query: [["target", "https://other.example/"]],
   }), { code: "invalid_params" });
+});
+
+test("the v2 task history routes keep selectors in a bodyless GET", () => {
+  const current = manifest();
+  const query = [["limit", "10"], ["anchor", "older&sealed"]];
+  assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [] }).path, "/v2/tasks/task");
+  assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [], ifNoneMatch: '"one"' }).ifNoneMatch, '"one"');
+  for (const [operation, suffix] of [["v2.tasks.timeline", "timeline"], ["v2.tasks.comments", "comments"]]) {
+    const route = buildRoute(current, operation, { task: "task%", query });
+    assert.equal(route.path, `/v2/tasks/task%25/${suffix}?limit=10&anchor=older%26sealed`);
+    assert.equal(route.method, "GET");
+    assert.equal(route.body, undefined);
+  }
+  assert.throws(() => buildRoute(current, "v2.tasks.detail", { task: "task", query }), { code: "invalid_params" });
+  assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query, ifNoneMatch: '"one"' }), { code: "invalid_params" });
+  assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query: [["after", "a"], ["after", "b"]] }),
+    { code: "invalid_params" });
+});
+
+test("native task record reads preserve the ETag on both 200 and 304", async () => {
+  const options = { taskDetail: true, v2: true, apiEnvelope: true };
+  const task = { id: "t" };
+  const headers = { ETag: '"one"', "Content-Type": "application/json" };
+  const fetch = async () => new Response(JSON.stringify(task), { headers });
+  assert.deepEqual(await jsonRequest(fetch, "https://device.example/v2/tasks/t", options), { task, etag: '"one"' });
+  const unchanged = async () => new Response(null, { status: 304, headers });
+  assert.deepEqual(await jsonRequest(unchanged, "https://device.example/v2/tasks/t", options), { unchanged: true, etag: '"one"' });
 });

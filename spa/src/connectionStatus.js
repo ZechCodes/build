@@ -261,7 +261,8 @@ function wirePress(host, button) {
   button.onclick = () => setMenuOpen(host, !menuIsOpen(button), { restoreFocus: true });
   host.onkeydown = (event) => { void moveMenuFocus(event, host, button); };
   host.querySelector(".connection-menu").onclick = (event) => {
-    const pressed = event.target.closest(MENU_ITEMS);
+    const pressed = event.target.closest(MENU_ITEMS)
+      ?? event.target.closest(".connection-reading-values")?.closest(".mi").querySelector("[data-device-overview]");
     if (!pressed || opensElsewhere(event)) return;
     event.preventDefault();
     button.focus({ preventScroll: true });

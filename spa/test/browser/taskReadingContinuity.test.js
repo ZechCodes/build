@@ -369,7 +369,7 @@ it("shows unread appended activity without moving history until the reader press
     const pill = page.getByRole("button", { name: "Jump to unread (1)" });
     await pill.waitFor();
     expect(await pill.getAttribute("data-unread")).toBe("1");
-    expect(await page.locator(".task-unread-line").count()).toBe(0);
+    expect(await page.locator(".task-unread-line + .task-comment").getAttribute("id")).toBe("comment-tc-reading36");
     await pill.click();
     await page.waitForFunction(() => document.querySelector("#comment-tc-reading36").getBoundingClientRect().top <
       document.querySelector("[data-task-comment-bar]").getBoundingClientRect().top);

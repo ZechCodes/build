@@ -6,10 +6,6 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
-## [Unreleased]
-
-- Task-filing guidance tells agents to enable notifications only when you explicitly ask for them.
-
 ## [0.2.18] - 2027-01-02
 
 Wire 3.93.0.
@@ -78,6 +74,7 @@ Wire 3.93.0.
   if it finds an older installation first. The agent picker hides terminal
   versions of Claude Code, Codex and Pi. Existing agents keep their
   original setup (#979, #984, #985, #993).
+- Task-filing guidance tells agents to enable notifications only when you explicitly ask for them.
 
 ### Added
 
@@ -96,6 +93,15 @@ Wire 3.93.0.
   keeps the recording in the browser and tries the whole recording on the
   same device. Server, Command and older bridges still transcribe after
   recording stops (#689).
+
+### Changed
+
+- Select the task number in a chat header to open the task in its project.
+- The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
+
+### Fixed
+
+- The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
 
 ## [0.2.17] - 2026-12-26
 

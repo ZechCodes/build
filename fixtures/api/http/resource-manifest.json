@@ -128,6 +128,7 @@
       "project_set_compaction",
       "project_set_isolation",
       "project_set_remote",
+      "project_set_space",
       "project_set_task_stall_thresholds",
       "project_sync_source",
       "project_update_source",
@@ -148,6 +149,8 @@
       "session_hello",
       "settings_get",
       "settings_set",
+      "space_key_get",
+      "space_key_install",
       "sync_changes",
       "sync_head",
       "sync_snapshot",
@@ -2418,6 +2421,26 @@
       }
     },
     {
+      "method": "project.set_space",
+      "operationId": "project_set_space",
+      "verb": "PUT",
+      "path": "/v1/projects/{project_id}/space",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1024,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/spaces.rs",
+        "params": "Assignment",
+        "result": "ProjectRow"
+      }
+    },
+    {
       "method": "project.set_task_stall_thresholds",
       "operationId": "project_set_task_stall_thresholds",
       "verb": "PUT",
@@ -2824,6 +2847,42 @@
         "source": "bridge/src/api/v1/board.rs",
         "params": "SettingsSetParams",
         "result": "SettingsResult"
+      }
+    },
+    {
+      "method": "space.key_get",
+      "operationId": "space_key_get",
+      "verb": "GET",
+      "path": "/v1/space-key",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/spaces.rs",
+        "params": "NoParams",
+        "result": "KeyReply"
+      }
+    },
+    {
+      "method": "space.key_install",
+      "operationId": "space_key_install",
+      "verb": "PUT",
+      "path": "/v1/space-key",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1024,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/spaces.rs",
+        "params": "Install",
+        "result": "KeyReply"
       }
     },
     {

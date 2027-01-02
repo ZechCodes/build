@@ -1,0 +1,16 @@
+{
+  "method": "space.key_install",
+  "since": "3.96.0",
+  "params": {
+    "account_id": "591a5536-bcab-4444-81d2-6ebeb96b462e",
+    "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "result": {
+    "account_id": "591a5536-bcab-4444-81d2-6ebeb96b462e",
+    "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable"
+  ]
+}

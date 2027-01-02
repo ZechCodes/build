@@ -24,6 +24,7 @@ const store = {
       export const subscribeSpaceView = subscribeSpaces;
       export const requestSpace = openId => window.update({ openId });
       export async function saveSpace(space, revision) {
+        if (window.missingKey) throw Error("Reconnect to a bridge that supports spaces.");
         if (window.state.revision !== revision) throw Error("Changed elsewhere");
         const saved = { id: 'new', ...space };
         const spaces = spaceChoices().filter(row => row.id !== space.id).concat(saved);
@@ -35,6 +36,7 @@ const store = {
           await new Promise(resolve => { window.releaseDelete = resolve; });
           throw Error("Old project detail");
         }
+        if (window.missingKey) throw Error("Reconnect to a bridge that supports spaces.");
         if (window.state.revision !== revision) throw Error("Changed elsewhere");
         window.update({ spaces: spaceChoices().filter(row => row.id !== id), revision: revision + 1 });
       }
@@ -203,5 +205,33 @@ it("drops a late delete error when the projects on screen have changed", async (
       await new Promise(requestAnimationFrame);
     });
     expect(await page.content()).not.toContain("Old project detail");
+  });
+}, 30_000);
+
+it("keeps verified spaces readable and retries the same edit after reconnecting", async () => {
+  await session.withPage(async fixture => {
+    const { page } = fixture;
+    await mount(fixture);
+    await page.evaluate(() => { window.missingKey = true; });
+    const second = button(page, "Second");
+    await second.click();
+    expect(await second.getAttribute("aria-pressed")).toBe("true");
+    await second.press("ContextMenu");
+    await menu(page, "Delete").click();
+    await button(page, "Delete").click();
+    const reconnect = "Reconnect to a bridge that supports spaces.";
+    await page.getByText("Could not delete space").waitFor();
+    await button(page, "Show details").click();
+    await page.getByText(reconnect).waitFor();
+    await second.press("ContextMenu");
+    await menu(page, "Edit").click();
+    const name = page.getByLabel("Space name");
+    await name.fill("Updated name");
+    await button(page, "Save").click();
+    await page.locator("[data-space-error]").getByText(reconnect).waitFor();
+    expect(await name.inputValue()).toBe("Updated name");
+    await page.evaluate(() => { window.missingKey = false; });
+    await button(page, "Save").click();
+    await button(page, "Updated name").waitFor();
   });
 }, 30_000);

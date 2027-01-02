@@ -581,6 +581,158 @@ fn page_numbers(page: &Value) -> Vec<u64> {
         .collect()
 }
 
+async fn first_v2_task(fixture: &Fixture) -> String {
+    let target = format!("/v2/projects/{}/tasks?number=1", fixture.project);
+    let page = fixture.v2_answer("GET", &target, true, 200).await;
+    page["items"][0]["id"].as_str().unwrap().into()
+}
+
+#[tokio::test]
+async fn v2_task_detail_revalidates_the_opening_before_a_bodyless_304_on_both_carriers() {
+    use axum::http::header::{ETAG, IF_NONE_MATCH};
+
+    let fixture = Fixture::with_tasks(1).await;
+    let task = first_v2_task(&fixture).await;
+    let target = format!("/v2/tasks/{task}");
+    let (status, headers, body) = fixture.v2_https("GET", &target, true).await;
+    assert_eq!(status, 200);
+    let detail: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(detail["id"], task);
+    assert!(detail.get("timeline").is_none());
+    let etag = headers[ETAG].to_str().unwrap();
+    assert!(etag.starts_with('"') && etag.ends_with('"'));
+    assert_carrier_parity(
+        status,
+        &headers,
+        &body,
+        fixture.v2_rtc("GET", &target, true).await,
+        &target,
+    );
+
+    let mut request = fixture.v2_request("GET", &target, true, "account-bound-token");
+    request
+        .headers_mut()
+        .insert(IF_NONE_MATCH, headers[ETAG].clone());
+    let (status, unchanged, body) = fixture.https_response(request).await;
+    assert_eq!(status, 304);
+    assert_eq!(unchanged[ETAG], headers[ETAG]);
+    assert!(body.is_empty());
+    let rtc = crate::rtc::clear_tests::v2_resource_reply(
+        fixture.intake.clone(),
+        json!({"method":"GET","path":target,"headers":{"x-build-request-id":"parity","if-none-match":etag},"length":0}),
+    )
+    .await;
+    assert_carrier_parity(
+        status,
+        &unchanged,
+        &body,
+        decode_rtc_response(&rtc),
+        &target,
+    );
+
+    let mut request = fixture.v2_request("GET", &target, false, "account-bound-token");
+    request
+        .headers_mut()
+        .insert(IF_NONE_MATCH, headers[ETAG].clone());
+    assert_eq!(fixture.https_response(request).await.0, 401);
+}
+
+#[tokio::test]
+async fn v2_task_history_continues_within_the_first_page_after_an_append() {
+    let fixture = Fixture::with_tasks(1).await;
+    let task_id = first_v2_task(&fixture).await;
+    let root = fixture._root.path().join("store");
+    let store = crate::store::Store::new(&root).unwrap();
+    let task = store.load_tracker_task(&task_id).unwrap().unwrap();
+    let comment = |index: usize| -> crate::tracker::TaskComment {
+        serde_json::from_value(json!({
+            "id":crate::tracker::new_comment_id(),"task_id":task_id,"author":{"kind":"user"},
+            "body":format!("Comment {index}"),
+            "created_at":format!("2027-01-01T10:{:02}:{:02}Z", index / 60, index % 60),
+        }))
+        .unwrap()
+    };
+    let comments: Vec<_> = (0..310).map(comment).collect();
+    store
+        .save_tracker_task_activity(&task, &comments, &[])
+        .unwrap();
+
+    let timeline = format!("/v2/tasks/{task_id}/timeline");
+    let page = fixture
+        .v2_answer(
+            "GET",
+            &format!("{timeline}?include=task&limit=40"),
+            true,
+            200,
+        )
+        .await;
+    assert_eq!(page["task"]["id"], task_id);
+    assert_eq!(page["items"][0]["id"], comments[309].id);
+    let mut cursor = page["next_cursor"].as_str().map(str::to_owned);
+    let task = store.load_tracker_task(&task_id).unwrap().unwrap();
+    let inserted = comment(200);
+    store
+        .save_tracker_task_activity(&task, &[inserted], &[])
+        .unwrap();
+
+    let ids = |page: &Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut seen = ids(&page);
+    while let Some(next) = cursor {
+        let page = fixture
+            .v2_answer(
+                "GET",
+                &format!("{timeline}?include=task&limit=40&cursor={next}"),
+                true,
+                200,
+            )
+            .await;
+        seen.extend(ids(&page));
+        assert!(seen.len() <= comments.len());
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(
+        seen,
+        comments
+            .iter()
+            .rev()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>()
+    );
+
+    let comments_route = format!("/v2/tasks/{task_id}/comments");
+    let anchored = fixture
+        .v2_answer(
+            "GET",
+            &format!("{comments_route}?anchor={}&limit=2", comments[5].id),
+            true,
+            200,
+        )
+        .await;
+    assert_eq!(
+        ids(&anchored),
+        [comments[5].id.clone(), comments[4].id.clone()]
+    );
+    let forward = fixture
+        .v2_answer(
+            "GET",
+            &format!("{comments_route}?after={}&limit=2", comments[5].id),
+            true,
+            200,
+        )
+        .await;
+    assert_eq!(
+        ids(&forward),
+        [comments[7].id.clone(), comments[6].id.clone()]
+    );
+}
+
 #[tokio::test]
 async fn v2_task_list_denies_an_authenticated_caller_without_read_scope() {
     use crate::carrier::SessionSender;

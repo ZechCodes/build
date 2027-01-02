@@ -104,6 +104,7 @@ impl AppState {
             .get(&params.workspace_id)
             .ok_or_else(|| format!("unknown workspace_id: {}", params.workspace_id))?
             .clone();
+        self.refuse_writers_while_reserved(&workspace.root)?;
         if !workspace.managed || workspace.status != WorkspaceStatus::Ready {
             return Err("invalid review params: opening requires a ready managed workspace".into());
         }

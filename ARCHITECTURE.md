@@ -6548,6 +6548,16 @@ suspend or resume and finishes
 committed cleanup. A rollback that needs an operator keeps the journal and
 blocks workspace writers until the recorded paths or refs are restored.
 
+A suspended workspace does not hold up reviews of other workspaces on its
+source. Opening, pushing, merging and reopening check the review's own
+workspace with `refuse_writers_while_reserved`, which refuses a suspended one.
+Opening and merging then check every checkout of the source in the project with
+`refuse_while_source_checkouts_change`. It refuses while a checkout is being
+created, removed, reclaimed, suspended or resumed, and while an interrupted
+suspend or resume is unrecovered, because its refs can still move. Merges call
+`refuse_protected_merge`, so they never move a branch a suspended workspace
+needs, including one that a private clone saved in the source.
+
 Suspended paths are excluded from reclaim, size measurements and the Git
 watcher subjects. Durable task notices, alerts and digests stay on their
 existing conversations. Explicit direct posts and assignment delivery request

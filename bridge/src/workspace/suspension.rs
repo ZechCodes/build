@@ -4,7 +4,9 @@ mod git;
 mod inventory;
 #[cfg(test)]
 mod tests;
-pub(crate) use git::branch_protected;
+#[cfg(test)]
+pub(crate) use git::protect_branch_for_test;
+pub(crate) use git::{branch_protected, refuse_protected_merge};
 
 #[cfg(test)]
 pub(crate) fn after_retained_move_for_test(hook: impl FnOnce(&Path) + 'static) {
@@ -217,6 +219,21 @@ impl Suspension {
             Phase::Suspended => "suspended",
             Phase::Resuming | Phase::Resumed => "resuming",
         }
+    }
+
+    /// Whether suspending has finished and nothing has begun to resume it.
+    pub(crate) fn at_rest(&self) -> bool {
+        self.phase == Phase::Suspended
+    }
+
+    /// Leave the journal where a crash partway through `status` would.
+    #[cfg(test)]
+    pub(crate) fn interrupt_for_test(&mut self, status: &str) {
+        self.phase = match status {
+            "suspending" => Phase::Suspending,
+            "resuming" => Phase::Resuming,
+            other => panic!("{other} is not an interrupted suspension"),
+        };
     }
 
     fn area(&self) -> Result<PathBuf> {

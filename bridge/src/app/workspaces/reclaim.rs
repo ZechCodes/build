@@ -728,6 +728,47 @@ impl AppState {
         Ok(())
     }
 
+    /// Refuse to act on a source's refs while a checkout of it anywhere in
+    /// the project can still move them: one being created, removed, reclaimed,
+    /// suspended or resumed, or left partway by an interrupted suspension. A
+    /// checkout that has finished suspending moves nothing, so it does not
+    /// hold up the others.
+    pub(in crate::app) fn refuse_while_source_checkouts_change(
+        &self,
+        project_id: &str,
+        source_id: &str,
+    ) -> Result<(), String> {
+        for workspace in self.workspaces.list(Some(project_id)) {
+            for checkout in &workspace.directories {
+                if checkout.source_id == source_id {
+                    self.refuse_while_checkout_changes(workspace, &checkout.path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn refuse_while_checkout_changes(
+        &self,
+        workspace: &Workspace,
+        checkout: &Path,
+    ) -> Result<(), String> {
+        if self.reclaim_reserved_at(&crate::worktree::canonical_planned_path(checkout)) {
+            return Err(crate::reclaim::RESERVED.to_string());
+        }
+        let partway = workspace
+            .suspension
+            .as_ref()
+            .is_some_and(|suspension| !suspension.at_rest());
+        if partway {
+            return Err(format!(
+                "Workspace {} uses the same source and is partway through suspending or resuming. Resume it, then try again.",
+                workspace.name
+            ));
+        }
+        Ok(())
+    }
+
     /// Reserve a workspace that is still here. Callers have read its holds
     /// under the same guard.
     fn reserve_workspace(&mut self, workspace_id: &str) -> ReclaimLease {

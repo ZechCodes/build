@@ -449,6 +449,7 @@ fn merge_in_target_with_before_add(
     if let Some(reason) = unfinished_on_branch(&repo, branch) {
         return Err(reason);
     }
+    crate::workspace::suspension::refuse_protected_merge(source, branch)?;
     let target_ref = format!("refs/heads/{branch}");
     if let Some(checkout) = checked_out_at(source, &target_ref)? {
         return merge_checkout(&checkout, branch, head);
@@ -1689,6 +1690,21 @@ mod tests {
         std::fs::write(repo.join(".git/BISECT_START"), "main\n").unwrap();
         let error = merge(&saved, &repo, "main").unwrap_err();
         assert!(error.contains("bisect"), "{error}");
+    }
+
+    #[test]
+    fn target_a_suspended_workspace_needs_is_refused() {
+        let (_temp, repo) = init_repo();
+        let saved = feature(&repo);
+        git_in(&repo, &["checkout", "feature"]);
+        let before = oid(&repo, "main");
+        crate::workspace::suspension::protect_branch_for_test(&repo, "main");
+        let error = merge(&saved, &repo, "main").unwrap_err();
+        assert!(
+            error.contains("A suspended workspace needs branch main"),
+            "{error}"
+        );
+        assert_eq!(oid(&repo, "main"), before);
     }
 
     #[test]

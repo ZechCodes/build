@@ -8,8 +8,8 @@ protocol versions; see
 
 ## [Unreleased]
 
-### Changed
-
+- A suspended workspace no longer blocks reviews of other workspaces in the
+  same project. Merging into a branch it needs is refused until you resume it.
 - When a task has more sub-tasks than fit on one line, its **Tasks** progress
   now takes a line each for done, in progress or in review, and waiting, so
   unfinished work stays in view (#1069).

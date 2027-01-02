@@ -8,7 +8,7 @@ vi.mock("../src/core/deviceContexts.js", () => ({ liveContexts: () => [...harnes
 vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed: async () => {}, subscribeFeed: (fn, options) => { harness.feed = options?.allSpaces && fn; return () => {}; } }));
 vi.mock("../src/appState.js", () => ({ App: { accountEpoch: 1, devices: [{ id: "a" }, { id: "b" }] } }));
 vi.mock("../src/core/changeEvents.js", () => ({
-  bridgeAdapter: id => harness.adapters.get(id), onBridgeGreeted: () => () => {},
+  bridgeAdapter: id => harness.adapters.get(id), onBridgeGreeted: fn => { harness.greet = fn; return () => {}; },
 }));
 const project = { project_id: "proj-1" };
 let remote, stop;
@@ -44,6 +44,9 @@ beforeEach(() => {
       if (body.revision !== remote.revision) return new Response("", { status: 409 });
       remote = { revision: body.revision + 1, ciphertext: body.ciphertext };
     }
+    if (options.method === "GET" && options.headers["X-Build-Spaces-Revision"] === String(remote.revision)) {
+      return Response.json({ revision: remote.revision, unchanged: true });
+    }
     return Response.json(remote);
   }));
   stop = startSpaceSync();
@@ -60,7 +63,7 @@ it("keeps names off the server, syncs a second bridge and repairs deleted assign
   await setProjectSpace("a", "proj-1", saved.id);
   const offline = { project_id: "proj-2", space_id: saved.id };
   const second = bridge("b", offline);
-  await syncSpaces();
+  await harness.greet("b");
   expect(second).toHaveBeenCalledWith("space.key_install", expect.objectContaining({ key: expect.any(String) }));
   const returning = harness.adapters.get("b");
   harness.adapters.delete("b");
@@ -80,7 +83,7 @@ it("rejects stale dialogs, tampering and rollback without losing the last good c
   await saveSpace({ ...row, name: "Two" }, 1);
   await expect(deleteSpace(row.id, 1)).rejects.toThrow();
   remote = { ...remote, ciphertext: old.ciphertext };
-  await syncSpaces();
+  await harness.greet("a");
   expect(readSpaces().locked).toBe(true);
   remote = old;
   await syncSpaces();
@@ -149,7 +152,7 @@ it.each([true, false])("unlocks from the winning bridge in either order (winner 
   harness.adapters.delete("a");
   const losingCall = bridge("b", project);
   losingCall.mockResolvedValue({ key: btoa("0".repeat(32)), account_id: harness.account });
-  await syncSpaces();
+  await harness.greet("b");
   expect(readSpaces().locked).toBe(true);
   const loser = harness.adapters.get("b");
   harness.adapters = new Map(winnerFirst ? [["a", winner], ["b", loser]] : [["b", loser], ["a", winner]]);
@@ -160,14 +163,17 @@ it.each([true, false])("unlocks from the winning bridge in either order (winner 
   expect(losingCall.mock.calls.every(([m]) => m === "space.key_get")).toBe(true);
 });
 
-it("keeps a lock local to the window that lacks a key", async () => {
+it("keeps an authenticated cache trusted while the winning bridge is away", async () => {
   bridge("a", project);
   await saveSpace({ name: "Private", icon: { kind: "default" } }, 0);
   const existing = localStorage.getItem("build.spaces.v1:" + harness.account);
   harness.adapters.clear();
   bridge("b", project);
+  await harness.greet("b");
   await syncSpaces();
-  expect(readSpaces().locked).toBe(true);
+  await expect(saveSpace({ name: "No key", icon: { kind: "default" } }, 1)).rejects.toThrow();
+  expect(readSpaces().locked).toBe(false);
+  expect(pushSpaceState().locked).toBe(false);
   expect(localStorage.getItem("build.spaces.v1:" + harness.account)).toBe(existing);
 });
 
@@ -182,4 +188,15 @@ it("a concurrent move on one project does not prevent the remaining cleanup", as
   });
   await deleteSpace(row.id, 1);
   expect(call).toHaveBeenCalledWith("project.set_space", { project_id: "waiting", if_space_id: row.id, space_id: "default" });
+});
+
+it("uses one small revision probe and no bridge calls on an idle tick", async () => {
+  const call = bridge("a", project);
+  await saveSpace({ name: "Private", icon: { kind: "default" } }, 0);
+  call.mockClear();
+  fetch.mockClear();
+  await syncSpaces();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].headers["X-Build-Spaces-Revision"]).toBe("1");
+  expect(call).not.toHaveBeenCalled();
 });

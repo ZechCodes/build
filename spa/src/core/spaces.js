@@ -2,11 +2,12 @@
 // An existing window never follows another window's selection.
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { checkedDocument, initialSpaces } from "./spacesCrypto.js";
-import { rememberPushSpace } from "../pushKeys.js";
+import { deletePushKey, rememberPushSpace } from "../pushKeys.js";
 
 const listeners = new Set();
 let held;
 let writer;
+let stopSync;
 const cacheKey = account => "build.spaces.v1:" + account;
 const openKey = account => "build.spaces.open:" + account;
 const supportKey = (account, device) => "build.spaces.support:" + account + ":" + device;
@@ -142,23 +143,53 @@ export function publishSpaces(account, doc, revision) {
   if (!saved) throw new Error("Spaces could not be cached on this browser. Check available storage.");
 }
 
-export function bindSpaces(actions) {
+function clearSpaceEntries(store) {
+  try {
+    const storage = globalThis[store];
+    for (const key of Object.keys(storage)) {
+      if (/^build\.spaces\./.test(key)) storage.removeItem(key);
+    }
+  } catch { /* Storage may be unavailable in a restricted browser. */ }
+}
+
+export function wipeSpaces() {
+  if (held) held.disposed = true;
+  stopSync?.();
+  held = undefined;
+  writer = undefined;
+  clearSpaceEntries("localStorage");
+  clearSpaceEntries("sessionStorage");
+  void deletePushKey("spaces:last").catch(() => {});
+}
+
+export function bindSpaces(actions, stop) {
   writer = actions;
+  stopSync = stop;
   const state = spaceState();
   if (!state.account) return;
   mirror();
   const storage = event => {
     if (state !== spaceState()) return;
-    if (event.key === cacheKey(state.account)) adopt(load(state.account));
+    if (event.key === cacheKey(state.account)) {
+      if (event.newValue === null) return wipeSpaces();
+      adopt(load(state.account));
+    }
     if (event.key?.startsWith(supportKey(state.account, ""))) announce();
   };
   const reply = event => {
     if (event.data?.type === "build.spaces.query") event.ports[0]?.postMessage(pushSpaceState());
   };
+  // Browser logout leaves the SPA for the server's confirmation form.
+  const leaving = event => {
+    if (event.target.closest?.('a[href="/auth/logout"]')) wipeSpaces();
+  };
+  globalThis.document?.addEventListener?.("click", leaving, true);
   globalThis.addEventListener("storage", storage);
   globalThis.navigator?.serviceWorker?.addEventListener("message", reply);
   return () => {
+    stopSync = undefined;
     writer = undefined;
+    globalThis.document?.removeEventListener?.("click", leaving, true);
     globalThis.removeEventListener("storage", storage);
     globalThis.navigator?.serviceWorker?.removeEventListener("message", reply);
   };

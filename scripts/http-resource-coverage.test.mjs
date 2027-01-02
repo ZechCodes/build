@@ -498,9 +498,9 @@ const stagedConsumerExclusions = {};
 // #965: Only module loading can retry. Callers still dispatch the same
 // RPC methods and payloads once the module arrives.
 const sourceFingerprintParts = {
-  "core/spacesSync.js": ["8dd64794", "fcbe06f4", "de9b9191", "bdc9059d", "db3fd0b5", "a19d4257", "b586e045", "5fc2bbc4"],
+  "core/spacesSync.js": ["67e6ed43", "aa810722", "3735f78b", "91708099", "b4a34ab9", "3c0c8000", "887e1a02", "b51f50af"],
   "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
-  "core/spaces.js": ["38ba4791", "219cc1e2", "387d1512", "e03a67c6", "a8cec2c0", "acb8c48d", "cb143d36", "3d3b2507"],
+  "core/spaces.js": ["ec63170c", "5447fffb", "5feb0941", "4254aad2", "53ba6f59", "915eb8fc", "286db2da", "106a2c03"],
   "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],
   "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
@@ -557,7 +557,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["743373f2", "0229340e", "36f4db15", "6c2d5e2d", "13c9d2e9", "2a712dcb", "bbf7853f", "43563245"],
+  "app.js": ["f2780aa4", "1bf094e2", "be28b8f9", "c14207b5", "dede1b6a", "465bfbc9", "58700bf1", "203c8b22"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],

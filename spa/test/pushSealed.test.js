@@ -350,6 +350,17 @@ describe("push privacy across windows", () => {
     const silent = { url: "https://example.org/app/", postMessage() {} };
     expect(await title([silent], { ...scope, account_id: "owner" })).toBe("Build");
   });
+  it("uses the last choice for a frozen hidden phone but respects any live reply", async () => {
+    await storeKey(await fixtureKeyRecord());
+    const hidden = { visibilityState: "hidden", url: "https://example.org/app/", postMessage() {} };
+    await pushKeys.rememberPushSpace({ ...state, openId: "default", defaultOnly: true });
+    expect(await title([hidden], {})).toBe("Secret");
+    const privatePush = { v: 2, space_id: "private", account_id: "owner" };
+    expect(await title([hidden], privatePush)).toBe("Build");
+    expect(await title([{ ...hidden, ...tab(state) }], {})).toBe("Build");
+    expect(await title([{ ...hidden, visibilityState: "visible" }], {})).toBe("Build");
+  });
+
   it("uses the last selection with no clients and preserves Default-only wording", async () => {
     await storeKey(await fixtureKeyRecord());
     await pushKeys.rememberPushSpace(state);

@@ -281,6 +281,8 @@ function cleartextOf(payload) {
   };
 }
 
+const silentWindow = Symbol("silent window");
+
 function windowChoice(client) {
   return new Promise(resolve => {
     const { port1, port2 } = new MessageChannel();
@@ -289,7 +291,7 @@ function windowChoice(client) {
       port1.close();
       resolve(choice);
     };
-    const timer = setTimeout(() => finish(null), 700);
+    const timer = setTimeout(() => finish(silentWindow), 700);
     port1.onmessage = event => finish(event.data);
     client.postMessage({ type: "build.spaces.query" }, [port2]);
   });
@@ -303,18 +305,26 @@ function matchesChoice(choice, message) {
   return choice.defaultOnly && choice.openId === "default";
 }
 
+async function lastChoice() {
+  const db = await openPushDb();
+  try { return await readKey(db, "spaces:last"); }
+  finally { db.close(); }
+}
+
 async function canShowWords(message) {
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const windows = clients.filter(client => new URL(client.url).pathname.startsWith("/app"));
-  if (windows.length) {
-    const answers = await Promise.all(windows.map(windowChoice));
-    return answers.every(choice => matchesChoice(choice, message) && choice.account === answers[0].account);
-  }
-  const db = await openPushDb();
-  try {
-    const last = await readKey(db, "spaces:last");
-    return matchesChoice(last, message);
-  } finally { db.close(); }
+  if (!windows.length) return matchesChoice(await lastChoice(), message);
+  let fallback;
+  const answers = await Promise.all(windows.map(async client => {
+    const choice = await windowChoice(client);
+    if (choice !== silentWindow) return choice;
+    if (client.visibilityState !== "hidden") return null;
+    // A suspended phone can be listed long after it stopped running JS.
+    fallback ??= lastChoice();
+    return fallback;
+  }));
+  return answers.every(choice => matchesChoice(choice, message) && choice.account === answers[0].account);
 }
 
 async function showPush(event) {

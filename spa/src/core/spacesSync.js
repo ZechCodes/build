@@ -19,10 +19,11 @@ function serialize(work) {
 }
 
 function capture() {
-  const { account } = spaceState();
+  const state = spaceState();
+  const { account } = state;
   const epoch = App.accountEpoch;
   const check = () => {
-    if (!account || spaceState().account !== account || App.accountEpoch !== epoch) throw unavailable();
+    if (!account || state.disposed || spaceState().account !== account || App.accountEpoch !== epoch) throw unavailable();
   };
   return { account, check };
 }
@@ -69,11 +70,13 @@ async function readKeys(session, needKey) {
   return results.filter(result => result.status === "fulfilled").map(result => result.value);
 }
 
-async function settings(session, body) {
+async function settings(session, body, probe) {
   session.check();
+  const headers = { "Content-Type": "application/json", "X-Build-Account": session.account };
+  if (probe !== undefined) headers["X-Build-Spaces-Revision"] = String(probe);
   const response = await fetch("/api/spaces", {
     method: body ? "PUT" : "GET", cache: "no-store", redirect: "error",
-    headers: { "Content-Type": "application/json", "X-Build-Account": session.account },
+    headers,
     body: body && JSON.stringify(body), signal: AbortSignal.timeout(15000),
   });
   session.check();
@@ -115,32 +118,53 @@ function lock(session) {
   throw cannotUnlock();
 }
 
-async function load(session, edit) {
-  const record = await settings(session);
+function idleRevision(state) {
+  if (!state.known || state.locked) return undefined;
+  if (state.deletedIds.length && state.repaired !== state.revision) return undefined;
+  return state.revision;
+}
+
+async function load(session, edit, greeting = false) {
+  const probe = edit || greeting ? undefined : idleRevision(spaceState());
+  const record = await settings(session, null, probe);
+  if (record.unchanged && record.revision === probe) return null;
   const { revision } = record;
   if (!Number.isSafeInteger(revision) || revision < spaceState().revision) return lock(session);
+  return openRecord(session, edit, record);
+}
+
+function missingKey(bridges, revision) {
+  return revision ? !bridges.some(b => b.key) : bridges.length === 0;
+}
+
+async function openRecord(session, edit, record) {
+  const { revision } = record;
   const bridges = await readKeys(session, edit || revision > 0);
   if (!revision && record.ciphertext === null && !edit) {
     return { doc: initialSpaces(), bridges, revision };
   }
-  if (!bridges.length && revision === spaceState().revision) throw unavailable();
+  // An empty bridge greeting first says nothing about a previously verified
+  // document. Keep it readable until we have a key or evidence of a change.
+  if (revision === spaceState().revision && missingKey(bridges, revision)) throw unavailable();
   const resolved = await resolveKey(session.account, record, bridges).catch(() => lock(session));
   session.check();
   if (revision < spaceState().revision) throw stale();
   return { ...resolved, revision, bridges };
 }
 
-async function synchronize(session) {
+async function synchronize(session, greeting) {
   const { account } = session;
-  const { doc, revision, bridges } = await load(session, false);
+  const loaded = await load(session, false, greeting);
+  if (!loaded) return;
+  const { doc, revision, bridges } = loaded;
   const cached = spaceState();
   if (!cached.known || cached.locked || revision > cached.revision) publishSpaces(account, doc, revision);
   await reconcile(session, bridges, doc, revision);
 }
 
-export function syncSpaces() {
+export function syncSpaces(greeting = false) {
   const session = capture();
-  return serialize(() => synchronize(session)).catch(() => {}); // Offline preserves the last good cache.
+  return serialize(() => synchronize(session, greeting === true)).catch(() => {}); // Offline preserves the last good cache.
 }
 
 async function commit(session, expected, update) {
@@ -202,14 +226,15 @@ async function assign(device, project, id) {
 
 export function startSpaceSync() {
   if (!spaceState().account) return () => {};
-  const unbind = bindSpaces({ save, remove, assign });
+  const unbind = bindSpaces({ save, remove, assign }, stop);
   const unsubscribe = subscribeFeed(observeAssignments, { allSpaces: true });
   const greeting = onBridgeGreeted(device => {
     rememberSpaceSupport(device, Boolean(bridgeAdapter(device)?.capabilities.spaces?.v1));
-    void syncSpaces();
+    return syncSpaces(true);
   });
   const resume = onSyncReturn(syncSpaces);
   const timer = setInterval(whenVisible(syncSpaces), 30000);
   void syncSpaces();
-  return () => { clearInterval(timer); greeting(); resume(); unsubscribe(); unbind(); };
+  function stop() { clearInterval(timer); greeting(); resume(); unsubscribe(); unbind(); }
+  return stop;
 }

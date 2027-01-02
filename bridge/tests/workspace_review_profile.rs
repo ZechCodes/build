@@ -64,7 +64,15 @@ struct Profile {
 }
 
 impl Profile {
-    fn call(&self, bridge: &Bridge, case: &str, pair: usize, method: &str, params: Value) -> Value {
+    fn call(
+        &self,
+        bridge: &Bridge,
+        case: &str,
+        pair: usize,
+        method: &str,
+        variant: &str,
+        params: Value,
+    ) -> Value {
         let before = bridge.ok("bridge.stats", json!({}));
         if self.counts {
             std::fs::write(&self.trace, []).unwrap();
@@ -73,7 +81,7 @@ impl Profile {
         let result = bridge.ok(method, params);
         let wall_ms = start.elapsed().as_secs_f64() * 1000.0;
         let after = bridge.ok("bridge.stats", json!({}));
-        let mut sample = json!({"case":case,"pair":pair,"action":method,"wall_ms":wall_ms,
+        let mut sample = json!({"case":case,"pair":pair,"action":method,"variant":variant,"wall_ms":wall_ms,
             "load":std::fs::read_to_string("/proc/loadavg").unwrap().split_whitespace().next()});
         sample["stages"] = delta(
             &before["workspace_review_stages"][method],
@@ -83,30 +91,69 @@ impl Profile {
         assert!(sample["stages"]["dispatch"]["count"].as_u64().is_some());
         assert!(sample["stages"]["worker"]["count"].as_u64().is_some());
         assert!(sample["stages"]["settlement"]["count"].as_u64().is_some());
+        let stages = &sample["stages"];
+        let count = |name: &str| stages[name]["count"].as_u64().unwrap_or(0);
+        let expected_seeds = match variant {
+            "first_receiver" if case.starts_with("disjoint") => 2,
+            "first_receiver" => 1,
+            _ => 0,
+        };
+        assert_eq!(count("receiver_seed"), expected_seeds, "{case} {variant}");
+        if method == "workspace.create" && matches!(case, "fetch-cold" | "fetch-recent") {
+            assert_eq!(
+                count("fetch"),
+                u64::from(case == "fetch-cold"),
+                "{case} {pair}"
+            );
+        }
+        if method == "workspace.delete" {
+            assert_eq!(
+                count("process_retirement"),
+                if case == "small-live" { 2 } else { 0 },
+                "{case}"
+            );
+        }
         if self.counts {
-            sample["git"] = self.git_counts();
+            let mut git = self.git_counts();
+            assert_eq!(git["fsck_succeeded"], expected_seeds, "{case} {variant}");
+            git["timed_direct"] = json!(count("git_start"));
+            sample["git"] = git;
         }
         println!("WORKSPACE_REVIEW_PROFILE {sample}");
         result
     }
 
     fn git_counts(&self) -> Value {
-        let mut commands = std::collections::BTreeMap::<String, usize>::new();
-        let mut descendants = 0;
+        let mut names = std::collections::BTreeMap::new();
+        let mut successful = std::collections::BTreeSet::new();
         for line in std::fs::read_to_string(&self.trace).unwrap().lines() {
             let event: Value = serde_json::from_str(line).unwrap();
-            if event["event"] != "cmd_name" {
-                continue;
-            }
-            if event["sid"].as_str().unwrap().contains('/') {
-                descendants += 1;
-            } else {
-                *commands
-                    .entry(event["name"].as_str().unwrap().into())
-                    .or_default() += 1;
+            let sid = || event["sid"].as_str().unwrap().to_owned();
+            match event["event"].as_str() {
+                Some("cmd_name") => {
+                    names.insert(sid(), event["name"].as_str().unwrap().to_owned());
+                }
+                Some("exit") if event["code"] == 0 => {
+                    successful.insert(sid());
+                }
+                _ => {}
             }
         }
-        json!({"direct":commands.values().sum::<usize>(),"descendants":descendants,"commands":commands})
+        let mut commands = std::collections::BTreeMap::<String, usize>::new();
+        let mut descendants = 0;
+        let mut fsck_succeeded = 0;
+        for (sid, name) in names {
+            if sid.contains('/') {
+                descendants += 1;
+            } else {
+                if name == "fsck" && successful.contains(&sid) {
+                    fsck_succeeded += 1;
+                }
+                *commands.entry(name).or_default() += 1;
+            }
+        }
+        json!({"direct":commands.values().sum::<usize>(),"descendants":descendants,
+            "commands":commands,"fsck_succeeded":fsck_succeeded})
     }
 }
 
@@ -178,17 +225,25 @@ impl Case {
     }
 
     fn sample(&self, bridge: &Bridge, profile: &Profile, pair: usize) {
-        let call = |method, params| profile.call(bridge, self.name, pair, method, params);
+        let call = |method, variant, params| {
+            profile.call(bridge, self.name, pair, method, variant, params)
+        };
         let workspace = call(
             "workspace.create",
+            "primary",
             json!({"project_id":self.project,
             "name":format!("sample-{pair}"),"isolation":"worktree"}),
         );
         assert_eq!(rows(&workspace["directories"]).len(), self.source_count);
         let open = json!({"workspace_id":workspace["workspace_id"],
             "request_id":format!("sample-{}-{pair}", self.name),"title":"Profile fixture"});
-        let opened = call("tasks.review.open", open.clone());
-        let replay = call("tasks.review.open", open);
+        let receiver = if pair == 0 {
+            "first_receiver"
+        } else {
+            "existing_receiver"
+        };
+        let opened = call("tasks.review.open", receiver, open.clone());
+        let replay = call("tasks.review.open", "replay", open);
         assert_eq!(opened["task"]["id"], replay["task"]["id"]);
         let bindings = rows(&opened["review"]["bindings"]);
         assert_eq!(bindings.len(), self.git_count);
@@ -196,6 +251,7 @@ impl Case {
         let version = &opened["review"]["version"];
         let refreshed = call(
             "tasks.review.refresh",
+            "unchanged",
             json!({"task_id":task,"expected_version":version}),
         );
         assert_eq!(refreshed["review"]["version"], *version);
@@ -212,6 +268,7 @@ impl Case {
             .collect();
         let pushed = call(
             "tasks.review.push",
+            "primary",
             json!({"task_id":task,"expected_version":version,"sources":updated}),
         );
         assert_eq!(pushed["review"]["version"], version.as_u64().unwrap() + 1);
@@ -231,6 +288,7 @@ impl Case {
         );
         let changed = call(
             "tasks.review.refresh",
+            "changed",
             json!({
                 "task_id":task,"expected_version":pushed["review"]["version"]
             }),
@@ -250,6 +308,7 @@ impl Case {
         }).collect();
         let merged = call(
             "tasks.review.merge",
+            "primary",
             json!({"task_id":task,
             "expected_version":changed["review"]["version"],
             "snapshot_id":rows(&changed["review"]["snapshots"]).last().unwrap()["id"],"sources":selected}),
@@ -268,6 +327,7 @@ impl Case {
         }
         call(
             "workspace.delete",
+            "primary",
             json!({"workspace_id":workspace["workspace_id"]}),
         );
     }
@@ -281,7 +341,13 @@ fn workspace_review_stage_profile() {
     let home = root.join("home");
     std::fs::create_dir(&home).unwrap();
     std::env::set_var("HOME", home);
-    std::env::set_var("PATH", private_path(&root));
+    let bin = private_path(&root);
+    let nice = ["/usr/bin/nice", "/bin/nice"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+        .expect("the fixture needs nice for receiver seeding");
+    std::os::unix::fs::symlink(nice, bin.join("nice")).unwrap();
+    std::env::set_var("PATH", bin);
     std::env::set_var("SHELL", "/bin/sh");
     std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
     std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
@@ -349,6 +415,7 @@ fn cut_freshness(bridge: &Bridge, profile: &Profile, root: &Path) {
                 label,
                 pair,
                 "workspace.create",
+                "primary",
                 json!({"project_id":project["project_id"],"name":"sample","isolation":"worktree"}),
             );
             profile.call(
@@ -356,6 +423,7 @@ fn cut_freshness(bridge: &Bridge, profile: &Profile, root: &Path) {
                 label,
                 pair,
                 "workspace.reclaim",
+                "primary",
                 json!({"workspace_id":workspace["workspace_id"]}),
             );
         }

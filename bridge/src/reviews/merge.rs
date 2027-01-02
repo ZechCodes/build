@@ -154,6 +154,7 @@ fn admit(store: &Store, job: &MergeJob, review: &Review) -> Result<ReviewMergeIn
         error: None,
     };
     fence::with_refs(review, &temporary, true, || {
+        let _save = profile::stage(Stage::MergeIntent);
         store
             .reserve_review_merge(&job.project_path, &job.request_id, job.request.clone())
             .map_err(|error| error.to_string())

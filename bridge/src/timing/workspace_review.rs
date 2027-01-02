@@ -63,6 +63,7 @@ labels!(Stage {
     OpeningDirectory => "opening_directory",
     OpeningSave => "opening_save",
     InitialPush => "initial_push",
+    ReceiverSeed => "receiver_seed",
     CapturePin => "capture_pin",
     PublishSave => "publish_save",
     WriterWait => "writer_wait",

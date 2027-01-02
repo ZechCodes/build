@@ -1,4 +1,4 @@
-"""Run isolated lib-test probes sequentially, emitting numeric measurements only."""
+"""Run built-in bridge timing tests sequentially, emitting numeric measurements only."""
 
 import json
 import math
@@ -13,14 +13,6 @@ from pathlib import Path
 
 # Use --list to verify the test binary before accepting any results.
 cases = {
-    "actions": "profile_actions",
-    "large": "profile_actions",
-    "wire": "profile_actions",
-    "pressure": "profile_actions",
-    "seen": "profile_seen",
-    "scope": "profile_scope",
-    "pool": "profile_pool",
-    "sse": "profile_sse",
     "reads": "mixed_mcp_reads_without_writers",
     "sql": "mixed_mcp_reads_with_four_heavy_sql_types",
     "grants": "time_client_waits_with_40_busy_agents",
@@ -197,8 +189,6 @@ def run(binary, case):
             XDG_STATE_HOME=root,
             XDG_CACHE_HOME=root,
         )
-        if case in ("large", "wire", "pressure"):
-            env[case.upper()] = "1"
         if case == "grants":
             env["BUILD_TEST_SCOPE_TRACE"] = "1"
         name = cases[case]

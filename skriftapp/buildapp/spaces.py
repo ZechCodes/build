@@ -70,6 +70,14 @@ class SpaceController(Controller):
     @get()
     async def read_spaces(self, request: Request, db_session: AsyncSession) -> Response:
         owner = await _owner(request, write=False)
+        known = request.headers.get("x-build-spaces-revision")
+        if known is not None:
+            # Leave large icon ciphertext out of the database result too.
+            revision = await db_session.scalar(
+                select(settings.c.revision).where(settings.c.owner_id == owner)
+            ) or 0
+            if known == str(revision):
+                return Response({"revision": revision, "unchanged": True}, headers=PRIVATE)
         row = (await db_session.execute(
             select(settings.c.revision, settings.c.ciphertext).where(settings.c.owner_id == owner)
         )).mappings().one_or_none()

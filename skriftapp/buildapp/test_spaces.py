@@ -126,3 +126,14 @@ async def test_postgres_concurrent_creators_and_edits():
             assert await db.scalar(sa.select(spaces.settings.c.revision)) == 2
             await db.execute(sa.text("DELETE FROM users"))
             assert not await db.scalar(sa.select(spaces.settings.c.revision))
+
+
+def test_revision_probe_omits_unchanged_ciphertext(account):
+    client, _, current = account
+    headers = {"X-Build-Account": str(current[0])}
+    assert client.put(URL, headers=headers, json={"revision": 0, "ciphertext": BLOB}).status_code == 200
+    probe = {**headers, "X-Build-Spaces-Revision": "1"}
+    assert client.get(URL, headers=probe).json() == {"revision": 1, "unchanged": True}
+    for value in ("0", "2", "bad"):
+        probe["X-Build-Spaces-Revision"] = value
+        assert client.get(URL, headers=probe).json() == {"revision": 1, "ciphertext": BLOB}

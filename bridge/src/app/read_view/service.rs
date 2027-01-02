@@ -1,4 +1,4 @@
-use super::{ReadView, ReadViewSlot};
+use super::{ReadView, ReadViewSlot, SharedJson};
 use crate::api::{self, ApiError};
 use crate::transport::Frame;
 use serde_json::{json, Value};
@@ -13,6 +13,9 @@ pub(in crate::app) struct SnapshotService {
     updates: Option<std::sync::Arc<crate::update::UpdateService>>,
     admission: Option<std::sync::Arc<crate::update::AdmissionGate>>,
     qa_agent: bool,
+    /// The board last found to match its declared type. Most board reads repeat
+    /// one published board, which does not need checking again.
+    validated_board: arc_swap::ArcSwapOption<SharedJson>,
 }
 
 impl SnapshotService {
@@ -25,6 +28,7 @@ impl SnapshotService {
             updates: app.update_service(),
             admission: app.update_admission(),
             qa_agent: app.qa_agent,
+            validated_board: arc_swap::ArcSwapOption::empty(),
         }
     }
 
@@ -74,6 +78,8 @@ impl SnapshotService {
         {
             json!({"workspaces": []})
         } else {
+            #[cfg(test)]
+            let _stage = crate::timing::phase_samples::stage("snapshot.materialize");
             match view.get_owned(method, owner) {
                 Some(value) => value,
                 None => missing(method, owner)?,
@@ -94,7 +100,25 @@ impl SnapshotService {
             }
             self.readings.catalog_was_read();
         }
-        crate::api::v1::check_read_result(method, answer)
+        if method == "board.list" {
+            return self.validated_board(&view, answer);
+        }
+        validated(method, answer)
+    }
+
+    fn validated_board(&self, view: &ReadView, answer: Value) -> Result<Value, ApiError> {
+        let published = view.get_shared("board.list", "");
+        let unchanged = match (self.validated_board.load().as_deref(), published) {
+            (Some(checked), Some(published)) => checked.ptr_eq(published),
+            _ => false,
+        };
+        if unchanged {
+            return Ok(answer);
+        }
+        let answer = validated("board.list", answer)?;
+        self.validated_board
+            .store(published.cloned().map(std::sync::Arc::new));
+        Ok(answer)
     }
 
     fn native_admission(
@@ -120,6 +144,12 @@ impl SnapshotService {
             })
             .transpose()
     }
+}
+
+fn validated(method: &str, answer: Value) -> Result<Value, ApiError> {
+    #[cfg(test)]
+    let _stage = crate::timing::phase_samples::stage("snapshot.validate");
+    crate::api::v1::check_read_result(method, answer)
 }
 
 fn overlay_catalog(
@@ -370,6 +400,64 @@ mod tests {
         let error = service.read("board.list", &json!({})).unwrap_err();
         assert_eq!(error.code(), "internal");
         assert!(error.message().contains("does not match"));
+    }
+
+    #[test]
+    fn board_reply_reuses_validation_for_the_same_published_revision() {
+        let (_root, service) = service();
+        let answer = crate::api::v1::testing::fixture("board.list")["result"].clone();
+        let clock = crate::timing::FrameClock::new();
+        let phases = clock.capture_phases();
+
+        service
+            .view
+            .publish_delta(SnapshotDelta::new(service.view.next_version()).put(
+                "board.list",
+                "",
+                answer.clone(),
+            ));
+        let read = || {
+            clock
+                .frame("board.list")
+                .sample_read_work(|| service.read("board.list", &json!({})))
+                .unwrap()
+        };
+        assert_eq!(read(), answer);
+        service
+            .view
+            .publish_delta(SnapshotDelta::new(service.view.next_version()).put(
+                "project.list",
+                "",
+                json!({}),
+            ));
+        assert_eq!(read(), answer);
+        assert_eq!(
+            phases.snapshot()["board.list"]["snapshot.validate"]["count"],
+            1
+        );
+
+        service
+            .view
+            .publish_delta(SnapshotDelta::new(service.view.next_version()).put(
+                "board.list",
+                "",
+                json!({}),
+            ));
+        assert_eq!(
+            service.read("board.list", &json!({})).unwrap_err().code(),
+            "internal"
+        );
+
+        let mut changed = answer;
+        changed["snapshot_marker"] = json!(true);
+        service
+            .view
+            .publish_delta(SnapshotDelta::new(service.view.next_version()).put(
+                "board.list",
+                "",
+                changed.clone(),
+            ));
+        assert_eq!(service.read("board.list", &json!({})).unwrap(), changed);
     }
 
     #[test]

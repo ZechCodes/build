@@ -558,7 +558,8 @@ The sixteen published reads (`board.list`, `project.list`, `environment.list`, `
 `stream.events` and `stream.state`) answer at intake from immutable snapshots.
 They take no SQL permit, dispatch slot or app lock, including when those lanes are
 full. Typed parameter normalization and result validation still apply to v1
-verbs; the two stream reads retain their legacy shapes and QA-only gate.
+verbs; the two stream reads retain their legacy shapes and QA-only gate. A
+`board.list` result is checked once per published board, not once per read.
 
 `environment.list` and the board's carried `environments` list share the same
 producer-owned source observations. `environment.list` returns environment

@@ -39,6 +39,7 @@ export function createBrowserHttpEndpoint({
   let onLost = () => {};
   let hardTimer;
   let refreshTimer;
+  let refreshing;
   let hardDeadline = Infinity;
   let wallDeadline = Infinity;
   const active = () => !closed && isCurrent() && monotonic() < hardDeadline;
@@ -79,12 +80,19 @@ export function createBrowserHttpEndpoint({
     if (closed) return;
     close(); onLost(error);
   };
-  const resetStream = () => {
+  const resetStream = () => afterRenewalRefusal(() => {
     if (closed || !isCurrent()) return;
     // Stop local delivery now and give the bridge's DELETEs a bounded head
     // start so the replacement can use the slot the old stream held.
     void close().then(() => {
       if (isCurrent()) onLost(atStage(httpFailure("stream_reset"), "stream"));
+    });
+  });
+  const afterRenewalRefusal = (streamLost) => {
+    if (!refreshing) return streamLost();
+    void refreshing.then(streamLost, (error) => {
+      if (error.code === "forbidden_scope") lose(atStage(error, "renewal"));
+      else streamLost();
     });
   };
   const endOpening = () => {
@@ -144,13 +152,19 @@ export function createBrowserHttpEndpoint({
   // Anything else ends it now.
   const renewBeforeDeadline = async () => {
     for (let failures = 0; ; failures += 1) {
-      try { return await refresh(); } catch (error) {
+      try { return await renewOnce(); } catch (error) {
         if (!transientRenewalFailure(error)) throw error;
         const room = remaining() - RENEWAL_MIN_ATTEMPT_MS;
         if (room <= 0) return;
         await pause(Math.min(renewalRetryDelay(failures), room));
       }
     }
+  };
+  const renewOnce = async () => {
+    const request = refresh();
+    refreshing = request;
+    try { return await request; }
+    finally { refreshing = undefined; }
   };
   const rotation = async () => {
     if (verified.expiresAt - now() >= 60_000) return null;
@@ -270,7 +284,7 @@ export function createBrowserHttpEndpoint({
       stream = await httpRequest((signal) => openApplicationSocket({
         url, ticket, createWebSocket, signal, current: active,
         accept: (data) => consume({ event: applicationEventKind(data), data }),
-        lost: (error) => lose(atStage(error, "stream")),
+        lost: (error) => afterRenewalRefusal(() => lose(atStage(error, "stream"))),
         onHello: (frame) => consume({ event: "hello", data: {
           durable: false, recovery: "current_state_refresh", opening_generation: opening.opening_generation,
           bridge_epoch: opening.greeting.bridge_epoch, database_id: frame.database_id,

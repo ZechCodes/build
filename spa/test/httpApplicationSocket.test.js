@@ -103,3 +103,44 @@ it("only downgrades after the authenticated probe confirms the opening", async (
     } finally { await endpoint.close(); }
   }
 });
+
+it("reports a renewal scope refusal when the bridge closes the socket first", async () => {
+  const { createBrowserHttpEndpoint } = await import("../src/core/httpBrowserEndpoint.js");
+  vi.useFakeTimers();
+  const started = Date.now();
+  const opening = { session_id: "session", opening_generation: "generation", grant_expires_at: new Date(started + 30000).toISOString(),
+    greeting: { bridge_epoch: "epoch" }, transport: { application_events: { version: 2, protocol: APPLICATION_PROTOCOL } } };
+  const wire = new TestSocket();
+  const lost = vi.fn();
+  const renewal = Promise.withResolvers();
+  const fetchImpl = vi.fn(async (url, { method }) => {
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    if (method === "PATCH") return renewal.promise;
+    if (new URL(url).pathname === "/v1/sessions") return Response.json(opening);
+    if (new URL(url).pathname === "/v2/event-tickets") return Response.json({ ticket: "A".repeat(43) }, { status: 201 });
+    throw new Error("Unexpected SSE fallback");
+  });
+  const endpoint = createBrowserHttpEndpoint({
+    callerOrigin: "https://app.test", monotonic: () => Date.now() - started, fetchImpl,
+    grant: { identity: { origin: "https://bridge.test" }, expiresAt: () => started + 120000, token: () => "grant", close: () => {} },
+    createWebSocket: () => {
+      queueMicrotask(() => { wire.emit("open"); wire.emit("message", hello); });
+      return wire;
+    },
+  });
+  try {
+    endpoint.onLost(lost);
+    await endpoint.subscribe(await endpoint.open(">=3 <4"), vi.fn());
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(fetchImpl.mock.calls.some(([, request]) => request.method === "PATCH")).toBe(true);
+    wire.emit("close");
+    expect(lost).not.toHaveBeenCalled();
+    renewal.resolve(Response.json({ error: "scope denied", error_code: "forbidden_scope" }, { status: 403 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lost).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "forbidden_scope", stage: "renewal" }));
+    expect(fetchImpl.mock.calls.some(([url]) => new URL(url).pathname === "/v1/subscriptions")).toBe(false);
+  } finally {
+    await endpoint.close();
+    vi.useRealTimers();
+  }
+});

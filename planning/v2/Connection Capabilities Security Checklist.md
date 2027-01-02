@@ -74,22 +74,43 @@ are outside this local check. No limits or invite expansion were enabled.
 ## Bridge-published Direct HTTPS addresses (#956)
 
 Scope is the sealed setup extension, browser reachability check, Tailscale
-certificate lifecycle and recovery of a picked address. Review evidence
-belongs on #956 with the tested revisions, platforms and exit codes.
-These checks do not award a release-wide score or authorize a rollout.
+certificate lifecycle and recovery of a picked address. The score covers the
+ten local checks below. It does not award a release-wide score or authorize a
+rollout.
 
-| # | What to verify for this change | Evidence or boundary |
+| Points | Control | Evidence |
 | --- | --- | --- |
-| 1 | Only the paired owner may list, test or write. | Issuer `test_connection_setup.py` and SPA `directHttpsSetup.test.js` exercise approval, account and pairing changes. The same issuer check precedes local discovery. |
-| 2 | Bind approval to the exact request, reply key and live session. | Bridge `http::setup::tests` covers nonce reuse, expiry, a replaced Opening and signed request changes. No automatic replay after uncertain writes. A certificate request can outlast its approval by up to three minutes. `connections::owner::issuance::tests` covers one request at a time, a failure reported once, and a closed session stopping the request and removing its files. Every progress check needs a fresh approval. |
-| 3 | Do not turn setup into an arbitrary network diagnostic. | Only profile leaf SANs with the local listener port receive network-specific reasons. Other network failures share the four-second failure deadline and opaque result. ICE server selection and credentials are unchanged. |
-| 4 | Keep file paths and private keys local. | `connections::owner::tests` checks the revision, exact route ID, local origin and bind, consent and preservation of manual files. Only the local CLI can supply arbitrary paths. The Tailscale process uses a fixed executable search list, bounded output and a deadline. It returns the key over a pipe into memory that is cleared after use. The bridge writes it to a private staging directory with mode `0600`. CLI output never reaches logs or the app. |
-| 5 | Rotate only approved identities. | `connections::tailscale::tests` uses a temporary CLI and CA. It exercises changed identities, symlinks, key permissions and failed replacement retaining the old pair. A matching local issuance record and key pair identify a prior bridge issuance. A changed pair during issuance aborts the swap. A receipt alone grants no access or owner assurance. The enabled listener owns the renewal worker. Disabling the listener stops it. |
-| 6 | Keep the browser check separate from application access. | `connections::probe::tests` and the live-listener test in `supervisor::renewal_tests` check the provisional socket, authority, Origin, replay and draft name. `directHttpsProbe.test.js` checks Chromium sends no cookie, bearer or referrer. No CSP change. Only normal discovery can authorize a session. |
-| 7 | Require consent and keep recovery local. | `directHttpsEditor.test.js` checks the reader and public-name warnings, correction, renewal and manual override limits. `connectionPicker.test.js` exercises retry, no tunnel traffic before the explicit switch to Automatic, and the disclosure of a ready tunnel. Only the picker and ring render the new failure state. |
-| 8 | Do not mint TURN credentials or affect quota. | No provider, accounting or grant changes. The test uses a TLS loop and a browser image request. Provider cutoff tests remain a release gate. |
-| 9 | Respect the #968 Automatic policy. | Saved addresses are Direct HTTPS. Neither discovery nor a failed direct pick creates or wakes a tunnel. Tunnel provisioning and cleanup are unchanged. |
+| 10 | Only the paired owner may list, test or write. | Issuer `test_connection_setup.py` and SPA `directHttpsSetup.test.js` exercise approval, account and pairing changes. The same issuer check precedes local discovery. |
+| 10 | Bind approval to the exact request, reply key and live session. | Bridge `http::setup::tests` covers nonce reuse, expiry, a replaced Opening and signed request changes. No automatic replay after uncertain writes. A certificate request can outlast its approval by up to three minutes. `connections::owner::issuance::tests` covers one request at a time, a failure reported once, and a closed session stopping the request and removing its files. Every progress check needs a fresh approval. |
+| 10 | Do not turn setup into an arbitrary network diagnostic. | Only profile leaf SANs with the local listener port receive network-specific reasons. Other network failures share the four-second failure deadline and opaque result. ICE server selection and credentials are unchanged. |
+| 10 | Keep file paths and private keys local. | `connections::owner::tests` checks the revision, exact route ID, local origin and bind, consent and preservation of manual files. Only the local CLI can supply arbitrary paths. The Tailscale process uses a fixed executable search list, bounded output and a deadline. It returns the key over a pipe into memory that is cleared after use. The bridge writes it to a private staging directory with mode `0600`. CLI output never reaches logs or the app. |
+| 10 | Rotate only approved identities. | `connections::tailscale::tests` uses a temporary CLI and CA. It exercises changed identities, symlinks, key permissions and failed replacement retaining the old pair. A matching local issuance record and key pair identify a prior bridge issuance. A changed pair during issuance aborts the swap. A receipt alone grants no access or owner assurance. The enabled listener owns the renewal worker. Disabling the listener stops it. |
+| 10 | Keep the browser check separate from application access. | `connections::probe::tests` and the live-listener test in `supervisor::renewal_tests` check the provisional socket, authority, Origin, replay and draft name. `directHttpsProbe.test.js` checks Chromium sends no cookie, bearer or referrer. No CSP change. Only normal discovery can authorize a session. |
+| 10 | Require consent and keep recovery local. | `directHttpsEditor.test.js` checks the reader and public-name warnings, correction, renewal and manual override limits. `connectionPicker.test.js` exercises retry, no tunnel traffic before the explicit switch to Automatic, and the disclosure of a ready tunnel. Only the picker and ring render the new failure state. |
+| 10 | Do not mint TURN credentials or affect quota. | No provider, accounting or grant changes. The test uses a TLS loop and a browser image request. Provider cutoff tests remain a release gate. |
+| 10 | Respect the #968 Automatic policy. | Saved addresses are Direct HTTPS. Neither discovery nor a failed direct pick creates or wakes a tunnel. Tunnel provisioning and cleanup are unchanged. |
 | 10 | Keep earlier clients and bridges usable. | The existing `connections.setup` envelope carries optional fields. New diagnostics require opt-in. Older inventories keep manual entry. Managed file references use the existing settings schema. A rollback to a version without automatic renewal requires manual renewal before expiry. |
+
+**Published addresses score — 100/100** for the ten checks above at
+`ec3cf67b3` on Linux x86_64 and the Mac mini, with Node 22.23.4, Chromium and Rust
+1.100. The release-wide checklist above remains open.
+
+* The full bridge suite, `cargo test --locked`, exited 0 on Linux with 11,930
+  passes and 119 ignored tests. Clippy with `--all-targets -- -D warnings`
+  exited 0.
+* The focused run of `http::connections`, `http::setup::tests`,
+  `http::supervisor` and `http::tls` passed all 73 tests on Linux. On the Mac
+  mini it exited 101 with 72 passes, including every certificate, renewal
+  and issuance test. The one failure is
+  `reserved_port_refuses_connections_while_registration_retries`. It fails the
+  same way on the base `328fc5692`, and this change does not touch
+  `supervisor.rs`.
+* `npm test` at `50af13931`, with the same app source, exited 0 with 25,008
+  passes and 14 skips. The SPA build and lint, 54 affected server tests, 531
+  desktop tests, 31 HTTP coverage tests, Ruff, Rust formatting, Semgrep and
+  Gitleaks exited 0.
+* The Tailscale tests use a temporary command and CA. No real certificate was
+  requested.
 
 The user's iPhone check covered the corrected manual address. It did not
 exercise this build. Live certificate issuance, unattended renewal and

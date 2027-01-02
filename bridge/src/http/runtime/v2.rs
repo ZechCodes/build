@@ -40,7 +40,8 @@ async fn execute(
     if request.uri().scheme().is_some() || request.uri().authority().is_some() {
         return Err(Error::InvalidTarget);
     }
-    let matched = v2::match_request(request.method().as_str(), target)?;
+    let mut matched = v2::match_request(request.method().as_str(), target)?;
+    matched.priority = v2::request_priority(request.headers())?;
     authority
         .ensure_scope(matched.operation.scope)
         .map_err(auth_error)?;

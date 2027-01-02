@@ -246,6 +246,7 @@ impl Fixture {
             .method(method)
             .uri(target)
             .header("X-Build-Request-Id", "parity")
+            .header("X-Build-Priority", "background")
             .header(AUTHORIZATION, "Bearer account-bound-token")
             .header(
                 "X-Build-Session",
@@ -271,7 +272,7 @@ impl Fixture {
     }
 
     async fn v2_rtc(&self, method: &str, target: &str, authorized: bool) -> (u16, Value, String) {
-        let request = json!({"method": method, "path":target, "headers":{"x-build-request-id":"parity"}, "length":0});
+        let request = json!({"method": method, "path":target, "headers":{"x-build-request-id":"parity","x-build-priority":"background"}, "length":0});
         let message = if authorized {
             crate::rtc::clear_tests::v2_resource_reply(self.intake.clone(), request).await
         } else {
@@ -320,6 +321,39 @@ impl Fixture {
         }
         serde_json::from_slice(&body).unwrap()
     }
+}
+
+#[tokio::test]
+async fn v2_task_list_preserves_background_priority_on_both_carriers() {
+    let fixture = Fixture::new().await;
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let requests = observed.clone();
+    fixture
+        .intake
+        .execution()
+        .dispatcher
+        .handler()
+        .clock
+        .observe_requests(Arc::new(move |frame, phase, _| {
+            if phase == "admitted" && frame.payload["method"] == "v2.tasks.list" {
+                requests
+                    .lock()
+                    .unwrap()
+                    .push(frame.payload["priority"].clone());
+            }
+        }));
+    fixture
+        .v2_answer(
+            "GET",
+            &format!("/v2/projects/{}/tasks", fixture.project),
+            true,
+            200,
+        )
+        .await;
+    assert_eq!(
+        *observed.lock().unwrap(),
+        vec![json!("background"), json!("background")]
+    );
 }
 
 #[tokio::test]

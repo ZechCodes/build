@@ -19,7 +19,7 @@ import { isPassedUpOn } from "./alertStore.js";
 import { agentDisplayName, projectAgentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
 import { projectBadgeIdentity } from "./environmentIdentity.js";
-import { agentReadCursor } from "./chatReadReporter.js";
+import { agentUnreadCursor } from "./chatReadReporter.js";
 import { agentStanding } from "./agentStanding.js";
 import { conversationUnreadCount, conversationIsWatched } from "./conversationUnread.js";
 import { shownInboxPinAt } from "./inboxPinState.js";
@@ -110,7 +110,7 @@ function chatRow({ place, agent, isProjectAgent }, projectFacts) {
     name: isProjectAgent ? projectAgentName(place.projectName, agent) : agentDisplayName(agent),
     route: conversationRoute({ ...place.page, agentId: agent.id }),
     unreadCount: conversationUnreadCount(agent),
-    unreadAfter: agentReadCursor(agent),
+    unreadAfter: agentUnreadCursor(agent),
     working: agentIsRunning(agent),
     standing: agentStanding(agent),
     watched: conversationIsWatched(agent),

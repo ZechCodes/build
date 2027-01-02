@@ -2,7 +2,18 @@
  *  sync journals it as a decimal string and digests send a number (#1211);
  *  either is the same cursor. One past the safe range stays unknown. */
 export function agentReadCursor(agent) {
-  const value = agent?.read_through_sequence;
+  return sequenceNumber(agent?.read_through_sequence);
+}
+
+// The bridge counts unread only since the current watch began. A read
+// confirmation still uses the actual read cursor, even on a rewatch.
+export function agentUnreadCursor(agent) {
+  const read = agentReadCursor(agent);
+  const watched = sequenceNumber(agent?.watch_started_after);
+  return read === null || watched === null ? read : Math.max(read, watched);
+}
+
+function sequenceNumber(value) {
   const cursor = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
   return Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null;
 }

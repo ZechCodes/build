@@ -439,6 +439,21 @@ for (const size of [viewport, { width: 390, height: 844 }]) {
     expectNewHeadroom(await lineGap(page));
   });
 
+  check("starts a new burst after the reader scrolls through the last one", async ({ page, basePath }) => {
+    await openWith(page, basePath, { readThrough: 30 });
+    await arrive(page);
+    await page.locator("#rail-body").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await frames(page);
+    await page.evaluate(() => window.__layoutModules.cache.mergeCachedAtomically(
+      { deviceId: "opening-device", entityId: "project-run", kind: "row" }, row => ({
+        ...row, agents: [{ ...row.agents[0], unread_count: 0, read_through_sequence: 31 }],
+      })));
+    await frames(page);
+    await arrive(page, { sequence: 32 });
+    expect((await longPosition(page)).lineBefore).toBe(32);
+    expectNewHeadroom(await lineGap(page));
+  });
+
   check("follows short replies and stops before a tall one even before the count arrives", async ({ page, basePath }) => {
     await openWith(page, basePath, { readThrough: 30 });
     expect((await currentPosition(page)).bottomGap).toBeLessThanOrEqual(1);

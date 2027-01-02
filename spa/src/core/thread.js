@@ -14,7 +14,7 @@ import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
+import { followConversation, paintKeepingPlace, readerIsMoving, readingBottom, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
@@ -1713,7 +1713,7 @@ export function activityRunOpenKeysAt(scroller, runKey) {
 export function readThroughSequence(scroller) {
   const timeline = scroller && scroller.querySelector(".thread-items");
   if (!timeline) return 0;
-  const floor = scroller.getBoundingClientRect().bottom;
+  const floor = readingBottom(scroller);
   return [...timeline.children].reduce((read, row) => {
     const reaches = rowReachesSequence(row);
     if (!reaches || row.getBoundingClientRect().bottom > floor) return read;

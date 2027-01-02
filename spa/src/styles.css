@@ -2428,6 +2428,10 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 :is(.new-messages-pill, .timeline-edge-pill):hover { background:var(--accent-soft); }
 :is(.new-messages-pill, .timeline-edge-pill):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.timeline-edge-pill[data-unread], .timeline-edge-pill[data-unread]:hover {
+  min-height:44px; min-width:44px; border-color:var(--mint); background:var(--mint); color:var(--on-mint);
+}
+.rail-body > .new-messages-dock { bottom:calc(var(--rail-composer-clearance, 0px) + 10px); }
 @keyframes working-pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
 @media (prefers-reduced-motion: reduce) { }
 .thread-revision-link { border:0; padding:0; background:none; color:var(--accent); font:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }

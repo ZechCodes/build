@@ -111,7 +111,7 @@ it.each(["desktop", "phone"])("returns a reader in history to their own send on 
     const gap = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
     expect(await gap()).toBeGreaterThan(100);
     await pressSend(page, "Continue from here");
-    await page.locator(".thread-items .user").getByText("Continue from here", { exact: true }).waitFor();
+    await page.locator(".thread-items .user .thread-body").getByText("Continue from here", { exact: true }).waitFor();
     await quiet(page);
     expect(await gap()).toBeLessThanOrEqual(1);
   });

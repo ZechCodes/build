@@ -55,11 +55,14 @@ export function createUnreadMarker(onExpire, rules = chatItems) {
     timer = null;
   };
   return {
-    update(reading, { deferExpiry = false } = {}) {
+    update(reading, { deferExpiry = false, restartAfterRead = false } = {}) {
       const observation = readObservation(reading, readThrough, rules);
       const { newest, allRead } = observation;
       readThrough = observation.readThrough;
       const cursor = rules.valid(reading.cursor) ? maximum(rules, reading.cursor, latestRead) : reading.cursor;
+      // Once the reader has moved past a completed burst, its grace
+      // period must not pin the next arrival to the old divider.
+      if (restartAfterRead && held !== null && !later(rules, held, latestRead) && later(rules, newest, latestRead)) held = null;
       held = unreadAnchorSequence({ ...reading, cursor, held }, rules);
       const canExpire = !deferExpiry && allRead;
       if (!canExpire) cancel();

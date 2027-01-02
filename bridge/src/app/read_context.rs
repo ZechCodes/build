@@ -534,6 +534,11 @@ impl ReadService {
             .map(str::to_owned)
     }
 
+    pub(crate) fn event_thread_owner(&self, thread: &str) -> Option<String> {
+        let context = self.context.load();
+        Some(context.as_ref()?.addresses.thread_target(thread)?.owner)
+    }
+
     pub(crate) fn v2_task_list(
         &self,
         input: crate::api::v2::Input,

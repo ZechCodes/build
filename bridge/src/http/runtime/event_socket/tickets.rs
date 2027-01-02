@@ -49,6 +49,7 @@ pub(super) struct Ticket {
     pub(super) streams: Arc<Streams>,
     pub(super) authorization: RequestAuthorization,
     pub(super) predecessor: Option<String>,
+    pub(super) carried_data: bool,
     authority: VerifiedAuthority,
     origin: String,
     expires: Instant,
@@ -153,7 +154,10 @@ impl Tickets {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Offer {}
+struct Offer {
+    #[serde(default)]
+    changed_data: bool,
+}
 
 pub(super) async fn issue(state: &HttpState, request: Request<Body>) -> HttpResult<Response> {
     if !state.accepting.load(std::sync::atomic::Ordering::Acquire) {
@@ -192,7 +196,7 @@ pub(super) async fn issue(state: &HttpState, request: Request<Body>) -> HttpResu
     )
     .await
     .map_err(body_refusal)?;
-    let _: Offer = serde_json::from_value(body).map_err(|_| super::invalid())?;
+    let offer: Offer = serde_json::from_value(body).map_err(|_| super::invalid())?;
     if !opening.streams.matches(predecessor.as_deref()) {
         return Err(stream_refusal(StreamError::Replaced));
     }
@@ -204,6 +208,7 @@ pub(super) async fn issue(state: &HttpState, request: Request<Body>) -> HttpResu
         origin: caller_origin,
         expires,
         predecessor,
+        carried_data: offer.changed_data,
     })?;
     let authorization = opening.authorization;
     let fence = output.bind(

@@ -135,6 +135,10 @@ impl ExecutionService {
         self.dispatcher.handler().event_agent_owner(agent)
     }
 
+    pub(crate) fn event_thread_owner(&self, thread: &str) -> Option<String> {
+        self.dispatcher.handler().event_thread_owner(thread)
+    }
+
     pub(crate) fn offers_v2(&self) -> bool {
         self.dispatcher.handler().offers_v2()
     }

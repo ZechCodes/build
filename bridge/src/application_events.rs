@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{value::RawValue, Value};
 use tokio::sync::Notify;
 
+mod thread_data;
 pub(crate) mod watch;
 
 const MAX_DATA_BYTES: usize = 16 * 1024;

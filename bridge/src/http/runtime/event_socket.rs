@@ -59,6 +59,7 @@ const RESET: &str = r#"{"type":"reset","reason":"slow_reader"}"#;
 
 pub(super) struct EventSocket {
     queue: Arc<Queue>,
+    database: Option<String>,
     watches: Watches,
     registered: AtomicBool,
     mutations: tokio::sync::Mutex<()>,
@@ -75,7 +76,10 @@ impl EventSink for EventSocket {
     fn try_send(&self, event: EncodedEvent) -> Result<(), DeliveryError> {
         // Keep the binding live through its terminal reset frame. Overflow
         // closes admission to the queue immediately and the writer retires it.
-        if self.watches.publish(event.payload(), &self.queue) {
+        if self
+            .watches
+            .publish_with_data(event.payload(), &self.queue, self.database.as_deref())
+        {
             return Ok(());
         }
         if event.bytes().len() > MAX_EVENT_BYTES {
@@ -155,13 +159,18 @@ impl SocketBinding {
             .map_err(|_| unauthorized())?;
         let handle = uuid::Uuid::new_v4().to_string();
         let queue = Queue::new(MAX_QUEUED_EVENTS, MAX_QUEUED_BYTES);
+        let database = greeting["journal_incarnation"].as_str();
+        let carried_data = database.is_some() && ticket.carried_data;
         let hello = json!({
             "type": "hello",
             "binding": handle,
-            "database_id": greeting["journal_incarnation"].as_str().unwrap_or(crate::bridge_epoch::current()),
-        }).to_string();
+            "database_id": database.unwrap_or(crate::bridge_epoch::current()),
+            "changed_data": carried_data,
+        })
+        .to_string();
         let socket = Arc::new(EventSocket {
             queue,
+            database: database.filter(|_| carried_data).map(str::to_owned),
             watches: Watches::default(),
             registered: AtomicBool::new(false),
             mutations: tokio::sync::Mutex::new(()),

@@ -444,6 +444,10 @@ impl FrameHandler {
         self.v2_reads.as_ref()?.event_agent_owner(agent)
     }
 
+    pub(crate) fn event_thread_owner(&self, thread: &str) -> Option<String> {
+        self.v2_reads.as_ref()?.event_thread_owner(thread)
+    }
+
     pub(crate) fn offers_v2(&self) -> bool {
         self.v2_reads.is_some() && self.sql.as_ref().is_some_and(|sql| sql.pool.is_some())
     }

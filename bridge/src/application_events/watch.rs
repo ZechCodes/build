@@ -76,9 +76,23 @@ impl Target {
                 "state",
             ),
             Self::ProjectTasks { project_id } => (Scope::Entity(project_id.clone()), "tasks"),
-            Self::Thread { .. } => (Scope::All, "thread"),
+            Self::Thread { .. } => (
+                entity.map_or(Scope::All, |id| Scope::Entity(id.to_owned())),
+                "thread",
+            ),
         };
         json!({"subscription_id": token, "scope": scope, "kinds": [kind]})
+    }
+
+    fn delta(&self, database: &str, item: &Value) -> Option<super::thread_data::ThreadData> {
+        let Self::Thread { thread_id, .. } = self else {
+            return None;
+        };
+        let tip = item["thread"]
+            .as_array()?
+            .iter()
+            .find(|tip| tip["thread_id"] == *thread_id)?;
+        super::thread_data::complete(database, thread_id, tip)
     }
 
     fn changed(&self, item: &Value, entity: Option<&str>) -> bool {
@@ -182,7 +196,17 @@ impl Watches {
 
     /// True means the bus event belonged to our namespace. A retired watch
     /// consumes its late events without exposing them as legacy pushes.
+    #[cfg(test)]
     pub(crate) fn publish(&self, payload: &Value, queue: &Queue) -> bool {
+        self.publish_with_data(payload, queue, None)
+    }
+
+    pub(crate) fn publish_with_data(
+        &self,
+        payload: &Value,
+        queue: &Queue,
+        database: Option<&str>,
+    ) -> bool {
         let Some(token) = payload["subscription_id"]
             .as_str()
             .filter(|id| id.starts_with(PREFIX))
@@ -198,12 +222,18 @@ impl Watches {
             .filter_map(|(id, watch)| Some((id, watch.as_ref()?)))
             .find(|(_, watch)| watch.token == token)
         {
-            if payload["items"].as_array().is_some_and(|items| {
+            if let Some(item) = payload["items"].as_array().and_then(|items| {
                 items
                     .iter()
-                    .any(|item| watch.target.changed(item, watch.entity.as_deref()))
+                    .find(|item| watch.target.changed(item, watch.entity.as_deref()))
             }) {
-                queue.push(Frame::changed(id, &watch.target.resource(), None));
+                let data = database.and_then(|database| watch.target.delta(database, item));
+                queue.push(Frame::changed(
+                    id,
+                    &watch.target.resource(),
+                    data.as_ref()
+                        .and_then(super::thread_data::ThreadData::delta),
+                ));
             }
         }
         true

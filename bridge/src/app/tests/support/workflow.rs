@@ -146,6 +146,38 @@ pub(in crate::app::tests) fn file_legacy_task(state: &mut AppState, goal: &str) 
     plan_id
 }
 
+impl AppState {
+    /// Saves the two shapes an old planning task has, each with its documents:
+    /// one plan document, and a plan split into a stage called `stage-1`.
+    /// Answers their ids in that order.
+    pub(crate) fn save_planning_tasks_for_test(&mut self) -> (String, String) {
+        let single = file_legacy_task(self, "single document");
+        let mut plan = self.take_plan(&single).unwrap();
+        plan.plan_path = ".build/plan.md".into();
+        self.save_planning_document(&single, ".build/plan.md", "the whole plan");
+        self.finish_plan_mutation(single.clone(), plan).unwrap();
+
+        let staged = file_legacy_task(self, "staged documents");
+        let mut plan = self.take_plan(&staged).unwrap();
+        plan.stages = vec![crate::plan::StageDoc {
+            id: "stage-1".into(),
+            title: "First stage".into(),
+            path: ".build/plan/stage-1.md".into(),
+            summary: String::new(),
+            state: crate::plan::StageDocState::Planned,
+        }];
+        self.save_planning_document(&staged, ".build/plan/stage-1.md", "the first stage");
+        self.finish_plan_mutation(staged.clone(), plan).unwrap();
+        (single, staged)
+    }
+
+    fn save_planning_document(&self, task: &str, path: &str, contents: &str) {
+        let path = self.require_store().unwrap().plan_docs_dir(task).join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+}
+
 /// A legacy Task and its implementation, left where an old workflow left
 /// them: the plan approved, both stages built, the run in review.
 ///

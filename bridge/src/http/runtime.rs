@@ -1536,6 +1536,7 @@ mod tests {
     mod asset_stream;
     mod discovery;
     mod large_calls;
+    mod planning_reads;
     mod project_details;
     mod project_unread;
     mod secret_edit;

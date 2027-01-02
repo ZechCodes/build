@@ -1355,3 +1355,33 @@ it.each(["cold", "warm", "held opening", "remounted"])("repairs a quiet %s chat 
     stop();
   }
 });
+
+it("does not widen a live newest window with an older legacy carried edit", async () => {
+  const deviceId = "dev-1";
+  const identity = { deviceId, entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1", threadId: "thread-1" };
+  const address = { deviceId, entityId: identity.entityId, kind: "thread", sub: identity.conversationId };
+  const message = (sequence, updated = sequence) => ({ type: "message", data: {
+    id: `m${sequence}`, sequence, updated_sequence: updated, role: "agent", body: `Reply ${sequence}`,
+  } });
+  bridge.call = vi.fn(async (method, params) => method === "session.hello"
+    ? { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true } : answer(method, params));
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  await boot();
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const stop = registerSyncThread(() => identity);
+  try {
+    await recoverySettled();
+    const rows = Array.from({ length: 50 }, (_, i) => message(178 + i));
+    await cache.writeCached(address, { thread_id: identity.threadId, items: rows, deliveredSequence: 227, olderItemsRemain: true,
+      v2Messages: { databaseId: "db", resource: "/v2/threads/thread-1/messages", cursor: "c227", historyMode: "newest", historyFence: "window" } });
+    await flush([{ entity_id: identity.entityId, thread: [{ agent_id: identity.agentId, conversation_id: identity.conversationId,
+      thread_id: identity.threadId, since_sequence: 227, last_sequence: 229, items: [message(13, 228), message(229)],
+    }] }], "s-thread");
+    const held = (await cache.readCached(address)).value;
+    expect(held.items).toEqual([...rows, message(229)]);
+    expect(held.deliveredSequence).toBe(229);
+    expect(held.olderItemsRemain).toBe(true);
+  } finally {
+    stop();
+  }
+});

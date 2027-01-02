@@ -610,7 +610,7 @@ const sourceFingerprintParts = {
   "core/agentRail.js": ["c6224b3e", "f5c828ad", "621d890f", "58c98998", "836cd8db", "5076ac86", "99f3cfc7", "91d342b2"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
-  "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
+  "core/agentRailContext.js": ["cf74b358", "5276e1bd", "198479e7", "b1034ddd", "d9a15e39", "4eea383e", "6f237cde", "f73fe256"],
   "core/agentRolesPanel.js": ["98b787da", "e36500e8", "e7b81703", "fb69fd36", "d8047c72", "db6be7a1", "849b6d3a", "d6e7f6aa"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["555c2aef", "fa2a3f77", "8f26a8b3", "d77a88a3", "802f5e9d", "ae4585ab", "a9a0623b", "413bb4ec"],
@@ -644,7 +644,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["0d53e236", "35911f7c", "1bd188ab", "cefca6a4", "a1d39d94", "ab9bddc1", "298c29bf", "d5edbb1a"],
+  "core/cacheSync.js": ["937319aa", "69e91b94", "db807ad2", "b6317e85", "77b77b93", "94701c03", "aec271e9", "b2d520ca"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -998,7 +998,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["4dd513b4", "4f9f2d2d", "e3b0a486", "1316f6b8", "eb8f1a23", "445f6ca2", "02397fab", "aa6edcd3"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
-  "core/threadSync.js": ["bdd945f7", "a4be9f1c", "01a2dfeb", "0712144e", "bf1c01fb", "f0069c20", "3838e34f", "2cce9d1e"],
+  "core/threadSync.js": ["aca164a6", "b669bd88", "e48787a0", "534745c7", "9f3a49c4", "97c66cbb", "c06fe0a7", "ef71e60e"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -1271,7 +1271,7 @@ const sourceFingerprintParts = {
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
   "core/liveProjectedView.js": ["78511be5", "b3831b93", "6dccae2a", "2f4e5c48", "6237f6bf", "e2141e6a", "9562934b", "67598482"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["baa55f21", "3bb6f7a5", "27c4f694", "db915ee1", "a7e886e1", "84795692", "e301b7ac", "f8a03a51"],
+  "core/liveThreadWatch.js": ["13903a9d", "116d1a93", "ac6a2b4f", "1f4549cc", "ac0479fb", "94fc6fe9", "e5e527a8", "ce26004e"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)

@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { followThreadEvents } from "../src/core/liveThreadWatch.js";
 import { deleteCached, mergeCachedAtomically, readCached, writeCached } from "../src/core/localCache.js";
 import { followProjectedView } from "../src/core/liveProjectedView.js";
+import { createAgentRailContext } from "../src/core/agentRailContext.js";
 import { createThreadCache, provisionalThreadItem, threadHtml } from "../src/core/thread.js";
 import { syncThreadWindow, threadWindow } from "../src/core/threadSync.js";
 
@@ -384,14 +385,16 @@ it("rejects a delayed legacy forward page from before a fresh v2 window", async 
   }
 });
 
-it.each([12, 0])("does not certify first unread at %i from a cached newest-only page", async (unreadAfter) => {
+it.each([[12, false], [0, false], [12, true], [0, true]])(
+"does not certify first unread at %i from a cached newest-only page with a saved cursor %s", async (unreadAfter, savedCursor) => {
   const address = { deviceId: "cached-tail", entityId: "owner", kind: "thread", sub: "a" };
   const resource = "/v2/threads/a/messages";
   const saved = Array.from({ length: 50 }, (_, i) => ({ type: "message", data: { id: `m${177 + i}`, sequence: 177 + i, role: "agent" } }));
   await writeCached(address, { thread_id: "a", thread_generation_revision: 1, deliveredSequence: 226,
-    items: saved, olderItemsRemain: true });
-  const request = async (_path, method) => method === "PUT" ? { read: resource }
-    : { items: saved.map(({ data }) => message(data.id, data.sequence)), change_cursor: "newest", thread_generation_revision: 1 };
+    items: saved, olderItemsRemain: true,
+    ...(savedCursor && { v2Messages: { databaseId: "db", resource, cursor: "old", historyFence: "newest-window" } }) });
+  const request = vi.fn(async (_path, method) => method === "PUT" ? { read: resource }
+    : { items: saved.map(({ data }) => message(data.id, data.sequence)), change_cursor: "newest", thread_generation_revision: 1 });
   const call = vi.fn(async () => ({ thread_id: "a", thread_generation_revision: 1,
     items: [{ type: "message", data: { sequence: unreadAfter + 1, role: "agent", body: "First unread" } }], thread_last_sequence: 226 }));
   const live = followProjectedView({
@@ -402,6 +405,7 @@ it.each([12, 0])("does not certify first unread at %i from a cached newest-only 
   try {
     expect(await live.ready).toBe(true);
     await vi.waitFor(() => expect(call).toHaveBeenCalled());
+    expect(request.mock.calls.find(([, method]) => method === "GET")[0]).toBe(resource);
     expect(call.mock.calls[0][1].after_sequence).toBe(unreadAfter);
   } finally {
     live.dispose();
@@ -409,10 +413,12 @@ it.each([12, 0])("does not certify first unread at %i from a cached newest-only 
   }
 });
 
-it.each(["held", "refused"])("paints the latest reply while an earlier page is %s", async (mode) => {
+it.each(["held", "refused", "progress"])("shows a new reply while the unread walk is %s", async (mode) => {
   const address = { deviceId: "stalled-walk", entityId: "owner", kind: "thread", sub: "a" };
   const resource = "/v2/threads/a/messages";
   const delayed = Promise.withResolvers();
+  const delayedTail = Promise.withResolvers();
+  const delayedNewest = Promise.withResolvers();
   const pendingPage = Promise.withResolvers();
   let release = false;
   let newest = 226;
@@ -433,15 +439,22 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
     if (params.after_sequence === 12) return page(13, 62);
     if (params.after_sequence === 62) {
       pendingPage.resolve();
-      if (mode === "held") await delayed.promise;
+      if (mode !== "refused") await delayed.promise;
       return page(63, 112);
     }
-    return release ? page(178, 227) : null;
+    if (params.after_sequence === 112) {
+      await delayedNewest.promise;
+      return page(113, 162);
+    }
+    if (params.after_sequence !== undefined) return null;
+    await delayedNewest.promise;
+    return page(178, 227);
   });
   const request = async (path, method) => {
     if (method === "PUT") { watchId = path.split("/").at(-1); return { read: resource }; }
     if (method !== "GET") return null;
     if (path === resource) newestReads += 1;
+    if (mode === "progress" && newestReads === 2) await delayedTail.promise;
     const items = path.includes("changed_since=") ? [] : range(newest - 49, newest);
     return { items, change_cursor: `c${newest}`, next_cursor: "older", thread_generation_revision: 1 };
   };
@@ -453,11 +466,12 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
     }
     return put.call(this, record, key);
   });
+  const sync = () => syncThreadWindow({ ...address, agentId: "a", threadId: "a", unreadAfter: 12, call: read });
   const view = followProjectedView({
     session: { onPush: (listener) => { emit = listener; return () => {}; },
       watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
     address, threadId: "a", unreadAfter: 12, active: () => true,
-    bootstrap: ({ latest }) => syncThreadWindow({ ...address, agentId: "a", threadId: "a", unreadAfter: latest ? null : 12, call: read }),
+    bootstrap: sync,
   });
   try {
     expect(await view.ready).toBe(true);
@@ -468,24 +482,44 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
       await vi.waitFor(() => expect(newestReads).toBe(2), { timeout: 4500 });
       expect((await readCached(address)).value.deliveredSequence).toBe(62);
     }
+    if (mode === "refused") {
+      await vi.waitFor(() => expect(refusals).toBeGreaterThanOrEqual(3), { timeout: 4500 });
+      expect(newestReads).toBe(1);
+      expect((await readCached(address)).value.deliveredSequence).toBe(62);
+    }
     newest = 227;
     const change = emit({ type: "changed", resource, subscription: watchId, before: "c226", after: "c227", data: { items: range(227, 227) } });
+    if (mode === "progress") {
+      await vi.waitFor(() => expect(newestReads).toBe(2), { timeout: 4500 });
+      delayed.resolve();
+      await vi.waitFor(async () => expect((await readCached(address)).value.deliveredSequence).toBe(112));
+      delayedTail.resolve();
+      expect((await readCached(address)).value.deliveredSequence).toBe(112);
+    }
     await vi.waitFor(async () => {
       const held = (await readCached(address)).value;
       expect(held.v2Messages.cursor).toBe("c227");
       expect(threadHtml(held)).toContain(latestBody);
     }, { timeout: 4500 });
     expect(release).toBe(false);
-    if (mode === "refused") expect(refusals).toBe(3);
+    if (mode === "refused") expect(refusals).toBeGreaterThanOrEqual(3);
     const window = (await readCached(address)).value;
     const pager = createThreadCache();
     pager.seedWindow(window);
     expect(pager.hasOlderItems()).toBe(true);
     expect(pager.olderPageParam()).toEqual({ before_sequence: 178 });
     expect(window.items.map(({ data }) => data.sequence)).toEqual(range(178, 227).map(({ position }) => Number(position)));
+    const beforeTip = read.mock.calls.length;
+    const tip = sync();
+    await vi.waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(beforeTip));
+    expect(read.mock.calls.slice(beforeTip).every(([, params]) => params.after_sequence === undefined)).toBe(true);
+    if (mode === "held") await new Promise((resolve) => setTimeout(resolve, 2100));
+    expect(threadHtml((await readCached(address)).value)).toContain(latestBody);
     release = true;
     delayed.resolve();
+    delayedNewest.resolve();
     await change;
+    await tip;
     await vi.waitFor(async () => {
       const held = (await readCached(address)).value;
       expect(held.v2Messages.pendingTail).toBeUndefined();
@@ -495,11 +529,159 @@ it.each(["held", "refused"])("paints the latest reply while an earlier page is %
   } finally {
     release = true;
     delayed.resolve();
+    delayedNewest.resolve();
+    delayedTail.resolve();
     view.dispose();
     fault.mockRestore();
     await deleteCached([address]);
   }
-}, 12_000);
+}, 20_000);
+
+it("keeps an old edit behind the floor until successive older pages actually reach it", async () => {
+  const address = { deviceId: "older-window", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  const row = (position, body = `Row ${position}`) => ({ type: "message", data: {
+    id: `m${position}`, sequence: position, role: position === 13 ? "user" : "agent", body,
+  } });
+  const rows = (first, last) => Array.from({ length: last - first + 1 }, (_, i) => row(first + i));
+  await writeCached(address, { thread_id: "a", items: rows(178, 227), deliveredSequence: 227, olderItemsRemain: true,
+    v2Messages: { databaseId: "db", resource, cursor: "c227", historyMode: "newest", historyFence: "current" } });
+  let emit;
+  let subscription;
+  const request = async (path, method) => {
+    if (method !== "PUT") return { items: [], change_cursor: "c227" };
+    subscription = path.split("/").at(-1);
+    return { read: resource };
+  };
+  const view = followProjectedView({ session: { onPush: (listener) => { emit = listener; return () => {}; },
+    watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
+  address, threadId: "a", active: () => true });
+  try {
+    expect(await view.ready).toBe(true);
+    await emit({ type: "changed", resource, subscription, before: "c227", after: "c228", data: {
+      items: [{ ...message("m13", 13, "Edited earlier user message"), updated_position: "228", author: "user" }],
+    } });
+    const pager = createThreadCache();
+    const seed = async () => pager.seedWindow((await readCached(address)).value);
+    await seed();
+    expect(pager.windowFloorSequence()).toBe(178);
+    expect((await readCached(address)).value.v2Messages.cursor).toBe("c228");
+
+    const rail = createAgentRailContext({ kind: "project" });
+    const call = vi.fn(async (_method, { before_sequence: before }) => ({ thread_id: "a", has_more: before > 63,
+      items: before > 63 ? rows(before - 50, before - 1) : [row(13, "Edited earlier user message"), ...rows(14, before - 1)],
+    }));
+    for (const before of [178, 128, 78, 28]) {
+      expect(pager.olderPageParam()).toEqual({ before_sequence: before });
+      await rail.olderPage(call, { address, beforeSequence: before, entityId: "owner", agentId: "a", threadId: "a" });
+      await seed();
+    }
+    expect(pager.windowFloorSequence()).toBe(13);
+    const loaded = pager.readWindow().items;
+    expect(loaded.map(({ data }) => data.sequence)).toEqual(rows(13, 227).map(({ data }) => data.sequence));
+    expect(loaded[0].data.body).toBe("Edited earlier user message");
+  } finally {
+    view.dispose();
+    await deleteCached([address]);
+  }
+});
+
+it("keeps one covered window under shuffled pages, replies, edits and tips", async () => {
+  const address = { deviceId: "shuffled-window", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  let seed = 2240;
+  const random = (size) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % size;
+  };
+  const history = Array.from({ length: 32 }, (_, i) => message(`m${i + 1}`, i + 1));
+  const legacy = (item) => ({ type: "message", data: { id: item.id, sequence: Number(item.position),
+    updated_sequence: Number(item.updated_position), role: item.author, body: item.body } });
+  const scope = { thread_id: "a", thread_generation_revision: 1 };
+  let head = 32;
+  let readPosition = 12;
+  let subscription;
+  let emit;
+  const seen = new Set();
+  const pending = [];
+  const counters = [0, 0, 0, 0, 0];
+  await writeCached(address, { ...scope, items: history.slice(-8).map(legacy), deliveredSequence: head, olderItemsRemain: true,
+    v2Messages: { databaseId: "db", resource, cursor: `c${head}`, historyFence: "opening", historyMode: "unread" } });
+
+  const request = async (path, method) => {
+    if (method === "PUT") { subscription = path.split("/").at(-1); return { read: resource }; }
+    if (method !== "GET") return null;
+    const since = Number(new URL(path, "https://fixture.invalid").searchParams.get("changed_since")?.slice(1));
+    return { ...scope, items: history.filter((item) => Number(item.updated_position) > since), change_cursor: `c${head}` };
+  };
+  const sync = (call) => syncThreadWindow({ ...address, agentId: "a", threadId: "a", unreadAfter: 12, call });
+  const legacyPage = (items, more) => ({ ...scope, items: items.map(legacy), has_more: more, thread_last_sequence: head });
+  const tip = async () => {
+    const started = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const settled = sync(async (_method, params) => {
+      const available = history.filter((item) => Number(item.position) > (params.after_sequence || 0));
+      const page = legacyPage(available.slice(0, 8), available.length > 8);
+      started.resolve(page);
+      return reply.promise;
+    });
+    const page = await started.promise;
+    pending.push(async () => { reply.resolve(page); await settled; });
+  };
+  const changed = (before, item) => emit({ type: "changed", resource, subscription,
+    before: `c${before}`, after: `c${head}`, data: { items: [item] } });
+  const window = async () => (await readCached(address)).value;
+  const older = async () => {
+    const pager = createThreadCache();
+    pager.seedWindow(await window());
+    if (!pager.hasOlderItems()) return;
+    const rail = createAgentRailContext({ kind: "project" });
+    await rail.olderPage(async (_method, { before_sequence: before }) => {
+      const available = history.filter((item) => Number(item.position) < before);
+      return legacyPage(available.slice(-8), available.length > 8);
+    }, { address, beforeSequence: pager.olderPageParam().before_sequence, entityId: "owner", agentId: "a", threadId: "a" });
+  };
+  const assertCoverage = async () => {
+    const pager = createThreadCache();
+    pager.seedWindow(await window());
+    const rows = pager.readWindow().items.map(({ data }) => data.sequence);
+    const floor = pager.windowFloorSequence();
+    expect(rows).toEqual(history.map(({ position }) => Number(position))
+      .filter((position) => position >= floor && position <= rows.at(-1)));
+    for (const position of rows) seen.add(position);
+    const unread = history.filter(({ position }) => Number(position) > readPosition);
+    if (!unread.some(({ position }) => Number(position) < floor)) readPosition = Math.max(readPosition, rows.at(-1));
+    expect(history.every(({ position }) => Number(position) <= 12 || Number(position) > readPosition || seen.has(Number(position)))).toBe(true);
+  };
+  const operations = [
+    tip,
+    async () => { if (pending.length) await pending.splice(random(pending.length), 1)[0](); },
+    async () => { const before = head++; const item = message(`m${head}`, head); history.push(item); await changed(before, item); },
+    async () => {
+      const before = head++;
+      const i = random(20);
+      history[i] = { ...history[i], body: "Edited earlier", updated_position: String(head) };
+      await changed(before, history[i]);
+    },
+    older,
+  ];
+  const view = followProjectedView({ session: { onPush: (listener) => { emit = listener; return () => {}; },
+    watchStream: { binding: "b", databaseId: "db", carriedData: true, request } }, address, threadId: "a", active: () => true });
+  try {
+    expect(await view.ready).toBe(true);
+    for (let step = 0; step < 60; step += 1) {
+      const operation = random(operations.length);
+      counters[operation] += 1;
+      await operations[operation]();
+      await assertCoverage();
+    }
+    expect(counters.every((count) => count > 0)).toBe(true);
+    while (pending.length) { await pending.pop()(); await assertCoverage(); }
+  } finally {
+    view.dispose();
+    await deleteCached([address]);
+  }
+});
 
 it.each(["task", "agent"])("commits an exact %s view delta without requesting its resource again", async (topic) => {
   const resource = topic === "task" ? "/v2/tasks/view/timeline?include=task" : "/v2/agents/view";

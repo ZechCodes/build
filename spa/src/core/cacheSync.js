@@ -74,7 +74,7 @@ import { cacheableEntityIds, inboxEntries, isFinishedState, routedEntityId } fro
 import { cachedRouteEntityId } from "./cachedRows.js";
 import { entityIdOf } from "./entityId.js";
 import { FEED_COLLECTIONS, liveFeedSnapshot, stampProject, stampRow, stampWorkspace, workspaceSummaries } from "./feedMerge.js";
-import { THREAD_RECORD_KIND } from "./thread.js";
+import { sameThreadWindow, THREAD_RECORD_KIND, threadWindowCoverage } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
 import { unreadPageCursor } from "./chatReadReporter.js";
@@ -1934,8 +1934,7 @@ function startVisibleChat(context) {
     const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
     const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
     const unreadAfter = unreadCursor(context, true, agent);
-    const read = ({ latest = false } = {}) =>
-      syncThread({ ...context, active }, entityId, agent, "foreground", latest ? null : unreadAfter).catch(() => false);
+    const read = () => syncThread({ ...context, active }, entityId, agent, "foreground", unreadAfter).catch(() => false);
     const live = liveVisibleThread(context, entityId, agent, active, read, unreadAfter);
     retireVisibleChat(previous, live);
     const page = live ? live.ready.then((ok) => ok || (active() && read())) : read();
@@ -2635,6 +2634,7 @@ const legacyGenerationCanAdopt = (held) => !held?.retired_thread_ids?.length
   && Number(held?.thread_generation_revision || 0) <= 1;
 
 const canAppendThreadTip = (tip, held) => Boolean(held && tipRunsOnFromRecord(tip, held)
+  && !(held.v2Messages?.historyMode === "newest" && held.v2Messages.pendingTail)
   && (tip.thread_id || legacyGenerationCanAdopt(held)));
 
 const tipGenerationMismatch = (tip, held) =>
@@ -2660,15 +2660,23 @@ async function writeThreadTipBody(context, entityId, tip, sub) {
   // inside one transaction so the floor and page publish together.
   // A cold latest-only window can have been replaced with the first
   // unread page since admission. Recheck adjacency at commit as well.
+  const coverage = threadWindowCoverage(held);
   const page = carriedThreadPage(tip, held, items);
   let gap = false;
   await mergeCachedAtomically(address, (current) => {
     if (!context.active() || tipGenerationMismatch(tip, current)) return null;
-    gap = !canAppendThreadTip(tip, current);
+    gap = !sameThreadWindow(current, coverage) || !canAppendThreadTip(tip, current);
     const trimmed = trimmedThreadTip(current, tip);
-    return gap ? trimmed : threadWindow(trimmed, page);
+    return gap ? trimmed : appendThreadTip(trimmed, page, coverage);
   });
   if (gap) await deferThreadCatchup(context, entityId, tip, sub, held);
+}
+
+function appendThreadTip(held, page, coverage) {
+  if (!coverage.fence) return threadWindow(held, page);
+  const floor = threadWindowCoverage(held).floor ?? 0;
+  const items = page.items.filter((item) => Number(item.data?.sequence) >= floor);
+  return items.length ? threadWindow(held, { ...page, items }) : held;
 }
 
 // A trim can advance independently of the item counter.

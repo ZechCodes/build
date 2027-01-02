@@ -1,4 +1,4 @@
-import { isProvisionalItem, latestItemSequence, mergeThreadItems, threadPageFloor } from "./thread.js";
+import { isProvisionalItem, latestItemSequence, mergeThreadItems, sameThreadWindow, threadWindowCoverage } from "./thread.js";
 import { trimThreadHistory } from "./threadRetention.js";
 
 const isCursor = (value) => typeof value === "string" && value.length > 0 && value.length <= 1024;
@@ -93,15 +93,19 @@ class ThreadWatch {
       return false;
     }
     const before = this.storedCursor(held);
-    const { data, cursor, reset } = await this.readRecovery(before);
+    const coverage = this.definition.changedSince && threadWindowCoverage(held);
+    const { data, cursor, reset } = await this.readRecovery(this.recoveryCursor(held, before));
+    let stale = false;
     const applied = await this.write((current) => {
       if (!this.stands() || this.storedCursor(current) !== before) return null;
+      stale = coverage && !sameThreadWindow(current, coverage, true);
+      if (stale) return null;
       const saved = current?.[this.definition.field];
       const replace = reset || saved?.databaseId && saved.databaseId !== this.watch.databaseId;
       return this.patch(current, data, cursor, replace, true);
     });
     if (!applied && this.stands()) {
-      if (this.storedCursor(await this.current()) === before) throw new Error("Could not save the application view");
+      if (!stale && this.storedCursor(await this.current()) === before) throw new Error("Could not save the application view");
       this.dirty = true;
     }
     if (applied && this.definition.changedSince) this.startHistoryRepair();
@@ -110,6 +114,11 @@ class ThreadWatch {
 
   storedCursor(held) {
     return this.savedView(held)?.cursor ?? null;
+  }
+
+  recoveryCursor(held, before) {
+    return this.definition.changedSince && this.savedView(held)?.historyMode !== "newest" && !coversUnreadStart(held, this.unreadAfter)
+      ? null : before;
   }
 
   savedView(held) {
@@ -127,13 +136,13 @@ class ThreadWatch {
     try {
       const pending = this.savedView(await this.current());
       if (!pending?.pendingTail || !this.stands()) return;
-      const latest = pending.deferredThrough === undefined;
-      if (await this.bootstrap({ latest }) && await this.clearHistoryRepair(pending)) {
+      const forward = pending.deferredThrough !== undefined;
+      if (await this.bootstrap() && await this.clearHistoryRepair(pending)) {
         this.historyFailures = undefined;
-        if (!latest) this.resumeAfterFullHistory();
+        if (forward) this.resumeAfterFullHistory();
         return;
       }
-      if (!latest) await this.handleHistoryFailure(pending);
+      if (forward) await this.handleHistoryFailure(pending);
       this.retryFullHistory();
     } finally {
       this.historyReading = false;
@@ -144,10 +153,10 @@ class ThreadWatch {
     const held = await this.current();
     if (!this.stands() || this.savedView(held)?.historyFence !== pending.historyFence) return;
     const previous = this.historyFailures;
-    const covered = held?.deliveredSequence || 0;
+    const { through: covered } = threadWindowCoverage(held);
     const count = sameProgress(previous, pending, covered) ? previous.count + 1 : 1;
     this.historyFailures = { fence: pending.historyFence, covered, count };
-    if (this.newestWaiting && count >= HISTORY_FAILURE_LIMIT) await this.switchToNewest(pending);
+    if (this.newestWaiting && count >= HISTORY_FAILURE_LIMIT) await this.switchToNewest(pending, held);
   }
 
   noteNewestChange() {
@@ -173,32 +182,33 @@ class ThreadWatch {
       else this.newestWaiting = false;
       return;
     }
-    const covered = held?.deliveredSequence || 0;
+    const { through: covered } = threadWindowCoverage(held);
     const now = performance.now();
     if (!sameProgress(this.newestProgress, pending, covered)) {
       this.newestProgress = { fence: pending.historyFence, covered, at: now };
     } else if (now - this.newestProgress.at >= NEWEST_WAIT_MS) {
-      await this.switchToNewest(pending);
+      await this.switchToNewest(pending, held);
     }
     this.scheduleProgressCheck(PROGRESS_CHECK_MS);
   }
 
-  async switchToNewest(pending) {
+  async switchToNewest(pending, held) {
     if (this.switchingNewest || !this.stands()) return;
     const waiting = this.newestWaiting;
+    const coverage = threadWindowCoverage(held);
     this.switchingNewest = true;
     try {
-      const { data, cursor } = await this.readPages(null, null);
-      if (!data.items.some((item) => item.author === "agent" && sequence(item.position) > pending.deferredThrough)) {
+      const { data, cursor } = await this.readPages(null);
+      if (!data.items.some((item) => item.author === "agent" && sequence(item.position) > Math.max(coverage.last, pending.deferredThrough))) {
         if (this.newestWaiting === waiting) {
           this.newestWaiting = false;
           this.newestProgress = undefined;
         }
         return;
       }
-      const changed = await this.write((held) => {
-        if (!this.stands() || !samePendingWindow(this.savedView(held), pending)) return null;
-        return this.patch(held, data, cursor, true, true);
+      const changed = await this.write((current) => {
+        if (!this.stands() || !samePendingWindow(this.savedView(current), pending) || !sameThreadWindow(current, coverage)) return null;
+        return this.patch(current, data, cursor, true, true, "newest");
       });
       if (!changed) return;
       this.newestWaiting = false;
@@ -235,14 +245,15 @@ class ThreadWatch {
     }, HISTORY_RETRY_MS);
   }
 
-  patch(held, data, cursor, replace, snapshot) {
+  patch(held, data, cursor, replace, snapshot, historyMode = this.savedView(held)?.historyMode) {
     const tail = snapshot && data.tail;
-    const staged = stageTail(held, tail, replace);
-    const next = this.apply(held, data, cursor, this.watch.databaseId, replace, snapshot, staged);
+    const staged = historyMode !== "newest" && stageTail(held, tail, replace, this.unreadAfter);
+    const selected = staged ? { ...data, tail: { ...tail, unreadAfter: this.unreadAfter } } : data;
+    const next = this.apply(held, selected, cursor, this.watch.databaseId, replace, snapshot, staged);
     if (!next) return null;
     return { ...next, [this.definition.field]: {
       ...this.savedView(held), databaseId: this.watch.databaseId, resource: this.resource, cursor,
-      ...freshTailState(tail, cursor, staged),
+      ...freshTailState(tail, cursor, staged, historyMode),
     } };
   }
 
@@ -260,7 +271,7 @@ class ThreadWatch {
     }
   }
 
-  async readPages(before, unreadAfter = this.unreadAfter) {
+  async readPages(before) {
     const data = { items: [], removed: [] };
     let query = before ? `?changed_since=${encodeURIComponent(before)}` : "";
     for (let i = 0; i < MAX_RECOVERY_PAGES && this.stands(); i += 1) {
@@ -269,7 +280,7 @@ class ThreadWatch {
       data.items.push(...page.items);
       data.removed.push(...(page.removed || []));
       if (isCursor(page.change_cursor)) {
-        return { data: before ? data : { ...data, tail: freshTail(page, unreadAfter) }, cursor: page.change_cursor };
+        return { data: before ? data : { ...data, tail: freshTail(page) }, cursor: page.change_cursor };
       }
       if (!isCursor(page.next_cursor)) throw new Error("Missing message continuation");
       query = `?cursor=${encodeURIComponent(page.next_cursor)}`;
@@ -314,9 +325,11 @@ function finishedHistory(held, view, pending) {
     && (view.deferredThrough === undefined || Number(held?.deliveredSequence || 0) >= view.deferredThrough);
 }
 
-function freshTailState(tail, cursor, staged) {
+function freshTailState(tail, cursor, staged, historyMode) {
   if (!tail) return {};
-  return { pendingTail: cursor, historyFence: tail.fence, deferredThrough: staged ? tail.through : undefined };
+  const mode = historyMode === "newest" ? historyMode : undefined;
+  return { pendingTail: cursor, historyFence: tail.fence, historyMode: staged ? "unread" : mode,
+    deferredThrough: staged ? tail.through : undefined };
 }
 
 const threadDefinition = (threadId) => ({
@@ -335,15 +348,15 @@ const tailBounds = (page) => ({
   thread_generation_revision: Number(page.thread_generation_revision) || 0,
 });
 
-function freshTail(page, unreadAfter) {
+function freshTail(page) {
   const first = sequence(page.items[0]?.position);
   const through = page.items.reduce((head, item) => Math.max(head, sequence(item.updated_position || item.position)), 0);
-  return { bounds: tailBounds(page), fence: crypto.randomUUID(), unreadAfter, first, through };
+  return { bounds: tailBounds(page), fence: crypto.randomUUID(), first, through };
 }
 
-function stageTail(held, tail, replace) {
+function stageTail(held, tail, replace, unreadAfter) {
   if (!tail) return false;
-  if (Number.isFinite(tail.unreadAfter)) return true;
+  if (Number.isFinite(unreadAfter)) return true;
   const covered = Number(held?.deliveredSequence || 0);
   return !replace && covered > 0 && tail.first > covered + 1;
 }
@@ -368,12 +381,18 @@ function threadPatch(held, data, { threadId, databaseId, replace, snapshot, stag
   const previous = held?.items || [];
   const removed = new Set(data.removed || []);
   const kept = previous.filter((item) => keepItem(item, removed, replace));
-  const existing = new Map(kept.filter((item) => !isProvisionalItem(item)).map((item) => [item.data?.id, item]));
-  const messages = data.items.filter((item) => !removed.has(item.id)).map((item) => liveMessage(item, existing.get(item.id)));
+  const floor = tail ? 0 : threadWindowCoverage(held).floor;
+  const messages = liveMessageArrivals(kept, data.items, removed, floor);
   return {
     ...held, thread_id: threadId, items: mergeThreadItems(kept, messages),
     ...threadTailMetadata(tail, previous, replace),
   };
+}
+
+function liveMessageArrivals(kept, items, removed, floor = 0) {
+  const existing = new Map(kept.filter((item) => !isProvisionalItem(item)).map((item) => [item.data?.id, item]));
+  return items.filter((item) => !removed.has(item.id) && sequence(item.position) >= floor)
+    .map((item) => liveMessage(item, existing.get(item.id)));
 }
 
 function stageThreadTail(held, threadId, databaseId, tail) {
@@ -390,8 +409,9 @@ function stageThreadTail(held, threadId, databaseId, tail) {
 
 function coversUnreadStart(held, unreadAfter) {
   if (!Number.isFinite(unreadAfter)) return true;
-  const first = threadPageFloor((held.items || []).filter((item) => !isProvisionalItem(item)), held.activityDigests);
-  const lower = Number.isFinite(held.forwardFrom) ? held.forwardFrom + 1 : first;
+  if (!held) return false;
+  const first = threadWindowCoverage(held).floor;
+  const lower = Math.min(first ?? Infinity, Number.isFinite(held.forwardFrom) ? held.forwardFrom + 1 : Infinity);
   return lower <= Math.max(unreadAfter + 1, Number(held.historyStartSequence || 0));
 }
 

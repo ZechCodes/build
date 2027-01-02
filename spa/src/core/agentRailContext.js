@@ -7,11 +7,11 @@
 // reads there are: the page above the window a reader has scrolled to the top
 // of, and a task's own work item, which the board writes no row for.
 
-import { mergeCachedAtomically } from "./localCache.js";
+import { mergeCachedAtomically, readCached } from "./localCache.js";
 import { mergeActivityDigests } from "./activityDigest.js";
 import { deviceKey } from "./deviceKey.js";
 import { differentThreadGeneration, threadActivityParam, threadDismissalsParam, threadGenerationParam, threadPageWithDismissals } from "./threadSync.js";
-import { mergeThreadItems, threadPageFloor } from "./thread.js";
+import { mergeThreadItems, sameThreadWindow, threadPageFloor, threadWindowCoverage } from "./thread.js";
 import { trimThreadHistory } from "./threadRetention.js";
 import { historyCheckOf } from "./historyStart.js";
 
@@ -35,9 +35,10 @@ export function widenCachedThread(address, page, beforeSequence) {
 }
 
 /** The same for pages read one above the other, folded in with one write. */
-function widenCachedThreadBy(address, reads) {
+function widenCachedThreadBy(address, reads, coverage) {
   if (!address || !reads.length) return Promise.resolve();
   return mergeCachedAtomically(address, (held) => {
+    if (coverage && !sameThreadWindow(held, coverage)) return null;
     const widened = reads.reduce((window, read) => widenedThread(window, read) ?? window, held);
     return widened === held ? null : widened;
   });
@@ -47,7 +48,7 @@ function widenedThread(held, { page, beforeSequence }) {
   if (differentThreadGeneration(held, page)) return null;
   const arrived = threadPageWithDismissals(page);
   const items = held?.items || [];
-  if (!items.length || threadPageFloor(items, held.activityDigests) !== beforeSequence) return trimThreadHistory(held, page);
+  if (threadWindowCoverage(held).floor !== beforeSequence) return trimThreadHistory(held, page);
   return trimThreadHistory({
     ...held,
     items: mergeThreadItems(items, arrived.items || []),
@@ -68,12 +69,13 @@ function widenedThread(held, { page, beforeSequence }) {
  *  is written a stretch at a time. What was read before a failure is kept. */
 async function olderThreadPage(call, { address, beforeSequence, pages = 1, enough = () => false, ...asked }) {
   const reads = [];
+  const coverage = address && threadWindowCoverage((await readCached(address))?.value);
   try {
     for (let seek = beforeSequence; seek !== null; seek = seekAbove(reads, { pages, enough })) {
       reads.push({ page: await requestOlderPage(call, { ...asked, address, beforeSequence: seek }), beforeSequence: seek });
     }
   } finally {
-    await widenCachedThreadBy(address, reads.filter(({ page }) => page));
+    await widenCachedThreadBy(address, reads.filter(({ page }) => page), coverage);
   }
   return reads.at(-1).page;
 }

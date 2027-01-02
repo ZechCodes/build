@@ -162,6 +162,35 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     return queue;
   }
 
+  it("keeps the recording and a late upload on the original task across a space switch", async () => {
+    const { openSpace } = await import("../src/core/spaces.js");
+    const upload = Promise.withResolvers();
+    await mount();
+    const reply = call.getMockImplementation();
+    call.mockImplementation((method, ...args) => method === "tasks.attach" ? upload.promise : reply(method, ...args));
+    type("private draft");
+    const next = field().form.cloneNode(true);
+    const nextField = next.querySelector("textarea");
+    nextField.value = "different task";
+    drop(FILE.name);
+    await waitFor(() => expect(call.mock.calls.some(([method]) => method === "tasks.attach")).toBe(true));
+    recorder.move(RECORDING);
+    openSpace("other");
+    close();
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    host.append(next);
+    recorder.move(READY);
+    upload.resolve(FILE);
+    await waitFor(async () => expect((await storedDraft())?.files?.[0].descriptor).toEqual(FILE));
+    expect(nextField.value).toBe("different task");
+    next.remove();
+    openSpace("default");
+    await mount();
+    await waitForChips(1);
+    expect(find("[data-voice=play]")).toBeTruthy();
+    expect(sent()).toHaveLength(0);
+  });
+
   it("sends new words during the recording and releases unknown files on Dismiss", async () => {
     const oldReply = Promise.withResolvers();
     const queue = await queueComments(params => params.body ? {} : oldReply.promise);

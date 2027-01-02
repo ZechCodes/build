@@ -1,3 +1,4 @@
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { esc } from "./text.js";
 import { NEW_ENTRIES, newEntryError, newEntryKinds, uploadNameValid } from "./fileUploadsModel.js";
 import { parentPath } from "./fileTreeModel.js";
@@ -93,11 +94,12 @@ export function mountFilesUploadActions(host, { roots, capabilities, uploads, ca
     const root = roots.find((candidate) => candidate.id === rootId);
     if (root) onCreated({ ...root, scope }, parent, path);
   };
+  const report = noticeInThisSpace(notifyError);
   const receive = (target, dataTransfer) => {
     if (locked()) return notifyError("This project is archived. Restore it to upload files.");
     if (!support.uploads) return notifyError("Update the bridge to upload files");
     void uploads.enqueueDrop({ ...uploadTarget(target), dataTransfer, onDirectory: createdDirectory })
-      .catch((error) => notifyError("Could not upload files", error.message));
+      .catch((error) => report("Could not upload files", error.message));
   };
   const resolveDrop = (element) => {
     const target = targetOf(element);
@@ -257,7 +259,7 @@ export function mountFilesUploadActions(host, { roots, capabilities, uploads, ca
     upload: (row) => pickFiles(targetOfRow(row)),
     folder: (row) => newEntry(targetOfRow(row), "folder"),
     download: (row) => void downloadFile({ callRpc, scope: { ...rootOf(row).scope }, path: row.dataset.path, deviceId })
-      .catch((error) => notifyError("Could not download file", error.message)),
+      .catch((error) => report("Could not download file", error.message)),
   };
   const contextMenu = mountFileContextMenu(host, {
     itemsFor: contextItems, onChoose: (action, row) => contextActions[action]?.(row),

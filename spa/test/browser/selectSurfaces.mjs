@@ -45,6 +45,7 @@ export const SELECT_SOURCES = {
   "views/appSettings/newWork.js": "local settings",
   "views/appSettings/transcription.js": "transcription settings",
   "views/appSettings/voice.js": "appSettingsPage.test.js / Voice agent device, model and permissions selectors",
+  "views/projectSettingsGeneral.js": "spaceControls.test.js / project space assignment",
 };
 
 export const SELECT_SURFACES = [

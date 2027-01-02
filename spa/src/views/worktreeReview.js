@@ -17,7 +17,7 @@ import { esc } from "../core/text.js";
 import { mountSplitButton } from "../core/splitButton.js";
 import { gitActionConfirm, abandonConfirm, mergeFailureReason } from "../core/taskActions.js";
 import { confirmAction } from "../core/confirm.js";
-import { notifyError } from "../core/notify.js";
+import { spaceErrorNotice } from "../core/spaceNotices.js";
 import { coordinatedRead, rpcReadKey } from "../core/readRequests.js";
 import { bridgeCapabilities } from "../core/changeEvents.js";
 
@@ -72,6 +72,7 @@ export function createWorktreeReview({
   viewingContext = null,
   hasReview,
 }) {
+  const notifyError = spaceErrorNotice();
   // A mutating action (request changes / merge / abandon) is running: it is
   // about to adopt or remove this worktree, so the poll must not race it to a
   // "the worktree vanished" verdict.

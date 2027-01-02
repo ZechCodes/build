@@ -21,7 +21,7 @@ import { $ } from "../dom.js";
 import { esc, workspaceRecoveryReason, workspaceRecoveryText } from "../core/text.js";
 import { workspaceRecoveryBlocked, workspaceSuspending } from "../core/workspaceModel.js";
 import { confirmAction } from "../core/confirm.js";
-import { notifyError } from "../core/notify.js";
+import { spaceErrorNotice } from "../core/spaceNotices.js";
 import { harnessDefaultsPanelHtml, mountHarnessDefaults } from "../core/harnessDefaults.js";
 import { normalizeModelCatalog } from "../core/providerCatalog.js";
 import { forgetWorkspaceDefaults, workspaceDefaultsStorage } from "../core/workspaceDefaults.js";
@@ -343,6 +343,7 @@ function mountDirectories(workspace, { callRpc, current, deviceId, draft, saveDr
 }
 
 function wireDirectories(workspace, { callRpc, record, current, deviceId, draft, saveDraft }) {
+  const notifyError = spaceErrorNotice();
   const write = async (method, params, button) => {
     const error = $("#wsdirerr");
     error.textContent = "";
@@ -428,6 +429,7 @@ function wireName(workspace, { callRpc, close, onRenamed, draft, saveDraft, clea
 }
 
 async function rename(workspace, name, { callRpc, close, onRenamed, save, clearDraft }) {
+  const notifyError = spaceErrorNotice();
   const error = $("#wserr");
   error.textContent = "";
   save.disabled = true;
@@ -465,6 +467,7 @@ function confirmDeletion(workspace) {
 }
 
 async function deleteWorkspace(workspace, { callRpc, close, onDeleted, storage, deviceId, deletion }) {
+  const notifyError = spaceErrorNotice();
   if (deletion.refusal() || deletion.state.pending) return;
   const button = $("#wsdelete");
   const error = $("#wserr");

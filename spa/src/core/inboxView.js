@@ -1,3 +1,4 @@
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { loadInboxCreate } from "./appChunks.js";
 import { ChunkUnavailable } from "./loadChunk.js";
 import { loadAlerts } from "./alertStore.js";
@@ -40,6 +41,19 @@ import { createInboxClock } from "./inboxClock.js";
 import { createPace } from "./updatePace.js";
 
 let conversations = null;
+let chooseGrouping;
+
+// Give the new space a fresh frame. Ordinary row removal deliberately keeps
+// animated copies, and hidden filter and search panels retain their markup.
+export function resetSpaceInbox() {
+  if (!mounted) return;
+  unmountInboxList();
+  $("#inbox-list").replaceChildren();
+  $("#inbox-header").replaceChildren();
+  wholeFeed = {};
+  mountInboxList({ onGrouping: chooseGrouping });
+}
+
 let items = [];
 let runs = [];
 // The feed before the picker narrowed it. The Inbox takes it whole and filters
@@ -179,7 +193,8 @@ function toggleFold(projectKey) {
  *  confirmed through. */
 export async function finishWorkItem(target, optionId = BRANCH_DONE_OPTION) {
   const call = verbCall(target, finishDoing(target));
-  sayBranchFinishNotice(target, await sendBranchFinish(target, call, optionId));
+  const report = noticeInThisSpace(sayBranchFinishNotice);
+  report(target, await sendBranchFinish(target, call, optionId));
   // Done ends the work, and an ending is an attention event. The user did this
   // here, so this entry is already read. The task an unmerged branch leaves
   // behind is NOT: it comes back to the inbox asking for somebody, and the
@@ -233,6 +248,7 @@ const acting = new Set();
  */
 export async function optimisticVerb(entry, { write, call, failureSummary }) {
   if (acting.has(entry.key)) return;
+  const report = noticeInThisSpace(notifyError);
   // Fence the intent before its first awaited cache write, and retain that
   // authority through rollback even when the nested RPC has already settled.
   return wrapTaskMutationCall(entry.deviceId, "entity.dismiss", async () => {
@@ -244,7 +260,7 @@ export async function optimisticVerb(entry, { write, call, failureSummary }) {
       } catch (error) {
         await undo();
         draw();
-        notifyError(failureSummary, messageOf(error));
+        report(failureSummary, messageOf(error));
       }
     } finally {
       acting.delete(entry.key);
@@ -283,10 +299,11 @@ export function unmountInboxList() {
 
 // The editor may still be loading when its opener goes away.
 async function openCreateEditor(kind, projectKey, anchor) {
+  const report = noticeInThisSpace(notifyError);
   if (kind === "project") {
     const devices = App.devices.filter(device => accepts(App.deviceFilter, device.id));
     const screen = openInboxProject({ deviceId: creationDevice(), devices, anchor, navigate: openCreatedProject });
-    await screen.ready.catch(error => notifyError("Could not open New Project", messageOf(error)));
+    await screen.ready.catch(error => report("Could not open New Project", messageOf(error)));
     return;
   }
   const owner = conversations;
@@ -298,7 +315,7 @@ async function openCreateEditor(kind, projectKey, anchor) {
       getProjects: () => projects, deviceId: creationDevice(), navigate: openCreated,
     });
   } catch (error) {
-    if (!(error instanceof ChunkUnavailable)) notifyError("Could not open the editor", messageOf(error));
+    if (!(error instanceof ChunkUnavailable)) report("Could not open the editor", messageOf(error));
   }
 }
 
@@ -337,6 +354,7 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     return;
   }
   mounted = true;
+  chooseGrouping = onGrouping;
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
     drawSoon();

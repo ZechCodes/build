@@ -1,3 +1,4 @@
+import { projectVisible, subscribeSpaceView } from "../spaceView.js";
 import { uiAddress, updateUiState } from "../localUiState.js";
 import { readUiRecord } from "../localUiStore.js";
 import { notifyError, notifyRecovery, notifySuccess } from "../notify.js";
@@ -141,17 +142,20 @@ export function createVoiceFilingRecovery(owner) {
     notices.delete(id);
   }
 
-  async function finish(id, receipt) {
+  const visible = entry => projectVisible(entry.deviceId, entry.params.project_id);
+
+  async function finish(id, receipt, entry) {
     if (!await ledger.clear(id).catch(() => false) || !account.current()) return false;
     dismiss(id);
-    if (receipt) notifySuccess(`Voice filed task #${receipt.task.number}`);
+    if (receipt && visible(entry)) notifySuccess(`Voice filed task #${receipt.task.number}`);
     return true;
   }
 
-  async function retry(id) {
+  async function retry(entry) {
+    const id = operationId(entry);
     const receipt = await retryFiling(account, ledger, id).catch(() => null);
-    if (accepted(receipt) && await finish(id, receipt)) return;
-    if (account.current()) notifyError("Could not confirm the task filing", "Retry when the original device and receipt store are available.");
+    if (accepted(receipt) && await finish(id, receipt, entry)) return;
+    if (account.current() && visible(entry)) notifyError("Could not confirm the task filing", "Retry when the original device and receipt store are available.");
   }
 
   async function discard(id) {
@@ -160,10 +164,10 @@ export function createVoiceFilingRecovery(owner) {
 
   function show(entry) {
     const id = operationId(entry);
-    if (!account.current() || notices.has(id)) return;
+    if (!account.current() || notices.has(id) || !visible(entry)) return;
     const summary = entry.params.receipt_incarnation ? "Voice task filing was not confirmed" : "Voice task draft";
     notices.set(id, notifyRecovery(`${summary} · ${entry.params.title}`, displayedDraft(entry), [
-      { label: "Retry", run: () => retry(id) },
+      { label: "Retry", run: () => retry(entry) },
       { label: "Discard", run: () => discard(id) },
     ]));
   }
@@ -174,12 +178,19 @@ export function createVoiceFilingRecovery(owner) {
     checking.add(id);
     try {
       const result = await receiptLookup(account, entry).catch(() => null);
-      if (accepted(result) && matchesStore(entry, incarnation(result))) await finish(id, result);
+      if (accepted(result) && matchesStore(entry, incarnation(result))) await finish(id, result, entry);
       else if (await ledger.get(id)) show(entry);
     } finally {
       checking.delete(id);
     }
   }
+
+  // Receipt checks still run at greeting. Changing the view only rereads
+  // cached drafts, and never causes an extra request to the bridge.
+  const stopWatching = subscribeSpaceView(({ switched, removed }) => {
+    if (switched || removed) for (const id of notices.keys()) dismiss(id);
+    void ledger.read().then(entries => entries.forEach(show)).catch(() => {});
+  });
 
   return {
     show,
@@ -192,6 +203,7 @@ export function createVoiceFilingRecovery(owner) {
     },
     dispose() {
       disposed = true;
+      stopWatching();
       for (const id of notices.keys()) dismiss(id);
     },
   };

@@ -51,3 +51,19 @@ it.each([true, false])("renders navigation and inbox from a device snapshot, wit
   expect(blocks.map(block => block.environmentIdentity.environmentName)).toEqual(["Shared environment", "Shared environment"]);
   expect(projectHeadHtml(blocks[0])).toContain("Shared environment › build");
 });
+
+it("limits a shared environment's member count and drops private-only environments from navigation", async () => {
+  const { registerSpaceProjects } = await import("../src/core/spaceView.js");
+  const projects = [{ id: "p1", environment_id: "shared" }, { id: "p2", environment_id: "shared", space_id: "private" },
+    { id: "p3", environment_id: "hidden", space_id: "private" }];
+  registerSpaceProjects(deviceId, projects);
+  await cache.writeCached(address("environments"), [
+    { environment_id: "hidden", name: "Falcon", project_ids: ["p3"] },
+    { environment_id: "shared", name: "Shared", project_ids: ["p1", "p2"] },
+    { environment_id: "empty", name: "Unused", project_ids: [] },
+  ]);
+  const { readEnvironmentNavigation } = await import("../src/core/environmentNavigation.js");
+  const { environments } = await readEnvironmentNavigation([{ id: deviceId }]);
+  expect(environments.map(row => row.name)).toEqual(["Shared", "Unused"]);
+  expect(environments[0].project_ids).toEqual(["p1"]);
+});

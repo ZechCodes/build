@@ -381,3 +381,55 @@ describe("the account archive page", () => {
     // index beside it (views/settingsPageFrame.js), which this page never draws.
   });
 });
+
+it("keeps the archive in the open space even when two devices use the same project id", async () => {
+  const { registerSpaceProjects } = await import("../src/core/spaceView.js");
+  registerSpaceProjects("dev-1", [{ id: "p1", space_id: "home" }, { id: "p2" }]);
+  registerSpaceProjects("dev-2", [{ id: "p1" }]);
+  await renderArchive();
+  await settle();
+  expect(rows().map(row => row.dataset.key)).toEqual(["dev-1/task-1", "dev-2/run-1"]);
+  expect(document.querySelector("#archive-list").innerHTML).not.toContain("Clean checkout");
+});
+
+it("shows history without a current owner only while every known assignment is in Default", async ({ onTestFinished }) => {
+  const { registerSpaceProjects } = await import("../src/core/spaceView.js");
+  const { rememberSpaceSupport } = await import("../src/core/spaces.js");
+  rememberSpaceSupport("dev-1", true);
+  onTestFinished(() => rememberSpaceSupport("dev-1", false));
+  registerSpaceProjects("dev-1", [{ id: "p2" }]);
+  filed["dev-2"] = [{ ...branchItem, project_id: null }];
+  const keys = () => rows().map(row => row.dataset.key);
+  const history = ["dev-1/workspace-1", "dev-1/task-1", "dev-2/run-1"];
+  renderArchive();
+  await vi.waitFor(() => expect(keys()).toEqual(history));
+  rows()[0].click();
+  expect(document.querySelector(".archive-record").textContent).toContain("/work/clean");
+
+  registerSpaceProjects("dev-2", [{ id: "other", space_id: "locked" }]);
+  expect(keys()).toEqual(["dev-1/task-1"]);
+  expect(document.querySelector("#archive-list").innerHTML).not.toContain("/work/clean");
+  registerSpaceProjects("dev-2", []);
+  expect(keys()).toEqual(history);
+  expect(document.querySelector(".archive-record")).toBeNull();
+});
+
+it("hides unassigned history when another window adds an empty space", async ({ onTestFinished }) => {
+  const { registerSpaceProjects, watchSpaceSelection } = await import("../src/core/spaceView.js");
+  const { publishSpaces, readSpaces } = await import("../src/core/spaces.js");
+  const account = crypto.randomUUID();
+  const meta = Object.assign(document.createElement("meta"), { name: "build-account-id", content: account });
+  document.head.append(meta);
+  onTestFinished(() => {
+    meta.remove();
+    localStorage.removeItem("build.spaces.v1:" + account);
+    sessionStorage.removeItem("build.spaces.open:" + account);
+  });
+  onTestFinished(watchSpaceSelection());
+  registerSpaceProjects("dev-1", [{ id: "p2" }]);
+  renderArchive();
+  await vi.waitFor(() => expect(rows()).toHaveLength(3));
+  const extra = { ...readSpaces().spaces[0], id: crypto.randomUUID(), name: "Work", order: 1 };
+  publishSpaces(account, { version: 1, spaces: [...readSpaces().spaces, extra] }, 1);
+  expect(rows().map(row => row.dataset.key)).toEqual(["dev-1/task-1"]);
+});

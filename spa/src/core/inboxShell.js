@@ -17,6 +17,7 @@ import { panelEndHtml } from "./hostedChatHead.js";
 import { mountLayoutMenu } from "./layoutMenu.js";
 import { mountMismatchShade } from "./mismatchShade.js";
 import { mountPushPrompt } from "./pushPrompt.js";
+import { mountSpaceBar } from "./spaceControls.js";
 import "../styles/shell.css";
 import "../styles/layout.css";
 
@@ -86,6 +87,7 @@ export function initInboxRail() {
   watchGrouping();
   keepLayoutSlotsFilled();
   wireInboxClose();
+  mountSpaceBar($("#inbox-rail"));
   // The optional prompt starts hidden. Leave it there if its settings fail.
   void mountPushPrompt($("#push-prompt")).ready.catch(() => {});
   // Saved choices are optional. Wait for each before painting, even when

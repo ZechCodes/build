@@ -220,9 +220,25 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
     return { id: owner, start, text };
   }, selection);
 
+  // The tray outlives this view while its uploads settle. Append only the
+  // newly ready file to this task, leaving any newer draft edits intact.
+  function keepUpload(file) {
+    if (file.status !== "uploading") return;
+    void file.pending.then(() => {
+      if (file.status !== "ready" || !active()) return;
+      const { files } = taskCommentDraftValue("", [file]);
+      return writer.write(batch(editConversationDraft({}, { attachments: files }, [], [])));
+    }).catch(() => {});
+  }
+
   return {
     ...writer, sync,
-    dispose() { stopHolds(); recordings.dispose(); writer.dispose(); },
+    dispose() {
+      stopHolds();
+      recordings.dispose();
+      writer.dispose();
+      draftState.files.forEach(keepUpload);
+    },
     availableFiles,
     capture,
     reply: () => reply,

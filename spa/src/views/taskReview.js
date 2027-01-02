@@ -15,7 +15,8 @@ import { mountSplitButton, createSingleFlight } from "../core/splitButton.js";
 import { currentRevisionId, MUTATION_THREAD_PAGE } from "../core/thread.js";
 import { mergeFailureReason, gitActionConfirm } from "../core/taskActions.js";
 import { confirmAction } from "../core/confirm.js";
-import { notifyError, notifySuccess } from "../core/notify.js";
+import { notifySuccess } from "../core/notify.js";
+import { noticeInThisSpace, spaceErrorNotice } from "../core/spaceNotices.js";
 import { coordinatedRead, rpcReadKey } from "../core/readRequests.js";
 import { bridgeCapabilities } from "../core/changeEvents.js";
 
@@ -77,6 +78,7 @@ export function createTaskReview({
   navigate = null,
   viewingContext = null,
 }) {
+  const notifyError = spaceErrorNotice();
   // ONE single-flight latch for the git split button, owned by the plug — not
   // by each repaint. Without a shared latch, mid-merge the poll would replace
   // the disabled "merging…" button with an enabled Merge that can dispatch a
@@ -183,7 +185,7 @@ export function createTaskReview({
   /// What just happened, said once. It used to be a line of copy under the
   /// diff that faded after a moment; with that bar gone the notice is where a
   /// result belongs — it does not need the reviewer to be looking down there.
-  const flash = (message) => notifySuccess(message);
+  const flash = noticeInThisSpace(notifySuccess);
 
   /** One review git action: confirm the decisive ones, run it, then either hand
    *  the surface off (a merge leaves it) or say what happened. */

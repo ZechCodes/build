@@ -1,3 +1,4 @@
+import { visibleProjects } from "../core/spaceView.js";
 import { confirmAction } from "../core/confirm.js";
 import { deleteFromSettings } from "../core/settingsDeletion.js";
 import { knownDeviceContext } from "../core/deviceContexts.js";
@@ -92,7 +93,7 @@ export function openEnvironmentSettings(environmentId, { deviceId, callRpc, onDi
   });
   async function readSupport() {
     const [actions, held, sourceSupport] = await Promise.all([readEnvironmentSupport(deviceId), readCached({ deviceId, entityId: "", kind: "projects" }), readSourceSupport(deviceId)]);
-    syncsBase = sourceSupport.syncsBase; support = actions; projects = held?.value || [];
+    syncsBase = sourceSupport.syncsBase; support = actions; projects = visibleProjects(held?.value || [], deviceId);
     await record.read();
   }
   const write = async (send, button, error, onDone) => {

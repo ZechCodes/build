@@ -36,6 +36,7 @@ export const INPUT_SOURCES = {
   "core/scopedCompactionEditor.js": "device settings / project settings / workspace settings",
   "core/secretEditDialog.js": "secret edit",
   "core/secretExpiry.js": "secret composer",
+  "core/spaceDialog.js": "spaceControls.test.js / New and Edit space name",
   "core/taskBodyEditor.js": "task body and comment",
   "core/taskComposer.js": "task composer",
   "core/taskReviewFeedback.js": "review feedback",

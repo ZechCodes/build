@@ -4,6 +4,7 @@
 // same on the Tasks tab; the push that follows confirms it, and a refusal puts
 // the watch back. Until the list agrees with an unwatch the row is held away.
 
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { contextFor, deviceContextIdentity } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { verbCall } from "./inboxDevices.js";
@@ -77,6 +78,7 @@ export function createInboxTaskWatch({ optimisticVerb, redraw }) {
     const accept = pressAuthority(entry.deviceId);
     const { method, doing, failure } = CHANGES[watched];
     const failureSummary = failure(entry.name);
+    const report = noticeInThisSpace(notifyError);
     let owner;
     const write = async () => {
       owner = await markCachedWatch(entry, watched, accept);
@@ -98,7 +100,7 @@ export function createInboxTaskWatch({ optimisticVerb, redraw }) {
     } catch (error) {
       release(entry, owner);
       redraw();
-      notifyError(failureSummary, messageOf(error));
+      report(failureSummary, messageOf(error));
     }
   }
 

@@ -312,3 +312,15 @@ it("calls a day empty when its whole history was read", async () => {
   expect($(".pa-legend").textContent).not.toContain("Incomplete");
   expect($(".pa-table").textContent).toContain("No commits in these dates.");
 });
+
+it("shows the shared size without naming users of storage in a different space", async () => {
+  const { registerSpaceProjects } = await import("../../src/core/spaceView.js");
+  registerSpaceProjects("device", [{ id: "project" }, { id: "p2", space_id: "secret" }, { id: "p3" }]);
+  device.answers["project.disk"] = () => ({ state: "idle", measurement: measurement({
+    shared: [{ ...item({ id: "git", kind: "git_data", name: "app history" }),
+      projects: [{ id: "project", name: "Mine" }, { id: "p2", name: "Falcon" }, { id: "p3", name: "Public" }] }],
+  }) });
+  mount();
+  await settle(() => expect(host.textContent).toContain("Public"));
+  expect(host.innerHTML).not.toContain("Falcon");
+});

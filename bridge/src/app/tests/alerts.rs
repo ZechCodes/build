@@ -726,3 +726,21 @@ fn a_conversations_first_agent_starts_at_the_level_picked_for_it() {
     assert_eq!(level_of(&added_to, &first).0, AttentionLevel::Muted);
     assert_eq!(level_of(&added_to, &second).0, AttentionLevel::Messages);
 }
+
+#[test]
+fn spaces_alert_push_uses_the_asking_projects_assignment() {
+    let mut scene = Scene::new();
+    let private = uuid::Uuid::new_v4().to_string();
+    scene.with(|app| app.test_space_owner("device", "owner"));
+    scene.call(
+        "project.set_space",
+        json!({"project_id":scene.project,"space_id":private}),
+    );
+    scene.offer("Which region?");
+    scene.step();
+    scene.with(|app| {
+        let push = app.sent_push_contents.last().unwrap().as_ref().unwrap();
+        assert_eq!(push.space_id.as_deref(), Some(private.as_str()));
+        assert_eq!(push.account_id.as_deref(), Some("owner"));
+    });
+}

@@ -445,9 +445,10 @@ pub struct AppState {
     cli_readings: Arc<crate::harness::installed::Readings>,
     /// The harness inventory service, for the `harnesses.changed` push.
     harness_inventory: Arc<crate::harness::inventory::Inventory>,
+    /// The approving issuer, device and account for the private space key.
+    space_owner: Option<Arc<spaces::SpaceOwner>>,
     /// Each greeted session's watches on the three services above. A leaf
     /// lock of its own, shared with the session-control lane (#1549).
-    space_owner: Option<Arc<spaces::SpaceOwner>>,
     session_pushes: Arc<session_pushes::SessionPushes>,
     /// Build's own state directory, fixed at construction. Router scratch is
     /// cut here, beside the store; attaching a store validates its parent and

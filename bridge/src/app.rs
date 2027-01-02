@@ -515,6 +515,10 @@ pub struct AppState {
     terminal_list_adoptions: std::collections::HashSet<String>,
     /// Human attention owners coalesced only inside one RPC thread.post guard.
     rpc_post_attention_owners: Option<std::collections::BTreeSet<String>>,
+    pending_attention_saves: std::collections::VecDeque<String>,
+    retry_attention_map: bool,
+    attention_prune_pending: bool,
+    attention_retry_revision: u64,
     mutation_service: Option<mutations::MutationService>,
     project_creation_claims: std::collections::HashMap<String, creation::ProjectClaims>,
     creation_recovery_blocks: std::collections::HashMap<i64, creation::RecoveryDestination>,
@@ -1027,6 +1031,10 @@ impl AppState {
             terminal_adoption_observer: None,
             terminal_list_adoptions: Default::default(),
             rpc_post_attention_owners: None,
+            pending_attention_saves: Default::default(),
+            retry_attention_map: false,
+            attention_prune_pending: false,
+            attention_retry_revision: 0,
             mutation_service: None,
             project_creation_claims: Default::default(),
             creation_recovery_blocks: Default::default(),
@@ -1278,6 +1286,7 @@ impl AppState {
         startup.phase("shared_state");
         Self::attach_secret_publication_source(&state);
         Self::spawn_snapshot_maintenance(&state);
+        drop(Self::spawn_attention_recovery(&state));
         if let Some(updates) = state.lock().unwrap().update_service() {
             let weak = Arc::downgrade(&state);
             let probe = Arc::new(move || {

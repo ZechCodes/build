@@ -22,6 +22,8 @@ async-trait = "0.1"
 arc-swap = "1.9.2"
 # Persistent observation input roots; owner updates copy only changed tree paths.
 imbl = { version = "=7.0.2", default-features = false }
+# Timed admission to the sole SQLite writer for overdue attention recovery.
+parking_lot = "0.12"
 git2 = "0.20"
 # Never used directly. The exact version keeps a lockfile update from choosing a
 # newer registry release over the patched copy below, which would map files

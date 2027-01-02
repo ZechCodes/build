@@ -1,5 +1,41 @@
 use super::*;
 
+#[test]
+fn failed_mute_or_dismiss_does_not_change_attention_until_the_client_retries() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let (_, run_id) = planned_run_in_review(&mut state, "attention write failure");
+    let store = state.store.clone().unwrap();
+    for method in ["entity.mute", "entity.dismiss"] {
+        let before = store.load_attention()[&run_id].clone();
+        let revision = state.changes.board_revision();
+        store
+            .writer_for_test()
+            .execute_batch(
+                "CREATE TRIGGER reject_attention_change BEFORE INSERT ON attention
+             BEGIN SELECT RAISE(ABORT, 'attention write failure'); END;",
+            )
+            .unwrap();
+        let params = if method == "entity.mute" {
+            json!({"entity_id": run_id, "muted": true})
+        } else {
+            json!({"entity_id": run_id})
+        };
+        let failed = state.handle(req(method, params.clone()));
+        assert_eq!(failed["error_code"], "busy", "{failed}");
+        assert_eq!(failed["retryable"], true, "{failed}");
+        assert_eq!(state.changes.board_revision(), revision);
+        assert_eq!(state.board.attention().attention(&run_id), Some(&before));
+        assert_eq!(store.load_attention()[&run_id], before);
+        store
+            .writer_for_test()
+            .execute_batch("DROP TRIGGER reject_attention_change")
+            .unwrap();
+        assert_eq!(state.handle(req(method, params))["ok"], true);
+        assert_ne!(store.load_attention()[&run_id], before);
+    }
+}
+
 // ---- mute: an entry told to stop asking ---------------------------------
 
 /// The feed row for one entity, whatever kind of work item it folded into.

@@ -1,3 +1,4 @@
+mod persistence;
 mod post_scope;
 mod seen;
 mod terminal;
@@ -399,7 +400,7 @@ impl AppState {
             let reader = read_through.first().map(|(agent, _)| agent.as_str());
             self.save_scoped_seen(id, &mut next, reader)?;
         } else {
-            self.write_attention_map(Some((id, &next)))?;
+            self.save_device_seen(id, &mut next, &read_through)?;
         }
         self.board.attention_mut().replace_entry(id, next);
         self.mark_snapshot_owner_pending(id);
@@ -747,32 +748,26 @@ impl AppState {
         )
     }
 
-    /// Write the attention map, pruned to the entities that still exist. Cheap
-    /// (one small file) and done on every stamp, so a crash costs at most the
-    /// action in flight rather than the day's ordering.
+    /// Reconcile bulk changes and prune retired entities.
     pub(in crate::app) fn persist_attention(&mut self) {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.attention");
-        // The inbox is ordered and coloured by this map, so a stamp on it IS a
-        // feed change — an interaction, a seen, a mute, a dismissal. Noted
-        // ahead of the write, because the map moved whether or not there is a
-        // store under this bridge to write it to.
-        self.note_board_changed();
         self.save_attention_map();
+        self.note_board_changed();
     }
 
     /// Keep known-owner stamps scoped while retaining full publication for
     /// workspace, external checkout and entity-less attention identities.
     pub(in crate::app) fn persist_attention_for_owner(&mut self, owner: &str) {
-        if !self.plans.contains_key(owner) && !self.runs.contains_key(owner) {
-            self.persist_attention();
-            return;
-        }
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.attention");
-        self.mark_snapshot_owner_pending(owner);
-        self.note_owner_board_changed(owner);
-        self.save_attention_map();
+        self.save_attention_owner_or_retry(owner);
+        if self.plans.contains_key(owner) || self.runs.contains_key(owner) {
+            self.mark_snapshot_owner_pending(owner);
+            self.note_owner_board_changed(owner);
+        } else {
+            self.note_board_changed();
+        }
     }
 
     /// Only StatusPump::observe may defer this wire projection: it publishes
@@ -784,13 +779,13 @@ impl AppState {
         owner: &str,
     ) -> bool {
         if !self.plans.contains_key(owner) && !self.runs.contains_key(owner) {
-            self.persist_attention();
+            self.persist_attention_for_owner(owner);
             return false;
         }
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.attention");
+        self.save_attention_owner_or_retry(owner);
         self.note_status_attention_before_final_publication(owner);
-        self.save_attention_map();
         true
     }
 
@@ -801,39 +796,36 @@ impl AppState {
         self.watchers.board_moved(self.worktree_roots());
     }
 
-    fn save_attention_map(&self) {
-        if let Err(error) = self.write_attention_map(None) {
-            eprintln!("attention: {error}");
-        }
-    }
-
-    fn write_attention_map(
-        &self,
-        seen: Option<(&str, &crate::attention::Attention)>,
-    ) -> Result<(), StoreError> {
+    fn write_attention_map(&self) -> Result<(), StoreError> {
         let Some(store) = &self.store else {
             return Ok(());
         };
-        let mut attention: std::collections::HashMap<_, _> = self
-            .board
+        let attention = self.attention_map_for_save();
+        let live = self.live_attention_ids(None);
+        store.save_attention(&attention, &live)
+    }
+
+    fn attention_map_for_save(
+        &self,
+    ) -> std::collections::HashMap<String, crate::attention::Attention> {
+        self.board
             .attention()
             .persistence()
             .into_entries()
             .into_iter()
-            .collect();
-        if let Some((owner, record)) = seen {
-            attention.insert(owner.to_owned(), record.clone());
-        }
-        let keys = || attention.keys().map(String::as_str);
-        let live: std::collections::HashSet<String> = self
-            .runs
+            .collect()
+    }
+
+    fn live_attention_ids(&self, requested: Option<&str>) -> std::collections::HashSet<String> {
+        let keys = || self.board.attention().attention_ids().chain(requested);
+        self.runs
             .keys()
             .chain(self.plans.keys())
+            .chain(self.committed_entities.attention_owner_ids())
             .cloned()
             .chain(self.attention_worktree_ids(keys()))
             .chain(self.live_row_keys(keys()))
-            .collect();
-        store.save_attention(&attention, &live)
+            .collect()
     }
 
     /// Keys worth keeping for the rows no entity stands behind: the ones whose
@@ -948,18 +940,27 @@ impl AppState {
     /// A muted entry keeps its place in the inbox with live status: it pushes
     /// nothing and badges nothing, and that is all mute does. The read cursors
     /// are untouched, so unmuting shows exactly what was waiting.
-    pub(crate) fn entity_mute(&mut self, params: &Value) -> Result<Value, String> {
-        let entity_id = require_str(params, "entity_id")?;
+    pub(crate) fn entity_mute(&mut self, params: &Value) -> Result<Value, ApiError> {
+        let entity_id = require_str(params, "entity_id").map_err(ApiError::classify)?;
         let muted = params
             .get("muted")
             .and_then(Value::as_bool)
-            .ok_or("entity.mute: muted must be true or false")?;
+            .ok_or_else(|| ApiError::classify("entity.mute: muted must be true or false".into()))?;
         if !self.entity_takes_attention(&entity_id) {
-            return Err(format!("entity.mute: unknown entity {entity_id}"));
+            return Err(ApiError::classify(format!(
+                "entity.mute: unknown entity {entity_id}"
+            )));
         }
-        self.board.attention_mut().set_muted(&entity_id, muted);
+        let mut next = self
+            .board
+            .attention()
+            .attention(&entity_id)
+            .cloned()
+            .unwrap_or_default();
+        next.muted = muted;
+        self.commit_attention_candidate(&entity_id, next)?;
         self.mark_snapshot_owner_pending(&entity_id);
-        self.persist_attention();
+        self.note_board_changed();
         Ok(json!({ "entity_id": entity_id, "muted": muted }))
     }
 
@@ -984,26 +985,28 @@ impl AppState {
     /// an interaction: it moves no anchor and no resume point. It touches no
     /// read cursor (what was waiting is still waiting), no mute (silencing is
     /// mute's job), and no push.
-    pub(crate) fn entity_dismiss(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn entity_dismiss(&mut self, params: &Value) -> Result<Value, ApiError> {
         if params.get("entity_id").is_none() {
-            let row = self.dismissable_row(params)?;
-            self.clear_row(&row);
+            let row = self.dismissable_row(params).map_err(ApiError::classify)?;
+            self.clear_row(&row)?;
             return Ok(json!({
                 "project_id": row.project_id,
                 "branch": row.branch,
                 "dismissed": true,
             }));
         }
-        let entity_id = require_str(params, "entity_id")?;
+        let entity_id = require_str(params, "entity_id").map_err(ApiError::classify)?;
         if !self.entity_takes_attention(&entity_id) {
-            return Err(format!("entity.dismiss: unknown entity {entity_id}"));
+            return Err(ApiError::classify(format!(
+                "entity.dismiss: unknown entity {entity_id}"
+            )));
         }
         // A checkout Build never cut carries an id but no conversation: it is
         // one of the entity-less rows above wearing the id the feed ships, and
         // it is cleared as that row so both ways of naming it land in one
         // place.
         if let Some(row) = self.checkout_row(&entity_id) {
-            self.clear_row(&row);
+            self.clear_row(&row)?;
             return Ok(json!({ "entity_id": entity_id, "dismissed": true }));
         }
         // Every agent on the row gets its own line, drawn where its own
@@ -1012,20 +1015,28 @@ impl AppState {
         // each agent numbers its conversation from 1, so a sequence taken off
         // the first agent says nothing about where the second one has got to.
         let lines = self.dismissal_lines(&entity_id);
-        self.board
-            .attention_mut()
-            .set_entity_dismissal(&entity_id, &lines);
-        self.persist_attention();
+        let next = self
+            .board
+            .attention()
+            .dismissal_candidate(&entity_id, &lines);
+        self.commit_attention_candidate(&entity_id, next)?;
+        self.note_board_changed();
         Ok(json!({ "entity_id": entity_id, "dismissed": true }))
     }
 
     /// Write one entity-less row's dismissal: cleared at the commit it is
     /// sitting on, which is what brings it back.
-    pub(in crate::app) fn clear_row(&mut self, row: &EntitylessRow) {
-        self.board
-            .attention_mut()
-            .dismiss_row_at_head(&row.key, row.head.as_deref());
-        self.persist_attention();
+    fn clear_row(&mut self, row: &EntitylessRow) -> Result<(), ApiError> {
+        let mut next = self
+            .board
+            .attention()
+            .attention(&row.key)
+            .cloned()
+            .unwrap_or_default();
+        next.dismiss_at_head(row.head.as_deref());
+        self.commit_attention_candidate(&row.key, next)?;
+        self.note_board_changed();
+        Ok(())
     }
 
     /// The entity-less row `{ project_id, branch }` names.

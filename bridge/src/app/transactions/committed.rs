@@ -155,6 +155,14 @@ impl CommittedEntities {
         self.plans.keys().any(|id| !app.plans.contains_key(id))
             || self.runs.keys().any(|id| !app.runs.contains_key(id))
     }
+
+    pub(in crate::app) fn attention_owner_ids(&self) -> impl Iterator<Item = &String> {
+        self.plans.keys().chain(self.runs.keys())
+    }
+
+    pub(in crate::app) fn has_attention_owner(&self, id: &str) -> bool {
+        self.plans.contains_key(id) || self.runs.contains_key(id)
+    }
 }
 
 impl crate::app::AppState {
@@ -182,6 +190,7 @@ impl crate::app::AppState {
             self.discard_queued_turns_for_owner(id);
             self.projects.unbind_entity(id);
             self.board.attention_mut().remove_entity_clocks(id);
+            self.schedule_attention_prune();
         }
         self.forget_live_roster_entity(key);
     }

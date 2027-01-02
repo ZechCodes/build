@@ -50,9 +50,7 @@
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use std::path::PathBuf;
-use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub(crate) use operations::CommittedThreadItems;
 pub(crate) use reviews::TrackingExpectation;
@@ -80,7 +78,7 @@ pub(crate) use delivery_intents::DeliveryClaim;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
 pub(crate) use waiting_on::ReleaseStanding;
 mod entities;
-pub(crate) use entities::RunNotice;
+pub(crate) use entities::{AttentionRetry, AttentionRetryWrite, RunNotice};
 mod legacy;
 mod maintenance;
 mod timing;
@@ -150,6 +148,7 @@ pub use waiting_on::{
     DependentsPage, WaitingOnEdge, WaitingOnPage,
 };
 mod terminal_attention;
+pub(crate) use terminal_attention::TerminalAttentionFence;
 mod user_messages;
 mod user_session;
 mod workspace_lifecycle;
@@ -418,7 +417,7 @@ pub struct Store {
     writer: StoreWriter,
     journal_incarnation: Arc<str>,
     read_pool: ReadPool,
-    attention_map_epoch: Arc<std::sync::atomic::AtomicU64>,
+    terminal_attention_fences: Arc<Mutex<terminal_attention::TerminalAttentionFences>>,
     pub(crate) waiting_on_wakeup: Arc<tokio::sync::Notify>,
     /// Test-only: make the next write fail.
     ///
@@ -682,7 +681,7 @@ impl Store {
         Ok(Store {
             dir: Arc::new(dir),
             read_pool,
-            attention_map_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            terminal_attention_fences: Arc::default(),
             #[cfg(test)]
             fail_next_write: writer.fail_next_write.clone(),
             #[cfg(test)]
@@ -733,16 +732,9 @@ impl Store {
             .expect("the damage lands");
     }
 
-    /// The connection, whatever an earlier panic left behind.
-    ///
-    /// A poisoned mutex says only that some call panicked while it held the
-    /// guard — never that the connection is torn. SQLite rolls an uncommitted
-    /// transaction back when its handle drops, so the database is already at
-    /// its last commit by the time the guard is released, and the next caller
-    /// finds exactly the state a clean failure would have left. Treating the
-    /// poison as fatal would turn one panic into a permanent one: every later
-    /// store call would panic too, and the daemon would sit there up and
-    /// connected while it could neither read nor write state.
+    /// SQLite rolls an uncommitted transaction back when its handle drops.
+    /// The writer remains available after a panic and the next caller starts
+    /// from the last commit.
     #[track_caller]
     fn connection(&self) -> writer::WriterConnection<'_> {
         self.writer.connection()
@@ -750,7 +742,7 @@ impl Store {
     /// Fixture access to the actual writer mutex; production readers cannot
     /// obtain this guard.
     #[cfg(any(test, feature = "testing"))]
-    pub fn writer_for_test(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub fn writer_for_test(&self) -> parking_lot::MutexGuard<'_, Connection> {
         self.writer.lock_connection()
     }
 

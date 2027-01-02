@@ -45,7 +45,7 @@ drill and a live hosted tunnel are outside this local review.
 | 7 | Creation and recovery | `spacesSync.test.js` exercises an unreachable server, failure after staging, retry, a second bridge, distinct candidates in both connection orders and an account switch. Only a confirmed absent record allows staging. A retry uses the resident key. Only successful decryption or a successful first CAS permits copying to empty bridges. Different resident keys survive. | 10 |
 | 8 | Stale data | Save and delete compare the dialog revision and the server CAS. Validate document structure and disjoint live and deleted IDs before use. `spacesSync.test.js` covers ciphertext substitution and rollback. No assignment cleanup follows failed authentication. The last good cache stays readable. See replay limits below. | 10 |
 | 9 | Placement and first paint | `project_snapshot_persistence`, `project_only`, `project_archive` and `push` cover creation, restart, failed configuration commit, conditional cleanup, archive retention and change events. `spacesStorage.test.js` checks two real Chromium windows across reloads. Unknown IDs stay distinct from Default. Deletion keeps encrypted tombstones for offline devices and compares each previous ID before moving. | 10 |
-| 10 | Notification disclosure | The fixed-size sealed plaintext carries account and space IDs under v2. An older worker falls back to generic wording. `notify::seal`, `web_push` and `pushSealed.test.js` cover both versions, a silent window, account mismatch, disagreement and the last choice when all windows close. Only known Default-only state with no unresolved placements or pending moves admits unscoped legacy wording. | 10 |
+| 10 | Notification disclosure | The fixed-size sealed plaintext carries account and space IDs under v2. An older worker falls back to generic wording. `notify::seal`, `web_push` and `pushSealed.test.js` cover both versions, frozen phones, live windows, account mismatch, disagreement and the last choice when all windows close. Only known Default-only state with no unresolved placements or pending moves admits unscoped legacy wording. | 10 |
 
 ## Limits and recovery
 
@@ -57,6 +57,21 @@ or a missing tombstone. The same limitation applies to two authentic forks
 of one revision. The ordinary server enforces a single history through CAS.
 An old document cannot change a project's stored ID merely by omitting it.
 
+**Database recovery.** Restoring an older server database locks browsers
+that have already authenticated a higher revision. Pause edits and recover
+the latest consistent settings row from a backup or point-in-time recovery,
+including its original revision and ciphertext. Confirm a previously warmed
+browser unlocks with the winning bridge before resuming edits. Changing the
+counter alone breaks authentication. If the latest record cannot be recovered,
+preserve the warmed cache and investigate before accepting any data loss.
+Clearing site data removes the browser's rollback protection.
+
+**Bridge rollback.** A bridge older than API 3.96 ignores `space_id` and
+can drop it when rewriting project settings. Those projects reappear in
+Default on re-upgrade. Back up the current project configuration before
+downgrade, avoid settings writes while downgraded, and verify or restore
+assignments on a private screen before sharing again.
+
 **Conflicting keys.** Two disconnected sets of empty bridges can stage
 different candidates before the first successful save. Only one document
 wins. A window reaching only a losing bridge shows cached settings if
@@ -65,9 +80,17 @@ Connect the winning device to that app to recover. A conflicting key is
 never automatically replaced. Losing all copies of the winning key loses
 recovery of names and icons. Projects and their work remain.
 
+**Local cache.** Missing keys alone cannot invalidate a previously
+authenticated matching revision. Edits still need a key. Account reset and
+leaving for the sign-out confirmation clear the local space records, current
+window selection and worker mirror. Cancelling sign-out can therefore
+require resyncing names. A browser profile is a trusted local device.
+
 **Visibility.** A notification describes the assignment at the time the
 bridge sealed it. Live windows are sampled at delivery with a 700 ms
 timeout. With no windows the worker uses the last known browser choice.
+A silent visible window suppresses wording. A hidden window that cannot
+answer uses the stored choice, while a live hidden window gets its own vote.
 Background shutdown can interrupt the IndexedDB mirror. Already displayed
 notifications cannot be recalled. Old clients do not implement the screen
 filter, so use an updated app when sharing a screen.

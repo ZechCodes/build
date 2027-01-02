@@ -3802,14 +3802,18 @@ space is a display filter. It grants no new project access.
 - `spa/src/core/spaces.js` paints synchronously from account-scoped local
   storage. Each window keeps its own selection in session storage, using
   the browser's last selection only at first open. `spacesSync.js` refreshes
-  on boot, greeting, return and visible periodic checks. A storage event
+  on boot, greeting, return and visible periodic checks. Idle checks send
+  `X-Build-Spaces-Revision`. An unchanged reply omits ciphertext and costs
+  no bridge key read. Greetings, edits and unresolved repairs can request
+  the full record. A storage event
   adopts newer settings without following another window's selection.
   The encrypted document carries deleted IDs. After a successful save and on
   reconnect, conditional moves to Default compare `if_space_id` to avoid
   overwriting a subsequent choice.
 - Sealed push plaintext v2 includes account and space IDs. Earlier workers
   reject the unfamiliar version. The new worker asks every app window and
-  requires agreement. With none open it reads the last choice from the
+  requires agreement. Silent visible windows suppress wording. A frozen
+  hidden window or no open windows use the last choice from the
   push database. Unknown scope gets generic wording except for legacy pushes
   when the last known account has only Default and no unresolved moves.
 

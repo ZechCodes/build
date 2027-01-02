@@ -135,7 +135,8 @@ use std::collections::BTreeSet;
 /// 3.94.0 lets the user choose an agent's name (#949).
 /// 3.95.0 adds optional project and agent icons (#950).
 /// 3.96.0 adds optional encrypted spaces and project placement (#1049).
-pub const API_VERSION: &str = "3.96.0";
+/// 3.97.0 adds signed HTTPS address suggestions and Tailscale provisioning (#956).
+pub const API_VERSION: &str = "3.97.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.

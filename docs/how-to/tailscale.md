@@ -55,98 +55,98 @@ want Build to use a specific Tailscale address. HTTPS ends at your bridge.
 Build registers the address and checks your account and pairing. Other
 devices allowed to reach that port still need authorization to access your work.
 
-These steps assume a standard bridge installation on Linux or Mac and a
-Build account with WebRTC access. Your tailnet must allow
-your other device to reach the bridge on TCP port `9443`.
+## Set up Direct HTTPS
 
-These steps require **bridge 0.2.18 or later**. If you use 0.2.17 or
-earlier, update first. On the bridge computer, run
-`"$HOME/.local/bin/build-bridge" connections help` and check that it lists
-both `add` and `reload` before continuing.
+Use **bridge 0.2.18 or later** on Linux or Mac with Tailscale on the same
+computer. If you use 0.2.17 or earlier, update first. Connect your phone or
+laptop to the same tailnet and allow it to reach the computer on TCP port
+`9443`. Existing listeners can use a different port. Keep a working
+connection to the bridge while you set this up.
 
-## Get a certificate
+1. Press the ring in Build. Open **App settings** → **Devices & keys**.
+   Open the computer’s **Connection** settings and press **Add Direct HTTPS**.
+2. Find the computer’s full Tailscale name. The bridge supplies the name
+   and port. If it already has a certificate, press **Test and save**.
+   **Added** means it’s already saved. If you see **Change port 443 to 9443**,
+   use that button to correct the existing address.
+3. For a new Tailscale certificate, read the notice first.
+   **Requesting a certificate makes this computer’s full DNS name public**
+   in certificate transparency logs. It does not open the bridge to the
+   internet. If you’re comfortable publishing the name, press
+   **Get certificate, test and save**. The bridge gets and renews the
+   certificate on this computer. No certificate files or commands are
+   needed in the app. The first certificate can take a few minutes. Keep
+   Build open and connected until it’s ready.
+4. Allow local network access if your browser asks. Build checks the
+   address from the bridge and from this browser. After registration,
+   choose **Tailscale** in **Connection**. Check the address underneath.
+   A saved Direct HTTPS address also becomes available to Automatic on
+   your signed-in devices.
 
-**The computer’s full DNS name will be public** in certificate transparency
-logs. Choose a name you’re happy to share before requesting a certificate.
-This doesn’t publish the bridge on the internet.
+Build learns the address, even if it’s private. Use Direct HTTPS only
+when TLS ends at your bridge. Your app and bridge can read the traffic.
 
-1. In the Tailscale admin console, open **DNS**. Enable **MagicDNS**. Under **HTTPS Certificates**, choose **Enable HTTPS** and read the notice. You may need your administrator’s help.
-2. Under **Machines**, open the bridge computer and copy its [full DNS name](https://tailscale.com/docs/features/magicdns). Replace `bridge.tailNNNN.ts.net` below with that name.
-3. On the bridge computer, run `tailscale ip -4`. Replace `100.101.102.103` below with the address it prints. If the command is missing on a Mac, see [Tailscale’s Mac instructions](https://tailscale.com/docs/reference/tailscale-cli?tab=macos).
-4. As the user who installed the bridge, run these commands to [get a certificate](https://tailscale.com/docs/how-to/set-up-https-certificates).
+### If setup fails
 
-```
-mkdir -p "$HOME/.config/build-tailnet" &&
-chmod 700 "$HOME/.config/build-tailnet" &&
-cd "$HOME/.config/build-tailnet" &&
-tailscale cert --cert-file=cert.pem --key-file=key.pem \
-  bridge.tailNNNN.ts.net &&
-chmod 600 key.pem
-```
+- **No Tailscale name** — Connect Tailscale on the bridge computer and
+  press **Try again**. The bridge checks the local machine with
+  `tailscale status --json --peers=false`. On Mac it looks for the
+  [Tailscale app or CLI](https://tailscale.com/docs/reference/tailscale-cli?tab=macos).
+  Update the bridge if it only offers manual entry.
+- **HTTPS is off** — In the [Tailscale admin console](https://login.tailscale.com/admin/dns),
+  open **DNS**. Turn on **MagicDNS** and choose **Enable HTTPS** under
+  **HTTPS Certificates**. You may need your tailnet administrator.
+- **Permission denied** — On Mac run Tailscale and the bridge under the
+  same signed-in user. On Linux ask the computer’s administrator to
+  [permit the bridge user to request certificates](https://tailscale.com/docs/integrations/web-servers/caddy/caddy-certificates).
+  For a packaged service using `/etc/default/tailscaled`, set
+  `TS_PERMIT_CERT_UID` there to the bridge user’s numeric ID, then restart
+  `tailscaled`. This can interrupt Tailscale connections.
+- **Tailscale took too long** — The bridge waits up to three minutes for a
+  certificate. Check the internet connection on the bridge computer, then
+  try again.
+- **Name not found** — Check MagicDNS and the DNS settings on the bridge.
+  If nothing answers, check Tailscale access rules, the firewall and the
+  listener. A certificate warning means the name, validity or trust chain
+  needs attention on the bridge computer.
+- **The bridge passed but this browser can’t reach it** — Check that
+  Tailscale is on here and connected to the same tailnet. Check browser
+  network permissions and certificate trust, then try again. Choose
+  **Save for other devices** if another device can use it.
+- **A selected address stops working** — Press the ring, find the
+  address, then press **Try again** or **Use Automatic**. Automatic
+  changes the choice on this browser only. It can use an existing Build
+  tunnel unless you require end-to-end encryption. It never creates a
+  tunnel.
 
-If the certificate command requires administrator access, run just that
-command with `sudo`. Then run `sudo chown "$(id -u)" cert.pem key.pem`
-and `chmod 600 key.pem`. The bridge user must own the key.
+### Use your own certificate or a forwarded port
 
-### If you use a private certificate authority
-
-For a certificate issued by your own certificate authority (CA), append
-`--ca /absolute/path/to/root-ca.pem` to the `connections test`,
-`connections add` or `connections profile add` command below. Use the
-CA’s public certificate in PEM format. Keep its private key private.
-
-The flag lets the bridge verify its own certificate.
-Each browser or phone must also trust that CA before it can connect.
-A successful bridge test only checks trust on the bridge computer.
-
-## Save the address on the bridge
-
-Run these commands on the bridge machine as the bridge user. Replace the
-name and IP with yours. The test checks the local configuration.
-It cannot establish whether a phone can reach the address.
+If you already manage your own certificate, register the profile on the
+bridge computer. Replace the IP, port and absolute paths with yours.
+Keep the private key readable only by the bridge user.
 
 ```bash
 bridge="$HOME/.local/bin/build-bridge"
-"$bridge" connections list
-"$bridge" connections test \
-  --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
-  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem"
-```
-
-The bridge terminates TLS. The app and bridge can read your work, prompts
-and terminal traffic. The issuer learns the address, including private
-addresses. If `connections help` lists `--direct-termination`, the bridge
-can keep several addresses alongside an existing hosted tunnel. Each needs
-a distinct bind socket. Use this flag only if the bridge terminates TLS
-directly. It lets Automatic try this address. If you agree, run
-
-```bash
-"$bridge" connections add \
-  --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
-  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem" \
-  --direct-termination --accept-direct
-```
-
-Alternatively, to let the signed-in owner set up this address in the app,
-register the certificate and its permitted bind locally. Use a short label
-that contains no file paths.
-
-```bash
 "$bridge" connections profile add --label Tailnet --bind 100.101.102.103:9443 \
   --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem"
 ```
 
-In **Devices & keys**, open the device’s **Connection** → **Add Direct HTTPS**.
-Enter the name and port, then
-choose **Tailnet**. Test before saving. A test from the computer cannot
-guarantee that your phone can reach the address. For a second address,
-register another profile with a different bind.
+For a private certificate authority, append `--ca /absolute/path/to/root-ca.pem`
+using its public CA certificate. Each browser or phone must also trust
+that CA. The bridge suggests names from the leaf certificate and uses
+the listener’s port. A listener can serve one saved address at a time.
+Disabled addresses still reserve it.
 
-The running bridge picks up changes automatically. Keep the ID printed by
-`connections list` for `connections edit ID` and `connections test ID`. See
-`connections help` for the options. You can repair settings even if the app
-cannot connect. To re-enable a disabled address, use
-`connections edit ID --enable --accept-direct`.
+For a wildcard certificate or a different external port, press **Enter an
+address**, choose the profile and enter the concrete domain or IPv4 address.
+The listener’s port is filled in. Change it only if your router forwards
+a different external port. Test before saving. Some routers can’t reach
+a forwarded address from inside the same network. Use **Save anyway**
+only for a manual address you’ve verified from another network.
+
+To repair settings without the app, run `build-bridge connections list`
+and `build-bridge connections help`. The bridge reloads changes automatically.
+To re-enable a disabled address, use `connections edit ID --enable --accept-direct`.
 
 Upgrading imports the old service's `BRIDGE_HTTP_*` settings once. Leave
 those settings and files intact while you might roll back. Versions before
@@ -173,15 +173,41 @@ becomes available.
 
 ## Renew the certificate
 
-[Certificates saved to files](https://tailscale.com/docs/reference/tailscale-cli#cert)
-need manual renewal. In the certificate folder, run
+If you made the certificate files yourself, open **Connection** →
+**Manage addresses**. For an enabled address that matches this computer’s
+Tailscale name and Tailscale IP on port 9443, press **Turn on automatic
+renewal**. Requesting a certificate makes the full name public in
+certificate transparency logs. The bridge checks the new certificate
+before switching the saved address to it. Your original files stay where
+they are. You may need to reconnect. Look for **Automatic renewal is on**
+when you reopen the address.
+
+For a certificate managed by the bridge, leave Tailscale connected and
+keep the address enabled. The bridge checks at startup and every 12 hours,
+requesting a replacement when fewer than 30 days remain. It rechecks the
+computer’s name and IP before renewal. A changed identity needs fresh setup.
+Disable or remove the address to stop renewal. If an inactive certificate
+expires, remove the old address and profile and set up the name again.
+
+If you keep managing your own [Tailscale certificate files](https://tailscale.com/docs/reference/tailscale-cli#cert),
+renew them yourself. In the certificate folder, run
 `openssl x509 -in cert.pem -noout -enddate` to see the expiry date.
-With less than 30 days left, repeat the certificate command with
-`--min-validity=720h` before the hostname. Check the key permissions and
-new expiry date. The bridge watches both files and checks again every
-minute. To request a check immediately, run `build-bridge connections reload`
-after replacing both files. An ACME client can run that command as a local
-deploy hook. The bridge does not issue certificates.
+With less than 30 days left, run this command in the same folder. Replace
+the file names and hostname with yours.
+
+```bash
+tailscale cert --cert-file=cert.pem --key-file=key.pem \
+  --min-validity=720h bridge.tailNNNN.ts.net &&
+chmod 600 key.pem
+```
+
+If the certificate command requires administrator access, run just that
+command with `sudo`. Then run `sudo chown "$(id -u)" cert.pem key.pem`
+and `chmod 600 key.pem`. Check the new expiry date.
+
+The bridge watches both files and checks again every minute. To request a
+check immediately, run `build-bridge connections reload` after replacing
+both files. An ACME client can run that command as a local deploy hook.
 
 A renewed leaf closes the old HTTPS sessions. Reconnect after registration
 completes. If a replacement fails verification, the bridge warns in its log
@@ -192,6 +218,6 @@ each client separately.
 
 ## Switch back to WebRTC
 
-1. In **Devices & keys**, open the computer’s **Settings…** → **Connection**. Choose **Build WebRTC** and check that a task opens. If you added this address by URL, press **Remove saved HTTPS address**.
-2. On the bridge machine, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
+1. Open **Devices & keys** → **Connection** and choose **Build WebRTC** to use that transport on this browser. If you added this address by URL, press **Remove saved HTTPS address**. To stop serving an address for everyone, choose **Manage addresses** and disable or remove it.
+2. To do the same from the bridge computer, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
 3. Check that a task opens. You can now delete the certificate and key files you made.

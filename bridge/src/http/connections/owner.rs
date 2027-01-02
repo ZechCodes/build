@@ -1,11 +1,16 @@
-//! Synchronous owner operations after sealed request authorization. Only the
-//! local CLI creates profiles. Never deserialize settings from a remote edit.
+//! Owner operations after sealed request authorization. Only local CLI
+//! profiles and the discovered Tailscale identity can supply paths or binds.
+use super::tailscale::{self, Offer};
 use super::{canonical_id, cli, overlap, probe::Listener, Connections, Direct, HttpSettings};
 use crate::http::tls::validation::ProfileError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+
+mod issuance;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -51,11 +56,20 @@ enum Request {
     List {},
     Test {
         #[serde(default)]
+        diagnostics: bool,
+        #[serde(default)]
         certificate_reasons: Value,
         revision: u64,
         id: Option<String>,
         origin: String,
         profile_id: String,
+    },
+    Tailscale {
+        revision: u64,
+        origin: String,
+        bind: SocketAddr,
+        accept_public_name: bool,
+        renew_id: Option<String>,
     },
     Add {
         revision: u64,
@@ -96,7 +110,7 @@ fn current(root: &Path, expected: u64) -> Result<Connections, String> {
     Ok(state)
 }
 
-fn snapshot(state: &Connections) -> Value {
+fn snapshot(root: &Path, state: &Connections) -> Value {
     let profiles = state
         .profiles
         .iter()
@@ -111,6 +125,7 @@ fn snapshot(state: &Connections) -> Value {
                 .collect();
             json!({
                 "id": p.id, "label": p.label, "bind": p.bind, "used_by": used_by,
+                "origins": crate::http::tls::validation::published_origins(&p.tls_cert, p.bind.port()),
             })
         })
         .collect::<Vec<_>>();
@@ -121,11 +136,11 @@ fn snapshot(state: &Connections) -> Value {
             json!({
                 "id": d.id, "origin": d.settings.origin,
                 "profile_id": state.profiles.iter().find(|p| p.matches(d)).map(|p| &p.id),
-                "enabled": d.enabled,
+                "enabled": d.enabled, "managed": tailscale::managed(root, d),
             })
         })
         .collect::<Vec<_>>();
-    json!({"revision":state.revision, "profiles":profiles, "addresses":addresses, "certificate_reasons":true})
+    json!({"revision":state.revision, "profiles":profiles, "addresses":addresses, "certificate_reasons":true, "published_addresses":true})
 }
 
 // For a fresh staged test the caller owns the tentative socket. Never expose
@@ -136,6 +151,7 @@ pub(in crate::http) fn stage(
 ) -> Result<(Direct, Listener), ProfileError> {
     let Request::Test {
         certificate_reasons,
+        diagnostics,
         revision,
         id,
         origin,
@@ -151,7 +167,7 @@ pub(in crate::http) fn stage(
         index,
         &origin,
         &profile_id,
-        certificate_reasons == Value::Bool(true),
+        diagnostics || certificate_reasons == Value::Bool(true),
     )
 }
 
@@ -210,8 +226,10 @@ fn prepare(
 pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
     let request = parse(request)?;
     let mut state = match request {
-        Request::List {} => return Ok(snapshot(&Connections::load(root)?)),
-        Request::Test { .. } => return Err("use the staged HTTPS test".into()),
+        Request::List {} => return Ok(snapshot(root, &Connections::load(root)?)),
+        Request::Test { .. } | Request::Tailscale { .. } => {
+            return Err("expected a settings operation".into())
+        }
         Request::Add { revision, .. }
         | Request::Edit { revision, .. }
         | Request::Disable { revision, .. }
@@ -261,5 +279,137 @@ pub fn apply(root: &Path, request: Value) -> Result<Value, String> {
     }
     state.commit(root)?;
     state.revision += 1;
-    Ok(snapshot(&state))
+    Ok(snapshot(root, &state))
+}
+
+// The owner can create a profile or replace the credentials of one
+// existing route. Only a matching signed renew_id selects the latter.
+enum Target {
+    New,
+    Renewal {
+        route: usize,
+        profile: Option<usize>,
+    },
+}
+
+impl Target {
+    fn renew_id<'a>(&self, state: &'a Connections) -> Option<&'a str> {
+        match *self {
+            Self::New => None,
+            Self::Renewal { route, .. } => Some(&state.direct[route].id),
+        }
+    }
+
+    fn install(self, state: &mut Connections, mut issued: Profile) {
+        if let Self::Renewal { route, profile } = self {
+            let address = &mut state.direct[route];
+            address.settings.tls_cert.clone_from(&issued.tls_cert);
+            address.settings.tls_key.clone_from(&issued.tls_key);
+            address.ca = None;
+            if let Some(index) = profile {
+                let existing = &mut state.profiles[index];
+                issued.id.clone_from(&existing.id);
+                issued.label.clone_from(&existing.label);
+                *existing = issued;
+                return;
+            }
+        }
+        state.profiles.push(issued);
+    }
+}
+
+fn target(root: &Path, state: &Connections, offer: &Offer) -> Option<Target> {
+    if let Some(route) = state
+        .direct
+        .iter()
+        .position(|d| d.settings.origin == offer.origin)
+    {
+        let d = &state.direct[route];
+        if !d.enabled
+            || d.imported
+            || !d.direct_termination
+            || d.settings.bind != offer.bind
+            || tailscale::managed(root, d)
+        {
+            return None;
+        }
+        let profile = state.profiles.iter().position(|p| p.matches(d));
+        return (profile.is_some() || state.profiles.len() < super::MAX_ROUTES)
+            .then_some(Target::Renewal { route, profile });
+    }
+    available(state, offer).then_some(Target::New)
+}
+
+// A status read can suggest only the local node. A listed profile already
+// covering that origin wins, including when it needs a saved port corrected.
+fn available(state: &Connections, offer: &Offer) -> bool {
+    state.direct.len() < super::MAX_ROUTES
+        && state.profiles.len() < super::MAX_ROUTES
+        && !state.direct.iter().any(|route| {
+            overlap(route.settings.bind, offer.bind) || route.settings.origin == offer.origin
+        })
+        && !state.profiles.iter().any(|p| {
+            crate::http::tls::validation::published_origins(&p.tls_cert, p.bind.port())
+                .contains(&offer.origin)
+        })
+}
+
+pub(in crate::http) async fn list(root: PathBuf, request: Value) -> Result<Value, ()> {
+    if !matches!(parse(request), Ok(Request::List {})) {
+        return Err(());
+    }
+    let discovered = match issuance::progress(&root) {
+        Some(reason) => Err(reason),
+        None => tailscale::discover().await,
+    };
+    tokio::task::spawn_blocking(move || {
+        let state = Connections::load(&root).map_err(|_| ())?;
+        let mut result = snapshot(&root, &state);
+        match discovered {
+            Ok(offer) => {
+                if let Some(target) = target(&root, &state, &offer) {
+                    result["tailscale"] = json!({"origin":offer.origin, "bind":offer.bind});
+                    if let Some(id) = target.renew_id(&state) {
+                        result["tailscale"]["renew_id"] = json!(id);
+                    }
+                }
+            }
+            Err("tailscale_missing") => {}
+            Err(reason) => result["tailscale"] = json!({"reason":reason}),
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|_| ())?
+}
+
+pub(in crate::http) async fn provision(
+    root: PathBuf,
+    opening: crate::execution::session::Opening,
+    request: Value,
+) -> Result<Value, ()> {
+    let Request::Tailscale {
+        revision,
+        origin,
+        bind,
+        accept_public_name: true,
+        renew_id,
+    } = parse(request).map_err(|_| ())?
+    else {
+        return Err(());
+    };
+    let session = opening.clone();
+    let approved = tokio::task::spawn_blocking(move || {
+        let offer = Offer { origin, bind };
+        issuance::Approved::check(root, opening, revision, offer, renew_id.as_deref())
+    })
+    .await
+    .map_err(|_| ())?;
+    if !session.is_open() {
+        return Err(());
+    }
+    Ok(match approved {
+        Some(approved) => issuance::request(approved).await,
+        None => json!({"reason":"changed"}),
+    })
 }

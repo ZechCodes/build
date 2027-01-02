@@ -697,8 +697,9 @@ const sourceFingerprintParts = {
   "core/composeView.js": ["3108ed41", "67fa3fa4", "dbda24f5", "bc81dd30", "772f2d1e", "5e0169fc", "293f6eba", "aae27b24"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
+  // #956 The ring reads the pinned route and retry reason from the local context.
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
-  "core/connectionMenuRows.js": ["e9b70dc1", "8395dc84", "e4fd945e", "f6b4c723", "e6a0fda8", "2250d0eb", "7dc50acc", "f1893633"],
+  "core/connectionMenuRows.js": ["2262b96e", "da38447b", "9ac2ee4e", "a8b870dd", "b22c4891", "a35b75d7", "6bab7ebb", "613e89ec"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
@@ -706,11 +707,15 @@ const sourceFingerprintParts = {
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["51e264b3", "83e86193", "4d7db36e", "f795462f", "2b489991", "6a498d2e", "98ef412a", "d2784ead"],
+  // #956 Expose the previous failure during retry. No call or pairing changes.
+  "core/deviceContexts.js": ["a6e8d4be", "6506387b", "3e47d484", "2a5268cb", "1ace733f", "3fb0a782", "d024fb45", "1824f8d3"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
-  // #929: The dialog passes owner actions to the setup callback.
-  // #967: Only the privacy message changed. Setup actions and payloads are unchanged.
-  "core/directHttpsEditor.js": ["17289619", "310210e2", "9e4f30fd", "e02a08c6", "6fc3538d", "52044954", "c1209127", "714169ff"],
+  // #956 The dialog passes owner actions to the setup callback and shares the #967 disclosure with suggestions.
+  "core/directHttpsEditor.js": ["edfd2ccb", "fcbafe8f", "4ccc33fd", "7e645711", "4d6af24b", "38882e4d", "377268ca", "891b8b37"],
+  // #956 A single anonymous image GET checks a sealed draft. No application method.
+  "core/directHttpsProbe.js": ["e6faad56", "0d1fe832", "8e4f543b", "a98a53ee", "b695e56e", "1618e2da", "1cc203b3", "9c0373fc"],
+  // #956 Both the proposed test and Tailscale issuance use the same sealed setup operation.
+  "core/directHttpsSuggestions.js": ["ed57297b", "c913e90b", "87f2bcfe", "63a6dd13", "514bb268", "8d23f863", "7db5f34c", "13913caa"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
@@ -761,13 +766,12 @@ const sourceFingerprintParts = {
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
   "core/httpSession.js": ["81b7ad5a", "42fc9293", "6e2a963e", "84cee963", "e3b8e711", "8c6cb145", "44a5278d", "807fcdb2"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
-  // #929: Cached support for connections.setup gates the editor.
-  // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
-  // #968: Automatic saves its restriction through the existing picker. No new RPC or change to connections.setup.
-  // #1012: Clarify the encrypted-only note. No change to connection selection or RPCs.
-  "core/httpTransportControls.js": ["f23cefcb", "7c9ec62f", "294a8f8a", "e8ac9837", "de78cbe7", "1a7f8d3f", "23d2463b", "7ffda51d"],
-  // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
-  "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
+  // #967 and #968 retain per-card disclosures and the encryption switch.
+  // #956 Pinned failure text reads the local selection. Cached connections.setup support gates the editor.
+  "core/httpTransportControls.js": ["6d55314e", "37ac7c4b", "28cc9f27", "d2c4e2f0", "acedbb8b", "386dc1f2", "96e30b08", "63024a6a"],
+  // #956 Test diagnostics, provisioning and renewal use connections.setup through challenge, sealed submit and poll.
+  // A slow certificate is followed by listings through the same exchange.
+  "directHttpsSetup.js": ["cd30e69b", "e583d93f", "acb23385", "6416d127", "b3358c36", "9b4956bd", "810a2bdb", "86808bd1"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
@@ -1430,13 +1434,16 @@ const dynamicSites = {
     "ask ( deviceId )",
     "context . rpc ( METHOD )"
   ],
-  // #929: local dialog calls. List, test, add, edit, disable and remove are
-  // sealed payloads for connections.setup. No action selects an RPC method.
+  // #956 The dialog and suggestions pass local actions to the same
+  // sealed connections.setup callback. No action selects an RPC method.
   "core/directHttpsEditor.js": [
     "call ( payload )",
-    'dialog . call ( { action : "list" } )',
     "view . call ( payload )",
-    "view . call ( testRequest )"
+    'view . call ( { action : "list" } )'
+  ],
+  "core/directHttpsSuggestions.js": [
+    "view . call ( request )",
+    'view . call ( { action : "tailscale" , revision : inventory . revision , origin , bind , accept_public_name : true } )'
   ],
   "core/fileUploadRpc.js": [
     "callRpc ( method )"
@@ -1948,7 +1955,7 @@ function stagedConsumerCovered(file, method, uses) {
 
 // The browser lifecycle sends direct HTTP requests outside the resource map.
 // #1888 requests the Voice ticket with POST /v1/voice-tickets on the verified Opening.
-const browserLifecycleSources = new Set(["core/httpBrowserEndpoint.js", "core/httpSse.js", "core/voiceAgent/browserAccess.js"]);
+const browserLifecycleSources = new Set(["core/directHttpsProbe.js", "core/httpBrowserEndpoint.js", "core/httpSse.js", "core/voiceAgent/browserAccess.js"]);
 
 function requiresSourceReview(record, file) {
   return record.methods.size > 0 || record.hasRpcCalls || record.dynamic.length > 0

@@ -105,3 +105,28 @@
 .direct-address strong {
   display: block;
 }
+
+.direct-editor .direct-intro {
+  font-size: .875rem;
+  margin-top: .8rem;
+}
+
+.direct-editor .direct-suggestion .btn,
+.direct-editor .direct-renewal .btn,
+.direct-editor [data-direct-manual],
+.direct-editor [data-direct-retry] {
+  margin-top: .65rem;
+  width: 100%;
+}
+
+.direct-editor [data-direct-manual] {
+  margin-top: 1rem;
+  color: var(--accent);
+  background: transparent;
+  border-color: transparent;
+}
+
+.direct-editor .direct-suggestion p,
+.direct-renewal {
+  font-size: .875rem;
+}

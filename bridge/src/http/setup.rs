@@ -68,6 +68,7 @@ pub(crate) struct Setup {
 }
 struct Authority {
     root: PathBuf,
+    web_origin: String,
     signer: PairedDeviceProof,
     public: [u8; 32],
     secret: Zeroizing<[u8; 32]>,
@@ -186,6 +187,7 @@ impl Authority {
             .map_err(|_| ())?;
         Ok(Self {
             root: config.state_root.clone(),
+            web_origin: config.web_url.clone(),
             signer,
             client,
             public: key(&id.transport.public_key_b64)?,
@@ -235,7 +237,13 @@ impl Authority {
         if bounded_json::<Value>(response).await.map_err(|_| ())? != json!({"approved":true}) {
             return Err(());
         }
-        let result = apply(self.root.clone(), opening.clone(), request).await?;
+        let result = apply(
+            self.root.clone(),
+            opening.clone(),
+            request,
+            &self.web_origin,
+        )
+        .await?;
         let message =
             serde_json::to_vec(&json!({"digest":digest,"result":result})).map_err(|_| ())?;
         let mut iv = [0; 24];
@@ -247,23 +255,52 @@ impl Authority {
     }
 }
 
-async fn apply(root: PathBuf, opening: Opening, request: Value) -> Result<Value> {
-    if request.get("action").and_then(Value::as_str) == Some("test") {
+async fn apply(root: PathBuf, opening: Opening, request: Value, web_origin: &str) -> Result<Value> {
+    if !opening.is_open() {
+        return Err(());
+    }
+    let action = request.get("action").and_then(Value::as_str);
+    if action == Some("list") {
+        return owner::list(root, request).await;
+    }
+    if action == Some("tailscale") {
+        return owner::provision(root, opening, request).await;
+    }
+    if action == Some("test") {
+        let diagnostics = request.get("diagnostics") == Some(&Value::Bool(true));
         use super::tls::validation::ProfileError;
-        let staged = tokio::task::spawn_blocking(move || owner::stage(&root, request))
-            .await
-            .map_err(|_| ())?;
+        let staged = tokio::task::spawn_blocking(move || {
+            if diagnostics
+                && crate::http::connections::Connections::load(&root)
+                    .is_ok_and(|state| request["revision"].as_u64() != Some(state.revision))
+            {
+                return None;
+            }
+            Some(owner::stage(&root, request))
+        })
+        .await
+        .map_err(|_| ())?;
         if !opening.is_open() {
             return Err(());
         }
+        let Some(staged) = staged else {
+            return Ok(json!({"reason":"changed"}));
+        };
         let reason = match staged {
+            Ok((route, listener)) if diagnostics => {
+                return Ok(probe::diagnose(route, listener, opening, web_origin).await)
+            }
             Ok((route, listener)) => return Ok(probe::check(route, listener).await),
             Err(ProfileError::Name) => "certificate_name",
             Err(ProfileError::Expired) => "certificate_expired",
             Err(ProfileError::Untrusted) => "certificate_untrusted",
+            Err(ProfileError::Other(_)) if diagnostics => "profile",
             Err(ProfileError::Other(_)) => return Err(()),
         };
         return Ok(json!({"reason":reason}));
+    }
+    if matches!(action, Some("add" | "edit")) {
+        probe::release(&opening, None).await;
     }
     tokio::task::spawn_blocking(move || {
         if !opening.is_open() {

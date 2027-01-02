@@ -465,7 +465,7 @@ fn canonical_app_origins<'a>(
     Ok(allowed)
 }
 
-pub(super) fn parse_origin(input: &str) -> Result<CanonicalOrigin, String> {
+pub(in crate::http) fn parse_origin(input: &str) -> Result<CanonicalOrigin, String> {
     let origin =
         CanonicalOrigin::parse(input).map_err(|_| "--origin requires an exact HTTPS origin")?;
     let authority = origin.as_str().strip_prefix("https://").unwrap_or_default();

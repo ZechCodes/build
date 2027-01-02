@@ -288,7 +288,7 @@ it("keeps a failed connection pinned until another choice is saved", async () =>
     await page.getByRole("button", { name: "Use connection", exact: true }).click();
     await picker(page).getByText("Review your saved connection", { exact: true }).waitFor({ state: "hidden" });
     await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
-    const retry = picker(page).getByRole("button", { name: "Retry", exact: true });
+    const retry = picker(page).getByRole("button", { name: "Try again", exact: true });
     await retry.waitFor();
     await captureLayout(page, "connection-failed-pin-1440-light.png");
     await retry.click();
@@ -519,6 +519,62 @@ it.each([false, true])("offers WebRTC alongside a working tunnel (desktop %s)", 
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
   }, { width: 760, height: 900 });
 }, 30_000);
+
+it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
+  "keeps the failed Direct address and a way back to Automatic through retries at %s px in %s", async (width, theme) => {
+    await session.withPage(async ({ page, basePath }) => {
+      const endpoint = {
+        origin: "https://desk.tail1234.ts.net", option_id: "e6e10b13-dc44-46a4-8409-c98d24d24aa1",
+        termination: "direct", endpoint_epoch: "epoch-1", enabled: true,
+      };
+      const device = { ...hostedDevice(true), pairing_generation: "a".repeat(64), http_endpoints: [endpoint] };
+      const tunnelRequests = [];
+      page.on("request", (request) => {
+        if (request.url().startsWith(device.transport.origin)) tunnelRequests.push(request.method());
+      });
+      await openApp(page, basePath, { theme, hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+      // The same device can hold projects assigned to other spaces.
+      await page.evaluate(async (deviceId) => {
+        const { cache } = window.__layoutModules;
+        const projects = [{ id: "hidden", project_id: "hidden", deviceId, name: "OtherSpaceOnly",
+          space_id: "5158c012-b336-44a5-8826-023b2297bbfa", projectKey: deviceId + "/hidden" }];
+        for (const kind of ["projects", "device-projects"]) {
+          await cache.writeCached({ deviceId, kind, entityId: "" }, projects);
+        }
+      }, device.id);
+      await page.route("**/api/devices/workstation/http-discovery", (route) => route.fulfill({ json: {
+        ...endpoint, account_id: connectionAccount, device_id: device.id, pairing_generation: device.pairing_generation,
+        issuer: new URL(route.request().url()).origin, challenge_id: "one", nonce: "test",
+        resume_url: "/app/?bridge_discovery=one", expires_at: Date.now() / 1000 + 60,
+      } }));
+      const direct = routeOption(page, "direct-" + endpoint.option_id);
+      await direct.getByRole("button").click();
+      const problem = reviewCard(page);
+      await problem.getByText(endpoint.origin, { exact: true }).waitFor();
+      await problem.getByText("Can’t reach Workstation over Tailscale", { exact: true }).waitFor();
+      await page.evaluate(() => window.__layoutModules.contexts.retryDeviceConnection("workstation").changed);
+      expect(await problem.isVisible()).toBe(true);
+      await problem.scrollIntoViewIfNeeded();
+      await expectNoSidewaysScroll(page);
+      expect(await problem.evaluate(node => node.outerHTML)).not.toContain("OtherSpaceOnly");
+      await captureLayout(page, `pin-picker-${width}-${theme}.png`);
+      await problem.getByRole("button", { name: "Try again" }).click();
+      await direct.getByText("Selected").waitFor();
+      await page.locator("#connection-status-button").click();
+      const ring = page.locator(".connection-menu");
+      await ring.getByText(endpoint.origin, { exact: true }).waitFor();
+      await ring.getByText("Can’t reach Workstation over Tailscale", { exact: true }).waitFor();
+      expect(await ring.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      expect(await ring.evaluate(node => node.outerHTML)).not.toContain("OtherSpaceOnly");
+      await captureLayout(page, `pin-ring-${width}-${theme}.png`);
+      expect(tunnelRequests).toEqual([]);
+      expect(await ring.innerText()).toContain("Automatic can use this device’s tunnel");
+      await ring.getByRole("button", { name: "Use Automatic" }).click();
+      await routeOption(page, "automatic").getByText("Selected").waitFor();
+      await problem.waitFor({ state: "hidden" });
+      expect(await ring.getByText(/desk\.tail1234\.ts\.net/).count()).toBe(0);
+    }, { width, height: 844, hasTouch: width === 390 });
+  }, 30_000);
 
 it.each(["switch", "pick"])("reports a failed %s without dialing when storage is unavailable", async (action) => {
   await session.withPage(async ({ page, basePath }) => {

@@ -921,6 +921,7 @@ pub async fn serve_mounted(
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> std::io::Result<()> {
     let router = policy.apply(runtime.router());
+    let router = super::connections::probe::mount(router, listener.local_addr()?);
     serve_runtime(listener, tls, router, runtime, shutdown).await
 }
 

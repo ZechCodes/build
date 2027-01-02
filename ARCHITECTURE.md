@@ -2980,7 +2980,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.96.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.97.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.97.0 extends sealed `connections.setup` with published HTTPS addresses,
+  owner-approved Tailscale setup and opt-in diagnostics (#956).
   3.96.0 adds optional `spaces.v1` with `space.key_get`, `space.key_install`,
   `project.set_space` and `project.space_changed` for [Inbox spaces](#inbox-spaces-1049).
   3.95.0 adds optional `icons.v1` with `icon.list`, `icon.read`, `icon.set`
@@ -9160,8 +9162,26 @@ Invalid settings keep HTTPS off at startup. If a hosted first start cannot
 create the file, the bridge runs hosted and retries on the next start.
 
 `build-bridge connections` edits the channel's local settings by expected
-revision. Only the CLI accepts paths or binds. The daemon checks the saved
-selection every two seconds and retires the affected listener before
+revision. Only the CLI accepts arbitrary paths or binds. The sealed setup
+can also ask the bridge to provision its own Tailscale identity on port
+9443. The bridge compares the approved origin and bind with a fresh local
+status read before issuance. No certificate files come from the client.
+A private directory named for an issuance UUID and identity digest marks
+bridge-managed pairs without changing the stored settings schema. The
+enabled listener checks renewal at startup and every 12 hours, retrying
+errors hourly. The bridge stages a validated pair with an empty
+`issued-<leaf SHA-256>` file, then switches the `current` symlink in one
+rename. The normal TLS reload checks still apply.
+
+Only the issuance path can identify a bridge renewal. It checks that
+the previous leaf matches its private key and issuance record, then
+rechecks the predecessor after issuance. A changed predecessor cancels
+the swap. Missing or mismatched evidence allows repair without continuity
+of trust. A file watcher observing a new key cannot infer renewal. The
+record supplies no owner assurance or permission on its own.
+
+The daemon checks the saved selection every two seconds and retires the
+affected listener before
 applying a valid change. Missing, unreadable or malformed settings leave the
 running selection intact and produce one warning until reads recover.
 Disabling or removing Direct HTTPS leaves the slot
@@ -11945,24 +11965,61 @@ The bridge’s profile list identifies which saved addresses reserve each bind,
 including disabled addresses and overlapping wildcard binds. When editing
 an address, only its own reservation can be reused.
 
-**Device → Connection → Add Direct HTTPS** asks the paired bridge for
-its certificate and listener profiles. The app tests a canonical origin and
-a selected profile before submitting an edit against the listed revision.
-Each request uses a fresh, sealed owner authorization. Profile IDs stay in
-the open dialog, and the app never asks for a file path.
+**Device → Connection → Add Direct HTTPS** obtains the sealed owner
+inventory. A `published_addresses: true` reply includes canonical `origins`
+from each profile’s concrete leaf SANs and bind port. The picker can
+correct a saved port in place. A wildcard or forwarded address uses the
+manual form. Earlier bridges keep the profile form and earlier clients
+ignore the extra result fields. Neither a draft nor a profile ID is a
+credential or persisted in the app.
 
-A sealed list result with `certificate_reasons: true` lets the app opt in
-with the same boolean on a test. Only then can the sealed result report
-`certificate_name`, `certificate_expired` or `certificate_untrusted` as its
-`reason`, without an `ok` field. These describe the bridge’s local profile.
-Other local failures and older clients keep the generic error.
-Network failures remain indistinguishable. After local verification,
-a failed probe leaves an explicit **Save anyway** choice, since a public
-address may be unreachable from its own network. The app blocks this
-override if another paired device has a current registration for that
-origin, checking again before saving. A different
-certificate on the same live bind produces `in_use` instead. The owner must
-switch to another connection and disable that address before testing it.
+The optional `tailscale` suggestion comes from local CLI status. Listing
+never issues a certificate. After the public-name warning, a separate
+signed `tailscale` request binds the origin, bind, revision and explicit
+`accept_public_name`. Success returns the new profile inventory. The
+client tests and then adds or edits the address with a fresh sealed owner
+authorization at each step. Provisioning alone starts no listener.
+
+A first certificate can take longer than the signed approval lasts, since
+Tailscale waits for a DNS record before the authority checks it. The bridge
+allows three minutes and runs one request at a time. If there’s no result
+within 12 seconds, it replies `{"reason":"tailscale_pending"}` and keeps
+working. The app then reads the inventory every five seconds, each time
+with a fresh approval. `tailscale.reason` stays `tailscale_pending` until the
+request ends. The next listing reports a failure once. Ending the session
+that approved the request, or restarting the bridge, stops the request and
+saves nothing. The CLI returns the certificate and key over a pipe because
+the sandboxed Mac app can’t write to the bridge’s folder.
+
+For a matching manually configured address, the offer includes its
+`renew_id`. The owner can sign that ID to switch an enabled, directly
+terminated route to automatic renewal. The bridge verifies the same
+local name, IP, port and revision before issuance. A fresh validated pair
+replaces only the certificate references in the saved route and matching
+profile. Original files, allowed app origins and address identity stay
+intact. A managed address reports `managed: true` and cannot be enrolled
+again. The daemon reconciles the changed credentials on that listener.
+
+Older clients can opt in to local certificate reasons with
+`certificate_reasons: true`. The new test option `diagnostics: true`
+also distinguishes DNS, refused connections, TLS, local listener and
+reachability failures for concrete published addresses. Network failures
+on arbitrary manual targets retain a single result and the same four-second
+failure deadline. **Save anyway** requires manual entry, a valid local
+profile and an explicit warning about forwarding. No override is offered
+for suggestions or another device’s registered origin.
+
+On a successful TLS loop the sealed test returns a random single-use image
+path component. The browser loads it anonymously under the existing image
+policy. For up to seven seconds the staged socket serves just this image,
+or the running direct listener checks the draft authority on that path
+alone. This permits port correction without reconfiguring the live route.
+The check requires the approved app origin, active Opening and matching
+bind. No bearer, cookie, discovery or grant is involved. A browser failure
+still permits saving for another device. A failed explicit HTTPS selection
+keeps its last error in the picker and ring during retry, with a local
+**Use Automatic** action. Other views continue rendering from cache.
+
 Manage uses the same flow to edit or re-enable a route. Disable and remove
 ask for confirmation and warn about losing the last route.
 

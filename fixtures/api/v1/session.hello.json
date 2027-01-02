@@ -32,7 +32,7 @@
     "capabilities": ["inbox.pin"]
   },
   "result": {
-    "api_version": "3.96.0",
+    "api_version": "3.97.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",

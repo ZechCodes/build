@@ -3,7 +3,7 @@ use std::sync::{atomic::Ordering, Arc};
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{header, Request, StatusCode},
+    http::{header, request::Parts, Request, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{json, Value};
@@ -66,17 +66,17 @@ struct Client {
 }
 
 impl Client {
-    async fn open(state: &HttpState, request: &Request<Body>) -> HttpResult<Self> {
+    async fn open(state: &HttpState, request: &Parts) -> HttpResult<Self> {
         if !state.accepting.load(Ordering::Acquire) {
             return Err(unavailable());
         }
-        if request.uri().query().is_some() {
+        if request.uri.query().is_some() {
             return Err(invalid());
         }
-        let bearer = bearer(request.headers()).ok_or_else(unauthorized)?;
-        let session_id = resource_session_id(request.headers())?;
+        let bearer = bearer(&request.headers).ok_or_else(unauthorized)?;
+        let session_id = resource_session_id(&request.headers)?;
         let authority = state
-            .verify_bearer(bearer, session_id, request.extensions())
+            .verify_bearer(bearer, session_id, &request.extensions)
             .await
             .map_err(auth_refusal)?;
         authority
@@ -85,7 +85,7 @@ impl Client {
         let opening = resource_opening(state, session_id, &authority)?;
         let stream = opening
             .streams
-            .binding(subscription_header(request.headers())?)
+            .binding(subscription_header(&request.headers)?)
             .map_err(stream_refusal)?;
         if !stream.binding.is_live() {
             return Err(stream_refusal(StreamError::Replaced));
@@ -95,7 +95,7 @@ impl Client {
             .cloned()
             .ok_or_else(|| stream_refusal(StreamError::Replaced))?;
         let output = request
-            .extensions()
+            .extensions
             .get::<OutputAuthority>()
             .cloned()
             .ok_or_else(unavailable)?;
@@ -107,13 +107,13 @@ impl Client {
         })
     }
 
-    async fn body(&self, request: Request<Body>) -> HttpResult<Value> {
+    async fn body(&self, body: Body) -> HttpResult<Value> {
         let deadline = self
             .opening
             .authorization
             .deadline()
             .ok_or_else(unauthorized)?;
-        crate::http::body::read_json_authorized(request.into_body(), MAX_BODY, deadline, || {
+        crate::http::body::read_json_authorized(body, MAX_BODY, deadline, || {
             self.opening.authorization.is_valid() && self.binding.is_live()
         })
         .await
@@ -121,8 +121,9 @@ impl Client {
     }
 
     async fn register(state: &HttpState, request: Request<Body>) -> HttpResult<Response> {
-        let client = Self::open(state, &request).await?;
-        let body = client.body(request).await?;
+        let (parts, body) = request.into_parts();
+        let client = Self::open(state, &parts).await?;
+        let body = client.body(body).await?;
         let result = client.call(state, "session.hello", &body).await?;
         client.socket.registered.store(true, Ordering::Release);
         Ok(client.json(StatusCode::OK, &result))
@@ -137,8 +138,9 @@ impl Client {
         {
             return Err(invalid());
         }
-        let client = Self::open(state, &request).await?;
-        let body = client.body(request).await?;
+        let (parts, body) = request.into_parts();
+        let client = Self::open(state, &parts).await?;
+        let body = client.body(body).await?;
         let target: Target = serde_json::from_value(body).map_err(|_| invalid())?;
         if !target.is_valid() {
             return Err(invalid());
@@ -200,7 +202,8 @@ impl Client {
         if !valid_id(id) {
             return Err(invalid());
         }
-        let client = Self::open(state, &request).await?;
+        let (parts, _) = request.into_parts();
+        let client = Self::open(state, &parts).await?;
         let _mutation = client
             .socket
             .mutations

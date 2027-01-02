@@ -363,6 +363,30 @@ impl TaskReadContext {
         })
     }
 
+    pub(super) fn v2_project_scope<'a>(
+        &'a self,
+        read: &crate::store::ReadTransaction<'_>,
+        project_id: &str,
+    ) -> Result<(&'a str, TaskReadFence), crate::api::v2::Error> {
+        use crate::api::v2::Error;
+        let project = self.project_paths.get(project_id).ok_or(Error::NotFound)?;
+        if self.deleting.contains(project_id)
+            || self.deleting.contains(project)
+            || read
+                .project_deletion_pending(project_id)
+                .map_err(Error::store)?
+        {
+            return Err(Error::Unavailable);
+        }
+        Ok((
+            project,
+            TaskReadFence {
+                project_id: project_id.into(),
+                project_path: project.clone(),
+            },
+        ))
+    }
+
     pub(in crate::app) fn has_project(&self, project_id: &str) -> bool {
         self.project_paths.contains_key(project_id)
     }

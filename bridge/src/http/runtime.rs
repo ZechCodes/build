@@ -49,6 +49,7 @@ mod renewal;
 mod subscriptions;
 mod terminal;
 mod terminal_tickets;
+mod v2;
 mod voice_tickets;
 
 use opening_diagnostics::{OpeningTrace, RequestTimer, Stage};
@@ -527,9 +528,13 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
 
 async fn resource_request(State(state): State<HttpState>, request: Request<Body>) -> Response {
     let mut timer = RequestTimer::start();
-    let response = resource_response(&state, request, &mut timer)
-        .await
-        .unwrap_or_else(|error| *error);
+    let response = if request.uri().path().starts_with("/v2/") || request.uri().path() == "/v2" {
+        v2::request(&state, request).await
+    } else {
+        resource_response(&state, request, &mut timer)
+            .await
+            .unwrap_or_else(|error| *error)
+    };
     timer.response(response.status());
     response
 }
@@ -709,13 +714,21 @@ fn resource_opening(
     session_id: &str,
     authority: &VerifiedAuthority,
 ) -> HttpResult<ResourceOpening> {
+    resume_resource_opening(state, session_id, authority)
+        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
+}
+
+fn resume_resource_opening(
+    state: &HttpState,
+    session_id: &str,
+    authority: &VerifiedAuthority,
+) -> Result<ResourceOpening, crate::execution::session::SessionError> {
+    use crate::execution::session::SessionError;
     let (budget, session, streams, generation, trace, voice_scope, legacy_voice) = {
         let openings = state.openings.lock().unwrap();
-        let opening = openings
-            .get(session_id)
-            .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        let opening = openings.get(session_id).ok_or(SessionError::Unauthorized)?;
         if opening.identity != authority.identity {
-            return Err(refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into());
+            return Err(SessionError::WrongCaller);
         }
         (
             opening.budget.clone(),
@@ -731,8 +744,7 @@ fn resource_opening(
     let (resumed, request_authorization) = state
         .execution
         .sessions()
-        .resume_with_request_authority(caller, session_id)
-        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        .resume_with_request_authority(caller, session_id)?;
     debug_assert!(resumed.opening().is(session.opening()));
     Ok(ResourceOpening {
         trace,
@@ -1259,7 +1271,7 @@ fn opening_body(
         .voice
         .as_ref()
         .filter(|_| authority.ensure_interactive_scope().is_ok());
-    let operation_ids = super::routes::manifest()
+    let mut operation_ids = super::routes::manifest()
         .operations
         .iter()
         .filter(|operation| {
@@ -1268,6 +1280,12 @@ fn opening_body(
         })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
+    if state.execution.offers_v2() {
+        operation_ids.extend(crate::api::v2::operations().map(|operation| operation.id));
+        if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
+            capabilities.push(json!(crate::api::v2::TASK_LIST_CAPABILITY));
+        }
+    }
     let mut transport = json!({
         "resource_manifest_version": super::routes::manifest().version,
         "operation_ids": operation_ids,

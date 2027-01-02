@@ -188,3 +188,21 @@ describe("asset reads", () => {
     await expect(endpoint.fetchAsset(opening, {}, signal)).rejects.toThrow();
   });
 });
+
+it("sends the literal v2 query with no body and returns the typed error", async () => {
+  const denial = { status: 400, code: "invalid_cursor", message: "Start a new page", request_id: "page-1", retryable: false };
+  const fetchImpl = vi.fn().mockResolvedValueOnce(json(opening))
+    .mockResolvedValueOnce(json(denial, 400)).mockResolvedValue(new Response(null, { status: 204 }));
+  const endpoint = createBrowserHttpEndpoint({ grant: grant(), fetchImpl });
+  try {
+    const held = await endpoint.open("range");
+    const path = "/v2/projects/p/tasks?label=c%2B%2B&cursor=other";
+    const route = { operationId: "v2.tasks.list", method: "GET", path };
+    expect(await endpoint.request(held, route, { requestId: "page-1" })).toEqual(denial);
+    const [url, request] = fetchImpl.mock.calls[1];
+    expect(url).toBe(origin + path);
+    expect(request.method).toBe("GET");
+    expect(request.body).toBeUndefined();
+    expect(new Headers(request.headers).get("x-build-request-id")).toBe("page-1");
+  } finally { endpoint.close(); }
+});

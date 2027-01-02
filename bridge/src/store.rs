@@ -141,6 +141,7 @@ pub(crate) use task_observation::{
     TaskEditFootprint, ToldAs, TrackerNoticeAnchor, TrackerTaskObservation, TrackerTaskPublication,
     WatchedCommentCache,
 };
+pub(crate) use task_summaries::V2TaskPosition;
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,
     TaskQueryPosition, TaskSummaryCandidate, MAX_SUMMARY_CANDIDATES,

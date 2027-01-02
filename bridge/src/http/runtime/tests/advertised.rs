@@ -8,8 +8,9 @@ const OPTIONAL_OPERATIONS: &str =
 /// Asserts an opening lists exactly the manifest operations this bridge
 /// advertises, in manifest order. The ones it withholds must be among the
 /// `bridge_withheld` operations the SPA and desktop clients treat as optional.
-/// These test Openings omit the scoped voice service operation.
-pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
+/// These test openings omit the scoped voice service operation. A fixture
+/// without a v2 handler also omits the v2 operations.
+pub(crate) fn assert_advertised_operations(operation_ids: &Value, expects_v2: bool) {
     let manifest = super::super::super::routes::manifest();
     let (expected, omitted): (Vec<_>, Vec<_>) = manifest.operations.iter().partition(|operation| {
         !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
@@ -21,7 +22,11 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
             .map(|operation| operation.operation_id.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(*operation_ids, json!(ids(expected)));
+    let mut mounted = ids(expected);
+    if expects_v2 {
+        mounted.extend(crate::api::v2::operations().map(|operation| operation.id.to_owned()));
+    }
+    assert_eq!(*operation_ids, json!(mounted));
     let optional: Value = serde_json::from_str(OPTIONAL_OPERATIONS).unwrap();
     let withheld: Vec<String> =
         serde_json::from_value(optional["bridge_withheld"].clone()).unwrap();
@@ -31,6 +36,11 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
         "{omitted:?}"
     );
     assert_eq!(omitted, [crate::api::v1::voice_services::OPERATION_ID]);
-    assert_eq!(operation_ids.as_array().unwrap().len(), 231);
+    let expected_count = if expects_v2 { 232 } else { 231 };
+    assert_eq!(operation_ids.as_array().unwrap().len(), expected_count);
     assert_eq!(manifest.operations.len(), 232);
+    assert_eq!(
+        manifest.operations.len() + crate::api::v2::operations().count(),
+        233
+    );
 }

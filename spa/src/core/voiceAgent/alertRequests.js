@@ -72,5 +72,6 @@ export function alertRequestRows(sources, { asks }) {
 /** What became of an ask that is no longer open. */
 export function requestEnding({ target, alert }) {
   if (isResolving(target.deviceId, alert.id)) return "An answer to it is already on its way";
-  return endingText(currentAlert(target.deviceId, alert)) || "It is not waiting on the user any more";
+  const current = currentAlert(target.deviceId, alert);
+  return (current && endingText(current)) || "It is not waiting on the user any more";
 }

@@ -64,6 +64,10 @@ pub enum SealError {
 #[derive(Serialize)]
 struct Plaintext<'a> {
     v: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_id: Option<&'a str>,
     title: &'a str,
     body: &'a str,
     url: &'a str,
@@ -165,10 +169,26 @@ pub(crate) fn seal_with(
 }
 
 fn plaintext_json(content: &PushContent, iat: i64) -> Result<Vec<u8>, SealError> {
+    use super::content::{one_line, Cap, BODY};
+    // Reserve space for the two UUIDs when all fields are at their caps.
+    let shortened = if content.space_id.is_some() {
+        one_line(
+            &content.body,
+            Cap {
+                json_bytes: 352,
+                ..BODY
+            },
+        )
+    } else {
+        None
+    };
     let plaintext = serde_json::to_vec(&Plaintext {
-        v: 1,
+        // Older workers must not render scoped content without checking.
+        v: if content.space_id.is_some() { 2 } else { 1 },
+        space_id: content.space_id.as_deref(),
+        account_id: content.account_id.as_deref(),
         title: &content.title,
-        body: &content.body,
+        body: shortened.as_deref().unwrap_or(&content.body),
         url: &content.url,
         iat,
     })

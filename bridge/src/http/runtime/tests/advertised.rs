@@ -36,11 +36,11 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value, expects_v2: bo
         "{omitted:?}"
     );
     assert_eq!(omitted, [crate::api::v1::voice_services::OPERATION_ID]);
-    let expected_count = if expects_v2 { 235 } else { 231 };
+    let expected_count = if expects_v2 { 238 } else { 234 };
     assert_eq!(operation_ids.as_array().unwrap().len(), expected_count);
-    assert_eq!(manifest.operations.len(), 232);
+    assert_eq!(manifest.operations.len(), 235);
     assert_eq!(
         manifest.operations.len() + crate::api::v2::operations().count(),
-        236
+        239
     );
 }

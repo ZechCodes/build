@@ -65,6 +65,7 @@ def test_real_postgres_schema_migrations_bootstrap_and_app(tmp_path, monkeypatch
             async with engine.connect() as connection:
                 versions = (await connection.execute(text('SELECT version_num FROM build_dev.alembic_version'))).scalars().all()
                 assert len(versions) == 2
+                assert await connection.scalar(text("SELECT count(*) FROM build_dev.space_settings")) == 0
                 assert not await connection.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='build_dev' AND tableowner <> 'build_dev')"))
                 assert not await connection.scalar(text("SELECT EXISTS (SELECT 1 FROM pg_constraint fk JOIN pg_class t ON t.oid=fk.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_class target ON target.oid=fk.confrelid JOIN pg_namespace dest ON dest.oid=target.relnamespace WHERE fk.contype='f' AND n.nspname='build_dev' AND dest.nspname <> 'build_dev')"))
                 assert await connection.scalar(text("SELECT count(*) FROM pg_tables WHERE schemaname='build_dev'")) > 20

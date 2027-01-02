@@ -4,6 +4,7 @@
 // gitOnly → only git repos are "Choose"-able and the footer adds the current
 // repo; otherwise every folder is selectable (used to pick the projects dir).
 
+import { visibleFolders } from "../core/spaceSources.js";
 import { UP_MARK } from "../core/textIcons.js";
 import { watchSheetLifetime } from "../core/sheetLifetime.js";
 import { $ } from "../dom.js";
@@ -112,7 +113,14 @@ export async function openBrowser(opts) {
   // Re-render the current folder applying the hidden filter — no re-fetch on toggle.
   const paint = () => {
     if (!data || !current()) return;
-    container.innerHTML = present(listingHtml(data, opts, showHidden, cancelHtml));
+    const listing = visibleFolders(deviceId, data);
+    if (!listing) {
+      container.innerHTML = present('<p class="dim">Folder unavailable in this space.</p>' + cancelHtml);
+      renderedRoot = container.firstElementChild;
+      bindCancel(container, cancel);
+      return;
+    }
+    container.innerHTML = present(listingHtml(listing, opts, showHidden, cancelHtml));
     renderedRoot = container.firstElementChild;
     container.querySelector("#showhidden").onchange = (e) => {
       showHidden = e.target.checked;

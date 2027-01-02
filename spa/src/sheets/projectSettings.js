@@ -1,7 +1,7 @@
 import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core/scopedCompactionEditor.js";
 import { mountIconPicker } from "../core/iconPicker.js";
 import { $ } from "../dom.js";
-import { notifyError } from "../core/notify.js";
+import { spaceErrorNotice } from "../core/spaceNotices.js";
 import { confirmProjectDeletion } from "../core/projectDeletion.js";
 import { esc } from "../core/text.js";
 import { isolationFieldHtml, projectIsolationTarget, startIsolationEditor } from "../core/isolation.js";
@@ -303,6 +303,7 @@ function mountProjectDeletion(sheet, project, options) {
 }
 
 async function deleteProject(project, { callRpc, onDeleted, close, deviceId, current, deleteAction, support, settled, locked }) {
+  const notifyError = spaceErrorNotice();
   if (deleteAction.pending) return;
   deleteAction.pending = true; deleteAction.message = "";
   const button = $("#psdelete");

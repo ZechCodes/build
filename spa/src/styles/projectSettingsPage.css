@@ -119,3 +119,10 @@
     display: none;
   }
 }
+
+.project-settings-general:has(#project-space) > .warn:empty,
+.project-settings-general:has(#project-space) > .adderr:empty { display: none; }
+[data-settings-space] .field { display: grid; gap: 6px; margin-block: 16px; }
+[data-settings-space] label { font-size: 13px; font-weight: 600; }
+[data-settings-space] select { width: min(100%, 15rem); }
+[data-settings-space] .adderr:empty { display: none; }

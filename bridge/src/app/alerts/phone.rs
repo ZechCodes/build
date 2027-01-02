@@ -74,7 +74,15 @@ impl AppState {
         if self.is_muted(&subject.entity_id) || snoozes.silences(subject.snooze.as_ref()) {
             return;
         }
-        let content = PushContent::new(&title(first), &body(alerts), self.alert_url(first));
+        // Every alert grouped here shares a source and project. Missing
+        // placement must fall back to generic wording, even on older workers.
+        let content = self.project(&first.place.project_id).and_then(|project| {
+            let mut content =
+                PushContent::new(&title(first), &body(alerts), self.alert_url(first))?;
+            content.space_id = Some(project.space_id.clone());
+            content.account_id = self.space_account();
+            Some(content)
+        });
         let departure = snoozes
             .departure(source_id(&first.source))
             .carrying_alerts(alerts.iter().map(|alert| alert.id.clone()));

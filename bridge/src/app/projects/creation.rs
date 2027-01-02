@@ -10,10 +10,11 @@ impl AppState {
         environment_id: &str,
         name: &str,
         key: &str,
-        provisional_id: &str,
+        placement: (&str, String),
         added: Vec<ProjectSource>,
         checkpoint_identity: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<String, String> {
+        let (provisional_id, space) = placement;
         self.refuse_deleting_identity(provisional_id, key)?;
         if let Some(project) = self
             .projects
@@ -77,6 +78,7 @@ impl AppState {
                 source
             })
             .collect();
+        candidate.set_space(space);
         candidate.add_creation_sources(added);
         let config = self.config_value_with_project(
             &self.projects_dir,

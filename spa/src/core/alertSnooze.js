@@ -3,6 +3,7 @@
 import { heldByUser, isOpen } from "./alertModel.js";
 import { canSnoozeAlert, confirmAlertSnooze, heldAlert, isResolving, loadAlerts, previewAlertSnooze, previewUnsnoozeRow } from "./alertStore.js";
 import { scopeFor } from "./cacheScope.js";
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { deviceCall } from "./inboxDevices.js";
 import { unsnoozeRow } from "./inboxRowActions.js";
@@ -15,6 +16,7 @@ const editable = (deviceId, alert) => canSnoozeAlert(deviceId) && isOpen(alert)
   && heldByUser(alert) && !isResolving(deviceId, alert.id);
 
 async function change(deviceId, alertId, snooze) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
   const alert = heldAlert(deviceId, alertId);
   if (!editable(deviceId, alert)) return;
   const scope = scopeFor(deviceId);
@@ -27,7 +29,7 @@ async function change(deviceId, alertId, snooze) {
     if (reply?.alert?.id !== alertId) throw new Error("This device answered for another alert.");
     await confirmAlertSnooze(deviceId, reply.alert, scope.active);
   } catch (error) {
-    if (scope.active()) notifyCommandFailure(error, `Could not ${verb} this alert`, unsupported);
+    if (scope.active()) reportFailure(error, `Could not ${verb} this alert`, unsupported);
   } finally {
     release();
   }
@@ -36,13 +38,14 @@ async function change(deviceId, alertId, snooze) {
 export const snoozeAlert = (deviceId, alertId, until) => change(deviceId, alertId, { until });
 
 export async function unsnoozeAlertSource(deviceId, source) {
+  const reportFailure = noticeInThisSpace(notifyCommandFailure);
   if (source.kind === "alert") return change(deviceId, source.id, undefined);
   const release = previewUnsnoozeRow(deviceId, source);
   try {
     await unsnoozeRow({ ...source, deviceId });
     await loadAlerts([deviceId]);
   } catch (error) {
-    notifyCommandFailure(error, "Could not unsnooze this", "This device does not support snoozing.");
+    reportFailure(error, "Could not unsnooze this", "This device does not support snoozing.");
   } finally {
     release();
   }

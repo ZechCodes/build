@@ -54,6 +54,7 @@ pub(crate) type AppGuard<'a> = crate::timing::AppGuard<'a, AppState>;
 mod secret_edit;
 mod secret_publication;
 mod secret_reads;
+mod spaces;
 pub use secret_reads::SecretInventoryReader;
 #[cfg(unix)]
 mod secret_release;
@@ -444,6 +445,8 @@ pub struct AppState {
     cli_readings: Arc<crate::harness::installed::Readings>,
     /// The harness inventory service, for the `harnesses.changed` push.
     harness_inventory: Arc<crate::harness::inventory::Inventory>,
+    /// The approving issuer, device and account for the private space key.
+    space_owner: Option<Arc<spaces::SpaceOwner>>,
     /// Each greeted session's watches on the three services above. A leaf
     /// lock of its own, shared with the session-control lane (#1549).
     session_pushes: Arc<session_pushes::SessionPushes>,
@@ -985,6 +988,7 @@ impl AppState {
             transcription: None,
             cli_readings,
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
+            space_owner: None,
             session_pushes: Default::default(),
             alert_feed: Arc::default(),
             project_library: Arc::new(crate::project_library::ProjectLibrary::new(

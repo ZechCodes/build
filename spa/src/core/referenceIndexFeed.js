@@ -108,7 +108,18 @@ export function feedReferenceIndex({ subscribeFeed }) {
   const unsubscribeFeed = subscribeFeed((next) => {
     if (stopped) return;
     feed = next;
-    (next?.projects || []).forEach(watch);
+    const projects = next?.projects || [];
+    const visible = new Set(projects.map(project => project.projectKey));
+    for (const [key, stop] of watched) {
+      if (visible.has(key)) continue;
+      stop();
+      watched.delete(key);
+      delete tasks[key];
+      delete taskRowReads[key];
+      delete reviews[key];
+      delete taskLookups[key];
+    }
+    projects.forEach(watch);
     publish();
   });
 

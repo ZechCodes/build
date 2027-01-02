@@ -54,3 +54,30 @@ describe("resetApplication", () => {
     await vi.waitFor(async () => expect(await readUiRecord(draft)).toBeUndefined());
   });
 });
+
+it("clears decrypted space settings, support and both selections including the worker mirror", async () => {
+  const { readPushKey, rememberPushSpace } = await import("../src/pushKeys.js");
+  localStorage.setItem("build.spaces.v1:owner", "Private");
+  localStorage.setItem("build.spaces.open:owner", "id");
+  localStorage.setItem("build.spaces.support:owner:bridge", "1");
+  sessionStorage.setItem("build.spaces.open:owner", "id");
+  await rememberPushSpace({ account: "owner", openId: "id" });
+  resetApplication();
+  expect(localStorage.getItem("build.spaces.v1:owner")).toBeNull();
+  expect(localStorage.getItem("build.spaces.open:owner")).toBeNull();
+  expect(localStorage.getItem("build.spaces.support:owner:bridge")).toBeNull();
+  expect(sessionStorage.getItem("build.spaces.open:owner")).toBeNull();
+  await vi.waitFor(async () => expect(await readPushKey("spaces:last")).toBeNull());
+});
+
+it("forgets space data when leaving the SPA for the browser logout confirmation", async () => {
+  const { bindSpaces } = await import("../src/core/spaces.js");
+  document.head.innerHTML = '<meta name="build-account-id" content="72922cfa-c487-4d94-9eb8-0491338a50ab">';
+  document.body.innerHTML = '<a href="/auth/logout">Sign out</a>';
+  const stop = bindSpaces({});
+  localStorage.setItem("build.spaces.v1:owner", "Private");
+  document.body.querySelector("a").addEventListener("click", event => event.preventDefault());
+  document.body.querySelector("a").click();
+  expect(localStorage.getItem("build.spaces.v1:owner")).toBeNull();
+  stop();
+});

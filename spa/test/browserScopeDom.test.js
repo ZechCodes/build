@@ -208,3 +208,17 @@ it("keeps a page-embedded browser independent of the closed global scrim", async
   expect(host.textContent).toContain("/page-folders");
   expect(document.querySelector("#scrim").classList.contains("show")).toBe(false);
 });
+
+it("does not offer a folder used only by a private project, including under Show hidden", async () => {
+  const { registerSpaceProjects } = await import("../src/core/spaceView.js");
+  registerSpaceProjects("desk", [
+    { id: "p", path: "/projects/Shared" },
+    { id: "p2", space_id: "secret", sources: [{ path: "/projects/Shared" }, { path: "/projects/Falcon" }] },
+  ]);
+  const data = { ...listing("/projects"), entries: ["Shared", "Falcon", "Unrelated"].map(name => ({ name, path: "/projects/" + name })) };
+  await openBrowser({ deviceId: "desk", title: "Projects", callRpc: async () => data });
+  document.querySelector("#showhidden").click();
+  expect(document.body.textContent).toContain("Shared");
+  expect(document.body.textContent).toContain("Unrelated");
+  expect(document.body.innerHTML).not.toContain("Falcon");
+});

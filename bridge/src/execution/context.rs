@@ -25,6 +25,7 @@ pub struct CallContext {
     session_id: String,
     verified_device: Option<Arc<str>>,
     http_family: Option<Arc<str>>,
+    http_account: Option<Arc<str>>,
     bridge_epoch: Arc<str>,
     opening: Opening,
     events: EventOutput,
@@ -51,6 +52,10 @@ impl CallContext {
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
+    pub(crate) fn http_account(&self) -> Option<&str> {
+        self.http_account.as_deref()
+    }
+
     pub(crate) fn is_verified_device(&self, device: &str) -> bool {
         self.verified_device() == Some(device)
     }
@@ -196,6 +201,7 @@ impl CallContext {
             session_id: session_id.into(),
             verified_device: None,
             http_family: None,
+            http_account: None,
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening,
             events: Arc::new(move |payload, budget| {
@@ -235,6 +241,7 @@ impl CallContext {
             session_id: session.id().into(),
             verified_device: Some(session.device_id().into()),
             http_family: session.http_family().map(Into::into),
+            http_account: session.http_account().map(Into::into),
             bridge_epoch: crate::bridge_epoch::current().into(),
             opening: session.opening().clone(),
             has_events: events.is_some(),

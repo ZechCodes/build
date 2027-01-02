@@ -293,6 +293,8 @@ pub struct ProjectSourceParams {
 /// and the rest of these are ignored.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ProjectCreateParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_id: Option<String>,
@@ -674,6 +676,8 @@ pub struct ProjectConversation {
 /// isolation picture a control paints from.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ProjectRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
     #[serde(
         default,
         deserialize_with = "named",

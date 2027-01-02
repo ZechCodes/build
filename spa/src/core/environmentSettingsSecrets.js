@@ -1,5 +1,6 @@
 // Settings manages metadata only. Add secret navigates to the existing
 // composer; it never uploads a value or sends a message.
+import { projectVisible, spaceChoices, visibleProjects } from "./spaceView.js";
 import { go } from "../app.js";
 import { readCached, writeCached, subscribeCache } from "./localCache.js";
 import { readEnvironmentSupport } from "./environmentSupport.js";
@@ -36,9 +37,12 @@ function auditTimeHtml(occurredAt) {
   return Number.isNaN(date.getTime()) ? "" : ` · ${esc(date.toLocaleString())}`;
 }
 
-function auditHtml(audit) {
+function auditHtml(audit, deviceId) {
   if (!audit) return "";
-  const rows = audit.events.map(row => `<li data-patch-key="${esc(row.sequence)}">${esc(row.outcome)} · ${esc(row.agent_id || row.creator || "Build")}${auditTimeHtml(row.occurred_at)}</li>`).join("");
+  const privateActors = spaceChoices().length > 1;
+  const actor = row => privateActors && !row.project_id ? "Build" : row.agent_id || row.creator || "Build";
+  const rows = audit.events.filter(row => !row.project_id || projectVisible(deviceId, row.project_id))
+    .map(row => `<li data-patch-key="${esc(row.sequence)}">${esc(row.outcome)} · ${esc(actor(row))}${auditTimeHtml(row.occurred_at)}</li>`).join("");
   return `<div data-secret-audit-results><h5>Audit</h5>${rows ? `<ol>${rows}</ol>` : '<p class="dim">No audit events yet.</p>'}
     ${audit.next === null ? "" : '<button class="btn" data-secret-audit-more>More audit events</button>'}</div>`;
 }
@@ -69,7 +73,7 @@ export function createEnvironmentSettingsSecrets({
     const mine = ++readGeneration;
     const [support, record] = await Promise.all([readEnvironmentSupport(deviceId),
       readCached({ deviceId, entityId: "", kind: "projects" })]);
-    const members = membersOf(record?.value || [], environmentId);
+    const members = membersOf(visibleProjects(record?.value || [], deviceId), environmentId);
     const metadata = management === false ? await readLegacyMetadata(members) : null;
     if (!active() || mine !== readGeneration) return;
     supported = support.secrets;
@@ -96,7 +100,7 @@ export function createEnvironmentSettingsSecrets({
     render(`<section class="ps-section" data-environment-secrets>
       ${management ? "" : legacyRowsHtml()}
       ${addHtml()}
-      ${management ? "" : `${auditHtml(audit)}<p class="adderr" role="alert">${esc(error)}</p>`}</section>`);
+      ${management ? "" : `${auditHtml(audit, deviceId)}<p class="adderr" role="alert">${esc(error)}</p>`}</section>`);
     host.querySelector("[data-secret-add]").onclick = () => {
       if (projects.length === 1) openComposer(projects[0]);
       else { choosing = true; paint(); }

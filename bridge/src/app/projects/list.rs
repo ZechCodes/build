@@ -60,6 +60,7 @@ impl AppState {
                     compaction: self.scope_compaction_observation(&scope),
                     project_id: project.id.clone(),
                     archived_at: project.archived_at,
+                    space_id: project.space_id.clone(),
                     task_stall_thresholds: project.task_stall_thresholds,
                     environment_id: project.environment_id.clone(),
                     environment_name: self
@@ -149,6 +150,7 @@ impl AppState {
             "environment_id": p.environment_id,
             "environment_name": self.projects.environment(&p.environment_id).map(|environment| &environment.name),
             "archived_at": p.archived_at,
+            "space_id": p.space_id,
             "task_stall_thresholds": p.task_stall_thresholds,
             "compaction_thresholds": self.compaction_thresholds(&crate::compaction::CompactionScope::Project(p.id.clone())).unwrap_or_default().read_value(),
             "compaction": self.scope_compaction_observation(&crate::compaction::CompactionScope::Project(p.id.clone())),

@@ -163,3 +163,10 @@ it.each([undefined, null, { invalid: true }, "not-a-timestamp", Number.MAX_SAFE_
   await vi.waitFor(() => expect(document.querySelector("[data-secret-audit-results] li")).not.toBeNull());
   expect(document.querySelector("[data-secret-audit-results] li").textContent).toBe("released · agent");
 });
+
+it("goes directly to the only active member in this space", async () => {
+  const { navigate } = await mount([project, { ...project, project_id: "other", name: "Falcon", space_id: "other" }]);
+  document.querySelector("[data-secret-add]").click();
+  expect(document.body.innerHTML).not.toContain("Falcon");
+  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1" }), expect.any(Object));
+});

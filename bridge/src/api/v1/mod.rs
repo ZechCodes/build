@@ -71,6 +71,7 @@ pub mod push;
 pub mod reviews;
 pub mod rift_install;
 pub mod secrets;
+pub mod spaces;
 pub mod sync;
 pub mod tasks;
 pub mod thread;
@@ -500,7 +501,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 28] {
+fn families() -> [&'static [(&'static str, Handler)]; 29] {
     [
         alerts::methods(),
         board::methods(),
@@ -511,6 +512,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 28] {
         github::methods(),
         device_metrics::methods(),
         harnesses::methods(),
+        spaces::methods(),
         icons::methods(),
         tasks::methods(),
         reviews::methods(),

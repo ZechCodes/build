@@ -10,7 +10,7 @@ import { messageOf } from "./text.js";
 import { hashFromRoute } from "./router.js";
 import { bridgeCapabilities, watchChanges } from "./changeEvents.js";
 import { tasksPushKinds } from "./trackerPush.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import {
   tasksAddress,
   tasksQueryAddress,
@@ -137,6 +137,7 @@ async function readCachedPaneQuery(deviceId, projectId, params, visibilityPrevie
 }
 
 export function mountTasksPane(host, options) {
+  const notifyError = spaceErrorNotice();
   const state = {
     ...options,
     unscoped: [], // the whole list before a workspace's live roster narrows it

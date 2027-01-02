@@ -1,3 +1,4 @@
+import { projectVisible, spaceDraftKey } from "./spaceView.js";
 // The compose box's wiring: the affordance at the rail's top, the `c` that
 // opens it from anywhere, what happens to the text on submit, and the manual
 // panel for when the destination is already known.
@@ -122,7 +123,8 @@ function expireTrackedCaptures(nowMs) {
 /** Captures queued locally or still tracked by this client. */
 export function pendingCaptureRows(nowMs = Date.now()) {
   expireTrackedCaptures(nowMs);
-  return [...queue.map(queuedCaptureRow), ...[...tracked.values()].map((entry) => entry.row).filter(Boolean)];
+  return [...queue.map(queuedCaptureRow), ...[...tracked.values()].map((entry) => entry.row).filter(Boolean)]
+    .filter(row => !row.project_id || projectVisible(row.deviceId, row.project_id));
 }
 
 function scheduleCaptureExpiry() {
@@ -560,6 +562,7 @@ function syncAdvancedCatalog(wasAdvanced) {
 }
 
 function restoreComposeBox(saved, opened) {
+  if (saved?.projectId && !projectVisible(captureDeviceId(), saved.projectId)) return;
   if (box !== opened || !saved || typeof saved.value !== "string") return;
   const restored = savedBoxFields(saved, box);
   // The cache announces our own writes too. Replacing the box for an identical
@@ -601,7 +604,7 @@ export function openCompose() {
   };
   const opened = box;
   box.state = watchUiState(
-    uiAddress({ deviceId: captureDeviceId() || "", view: "compose", kind: "draft" }),
+    uiAddress({ deviceId: captureDeviceId() || "", view: "compose", kind: "draft", sub: spaceDraftKey() }),
     (saved) => restoreComposeBox(saved, opened),
     { debounceMs: 180 },
   );

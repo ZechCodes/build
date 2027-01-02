@@ -235,6 +235,7 @@ export function buildRoute(manifest, operationId, params) {
 // Older bridges predate some operations, and some Openings withhold webhook,
 // alert or voice operations.
 const optionalOperations = new Set([
+  "project_set_space", "space_key_get", "space_key_install",
   "icon_list", "icon_read", "icon_set",
   "agent_rename",
   "conversation_set_inbox_pin", "tasks_set_inbox_pin",

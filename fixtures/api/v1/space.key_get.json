@@ -1,0 +1,13 @@
+{
+  "method": "space.key_get",
+  "since": "3.96.0",
+  "params": {},
+  "result": {
+    "account_id": "591a5536-bcab-4444-81d2-6ebeb96b462e",
+    "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable"
+  ]
+}

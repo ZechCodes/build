@@ -106,6 +106,7 @@ impl AppState {
 
     pub(in crate::app) fn register_opened_project_sources(
         &mut self,
+        space: String,
         mut opened: crate::lifecycle::OpenedRepository,
         mut sources: Vec<ProjectSource>,
         created_checkouts: Vec<PathBuf>,
@@ -120,12 +121,13 @@ impl AppState {
             if let Some(existing) = self.projects.find_by_canonical_path(&opened.path) {
                 return Err(format!("project already registered: {}", existing.name));
             }
-            let project = self.project_candidate_with_sources(
+            let mut project = self.project_candidate_with_sources(
                 opened.path,
                 opened.base,
                 opened.is_git,
                 sources,
             );
+            project.set_space(space);
             let config = self.config_value_with_project(
                 &self.projects_dir,
                 self.default_harness,
@@ -201,8 +203,16 @@ impl AppState {
         &mut self,
         opened: crate::lifecycle::OpenedRepository,
     ) -> Result<Value, String> {
+        self.register_repository_in_space(opened, "default".into())
+    }
+
+    pub(super) fn register_repository_in_space(
+        &mut self,
+        opened: crate::lifecycle::OpenedRepository,
+        space: String,
+    ) -> Result<Value, String> {
         let created: Vec<_> = opened.created_checkout.iter().cloned().collect();
-        let value = self.register_prepared_repository(opened, &created);
+        let value = self.register_prepared_repository(opened, &created, space);
         if value.is_err() {
             self.cleanup_unregistered_sources(created);
         }
@@ -213,6 +223,7 @@ impl AppState {
         &mut self,
         mut opened: crate::lifecycle::OpenedRepository,
         cloned_paths: &[PathBuf],
+        space: String,
     ) -> Result<Value, String> {
         opened.path = canonical_source_path(&opened.path)?;
         self.refuse_deleting_identity("", &opened.path.display().to_string())?;
@@ -230,7 +241,8 @@ impl AppState {
             opened.base.clone(),
         )];
         self.validate_prepared_sources(None, &mut sources, cloned_paths)?;
-        let project = self.project_candidate(opened.path, opened.base, opened.is_git);
+        let mut project = self.project_candidate(opened.path, opened.base, opened.is_git);
+        project.set_space(space);
         let config = self.config_value_with_project(
             &self.projects_dir,
             self.default_harness,

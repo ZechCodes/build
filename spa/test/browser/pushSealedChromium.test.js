@@ -9,7 +9,8 @@
 //    a blob sealed to it, a push delivered over CDP
 //    (`ServiceWorker.deliverPushMessage`), and the notification read back with
 //    `registration.getNotifications()`. Then the same blob again: a replay,
-//    shown with the generic copy.
+//    shown with the generic copy. Finally, fresh pushes for the open space
+//    and another space prove that only the former shows its sealed words.
 //
 // Both write what Chromium showed to a proof log (BUILD_PUSH_PROOF_DIR, default
 // $TMPDIR/build-push-proof): the decrypted title and body, never a key.
@@ -79,7 +80,11 @@ async function loadPushModules(page) {
   await page.addScriptTag({ type: "module", content: `
     import * as keys from "/app/pushKeys.js";
     import * as seal from "/app/seal.js";
-    window.__push = { keys, seal };
+    const choice = { account: "owner", openId: "default", locked: false, defaultOnly: true };
+    navigator.serviceWorker.addEventListener("message", ({ data, ports }) => {
+      if (data?.type === "build.spaces.query") ports[0].postMessage(choice);
+    });
+    window.__push = { keys, seal, choice };
   ` });
   await page.waitForFunction(() => window.__push);
 }
@@ -128,7 +133,12 @@ it("opens the fixture with Chromium's WebCrypto and shows its title and body", a
         showNotification: async (title, options) => { notifications.push({ title, ...options }); },
         pushManager: { getSubscription: async () => ({ endpoint: fixture.endpoint }) },
       },
-      clients: {},
+      clients: {
+        matchAll: async () => [{
+          url: location.href,
+          postMessage: (data, ports) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data, ports })),
+        }],
+      },
     };
     new Function("self", swSource)(self); // eslint-disable-line no-new-func
     const payload = { task_id: fixture.entity_id, kind: fixture.kind, url: "/app/#/generic", sealed: fixture.blob };
@@ -154,7 +164,7 @@ it("opens the fixture with Chromium's WebCrypto and shows its title and body", a
   await context.close();
 }, 60_000);
 
-it("shows a sealed push the real worker received, end to end, and a replay generically", async (test) => {
+it("shows sealed words in the open space and generic wording for replays and other spaces", async (test) => {
   // Push is refused in an incognito profile, which is what newContext() is.
   const profile = await mkdtemp(join(tmpdir(), "build-push-profile-"));
   const context = await chromium.launchPersistentContext(profile, {
@@ -209,11 +219,17 @@ it("shows a sealed push the real worker received, end to end, and a replay gener
       url: "/app/#/device/dev-1/project/proj-1/workspace/ws-1/changes?agent=agent-1",
       iat: Math.floor(Date.now() / 1000),
     };
-    const blob = await sealForTest({
-      recipientPublic: b64uDecode(key.publicKey), sid, kind: "agent", entityId: "run-e2e", message,
+    const payload = async (entityId, content) => ({
+      task_id: entityId, kind: "agent", url: "/app/#/generic",
+      sealed: await sealForTest({ recipientPublic: b64uDecode(key.publicKey), sid, kind: "agent", entityId, message: content }),
     });
+    const scoped = { ...message, v: 2, account_id: "owner" };
+    const otherUrl = "/app/#/device/dev-1/project/proj-2";
     return {
-      payload: { task_id: "run-e2e", kind: "agent", url: "/app/#/generic", sealed: blob },
+      payload: await payload("run-e2e", message),
+      current: await payload("run-current", { ...scoped, space_id: "default" }),
+      other: await payload("run-other", { ...scoped, space_id: crypto.randomUUID(), url: otherUrl }),
+      otherUrl,
       message,
       extractable: stored.privateKey.extractable,
     };
@@ -244,8 +260,22 @@ it("shows a sealed push the real worker received, end to end, and a replay gener
   record(`end to end replay: title=${JSON.stringify(replayed.title)} body=${JSON.stringify(replayed.body)} tag=${replayed.tag}`);
   expect(replayed).toMatchObject({ title: "Build", body: "An agent needs you", url: "/app/#/generic" });
 
+  await page.evaluate(() => { window.__push.choice.defaultOnly = false; });
+  const deliverScoped = async (payload) => {
+    await cdp.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data: JSON.stringify(payload) });
+    const notification = async () => (await shownNotifications()).find(n => n.tag === `build-task-${payload.task_id}`);
+    await expect.poll(notification, { timeout: 15_000 }).toBeDefined();
+    return notification();
+  };
+  const current = await deliverScoped(sealed.current);
+  expect(current).toMatchObject({ title: sealed.message.title, body: sealed.message.body, url: sealed.message.url });
+  // The sealed destination proves decryption succeeded even when wording is withheld.
+  const other = await deliverScoped(sealed.other);
+  expect(other).toMatchObject({ title: "Build", body: "An agent needs you", url: sealed.otherUrl });
+  record(`end to end other space: title=${JSON.stringify(other.title)} body=${JSON.stringify(other.body)} tag=${other.tag}`);
+
   await page.evaluate((shown) => { document.querySelector("#shown").textContent = shown; },
-    JSON.stringify({ opened, replayed }, null, 2));
+    JSON.stringify({ opened, replayed, current, other }, null, 2));
   if (process.env.BUILD_PUSH_PROOF_DIR) await page.screenshot({ path: join(proofDir, "sealed-push-e2e.png") });
   await context.close();
 }, 90_000);

@@ -19,6 +19,7 @@ import { wipeCache, writeCached } from "../src/core/localCache.js";
 import { readUiRecord, wipeUiRecords, writeUiRecord } from "../src/core/localUiStore.js";
 import { reviewCreateDraftAddress } from "../src/core/taskReviewDrafts.js";
 import { rememberReviewSupport } from "../src/core/taskReviewSupport.js";
+import { registerSpaceProjects } from "../src/core/spaceView.js";
 import { openReviewCreateForm } from "../src/core/workspaceReviewForm.js";
 import opened from "../../fixtures/api/v1/tasks.review.open.json";
 import { called, holds, painted } from "./waits.js";
@@ -43,6 +44,16 @@ beforeEach(async () => {
   await rememberReviewSupport(scope.deviceId, { reviews: { get: true, pullRequests: true, open: true } });
 });
 afterEach(async () => { race.beforeWriteReturns = null; await modal?.close(); });
+
+it("does not open the review draft when its project moves spaces during the cache read", async ({ onTestFinished }) => {
+  onTestFinished(() => registerSpaceProjects(scope.deviceId, null));
+  registerSpaceProjects(scope.deviceId, [{ id: scope.projectId }]);
+  const opening = openReviewCreateForm({ ...scope, callRpc: vi.fn() });
+  registerSpaceProjects(scope.deviceId, [{ id: scope.projectId, space_id: "private" }]);
+  modal = await opening;
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(modal).toBeNull();
+});
 
 const type = (selector, value) => {
   const field = document.querySelector(selector);

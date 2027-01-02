@@ -7,6 +7,7 @@
 // machine's own. The panel is handed one caller and the account's name for the
 // machine behind it, and asks nothing else about devices.
 
+import { visibleProjects } from "../core/spaceView.js";
 import { pullDeviceProjection } from "../core/scopedDeviceReads.js";
 import { deviceScopedSyncOwns } from "../core/scopedSyncRuntime.js";
 import { projectMarkHtml } from "../core/environmentIdentity.js";
@@ -108,7 +109,7 @@ export async function mountDeviceProjects(host, { callRpc, deviceId, onProjectCr
   const unreadHtml = () => rowsHtml(work?.projects() ?? []) || NOTE.unread + (readError ? errorHtml(readError) : "");
   const paint = () => {
     if (!panel.isConnected) return;
-    if (Array.isArray(projects)) retain(rowsHtml(projects) || NOTE.empty);
+    if (Array.isArray(projects)) retain(rowsHtml(visibleProjects(projects, deviceId)) || NOTE.empty);
     else if (cacheRead) retain(unreadHtml());
   };
   const record = watchSettingsRecord(deviceProjectsAddress(deviceId), (held) => {

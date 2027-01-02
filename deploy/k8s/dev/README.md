@@ -560,11 +560,13 @@ branch. A push (including a force-push) to `refs/heads/dev` runs
 There is no checks job, lint or test step, signal workflow, or `workflow_run`
 trust split. The app and relay image builds are the deployment gates; the app
 image builds the SPA and landing page, and the relay image compiles its binaries.
-Full validation runs in the serial merge gate and in main's `CI and deploy`.
-After live dev validation, promotion fast-forwards `main` to the validated dev
-commit. Both production rollouts wait for every test job through the production
-validation aggregate, including web-e2e and desktop. Path-filtered skipped suites
-are accepted; failed or cancelled suites block production rollouts.
+After live dev validation, run [the full local checks](../../../docs/full-tests.md)
+with `scripts/full-tests.sh <full-sha>` before an authorized fast-forward of
+`main` to that exact dev commit. Main pushes require its successful
+`build/local-tests` status plus Windows desktop, secrets, the change filter
+and any native macOS checks left to GitHub. Missing checks, unexpected skips,
+failures and cancellations block both images and rollouts. Manual dispatch of
+`CI and deploy` runs all tests on GitHub. Only main can deploy production.
 
 Only trusted pushers may move `dev`: its workflow, Containerfiles, manifests and
 renderer run from `dev` with dev-only credentials. This gives dev writers

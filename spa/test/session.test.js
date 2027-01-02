@@ -881,3 +881,116 @@ describe("peer binding credential capability", () => {
     session.close();
   });
 });
+
+async function rtcWatchFixture() {
+  const { readCached } = await import("../src/core/localCache.js");
+  const { followProjectedView } = await import("../src/core/liveProjectedView.js");
+  const { session, peer } = await carrying();
+  const live = new Map();
+  const retired = new Set();
+  const deleted = [];
+  const greeting = {
+    api_version: "3.24.0", bridge_epoch: "boot",
+    application_events: { type: "hello", binding: "unchanged", database_id: "db", changed_data: true },
+  };
+  const greet = () => expect(session.acceptGreeting(greeting)).toBe(true);
+  const resource = (name) => `/v2/agents/${name}`;
+  const address = (name) => ({ deviceId: session.deviceId, entityId: name, kind: "row" });
+  peer.sendFrame = async ({ id, request }, { assertCurrent, onHandoff }) => {
+    assertCurrent();
+    onHandoff();
+    const [raw, body = "null"] = request.split("\n");
+    const { path, method, headers } = JSON.parse(raw);
+    expect(headers["x-build-subscription"]).toBe(greeting.application_events.binding);
+    let status = 200;
+    let reply = { binding: greeting.application_events.binding };
+    if (method === "PUT" && path.startsWith("/v2/subscriptions/")) {
+      expect(headers["if-none-match"]).toBe("*");
+      const idOnBridge = path.split("/").at(-1);
+      if (live.has(idOnBridge)) {
+        status = 412;
+        reply = { code: "subscription_exists" };
+      } else if (retired.has(idOnBridge)) {
+        status = 409;
+        reply = { code: "subscription_conflict" };
+      } else {
+        const name = JSON.parse(body).agent_id;
+        live.set(idOnBridge, name);
+        status = 201;
+        reply = { read: resource(name) };
+      }
+    }
+    if (method === "DELETE") {
+      const idOnBridge = path.split("/").at(-1);
+      deleted.push(idOnBridge);
+      if (live.delete(idOnBridge)) retired.add(idOnBridge);
+      status = 204;
+    }
+    if (method === "GET") reply = { sync_cursor: "c0", items: [] };
+    const data = status === 204 ? "" : JSON.stringify(reply);
+    const meta = { status, length: new TextEncoder().encode(data).length, headers: { "x-build-request-id": id } };
+    peer.reply({ id, resource: `${JSON.stringify(meta)}\n${data}` });
+  };
+  const watch = (name) => followProjectedView({
+    session, address: address(name), active: () => true,
+    definition: {
+      field: "view", resource: resource(name),
+      target: { topic: "agent", agent_id: name }, validData: (data) => Array.isArray(data?.items),
+    },
+    apply: (_held, data) => ({ items: data.items }),
+  });
+  const emit = (id, name) => peer.reply({
+    type: "changed", subscription: id, resource: resource(name), before: "c0", after: "c1",
+    data: { items: [{ id: "delivered" }] },
+  });
+  return { session, greet, watch, live, retired, deleted, emit, record: (name) => readCached(address(name)) };
+}
+
+it("keeps allocating fresh watch IDs after greeting the same RTC binding again", async () => {
+  const bridge = await rtcWatchFixture();
+  const watches = [];
+  try {
+    bridge.greet();
+    const retained = bridge.watch("retained");
+    watches.push(retained);
+    expect(await retained.ready).toBe(true);
+    const [retainedId] = bridge.live.keys();
+    for (let visit = 0; visit < 512; visit += 1) {
+      const temporary = bridge.watch("temporary");
+      expect(await temporary.ready).toBe(true);
+      await temporary.dispose();
+    }
+    expect(bridge.retired.size).toBe(512);
+    const previous = bridge.session.watchStream;
+
+    bridge.greet();
+    expect(bridge.session.watchStream).not.toBe(previous);
+    expect(bridge.session.watchStream.binding).toBe(previous.binding);
+    const pair = [bridge.watch("next"), bridge.watch("status")];
+    watches.push(...pair);
+    expect(await Promise.all(pair.map((watch) => watch.ready))).toEqual([true, true]);
+    expect([...bridge.live.values()]).toEqual(["retained", "next", "status"]);
+    expect(bridge.deleted).not.toContain(retainedId);
+    bridge.emit(retainedId, "retained");
+    await vi.waitFor(async () => expect((await bridge.record("retained"))?.value.items)
+      .toEqual([{ id: "delivered" }]), { interval: 5 });
+  } finally {
+    await Promise.all(watches.map((watch) => watch.dispose()));
+    bridge.session.close();
+  }
+}, 20_000);
+
+it("keeps an existing watch when a create-only registration is refused", async () => {
+  const bridge = await rtcWatchFixture();
+  try {
+    bridge.greet();
+    bridge.live.set("watch-seq:1", "other-view");
+    const refused = bridge.watch("another-view");
+    expect(await refused.ready).toBe(false);
+    await refused.dispose();
+    expect([...bridge.live.values()]).toEqual(["other-view"]);
+    expect(bridge.deleted).toEqual([]);
+  } finally {
+    bridge.session.close();
+  }
+});

@@ -336,6 +336,149 @@ it("keeps one watch pair across settled passes and follows the next chat before 
   }
 }, 120_000);
 
+async function watchRotationFixture({ deleteWatch = async () => {} } = {}) {
+  lazyReads = true;
+  const deviceId = "dev-1";
+  const live = new Map();
+  const accepted = new Set();
+  const opaque = new Set();
+  const pushListeners = new Set();
+  const pages = new Map();
+  const opening = {};
+  const identity = (agentId) => ({ deviceId, entityId: "run-1", agentId, conversationId: agentId, threadId: `thread-${agentId}` });
+  let maxActive = 0;
+  const request = vi.fn(async (path, method, body) => {
+    if (method === "PUT") {
+      if (!/\/watch-seq:[1-9][0-9]*$/.test(path)) {
+        if (opaque.size === 512) throw Object.assign(Error("Watch ID limit"), { httpStatus: 429, code: "overloaded" });
+        opaque.add(path);
+      }
+      const target = body.thread_id || body.agent_id;
+      accepted.add(path);
+      live.set(path, target);
+      maxActive = Math.max(maxActive, live.size);
+      return { read: body.thread_id ? `/v2/threads/${target}/messages` : `/v2/agents/${target}` };
+    }
+    if (method === "DELETE") {
+      await deleteWatch(path, live.get(path));
+      live.delete(path);
+      return null;
+    }
+    return { items: [], change_cursor: "c0", sync_cursor: "c0", thread_generation_revision: 1 };
+  });
+  Object.assign(contexts.get(deviceId).session, {
+    bridgeEpoch: { current: () => ({ opening }) },
+    onPush(fn) { pushListeners.add(fn); return () => pushListeners.delete(fn); },
+    watchStream: { binding: "b", databaseId: "db", carriedData: true, request },
+  });
+  bridge.call = vi.fn(async (method, params) => {
+    if (method === "session.hello") return { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true };
+    if (method === "thread.page") {
+      const items = pages.get(params.thread_id) || [];
+      return { items: items.filter(({ data }) => data.sequence > (params.after_sequence || 0)),
+        has_more: false, thread_last_sequence: items.length, thread_id: params.thread_id, thread_generation_revision: 1 };
+    }
+    return answer(method, params);
+  });
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let stop;
+  const select = (agent) => {
+    stop?.();
+    stop = registerSyncThread(() => identity(agent), () => !document.hidden);
+  };
+  const visibility = (value) => {
+    hidden.mockReturnValue(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const see = (targets) => vi.waitFor(() => expect([...live.values()].sort()).toEqual(targets), { interval: 5 });
+  const current = async (agent) => (await read("run-1", "thread", agent))?.value;
+  const watchId = (target) => [...live].find(([, name]) => name === target)?.[0].split("/").at(-1);
+  const emit = async (event) => Promise.all([...pushListeners].map((push) => push(event)));
+  const stopFixture = () => { stop?.(); hidden.mockRestore(); focused.mockRestore(); };
+  select("a");
+  const row = branchItem({ agents: ["a", "b"].map((agent) => ({ id: agent, conversation_id: agent, thread_id: `thread-${agent}` })) });
+  await cache.writeCached({ deviceId, entityId: "run-1", kind: "row" }, row);
+  await boot([row]);
+  return { select, visibility, see, accepted, maxActive: () => maxActive, stop: stopFixture, current, watchId, pages, emit, request };
+}
+
+it("keeps allocating a watch pair on one binding past 512 distinct IDs", async () => {
+  const fixture = await watchRotationFixture();
+  try {
+    await fixture.see(["a", "thread-a"]);
+    for (let visit = 0; visit < 130; visit += 1) {
+      const agent = visit % 2 ? "a" : "b";
+      const pair = [agent, `thread-${agent}`];
+      fixture.select(agent);
+      await fixture.see(pair);
+      fixture.visibility(true);
+      await fixture.see([]);
+      fixture.visibility(false);
+      await fixture.see(pair);
+    }
+    expect(fixture.accepted.size).toBe(522);
+    expect(fixture.maxActive()).toBe(2);
+  } finally {
+    fixture.stop();
+  }
+}, 30_000);
+
+it.each([
+  { code: "timeout" },
+  { code: "overloaded", httpStatus: 429 },
+])("delivers the next reply once through v1 while a watch DELETE reports $code", async (failure) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let failed = false;
+  const fixture = await watchRotationFixture({
+    async deleteWatch(_path, name) {
+      if (name !== "thread-a" || failed) return;
+      failed = true;
+      await held;
+      throw Object.assign(Error(failure.code), failure);
+    },
+  });
+  const first = { type: "message", data: { id: "reply-1", sequence: 1, updated_sequence: 1, role: "agent", body: "Reply while DELETE waited" } };
+  const eventually = (assertion) => vi.waitFor(assertion, { timeout: 3000, interval: 5 });
+  try {
+    await fixture.see(["a", "thread-a"]);
+    const retired = fixture.watchId("thread-a");
+    fixture.select("b");
+    await eventually(() => expect(failed).toBe(true));
+    expect(fixture.watchId("thread-b")).toBeUndefined();
+    fixture.pages.set("thread-b", [first]);
+    await flush([{ entity_id: "run-1", thread: [{
+      agent_id: "b", conversation_id: "b", thread_id: "thread-b", thread_generation_revision: 1,
+      since_sequence: 0, last_sequence: 1, items: [first],
+    }] }], "s-thread");
+    expect((await fixture.current("b")).items.map(({ data }) => data.id)).toEqual(["reply-1"]);
+
+    release();
+    await fixture.see(["b", "thread-b"]);
+    await eventually(async () => {
+      const projection = (await fixture.current("b")).v2Messages;
+      expect(projection?.cursor).toBe("c0");
+      expect(projection.pending).toBeUndefined();
+    });
+    expect((await fixture.current("b")).items.map(({ data }) => data.id)).toEqual(["reply-1"]);
+    fixture.select("a");
+    await fixture.see(["a", "thread-a"]);
+    await eventually(async () => expect((await fixture.current("a")).v2Messages?.cursor).toBe("c0"));
+    expect(fixture.watchId("thread-a")).not.toBe(retired);
+    await fixture.emit({
+      type: "changed", subscription: retired, resource: "/v2/threads/thread-a/messages", before: "c0", after: "late",
+      data: { items: [{ id: "late", position: "1", author: "agent", body: "Retired watch" }] },
+    });
+    expect((await fixture.current("a")).v2Messages.cursor).toBe("c0");
+  } finally {
+    release();
+    fixture.stop();
+  }
+});
+
 describe("a flush arriving at the real subscriptions", () => {
   it.each(["webrtc", "http"])("delivers every routed source's terminal pushes and keeps the mounted thread live over %s", async (transport) => {
     const http = transport === "http";

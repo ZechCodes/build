@@ -1,3 +1,4 @@
+import { removeWatch } from "./liveWatchRegistration.js";
 import { isDismissedPost, isProvisionalItem, latestItemSequence, mergeThreadItems, threadPageFloor } from "./thread.js";
 
 const RETRY_MS = 750;
@@ -13,9 +14,8 @@ export function followThreadEvents(options) {
 }
 
 class ThreadWatch {
-  constructor({ watch, threadId, active, bootstrap, subscribe, observe, current, write, clear }) {
-    Object.assign(this, { watch, threadId, active, bootstrap, current, write, clear });
-    this.id = crypto.randomUUID();
+  constructor({ id, watch, threadId, active, bootstrap, subscribe, observe, current, write, clear }) {
+    Object.assign(this, { id, watch, threadId, active, bootstrap, current, write, clear });
     this.resource = `/v2/threads/${encodeURIComponent(threadId)}/messages`;
     this.route = `/v2/subscriptions/${this.id}`;
     this.binding = { binding: watch.binding };
@@ -247,8 +247,7 @@ class ThreadWatch {
     clearTimeout(this.epoch?.timer);
     this.unlisten();
     this.unobserve();
-    this.closed = Promise.resolve(this.registration).catch(() => {})
-      .then(() => this.watch.request(this.route, "DELETE", undefined, this.binding)).catch(() => {});
+    this.closed = removeWatch(this.watch, this.route, this.binding, this.registration);
     return this.closed;
   }
 }

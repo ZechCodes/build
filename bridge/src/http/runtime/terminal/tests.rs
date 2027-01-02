@@ -1234,6 +1234,42 @@ async fn register_event_client(server: &Server, session: &str, binding: &str) {
     assert_eq!(registered["binding"], binding);
 }
 
+#[tokio::test]
+async fn application_event_watch_rotates_over_one_mounted_socket() {
+    let watched = WatchedAgent::start().await;
+    let server = &watched.server;
+    let opening = server.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (binding, mut stream) = TestEventStream::open(server, session, false).await;
+    register_event_client(server, session, &binding).await;
+
+    for sequence in 1..=520 {
+        let id = format!("watch-seq:{sequence}");
+        let (installed, reply) = watched.watch(session, &binding, &id).await;
+        assert_eq!(installed, 201, "{id}: {reply}");
+        let (removed, reply) = server
+            .json_with_binding(
+                "DELETE",
+                &format!("/v2/subscriptions/{id}"),
+                "writer",
+                session,
+                Some(&binding),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(removed, 204, "{id}: {reply}");
+    }
+
+    let next = "watch-seq:521";
+    assert_eq!(watched.watch(session, &binding, next).await.0, 201);
+    assert_eq!(watched.watch(session, &binding, "watch-seq:1").await.0, 409);
+    watched.note_state();
+    assert!(watched.bus.flush() > 0);
+    assert_eq!(stream.change().await["subscription"], next);
+    drop(stream);
+    watched.server.stop().await;
+}
+
 /// Drive `answer` until `reached` fires. Answering first is the failure.
 async fn reached_before_answer(
     reached: &tokio::sync::Notify,

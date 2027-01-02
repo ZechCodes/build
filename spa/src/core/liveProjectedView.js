@@ -1,15 +1,17 @@
 import { cachedWriteOf, deleteCached, mergeCachedAtomically, mergeCachedIfUnwritten, readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
 import { followThreadEvents, matchesResource } from "./liveThreadWatch.js";
+import { nextWatchId, removeWatch } from "./liveWatchRegistration.js";
 
 /** Install the interest before reading the independent view it describes. */
 export function followProjectedView({ session, address, active, definition, apply, onFailure, threadId, bootstrap }) {
   const watch = session?.watchStream;
   if (!watch?.carriedData) return null;
   const clear = () => deleteCached([address], { still: active });
+  const id = nextWatchId(session);
   const live = definition
-    ? followReadView({ session, watch, address, active, definition, apply, onFailure, clear })
+    ? followReadView({ id, session, watch, address, active, definition, apply, onFailure, clear })
     : followThreadEvents({
-      watch, threadId, active, bootstrap, clear,
+      id, watch, threadId, active, bootstrap, clear,
       subscribe: (accept) => session.onPush(accept),
       observe: (accept) => subscribeCache(address, accept),
       current: async () => {
@@ -23,9 +25,8 @@ export function followProjectedView({ session, address, active, definition, appl
   return { ready: live.ready, active: () => live.stands(), dispose() { stop?.(); return live.dispose(); } };
 }
 
-function followReadView({ session, watch, address, active, definition, apply, onFailure, clear }) {
+function followReadView({ id, session, watch, address, active, definition, apply, onFailure, clear }) {
   const { field, resource, target, validData } = definition;
-  const id = crypto.randomUUID();
   const route = `/v2/subscriptions/${id}`;
   const binding = { binding: watch.binding };
   const abort = new AbortController();
@@ -37,8 +38,7 @@ function followReadView({ session, watch, address, active, definition, apply, on
     if (abort.signal.aborted) return closed;
     abort.abort();
     stop();
-    closed = Promise.resolve(registration).catch(() => {})
-      .then(() => watch.request(route, "DELETE", undefined, binding)).catch(() => {});
+    closed = removeWatch(watch, route, binding, registration);
     return closed;
   };
   const fail = (error) => {

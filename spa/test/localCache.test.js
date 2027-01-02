@@ -520,6 +520,32 @@ describe("readCachedMany", () => {
     expect(records.map((record) => record?.value)).toEqual([["a.js"], undefined, { head: "abc" }]);
   });
 
+  it("batches the task detail lookup without losing missing or repeated rows", async () => {
+    const rows = Array.from({ length: 40 }, (_, id) => (
+      { deviceId: "d", entityId: "project", kind: "tracker-task", sub: String(id + 100) }
+    ));
+    await cache.writeCached(rows[1], { task: { title: "Materialized detail" }, timeline: [] });
+    const { createWriteOperationCache } = await import("../src/core/writeOperationCache.js");
+    const operations = createWriteOperationCache({ accountId: "account", deviceId: "d", principalId: "principal" });
+    operations.activateProjection();
+    await operations.put({ operationId: "edit", revision: 0, request: { method: "tasks.update", params: { task_id: rows[1].sub } } });
+    const task = { title: "Accepted title" };
+    await operations.accept("edit", { ack: {}, revision: 1, overlay: [{ address: rows[1], kind: "merge", value: { task } }] });
+    const wanted = [rows[1], ...rows.slice().reverse()];
+    const expected = wanted.map((row) => row === rows[1] ? { task, timeline: [] } : undefined);
+    const get = vi.spyOn(IDBObjectStore.prototype, "get");
+    const getAllKeys = vi.spyOn(IDBObjectStore.prototype, "getAllKeys");
+    try {
+      const records = await cache.readCachedMany(wanted);
+      expect(records.map((record) => record?.value)).toEqual(expected);
+      expect(getAllKeys).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      getAllKeys.mockRestore();
+      get.mockRestore();
+    }
+  });
+
   it("answers nothing for no addresses", async () => {
     expect(await cache.readCachedMany([])).toEqual([]);
   });
@@ -724,6 +750,45 @@ it("batches dense sync keys in the same transaction, preserving holes, order and
     expect(get.mock.calls.length).toBeLessThan(12);
     expect((await cache.readCanonicalCached(rows[0])).value).toBe(100);
   } finally { get.mockRestore(); }
+});
+
+it.each(["sync-task-revision", "tracker-task"])("batches %s over a few unrequested keys", async (kind) => {
+  const rows = Array.from({ length: 40 }, (_, index) => (
+    { deviceId: "d", entityId: "project", kind, sub: String(index + 100) }
+  ));
+  await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, index) => index));
+  const wanted = rows.filter((_, index) => index !== 20).reverse();
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  try {
+    const records = await cache.readCanonicalCachedMany(wanted);
+    expect(records.map((record) => record.value)).toEqual(wanted.map(({ sub }) => Number(sub) - 100));
+    expect(get).not.toHaveBeenCalled();
+    expect(getAll).toHaveBeenCalledTimes(1);
+  } finally {
+    get.mockRestore();
+    getAll.mockRestore();
+  }
+});
+
+it.each(["sync-task-revision", "tracker-task"])("keeps dense %s chunks batched on either side of a wide gap", async (kind) => {
+  const gap = kind === "sync-task-revision" ? 280 : 30;
+  const rows = Array.from({ length: 40 + gap }, (_, index) => (
+    { deviceId: "d", entityId: "project", kind, sub: String(index + 100) }
+  ));
+  await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, index) => index));
+  const wanted = [...rows.slice(0, 20), ...rows.slice(20 + gap)];
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  try {
+    const records = await cache.readCanonicalCachedMany(wanted);
+    expect(records.map((record) => record.value)).toEqual(wanted.map(({ sub }) => Number(sub) - 100));
+    expect(get).not.toHaveBeenCalled();
+    expect(getAll).toHaveBeenCalledTimes(2);
+  } finally {
+    get.mockRestore();
+    getAll.mockRestore();
+  }
 });
 
 it("does not fetch unrequested task bodies in a sparse project range", async () => {

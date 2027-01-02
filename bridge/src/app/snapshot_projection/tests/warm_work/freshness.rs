@@ -1,5 +1,6 @@
 //! Separate functional control; existing work RED assertions/counters stay intact.
 use super::*;
+use crate::app::workspaces::ownership_work_counts as ownership_work;
 
 fn observe_roots(fixture: &WarmFixture, phase: &str) -> BTreeMap<String, PathBuf> {
     assert!(fixture.app.snapshot_ownership_context().is_none());
@@ -19,6 +20,48 @@ fn replace_workspace(fixture: &mut WarmFixture, id: &str, edit: impl FnOnce(&mut
     edit(&mut row);
     fixture.app.workspaces.forget(id);
     fixture.app.workspaces.install_prepared_root_adoption(row);
+}
+
+#[test]
+fn watcher_roots_reuse_accepted_ownership_and_recheck_same_size_replacements() {
+    let mut f = WarmFixture::new(12);
+    f.app.initialize_snapshot_projection();
+    let (initial, counts) = ownership_work::measure(|| f.app.worktree_roots());
+    assert_eq!(initial, legacy_roots(&f.app));
+    assert_eq!(counts.input_builds, 0, "reuse the accepted ownership index");
+
+    let new_root = f.app.runs["run-01"].worktree.path.clone();
+    replace_workspace(&mut f, "alias-a", |row| row.root = new_root);
+    let (retargeted, counts) = ownership_work::measure(|| f.app.worktree_roots());
+    assert_eq!(
+        counts.input_builds, 1,
+        "an unchanged row count is insufficient"
+    );
+    assert_eq!(retargeted, legacy_roots(&f.app));
+    assert_ne!(initial["run-00"], retargeted["run-00"]);
+
+    f.app.workspaces.forget("alias-z");
+    let old_root = f.app.runs["run-00"].worktree.path.clone();
+    let project = f.project.clone();
+    install_workspace(&mut f.app, &project, "alias-new", "000 !new", &old_root);
+    let expected = legacy_roots(&f.app);
+    assert_eq!(f.app.worktree_roots(), expected);
+    f.app.publish_snapshot_projection();
+    let (rebuilt, counts) = ownership_work::measure(|| f.app.worktree_roots());
+    assert_eq!(rebuilt, expected);
+    assert_eq!(counts.input_builds, 0, "reuse the newly accepted index");
+}
+
+#[test]
+fn seen_shares_validated_ownership_with_watcher_roots() {
+    let mut f = WarmFixture::new(12);
+    f.app.initialize_snapshot_projection();
+    let expected = legacy_roots(&f.app);
+    let (_, counts) = ownership_work::measure(|| {
+        f.app.entity_seen(&json!({"entity_id": "run-00"})).unwrap();
+    });
+    assert_eq!(counts.input_builds, 0);
+    assert_eq!(f.app.watchers.roots_for_warm_work_test(), expected);
 }
 
 #[test]

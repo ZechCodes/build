@@ -116,6 +116,66 @@ fn workspace_summary_refresh_publishes_without_rebuilding_watch_roots() {
     );
 }
 
+#[test]
+fn workspace_summary_assembly_releases_the_guard_and_rechecks_membership() {
+    use crate::app::board::cache::BOARD_REFRESH_ASSEMBLY_GATE;
+    use crate::app::runtime::deferred::OffLockJob;
+    use crate::app::{AppMutex, OffLockGate};
+    use std::sync::Arc;
+
+    for scenario in ["current", "removed", "suspension-preview"] {
+        let fixture = SummaryFixture::new();
+        let result = json!({"pushes": 3, "dirty": true});
+        let entry = fixture.entry(&result);
+        let revision = fixture.app.changes.board_revision();
+        let view = fixture.app.read_view.clone();
+        let state = Arc::new(AppMutex::new(fixture.app));
+        let (gate, handle) = OffLockGate::new();
+        let worker_state = Arc::clone(&state);
+        let worker = std::thread::spawn(move || {
+            BOARD_REFRESH_ASSEMBLY_GATE.with(|active| active.replace(Some(gate)));
+            DiffRefreshJob::apply_on_worker(
+                &worker_state,
+                "workspace_summary",
+                fixture.claim,
+                entry,
+            );
+        });
+        handle.wait_for_arrival();
+        let entered = state
+            .try_lock()
+            .map(|mut app| {
+                assert_eq!(app.changes.board_revision(), revision);
+                match scenario {
+                    "removed" => app.sync_workspace_summaries(&[]),
+                    "suspension-preview" => app.reserve_suspension_for_test(&fixture.workspace),
+                    _ => {}
+                }
+            })
+            .is_ok();
+        handle.release();
+        worker.join().unwrap();
+        assert!(entered, "summary assembly held the app mutex");
+        let board = view.load().get_owned("board.list", "").unwrap();
+        let row = board["workspace_summaries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["workspace_id"] == fixture.workspace)
+            .unwrap();
+        let expected = if scenario == "removed" {
+            Value::Null
+        } else {
+            result
+        };
+        assert_eq!(row["work_summary"], expected);
+        assert_eq!(
+            state.lock().unwrap().changes.board_revision(),
+            revision + u64::from(scenario != "removed")
+        );
+    }
+}
+
 const SUMMARY_PHASES: [&str; 4] = [
     "cache_install",
     "lifecycle_settlement",
@@ -157,8 +217,16 @@ fn settle_summary_on_worker(fixture: SummaryFixture, step_ms: u64) -> Vec<String
 #[test]
 fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
     let lines = settle_summary_on_worker(SummaryFixture::new(), 125);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    let line = &lines[0];
+    let line = lines
+        .iter()
+        .find(|line| line.contains("apply_guard=install"))
+        .unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("apply_guard=publish apply_outcome=published")),
+        "{lines:?}"
+    );
     assert!(
         line.starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/"),
         "{line}"

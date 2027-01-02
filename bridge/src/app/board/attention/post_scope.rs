@@ -49,10 +49,10 @@ impl AppState {
         // Keep dependencies pending even if dispatch unwinds before its final
         // union flush. No dirty receipt is consumed by recording these keys.
         self.mark_deferred_attention_notice(owner);
+        self.save_attention_owner_or_retry(owner);
         self.publish_read_metadata_only();
         self.changes
             .note_board_lists(crate::changes::BoardLists::default());
         self.watchers.board_moved(self.worktree_roots());
-        self.save_attention_map();
     }
 }

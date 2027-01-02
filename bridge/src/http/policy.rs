@@ -173,9 +173,14 @@ impl HttpPolicy {
                 .to_str()
                 .map_err(|_| (StatusCode::FORBIDDEN, "preflight_forbidden"))?;
             if names.split(',').any(|name| {
+                let name = name.trim();
+                if name.eq_ignore_ascii_case("if-none-match") {
+                    return method != Some("PUT")
+                        || !request.uri().path().starts_with("/v2/subscriptions/");
+                }
                 !REQUEST_HEADERS
                     .iter()
-                    .any(|allowed| name.trim().eq_ignore_ascii_case(allowed))
+                    .any(|allowed| name.eq_ignore_ascii_case(allowed))
             }) {
                 return Err((StatusCode::FORBIDDEN, "preflight_forbidden"));
             }

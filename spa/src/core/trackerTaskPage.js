@@ -1,3 +1,4 @@
+import { createLiveTaskTimeline } from "./liveTaskTimeline.js";
 import { mountReadReceipts } from "./taskReadReceipts.js";
 import { watchTaskOpeningPreview } from "./taskOpeningPreview.js";
 import { createTaskOpeningHistory, taskHistorySelection } from "./taskOpeningHistory.js";
@@ -1678,8 +1679,11 @@ export function mountTaskPage(host, options) {
   });
   const secretClock = watchTimeUpdates(() => refreshSecretTimes(host));
   const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => { paint(); commentSecrets.refresh(); } });
+  const liveTimeline = createLiveTaskTimeline(state, () => void refresh());
+  liveTimeline.start();
   const stopGreeting = onBridgeGreeted((deviceId) => {
     if (state.disposed || deviceId !== state.deviceId) return;
+    liveTimeline.start();
     canMarkRead = carriesWatching(state.deviceId);
     commentSecrets.reconnect();
     openingHistory.advance();
@@ -1725,7 +1729,7 @@ export function mountTaskPage(host, options) {
     onChanges: (items) => {
       void referenceLookups.refresh();
       if (namesTask(items, state.taskId)) {
-        void refreshPushedTask(state, items, refresh);
+        if (!liveTimeline.active()) void refreshPushedTask(state, items, refresh);
         reviewPage?.refresh();
       }
     },
@@ -1763,6 +1767,7 @@ export function mountTaskPage(host, options) {
       view.cancelAnimationFrame(readFrame);
       stopWaitingForReader();
       watcher.dispose();
+      liveTimeline.dispose();
       stopGreeting();
       taskWatcher();
       receiptsWatcher();

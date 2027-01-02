@@ -3,18 +3,18 @@ import { TASK_DETAIL_V2 } from "./taskHistoryV2.js";
 
 // The existing bound carrier supplies ordering, correlation and chunking.
 export function rtcResourceRequest(resource, id, priority) {
-  return {
-    id, type: REQUEST_V2,
-    request: JSON.stringify({
-      method: resource.method, path: resource.path, length: 0,
-      headers: {
-        accept: "application/json",
-        "x-build-request-id": id,
-        "x-build-priority": priority === "background" ? "background" : "user",
-        ...(resource.params?.ifNoneMatch && { "if-none-match": resource.params.ifNoneMatch }),
-      },
-    }),
-  };
+  const body = resource.body === undefined ? "" : JSON.stringify(resource.body);
+  const metadata = JSON.stringify({
+    method: resource.method, path: resource.path, length: new TextEncoder().encode(body).byteLength,
+    headers: {
+      accept: "application/json",
+      "x-build-request-id": id,
+      "x-build-priority": priority === "background" ? "background" : "user",
+      ...resource.headers,
+      ...(resource.params?.ifNoneMatch && { "if-none-match": resource.params.ifNoneMatch }),
+    },
+  });
+  return { id, type: REQUEST_V2, request: body ? `${metadata}\n${body}` : metadata };
 }
 
 function parseResourceFrame(frame, id) {
@@ -34,8 +34,17 @@ export function rtcResourceResult(frame, id, resource) {
   const detail = resource?.operationId === TASK_DETAIL_V2;
   const etag = meta.headers.etag;
   if (detail && meta.status === 304 && body === "") return { unchanged: true, etag };
+  if (emptyResourceReply(meta.status, body)) return null;
   const answer = JSON.parse(body);
-  if (meta.status >= 400) throw v2Refusal(answer);
-  if (meta.status !== 200) throw new Error("Invalid v2 resource reply");
+  if (meta.status >= 400) throw resourceRefusal(answer, meta.status);
+  if (![200, 201].includes(meta.status)) throw new Error("Invalid v2 resource reply");
   return detail ? { task: answer, etag } : answer;
+}
+
+const emptyResourceReply = (status, body) => status === 204 && body === "";
+
+function resourceRefusal(answer, status) {
+  const error = v2Refusal(answer);
+  error.httpStatus = Number(status);
+  return error;
 }

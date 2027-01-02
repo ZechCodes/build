@@ -4,10 +4,11 @@ use super::secrets::{change::SecretChange, TaskSecretRecord};
 use super::timing::{measure, Operation, TransactionTimings};
 use super::StoreError;
 use crate::secrets::clock::{ClockState, SecretReadClock};
+use parking_lot::{Mutex as WriterMutex, MutexGuard as WriterGuard};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type SecretChangeObserver = Arc<dyn Fn(&[SecretChange]) + Send + Sync>;
@@ -23,7 +24,7 @@ pub(super) struct MutationRuntime {
 
 #[derive(Clone)]
 pub struct StoreWriter {
-    pub(super) connection: Arc<Mutex<Connection>>,
+    pub(super) connection: Arc<WriterMutex<Connection>>,
     pub(super) checkpoint_database: Arc<PathBuf>,
     pub(super) read_pool: Option<super::ReadPool>,
     pub(super) mutations: Arc<MutationRuntime>,
@@ -42,7 +43,7 @@ pub struct StoreWriter {
 }
 
 pub(super) struct WriterConnection<'a> {
-    guard: Option<MutexGuard<'a, Connection>>,
+    guard: Option<WriterGuard<'a, Connection>>,
     operation: Operation,
     waited: Duration,
     acquired: Instant,
@@ -89,7 +90,7 @@ impl Drop for WriterConnection<'_> {
 impl StoreWriter {
     pub(super) fn new(connection: Connection, checkpoint_database: PathBuf) -> Self {
         Self {
-            connection: Arc::new(Mutex::new(connection)),
+            connection: Arc::new(WriterMutex::new(connection)),
             checkpoint_database: Arc::new(checkpoint_database),
             read_pool: None,
             mutations: Arc::default(),
@@ -134,10 +135,8 @@ impl StoreWriter {
         }
     }
 
-    pub(super) fn lock_connection(&self) -> MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+    pub(super) fn lock_connection(&self) -> WriterGuard<'_, Connection> {
+        self.connection.lock()
     }
 
     pub(crate) fn register_secret_clock(&self, clock: &Arc<Mutex<ClockState>>) {
@@ -223,31 +222,53 @@ impl StoreWriter {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
     ) -> Result<Option<T>, StoreError> {
+        let Some(connection) = self.connection_when_admitted(Duration::ZERO) else {
+            return Ok(None);
+        };
+        self.transaction_on_admitted(connection, work, |_| Ok(()), |_| {})
+            .map(Some)
+    }
+
+    #[track_caller]
+    pub(super) fn connection_when_admitted(&self, wait: Duration) -> Option<WriterConnection<'_>> {
+        let started = Instant::now();
+        let guard = if wait.is_zero() {
+            self.connection.try_lock()
+        } else {
+            self.connection.try_lock_for(wait)
+        }?;
+        let acquired = Instant::now();
+        Some(WriterConnection {
+            guard: Some(guard),
+            operation: Operation::current(),
+            waited: acquired.duration_since(started),
+            acquired,
+            full: FullTransactionTimings::default(),
+        })
+    }
+
+    #[track_caller]
+    pub(super) fn transaction_on_admitted<T>(
+        &self,
+        mut connection: WriterConnection<'_>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
+        verify: impl FnOnce(&T) -> Result<(), StoreError>,
+        committed: impl FnOnce(&T),
+    ) -> Result<T, StoreError> {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("sql.write");
         let mut timings = TransactionTimings::new();
-        let guard = match self.connection.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
-        };
-        let mut connection = WriterConnection {
-            guard: Some(guard),
-            operation: Operation::current(),
-            waited: std::time::Duration::ZERO,
-            acquired: Instant::now(),
-            full: FullTransactionTimings::default(),
-        };
         #[cfg(test)]
         self.check_injected_write_failure()?;
-        self.transaction_with_connection(
+        let result = self.transaction_with_connection(
             &mut connection,
             &mut timings,
             |tx, _| work(tx),
-            |_, _| Ok(()),
+            |_, result| verify(result),
             |_| {},
-        )
-        .map(Some)
+        )?;
+        committed(&result);
+        Ok(result)
     }
 
     #[track_caller]
@@ -255,7 +276,16 @@ impl StoreWriter {
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.transaction_with_durability(false, work, |_, _| Ok(()), |_| {})
+        self.transaction_with_durability(false, work, |_, _| Ok(()), |_| {}, |_| {})
+    }
+
+    #[track_caller]
+    pub(super) fn transaction_then<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
+        committed: impl FnOnce(&T),
+    ) -> Result<T, StoreError> {
+        self.transaction_with_durability(false, |tx, _| work(tx), |_, _| Ok(()), |_| {}, committed)
     }
 
     #[track_caller]
@@ -288,7 +318,13 @@ impl StoreWriter {
     where
         E: From<StoreError> + From<rusqlite::Error>,
     {
-        self.transaction_with_durability(true, |tx, _| work(tx), before_commit, after_failure)
+        self.transaction_with_durability(
+            true,
+            |tx, _| work(tx),
+            before_commit,
+            after_failure,
+            |_| {},
+        )
     }
 
     #[track_caller]
@@ -298,6 +334,7 @@ impl StoreWriter {
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, E>,
         before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
         after_failure: impl FnOnce(&Connection),
+        committed: impl FnOnce(&T),
     ) -> Result<T, E>
     where
         E: From<StoreError> + From<rusqlite::Error>,
@@ -308,13 +345,15 @@ impl StoreWriter {
         self.check_injected_write_failure()?;
         let mut timings = TransactionTimings::new();
         self.with_connection_durability(full, |connection| {
-            self.transaction_with_connection(
+            let result = self.transaction_with_connection(
                 connection,
                 &mut timings,
                 work,
                 before_commit,
                 after_failure,
-            )
+            )?;
+            committed(&result);
+            Ok(result)
         })
     }
 

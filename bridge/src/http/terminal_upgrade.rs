@@ -32,6 +32,10 @@ use super::OutputAuthority;
 pub const PATH: &str = "/v1/terminal";
 pub const PROTOCOL: &str = "build.term.v1";
 pub(crate) const VOICE_PATH: &str = "/v1/voice";
+pub(crate) const EVENTS_PATH: &str = "/v2/events";
+pub(crate) const EVENTS_PROTOCOL: &str = "build.events.v2";
+const MAX_EVENT_CLIENT_BYTES: usize = 1024;
+const MAX_EVENT_MESSAGE_BYTES: usize = crate::http::sse::MAX_QUEUED_BYTES;
 const MAX_VOICE_CLIENT_BYTES: usize = 16 * 1024;
 /// Buffered wire bytes, including frame headers. Keep half the allocation
 /// budget free for geometric growth of Tungstenite's retained write buffer.
@@ -43,6 +47,7 @@ type SocketHandler = Box<dyn for<'a> FnOnce(&'a mut TerminalSocket) -> BoxFuture
 enum SocketKind {
     Terminal,
     Voice,
+    Events,
 }
 
 impl SocketKind {
@@ -50,6 +55,7 @@ impl SocketKind {
         match self {
             Self::Terminal => (PATH, PROTOCOL),
             Self::Voice => (VOICE_PATH, crate::voice::PROTOCOL),
+            Self::Events => (EVENTS_PATH, EVENTS_PROTOCOL),
         }
     }
 
@@ -57,6 +63,7 @@ impl SocketKind {
         let (bytes, write_bytes) = match self {
             Self::Terminal => (limits::MAX_TERMINAL_CLIENT_BYTES, MAX_BUFFERED_FRAME_BYTES),
             Self::Voice => (MAX_VOICE_CLIENT_BYTES, 2 * MAX_VOICE_CLIENT_BYTES),
+            Self::Events => (MAX_EVENT_CLIENT_BYTES, MAX_EVENT_MESSAGE_BYTES + 4096),
         };
         WebSocketConfig {
             write_buffer_size: 0,
@@ -123,6 +130,10 @@ impl Handshake {
 
     pub(crate) fn parse_voice(request: &Request) -> Result<Self, UpgradeRefusal> {
         Self::parse_for(request, SocketKind::Voice)
+    }
+
+    pub(crate) fn parse_events(request: &Request) -> Result<Self, UpgradeRefusal> {
+        Self::parse_for(request, SocketKind::Events)
     }
 
     fn parse_for(request: &Request, kind: SocketKind) -> Result<Self, UpgradeRefusal> {
@@ -296,6 +307,19 @@ impl TerminalUpgrade {
         self.accept_socket(request, handshake, reservation, Box::new(handler))
     }
 
+    pub(crate) fn accept_events(
+        &self,
+        request: &mut Request,
+        handshake: Handshake,
+        reservation: Arc<dyn Send + Sync>,
+        handler: impl for<'a> FnOnce(&'a mut TerminalSocket) -> BoxFuture<'a, ()> + Send + 'static,
+    ) -> Result<Response, UpgradeRefusal> {
+        if !matches!(handshake.kind, SocketKind::Events) {
+            return Err(UpgradeRefusal::BadRequest);
+        }
+        self.accept_socket(request, handshake, reservation, Box::new(handler))
+    }
+
     fn accept_socket(
         &self,
         request: &mut Request,
@@ -349,7 +373,7 @@ impl UpgradeJob {
             return;
         };
         authority.track_write_progress();
-        if matches!(self.kind, SocketKind::Voice) {
+        if matches!(self.kind, SocketKind::Voice | SocketKind::Events) {
             authority.limit_voice_stall();
         }
         let config = self.kind.config();

@@ -14,5 +14,13 @@
     "v2.tasks.detail",
     "v2.tasks.timeline",
     "v2.tasks.comments"
+  ],
+  "bridgeV2Operations": [
+    "v2.tasks.list",
+    "v2.tasks.detail",
+    "v2.tasks.timeline",
+    "v2.tasks.comments",
+    "v2.threads.messages",
+    "v2.agents.status"
   ]
 }

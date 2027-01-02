@@ -35,7 +35,7 @@ function route(operationId, task, suffix, query = []) {
   };
 }
 
-function readTimeline(page, taskId) {
+export function readTaskTimelineV2(page, taskId) {
   if (page?.task?.id !== taskId || !Array.isArray(page.items)) throw new Error("Invalid task history response");
   const { items, next_cursor, ...shared } = page;
   return {
@@ -59,7 +59,7 @@ function timelineRequest(params, secret, enabled) {
   if (!enabled || (before && !v2Cursor)) return null;
   return {
     route: route(TASK_TIMELINE_V2, params.task_id, "/timeline", timelineQuery(params, secret, before)),
-    result: (page) => readTimeline(page, params.task_id),
+    result: (page) => readTaskTimelineV2(page, params.task_id),
   };
 }
 

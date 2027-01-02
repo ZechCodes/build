@@ -719,6 +719,65 @@ describe("painting before the bridge is asked", () => {
   });
 });
 
+it("starts reading the cached catalogue during startup without painting before the saved rule", async () => {
+  const held = task({ id: "warm-task", title: "Ready from cache", assignee: { kind: "user" } });
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
+  const rules = await import("../src/core/needsYouRule.js");
+  let release;
+  const pendingRule = new Promise((resolve) => { release = resolve; });
+  const readRule = vi.spyOn(rules, "readNeedsYouRule").mockReturnValue(pendingRule);
+  const readList = vi.spyOn(trackerCache, "readTasksCached");
+  call = vi.fn(() => new Promise(() => {}));
+
+  try {
+    await mount({}, async () => {});
+    await flush();
+    expect(readRule).toHaveBeenCalled();
+    expect(readList).toHaveBeenCalledWith("dev-1", "proj-1");
+    expect(host.querySelector(".task-dashboard-row")).toBeNull();
+    release(true);
+    await vi.waitFor(() => expect(host.querySelector('[data-task="warm-task"]')?.textContent).toContain("Ready from cache"));
+  } finally {
+    release(true);
+    readRule.mockRestore();
+    readList.mockRestore();
+  }
+});
+
+it("keeps the newer cached catalogue on screen when an older read finishes late", async () => {
+  const previous = task({ id: "same-task", title: "Older title", assignee: { kind: "user" } });
+  const latest = { ...previous, title: "Latest title", updated_at: "2026-08-22T10:00:00Z" };
+  await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [previous], columns: columns() });
+
+  const original = trackerCache.readTasksCached;
+  let captured, finish;
+  const started = new Promise((resolve) => { captured = resolve; });
+  const held = new Promise((resolve) => { finish = resolve; });
+  const read = vi.spyOn(trackerCache, "readTasksCached").mockImplementationOnce(async (...args) => {
+    const older = await original(...args);
+    captured();
+    await held;
+    return older;
+  });
+  call = vi.fn(() => new Promise(() => {}));
+  try {
+    await mount({}, async () => {});
+    await started;
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [latest], columns: columns() });
+    const title = () => host.querySelector('[data-task="same-task"] .task-dashboard-title')?.textContent;
+    await vi.waitFor(() => expect(title()).toBe("Latest title"));
+    const row = host.querySelector('[data-task="same-task"]');
+
+    finish();
+    await flush();
+    expect(title()).toBe("Latest title");
+    expect(host.querySelector('[data-task="same-task"]')).toBe(row);
+  } finally {
+    finish();
+    read.mockRestore();
+  }
+});
+
 describe("the Dashboard", () => {
   const dashboardRows = (section) => [...host.querySelectorAll(`[data-dashboard-section="${section}"] .task-dashboard-row`)]
     .map((row) => row.dataset.task);
@@ -776,6 +835,43 @@ describe("the Dashboard", () => {
     expect(dashboardRows("done")).toEqual(["done"]);
     expect(host.querySelector('[data-dashboard-section="done"] .task-dashboard-detail').textContent)
       .toContain("abc123def456");
+  });
+
+  it("coalesces covered roster paints and shows the latest holder on reveal", async () => {
+    const view = document.createElement("section");
+    view.id = "view";
+    host.before(view);
+    view.appendChild(host);
+    const held = task({ id: "held", number: 4, title: "Write release notes", assignee: { kind: "agent", agent_id: "agent-1" } });
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
+    const roster = (name) => ({ ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", name, ordinal: 1 }] }] });
+    let currentFeed = roster("First holder");
+    call = vi.fn(() => new Promise(() => {}));
+    await mount({ feed: () => currentFeed });
+    await chooseTab("active");
+    await flush();
+    const row = host.querySelector('[data-task="held"]');
+    expect(row.textContent).toContain("First holder");
+    const before = row.textContent;
+
+    const model = await import("../src/core/trackerDashboardModel.js");
+    const build = vi.spyOn(model, "dashboardSections");
+    try {
+      view.setAttribute("inert", "");
+      currentFeed = roster("Interim holder");
+      pane.feedMoved();
+      currentFeed = roster("Latest holder");
+      pane.feedMoved();
+      expect(build).not.toHaveBeenCalled();
+      expect(row.textContent).toBe(before);
+
+      view.removeAttribute("inert");
+      await vi.waitFor(() => expect(row.textContent).toContain("Latest holder"));
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-task="held"]')).toBe(row);
+    } finally {
+      build.mockRestore();
+    }
   });
 
   it("splits Done under plain age titles, newest first, with each row drawn as before", async () => {

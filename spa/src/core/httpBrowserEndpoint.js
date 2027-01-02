@@ -4,6 +4,7 @@ import { advertisesDynamicModels } from "./dynamicModelCatalog.js";
 
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
 import { boundedJson, httpRequest, jsonHeaders } from "./httpFetch.js";
+import { APPLICATION_PROTOCOL, openApplicationSocket } from "./httpApplicationSocket.js";
 import { createStreamWatch, readTransientEvents } from "./httpSse.js";
 import { openTerminalWebSocket } from "./terminalWebSocket.js";
 import { createBrowserVoiceAccess } from "./voiceAgent/browserAccess.js";
@@ -39,6 +40,7 @@ export function createBrowserHttpEndpoint({
   let onLost = () => {};
   let hardTimer;
   let refreshTimer;
+  let refreshing;
   let hardDeadline = Infinity;
   let wallDeadline = Infinity;
   const active = () => !closed && isCurrent() && monotonic() < hardDeadline;
@@ -79,14 +81,22 @@ export function createBrowserHttpEndpoint({
     if (closed) return;
     close(); onLost(error);
   };
-  const resetStream = () => {
+  const resetStream = () => afterRenewalRefusal(() => {
     if (closed || !isCurrent()) return;
     // Stop local delivery now and give the bridge's DELETEs a bounded head
     // start so the replacement can use the slot the old stream held.
     void close().then(() => {
       if (isCurrent()) onLost(atStage(httpFailure("stream_reset"), "stream"));
     });
+  });
+  const afterRenewalRefusal = (streamLost) => {
+    if (!refreshing) return streamLost();
+    void refreshing.then(streamLost, (error) => {
+      if (error.code === "forbidden_scope") lose(atStage(error, "renewal"));
+      else streamLost();
+    });
   };
+  const reportStreamLoss = (error) => afterRenewalRefusal(() => lose(atStage(error, "stream")));
   const endOpening = () => {
     lose(atStage(httpFailure("scope_ended"), "grant"));
     throw httpFailure("scope_ended");
@@ -110,14 +120,11 @@ export function createBrowserHttpEndpoint({
     return response.ok ? { task: body, etag } : body;
   };
   const json = (path, method, body, options = {}) => {
-    const { signal, timeoutMs, maxBytes, extra, requestMaxBytes, read, resourceV2 } = {
+    const { signal, timeoutMs, maxBytes, extra, requestMaxBytes, read, resourceV2, applicationV2 } = {
       timeoutMs: 12000, maxBytes: LIFECYCLE_BYTES, extra: {}, requestMaxBytes: REQUEST_BYTES, read: readResponse, ...options,
     };
     check();
-    const valid = resourceV2
-      ? /^\/v2\/(?:projects\/[^/?#]+\/tasks|tasks\/[^/?#]+(?:\/(?:timeline|comments))?)(?:\?[^#]*)?$/u.test(path)
-      : path.startsWith("/v1/") && !/[?#]/.test(path);
-    if (!valid) throw httpFailure("protocol");
+    if (!bridgeRequestPath(path, origin, applicationV2, resourceV2)) throw httpFailure("protocol");
     const encoded = body === undefined ? undefined : JSON.stringify(body);
     if (encoded && new TextEncoder().encode(encoded).byteLength > requestMaxBytes) throw httpFailure("protocol");
     return httpRequest(async (requestSignal) => {
@@ -153,13 +160,19 @@ export function createBrowserHttpEndpoint({
   // Anything else ends it now.
   const renewBeforeDeadline = async () => {
     for (let failures = 0; ; failures += 1) {
-      try { return await refresh(); } catch (error) {
+      try { return await renewOnce(); } catch (error) {
         if (!transientRenewalFailure(error)) throw error;
         const room = remaining() - RENEWAL_MIN_ATTEMPT_MS;
         if (room <= 0) return;
         await pause(Math.min(renewalRetryDelay(failures), room));
       }
     }
+  };
+  const renewOnce = async () => {
+    const request = refresh();
+    refreshing = request;
+    try { return await request; }
+    finally { refreshing = undefined; }
   };
   const rotation = async () => {
     if (verified.expiresAt - now() >= 60_000) return null;
@@ -202,7 +215,7 @@ export function createBrowserHttpEndpoint({
     }
   };
 
-  const subscribe = async (heldOpening, consume) => {
+  const subscribeSse = async (heldOpening, consume) => {
     check();
     if (stream || !sameOpening(heldOpening, opening)) throw httpFailure("protocol");
     const binding = await json("/v1/subscriptions", "POST", { kind: "application" }, {
@@ -223,9 +236,10 @@ export function createBrowserHttpEndpoint({
       return deleteQuietly(`/v1/subscriptions/${segment(binding.subscription_id)}`, { "X-Build-Session": opening.session_id });
     };
     stream = { binding: binding.subscription_id, close: stop };
+    const offered = heldOpening.transport?.application_events?.changed_data === true;
     const read = async () => {
       const response = await fetchImpl(origin + path, { method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
-        headers: headers({ Accept: "text/event-stream", "X-Build-Session": opening.session_id }, false) });
+        headers: headers({ Accept: offered ? "text/event-stream; build-events=2" : "text/event-stream", "X-Build-Session": opening.session_id }, false) });
       if (signal.aborted) {
         void response.body?.cancel().catch(() => {});
         return;
@@ -234,16 +248,65 @@ export function createBrowserHttpEndpoint({
         check();
         if (event.event === "hello" && event.data?.subscription_id !== binding.subscription_id) throw httpFailure("protocol");
         await consume(event);
-        if (event.event === "hello") resolveReady();
+        if (event.event === "hello") {
+          if (offered && event.data.changed_data === true && typeof event.data.database_id === "string") {
+            Object.assign(stream, { kind: "sse-v2", databaseId: event.data.database_id, carriedData: true });
+          }
+          resolveReady();
+        }
       }, watch.activity, signal);
       throw httpFailure("stream_reset");
     };
-    void read().catch((error) => { rejectReady(error); if (active()) lose(atStage(httpFailure("stream_reset"), "stream")); });
+    void read().catch((error) => { rejectReady(error); if (!signal.aborted && active()) reportStreamLoss(httpFailure("stream_reset")); });
     try {
       await httpRequest(() => ready, { signal, timeoutMs: OPEN_TIMEOUT_MS, isCurrent: active });
       watch.watchWake();
       return stream;
     } catch (error) { stop(); throw error; }
+  };
+
+  const requestV2 = (heldOpening, path, method = "GET", body, options = {}) => {
+    check();
+    if (!sameOpening(heldOpening, opening) || !path.startsWith("/v2/")) throw httpFailure("protocol");
+    const extra = { "X-Build-Session": opening.session_id };
+    if (options.binding) extra["X-Build-Subscription"] = options.binding;
+    if (options.createOnly) extra["If-None-Match"] = "*";
+    return json(path, method, body, { ...options, extra, maxBytes: RESPONSE_BYTES, read: readV2Response, applicationV2: true });
+  };
+
+  const subscribe = (heldOpening, consume) => {
+    const offer = heldOpening?.transport?.application_events;
+    const url = applicationSocketUrl(origin, callerOrigin);
+    if (offer?.version !== 2 || offer.protocol !== APPLICATION_PROTOCOL || !url) return subscribeSse(heldOpening, consume);
+    return subscribeSocket(heldOpening, consume, url, offer.changed_data === true);
+  };
+
+  const subscribeSocket = async (heldOpening, consume, url, changedData) => {
+    check();
+    if (stream || !sameOpening(heldOpening, opening)) throw httpFailure("protocol");
+    const issue = () => requestV2(opening, "/v2/event-tickets", "POST",
+      changedData ? { changed_data: true } : {}, { timeoutMs: OPEN_TIMEOUT_MS });
+    const { ticket } = await issue();
+    if (typeof ticket !== "string" || !terminalTicket.test(ticket)) throw httpFailure("protocol");
+    try {
+      stream = await httpRequest((signal) => openApplicationSocket({
+        url, ticket, createWebSocket, signal, current: active,
+        accept: (data) => consume({ event: applicationEventKind(data), data }),
+        lost: reportStreamLoss,
+        onHello: (frame) => consume({ event: "hello", data: {
+          durable: false, recovery: "current_state_refresh", opening_generation: opening.opening_generation,
+          bridge_epoch: opening.greeting.bridge_epoch, database_id: frame.database_id,
+        } }),
+      }), { signal: lifetime.signal, timeoutMs: OPEN_TIMEOUT_MS, isCurrent: active });
+    } catch (error) {
+      if (error.code !== "upgrade_unavailable") throw error;
+      // Browser upgrades hide the HTTP response. Use a fresh authenticated
+      // ticket request to rule out permission loss or an installed binding
+      // whose hello never reached us before selecting SSE on this Opening.
+      await issue();
+      return subscribeSse(heldOpening, consume);
+    }
+    return stream;
   };
 
   // The caller verifies the answer. A 401 fails that read alone; the opening's
@@ -313,9 +376,38 @@ export function createBrowserHttpEndpoint({
         ...(v2 && { resourceV2: true, read: detail ? readTaskRecord : (response, limit) => readResponse(response, limit, true) }),
       });
     },
-    subscribe, openTerminal, fetchAsset, close,
+    subscribe, requestV2, openTerminal, fetchAsset, close,
     openVoice: voice.open, voiceCurrent: voice.current,
   };
+}
+
+const applicationEventKind = (data) => ["changed", "operation"].includes(data?.type) ? "v2-event" : "event";
+
+function bridgeRequestPath(path, origin, applicationV2, resourceV2) {
+  if (resourceV2) return /^\/v2\/(?:projects\/[^/?#]+\/tasks|tasks\/[^/?#]+(?:\/(?:timeline|comments))?)(?:\?[^#]*)?$/u.test(path);
+  if (!applicationV2) return path.startsWith("/v1/") && !/[?#]/u.test(path);
+  if (!path.startsWith("/v2/") || /[#\\]/u.test(path)) return false;
+  const url = new URL(path, origin);
+  return url.origin === origin && url.pathname.startsWith("/v2/");
+}
+
+function applicationSocketUrl(origin, callerOrigin) {
+  try {
+    const caller = new URL(canonicalBridgeOrigin(callerOrigin));
+    const url = new URL("/v2/events", origin);
+    if (caller.hostname === url.hostname) return null;
+    url.protocol = "wss:";
+    return url.href;
+  } catch { return null; }
+}
+
+async function readV2Response(response, maxBytes) {
+  if (response.status === 204) return null;
+  const body = await boundedJson(response, maxBytes);
+  if (response.ok) return body;
+  throw Object.assign(httpFailure(body?.code ?? body?.error_code ?? "protocol"), {
+    httpStatus: response.status, retryable: body?.retryable === true, bridgeRefusal: true,
+  });
 }
 
 const transientRenewalCodes = new Set(["timeout", "network", "busy", "overloaded", "unavailable"]);

@@ -202,6 +202,16 @@ impl LoadedProjectTaskRefresh {
 }
 
 impl AppState {
+    pub(in crate::app) fn snapshot_task_observation_versions(&self) -> Vec<(String, u64)> {
+        self.snapshot_observations
+            .project_tasks
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, rows)| (id.clone(), rows.generation))
+            .collect()
+    }
+
     pub(in crate::app) fn capture_project_task_refresh(&self) -> ProjectTaskRefresh {
         let rows = self.snapshot_observations.project_tasks.lock().unwrap();
         ProjectTaskRefresh {

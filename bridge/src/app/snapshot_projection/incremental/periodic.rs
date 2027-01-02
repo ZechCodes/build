@@ -9,7 +9,7 @@ use crate::app::{DigestCaptures, DigestScope, RenderedDigests};
 use crate::run::RunState;
 
 pub(in crate::app) struct PeriodicProjection {
-    pub(in crate::app::snapshot_projection) mode: &'static str,
+    pub(in crate::app) mode: &'static str,
     assemble: Box<dyn FnOnce() -> SnapshotDelta + Send>,
 }
 
@@ -21,12 +21,22 @@ impl PeriodicProjection {
 
 impl AppState {
     pub(in crate::app) fn capture_periodic_projection(&self) -> Option<PeriodicProjection> {
+        self.capture_periodic_projection_for_refill(None)
+    }
+
+    pub(in crate::app) fn capture_periodic_projection_for_refill(
+        &self,
+        refill: Option<&str>,
+    ) -> Option<PeriodicProjection> {
         if !self.can_publish_snapshot_projection() {
             return None;
         }
         let base = self.read_view.load();
         let receipts = self.snapshot_observations.pending_owners.snapshot();
-        let requested = receipts.iter().map(|(key, _)| key.clone()).collect();
+        let requested = receipts
+            .iter()
+            .map(|(key, _)| key.clone())
+            .collect::<BTreeSet<_>>();
         let mut delta =
             SnapshotDelta::new(self.read_view.next_version()).with_owner_receipts(receipts);
         delta.maintenance_notice = self.maintenance_notice.get().map(|(revision, _)| revision);
@@ -43,10 +53,10 @@ impl AppState {
         // A deferred board notice can cover more than the marked owners (e.g.
         // project revival). Capture all inputs in that case as well.
         let (mut cache, changes) = match base.global.as_deref() {
-            Some(old)
-                if delta.maintenance_notice.is_none() && old.layout.as_ref() == Some(&layout) =>
-            {
-                let (cache, owners) = old.refresh_inputs(self, &requested, layout.clone());
+            Some(old) if incremental_layout(old, &layout, &delta, &requested, refill) => {
+                let mut refresh = requested.clone();
+                refresh.extend(refill.map(str::to_owned));
+                let (cache, owners) = old.refresh_inputs(self, &refresh, layout.clone());
                 (cache, Some(owners))
             }
             _ => (GlobalProjection::empty(self, Some(layout.clone())), None),
@@ -129,6 +139,20 @@ impl AppState {
         });
         Some(PeriodicProjection { mode, assemble })
     }
+}
+
+fn incremental_layout(
+    old: &GlobalProjection,
+    layout: &Arc<Layout>,
+    delta: &SnapshotDelta,
+    requested: &BTreeSet<String>,
+    refill: Option<&str>,
+) -> bool {
+    delta.maintenance_notice.is_none()
+        && old.layout.as_ref() == Some(layout)
+        && refill.is_none_or(|run_id| {
+            requested.is_empty() && old.runs.iter().any(|row| row.id == run_id)
+        })
 }
 
 fn capture_runs(

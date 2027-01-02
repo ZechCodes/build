@@ -131,7 +131,27 @@ function createGreetingGate() {
 
 function resourceGreeting(method, params, carrier) {
   return method === "session.hello" && typeof carrier?.sendFrame === "function"
-    ? { ...params, resource_protocol: REQUEST_V2 } : params;
+    ? { ...params, resource_protocol: REQUEST_V2, application_events: "v2.events", changed_data: true } : params;
+}
+
+function rtcApplicationStream(greeting, carrier, active, rpc) {
+  const hello = greeting.application_events;
+  if (hello?.type !== "hello" || typeof hello.binding !== "string" || typeof hello.database_id !== "string" || !carrier?.sendFrame) return null;
+  let registered;
+  const request = (path, method, body, options = {}) => {
+    if (!active()) return Promise.reject(new Error("The application binding ended"));
+    const headers = { "x-build-subscription": hello.binding };
+    if (options.createOnly) headers["if-none-match"] = "*";
+    return rpc.call("application events", {}, { carrier, resource: { path, method, body, headers }, signal: options.signal, timeoutMs: 12000 });
+  };
+  return {
+    binding: hello.binding, databaseId: hello.database_id, carriedData: hello.changed_data === true,
+    async request(path, method, body, options) {
+      registered ||= request("/v2/session/client", "PUT", {}).catch((error) => { registered = null; throw error; });
+      await registered;
+      return request(path, method, body, options);
+    },
+  };
 }
 
 const beforeGreeting = (method) => method === "session.hello" || method === "ping" || isSignaling(method);
@@ -163,6 +183,7 @@ export async function openSession({
   /** The API adapter the last greeting selected (wire spec step 2.5), or
    *  null before one has, and for a bridge no adapter here speaks to. */
   let adapter = null;
+  let watchStream = null;
   let resourceCapabilities = new Set();
   const taskValidators = createTaskRecordValidators();
   const supportsV2 = (operation) => resourceCapabilities.has(REQUEST_V2)
@@ -313,12 +334,15 @@ export async function openSession({
     acceptGreeting: (greeting, options) => {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
       resourceCapabilities = new Set(greeting.capabilities);
+      const carrier = carrierSwitch.active();
+      watchStream = rtcApplicationStream(greeting, carrier, () => !severed && carrierSwitch.active() === carrier, rpc);
       voice.greeted(greeting);
       assets.greeted(greeting);
       return true;
     },
     get assets() { return assets.assets; },
     taskListV2,
+    get watchStream() { return watchStream; },
     lastPeerAt: () => peerHeardAt(rpc, carrierSwitch.active()),
     voiceActive: voice.active,
     voiceSupport: voice.voiceSupport,

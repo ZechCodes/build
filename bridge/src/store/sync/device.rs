@@ -43,7 +43,7 @@ impl StoreWriter {
     /// Completion is advisory: contention leaves the finite lease to expire.
     /// Neither the writer mutex nor an external SQLite writer may delay a read.
     pub fn release_device_lease_best_effort(&self, id: &str, opening: &str, epoch: &str) {
-        let Ok(connection) = self.connection.try_lock() else {
+        let Some(connection) = self.connection.try_lock() else {
             return;
         };
         if connection.busy_timeout(std::time::Duration::ZERO).is_err() {
@@ -114,14 +114,10 @@ impl StoreWriter {
                 "invalid device lease owner".into(),
             ));
         }
-        let mut connection = match self.connection.try_lock() {
-            Ok(connection) => connection,
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                return Err(SyncError::Unavailable(
-                    "device snapshot admission busy".into(),
-                ))
-            }
+        let Some(mut connection) = self.connection.try_lock() else {
+            return Err(SyncError::Unavailable(
+                "device snapshot admission busy".into(),
+            ));
         };
         #[cfg(test)]
         let _hold = crate::timing::phase_samples::phase("device.lease_writer_hold");

@@ -52,7 +52,7 @@ fn metadata(raw: &str) -> Result<(Metadata, &str), Error> {
     Ok((meta, body))
 }
 
-fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
+fn validate_wire(meta: &Metadata, body: &str) -> Result<(), Error> {
     validate_headers(&meta.headers.0)?;
     if meta.length != body.len()
         || [
@@ -66,6 +66,11 @@ fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
     {
         return Err(Error::InvalidRequest);
     }
+    Ok(())
+}
+
+fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
+    validate_wire(meta, body)?;
     let mut matched = super::match_request(&meta.method, &meta.path)?;
     matched.read_headers(&meta.headers.0)?;
     validate_body(matched.operation.method, body.len())?;
@@ -111,6 +116,25 @@ pub(crate) async fn accept_with_scope(
     };
     if sender.verified_device().is_none() || !sender.opening().has_greeted() {
         return complete(Error::Unauthorized.respond(&id));
+    }
+    if let Err(error) = validate_wire(&meta, body) {
+        return complete(error.respond(&id));
+    }
+    if let Some(response) = crate::application_events::rtc::request(
+        execution,
+        &sender,
+        &meta.method,
+        &meta.path,
+        &meta.headers.0,
+        body,
+        &id,
+    ) {
+        return complete(response.unwrap_or_else(|error| error.respond(&id)));
+    }
+    if let Err(error) =
+        crate::application_events::rtc::check_binding(execution, &sender, &meta.headers.0)
+    {
+        return complete(error.respond(&id));
     }
     let matched = match validate(&meta, body) {
         Ok(matched) if allows(matched.operation.scope) => matched,

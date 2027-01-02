@@ -475,6 +475,20 @@ export function mountTasksPane(host, options) {
     focusPendingTask();
   };
 
+  const view = host.closest("#view");
+  const revealFeedPaint = new MutationObserver(() => {
+    if (!view.hasAttribute("inert")) paintFeed();
+  });
+
+  function paintFeed() {
+    if (view?.hasAttribute("inert")) {
+      revealFeedPaint.observe(view, { attributes: true, attributeFilter: ["inert"] });
+      return;
+    }
+    revealFeedPaint.disconnect();
+    paint();
+  }
+
   let appliedFilters = JSON.stringify(NO_FILTERS);
   uiRecord = watchUiState(uiAddress({ ...uiScope, kind: "filters" }), (saved) => {
     // Retired layout records included implicit filters, such as the old
@@ -621,9 +635,12 @@ export function mountTasksPane(host, options) {
 
   /** What the cache holds, painted before anything is asked. A project never
    *  opened on this device holds nothing, and the tab simply waits. */
+  let startupReady;
+  let catalogueRead = 0;
   async function paintFromCache() {
-    const cached = await readTasksCached(state.deviceId, state.projectId);
-    if (state.disposed || !cached) return;
+    const serial = ++catalogueRead;
+    const [cached] = await Promise.all([readTasksCached(state.deviceId, state.projectId), startupReady]);
+    if (state.disposed || serial !== catalogueRead || !cached) return;
     const { at, value: record } = cached;
     state.unscoped = sortTasks(record.tasks);
     state.all = kept(state.unscoped);
@@ -634,7 +651,7 @@ export function mountTasksPane(host, options) {
       state.displayAddress = tasksAddress(state.deviceId, state.projectId);
     }
     await hydrateUnreadTasks();
-    if (state.disposed) return;
+    if (state.disposed || serial !== catalogueRead) return;
     syncTaskDetails();
     reads.seen(at); // this list is as old as the cache's stamp, not as old as now
     paint();
@@ -707,7 +724,7 @@ export function mountTasksPane(host, options) {
     onChange: () => paint(),
   });
   familyDetails = createTrackerTaskDetailsFeed({ deviceId: state.deviceId, projectId: state.projectId, onChange: paint });
-  activity = createTrackerAgentActivityFeed({ deviceId: state.deviceId, onChange: () => paint() });
+  activity = createTrackerAgentActivityFeed({ deviceId: state.deviceId, onChange: paintFeed });
   void activity.updateFeed(state.feed(), state.projectKey);
   // The Dashboard's activity line reads each reference as its words, off the
   // shared index, which can learn a name after the line is drawn.
@@ -962,13 +979,17 @@ export function mountTasksPane(host, options) {
 
   // ---- lifecycle -----------------------------------------------------------
 
-  void Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready,
-    loadAlerts([state.deviceId]), loadAlertDrafts([state.deviceId])]).then(() => {
+  startupReady = Promise.all([uiRecord.ready, readRule(), readReviewFacts(), subtasks.ready,
+    loadAlerts([state.deviceId]), loadAlertDrafts([state.deviceId])]);
+  // Start the complete cached catalogue read while the view restores its
+  // settings. Paint it only once the settings that classify it are ready.
+  const firstCatalogue = paintFromCache();
+  void startupReady.then(() => {
     if (state.disposed) return;
     paint();
     watchQuery();
     void paintUserSession();
-    void Promise.all([paintFromCache(), paintColumnsFromCache(false)]).then(refreshLegacyList);
+    void Promise.all([firstCatalogue, paintColumnsFromCache(false)]).then(refreshLegacyList);
   });
   function refreshLegacyList() {
     if (state.disposed) return;
@@ -997,13 +1018,18 @@ export function mountTasksPane(host, options) {
      *  paint names them again. Nothing is re-read from the bridge. */
     feedMoved() {
       state.picker?.setOptions?.(assigneeOptions(groups()));
-      rescope();
-      syncTaskDetails();
+      // The project list's membership comes from its task records. Only a
+      // workspace list narrows it again when the agent roster changes.
+      if (state.only) {
+        rescope();
+        syncTaskDetails();
+      }
       void activity.updateFeed(state.feed(), state.projectKey);
-      paint();
+      paintFeed();
     },
     dispose() {
       state.disposed = true;
+      revealFeedPaint.disconnect();
       releaseSyncQuery?.();
       uiRecord.dispose();
       watcher.dispose();

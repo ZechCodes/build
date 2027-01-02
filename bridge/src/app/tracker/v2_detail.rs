@@ -80,7 +80,9 @@ impl TaskReadContext {
         }
         let mut payload = json!({
             "items": timeline,
+            "timeline_order": "newest_first",
             "next_cursor": page.next_cursor,
+            "has_more": page.has_more,
             "timeline_incarnation": page.timeline_incarnation,
             "timeline_read_through": page.timeline_read_through,
         });

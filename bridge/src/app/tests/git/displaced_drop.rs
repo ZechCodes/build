@@ -404,12 +404,14 @@ fn a_warm_run_stat_refill_renders_only_its_owner_and_publishes_before_the_board_
         AppState::record_workspace_detail_renders_for_test(|| apply_refill(&worker_state, claim))
     });
     handle.wait_for_arrival();
+    let unrelated_can_enter = state.try_lock().is_ok();
     let paused = view.load();
     let paused_revision = bus.board_revision();
     let early_frames = bus.flush();
     handle.release();
     let (counts, rendered) = worker.join().unwrap();
 
+    assert!(unrelated_can_enter, "refill assembly held the app mutex");
     assert_refill_readings(&paused, REFILLED, Some(1));
     assert_eq!(paused_revision, revision);
     assert_eq!(early_frames, 0, "notice queued before publication");
@@ -561,32 +563,43 @@ fn a_run_stat_refill_waits_for_a_borrowed_owner_before_notifying_the_board() {
 }
 
 #[test]
-fn a_refill_in_flight_does_not_restore_a_sibling_stat_invalidated_after_claim() {
+fn a_refill_in_flight_does_not_restore_a_sibling_stat_invalidated_during_assembly() {
     let (_root, mut app) = refill_fixture(true);
     let claim = refill_claim(&mut app);
     let state = Arc::new(AppMutex::new(app));
     let (gate, handle) = OffLockGate::new();
     let worker_state = state.clone();
     let worker = std::thread::spawn(move || {
-        gate.arrive();
+        AppState::pause_next_workspace_detail_render_for_test(gate);
         AppState::record_workspace_detail_renders_for_test(|| apply_refill(&worker_state, claim))
     });
     handle.wait_for_arrival();
-    state.lock().unwrap().invalidate_run_stat(SIBLING);
+    let invalidated = state
+        .try_lock()
+        .map(|mut app| app.invalidate_run_stat(SIBLING))
+        .is_ok();
     handle.release();
     let (counts, mut rendered) = worker.join().unwrap();
 
+    assert!(
+        invalidated,
+        "refill assembly blocked a sibling invalidation"
+    );
     let app = state.lock().unwrap();
     let published = app.read_view.load();
     assert_refill_readings(&published, REFILLED, Some(2));
     assert_refill_readings(&published, SIBLING, None);
     assert_refill_readings(&published, UNRELATED, Some(1));
     assert_refill_parity(&app, &published);
-    assert_detail_renders(counts, 2, 2);
+    assert_detail_renders(counts, 3, 3);
     rendered.sort();
     assert_eq!(
         rendered,
-        [refill_workspace(REFILLED), refill_workspace(SIBLING)]
+        [
+            refill_workspace(REFILLED),
+            refill_workspace(REFILLED),
+            refill_workspace(SIBLING)
+        ]
     );
 }
 
@@ -626,4 +639,37 @@ fn a_run_stat_refill_rebuilds_from_the_winning_read_view_if_its_update_loses() {
     // The rejected incremental attempt renders one workspace. The full
     // retry renders the full board against the newly accepted read view.
     assert_detail_renders(counts, 5, 4);
+}
+
+#[test]
+fn a_run_stat_refill_retries_if_a_newer_watched_task_is_awaiting_publication() {
+    use crate::app::board::cache::BOARD_REFRESH_ASSEMBLY_GATE;
+
+    let (_root, mut app) = refill_fixture(true);
+    let claim = refill_claim(&mut app);
+    let project = app.projects.project_id_of(REFILLED).unwrap().to_owned();
+    let state = Arc::new(AppMutex::new(app));
+    let (gate, handle) = OffLockGate::new();
+    let worker_state = Arc::clone(&state);
+    let worker = std::thread::spawn(move || {
+        BOARD_REFRESH_ASSEMBLY_GATE.with(|active| active.replace(Some(gate)));
+        apply_refill(&worker_state, claim)
+    });
+    handle.wait_for_arrival();
+    let task = json!({"task_id": "new-task", "title": "New task observation"});
+    let newer = {
+        let app = state.lock().unwrap();
+        app.install_snapshot_watched_task(&project, "new-task", Some(task.clone()));
+        let _ownership = app.begin_snapshot_ownership();
+        app.capture_periodic_projection().unwrap()
+    };
+    handle.release();
+    worker.join().unwrap();
+    let app = state.lock().unwrap();
+    let published = app.read_view.load();
+    assert_refill_readings(&published, REFILLED, Some(2));
+    let board = published.get_owned("board.list", "").unwrap();
+    assert!(board["items"].as_array().unwrap().contains(&task));
+    let newer = newer.assemble();
+    assert!(!app.publish_projection_observed(&newer, |_| {}));
 }

@@ -1433,6 +1433,7 @@ impl AgentWrite<'_> {
             self.with_store(|store| store.save_status_attention(owner, &observed))
         {
             eprintln!("attention: {error}");
+            self.queue_attention_save(owner);
         }
     }
 

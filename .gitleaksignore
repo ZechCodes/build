@@ -87,3 +87,7 @@ planning/v2/fixtures/hosted-tunnel-claim.json:jwt:93
 planning/v2/fixtures/hosted-tunnel-claim.json:jwt:123
 planning/v2/fixtures/hosted-tunnel-claim.json:jwt:149
 planning/v2/fixtures/hosted-tunnel-claim.json:generic-api-key:174
+
+# Application WebSocket handshake test. The introducing commit used the
+# public RFC 6455 example nonce, which grants no access.
+aa3082f037164b130a9b48381d1eaee51c04e884:bridge/src/http/terminal_upgrade/tests.rs:generic-api-key:892

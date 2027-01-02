@@ -66,9 +66,10 @@ stays on skriftapp and never reaches a browser or a bridge.
   in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 
 A device connected by personal URL uses its verified HTTPS endpoint.
-Application calls use REST and changes arrive over SSE. When terminal WSS is
-available, the same endpoint carries terminal traffic on a separate socket.
-Electron main makes native HTTPS and WSS connections for the hosted SPA.
+Application calls use REST. Capable browsers receive changes over the
+[application WebSocket](#application-events-v2), with SSE as the fallback.
+Electron main makes native HTTPS and SSE connections for the hosted SPA.
+Terminal WSS uses a separate socket on the same endpoint.
 
 Cloudflare terminates public TLS and forwards REST, SSE and WSS through the
 [hosted connector](bridge/src/http/hosted/session.rs) to the bridge's local
@@ -1196,8 +1197,8 @@ records, conversations and agents in `ReadContext::delivery_owners`.
 A warm `entity.seen` that names an agent reserves the same records,
 conversations and agents as a plain run post, including its aliases. After
 admission it checks the current alias set, binding and thread generation.
-Whole-entry marks and unresolved scopes use exclusive Device and retain the
-full attention save and pruning.
+Whole-entry marks and unresolved scopes use exclusive Device. Their
+transaction saves the addressed attention record and prunes retired IDs.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
@@ -1229,11 +1230,21 @@ The bridge still uses exclusive Device in these sections.
   fallback. Deferred work without a valid settle grant can return through the
   same fallback.
 
-Scoped seen merges the seen clock and reported cursor into the addressed
-owner's SQLite row, with device-sync publication in the same transaction.
-Both seen paths hold the app mutex through commit and badge publication, so
-a full-map writer captures the new cursor. A failed save returns retryable
-`busy` and leaves the live cursor and badge at their previous values.
+Seen merges the seen clock and reported cursors into the addressed owner's
+SQLite row, with device-sync publication in the same transaction. Both
+paths hold the app mutex through commit and badge publication so later
+saves carry the new cursors. A failed save returns retryable `busy` and
+leaves the live cursor and badge at their previous values. Mute and dismiss
+also save before changing the live row. An attention write that fails after
+a message or working-state update has committed leaves that result in place
+and wakes an attention recovery worker. The worker probes the writer first
+and queues for the writer after repeated contention, checking for shutdown
+between timed waits. Storage errors
+remain queued with capped backoff. It probes AppState without waiting after
+acquiring the writer, commits outside the app mutex, and acknowledges only
+its current revision. Shutdown wakes the worker and stops it from starting
+another save. Successful pruning fences delayed terminal stamps for the
+retired owners it observed.
 
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
@@ -2052,6 +2063,42 @@ second GET on a consumed handle returns 409 while the original stream
 can still deliver events. See the
 [lifecycle contract](planning/v2/bridge-http-905/PROPOSAL.md) and
 [#977 acceptance evidence](scripts/bridge-http-qualification/CROSS_TRANSPORT.md).
+
+### Application events v2
+
+An Opening can advertise `application_events.version: 2`. The browser uses
+`POST /v2/event-tickets` and offers `build.events.v2` plus `ticket.<opaque>`
+when upgrading `/v2/events`. The upgrade echoes the public protocol and sends
+`hello` first. Ticket redemption compares the last Application handle and
+installs the binding through the same slot used by SSE. The listener checks
+that binding and the Opening's authority at each write and flush.
+
+The browser registers through `/v2/session/client` and installs a watch with
+`PUT /v2/subscriptions/{id}`. ChangeBus installs the interest before the reply.
+The client accepts notifications from a pending watch and starts recovery
+once the registration succeeds. A conditional repeat returns `412`. To
+change interests, a client installs another ID and retires the old one after
+refreshing the new view.
+
+Negotiated RTC app channels carry the same change objects and the same v2
+resource requests. Browser SSE fallback offers `text/event-stream;
+build-events=2` on the existing physical stream. A browser upgrade failure
+only selects SSE after an authenticated check confirms the Opening still has
+access and no upgrade binding was installed. An established stream loss
+starts a new Opening.
+
+Complete task heads, selected agent status and thread changes can carry the
+GET representation, removals and a cursor pair. Bodies over 16 KiB become
+links. HTTP events charge the encoded frame to the per-Opening budget through
+handoff. Two pending changes for one watch and resource coalesce to a link.
+Recovery reads the thread change index by `updated_sequence`, independently
+of history pages by message position. The app merges carried data and the
+after cursor in one cache transaction when its saved cursor matches before.
+A fresh message tail restores its paging bounds and keeps pending drafts.
+The full thread read recovers activity and establishes its own delivery cursor.
+A known unread boundary still starts a forward page walk. A message tail
+outside the connected window stays pending until the committed thread pages
+reach it. A forward reply issued before that replacement keeps its old fence.
 
 ### HTTP ingress admission
 

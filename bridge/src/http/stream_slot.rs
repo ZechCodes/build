@@ -71,6 +71,39 @@ impl<T: RetireBinding> StreamSlot<T> {
         Ok(binding)
     }
 
+    pub fn matches(&self, expected: Option<&str>) -> bool {
+        let state = self.0.lock().unwrap();
+        state.as_ref().map(|value| value.handle.as_str()) == expected
+    }
+
+    /// Compare and install a bound stream without publishing an intermediate
+    /// handle or retiring the previous stream if admission fails.
+    pub fn replace_bound<E: From<StreamError>>(
+        &self,
+        expected: Option<&str>,
+        handle: &str,
+        make: impl FnOnce(Option<&T>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut state = self.0.lock().unwrap();
+        if state.as_ref().map(|value| value.handle.as_str()) != expected {
+            return Err(StreamError::Replaced.into());
+        }
+        let predecessor = state
+            .as_ref()
+            .and_then(|value| value.binding.as_ref().or(value.predecessor.as_ref()));
+        let binding = make(predecessor)?;
+        if let Some(old) = predecessor {
+            old.retire();
+        }
+        *state = Some(Issued {
+            handle: handle.to_owned(),
+            consumed: true,
+            binding: Some(binding.clone()),
+            predecessor: None,
+        });
+        Ok(binding)
+    }
+
     pub fn binding(&self, expected: Option<&str>) -> Result<T, StreamError> {
         let handle = expected.ok_or(StreamError::Required)?;
         let mut state = self.0.lock().unwrap();
@@ -90,6 +123,14 @@ impl<T: RetireBinding> StreamSlot<T> {
     pub fn close(&self) {
         if let Some(issued) = self.0.lock().unwrap().as_mut() {
             retire_issued(issued);
+        }
+    }
+
+    pub fn close_when(&self, applies: impl FnOnce(&T) -> bool) {
+        if let Some(issued) = self.0.lock().unwrap().as_mut() {
+            if issued.binding.as_ref().is_some_and(applies) {
+                retire_issued(issued);
+            }
         }
     }
 
@@ -115,4 +156,51 @@ fn current<'a, T>(
         .as_mut()
         .filter(|value| value.handle == handle)
         .ok_or(StreamError::Replaced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    #[derive(Clone, Default)]
+    struct Binding(Arc<AtomicBool>);
+
+    impl RetireBinding for Binding {
+        fn retire(&self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn atomic_bind_replaces_only_the_named_stream_and_keeps_a_tombstone() {
+        let slot = StreamSlot::<Binding>::default();
+        let first = slot.replace(None).unwrap();
+        let old = slot
+            .bind::<StreamError>(&first, |_| Ok(Binding::default()))
+            .unwrap();
+        let failed = slot.replace_bound(Some(&first), "failed", |_| Err(StreamError::Consumed));
+        assert_eq!(failed.err(), Some(StreamError::Consumed));
+        assert!(!old.0.load(Ordering::SeqCst));
+        assert_eq!(
+            slot.replace_bound(None, "unexpected", |_| Ok(Binding::default()))
+                .err(),
+            Some(StreamError::Replaced),
+        );
+        let next = slot
+            .replace_bound(Some(&first), "next", |prior| {
+                assert!(Arc::ptr_eq(&prior.unwrap().0, &old.0));
+                Ok::<_, StreamError>(Binding::default())
+            })
+            .unwrap();
+        assert!(old.0.load(Ordering::SeqCst));
+        slot.release(&first);
+        assert!(!next.0.load(Ordering::SeqCst));
+        slot.release("next");
+        assert!(next.0.load(Ordering::SeqCst));
+        assert!(slot.matches(Some("next")));
+    }
 }

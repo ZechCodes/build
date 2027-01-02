@@ -310,11 +310,7 @@ fn paging_before_the_oldest_item_returns_nothing() {
     assert!(page.is_empty(), "{:?}", sequences(&page));
 }
 
-/// A panic anywhere under the connection lock poisons the mutex, and a
-/// store that treats poison as fatal answers every later call with a panic
-/// of its own. The daemon would stay up and connected while it could
-/// neither read nor write a thing, which is a far worse failure than the
-/// one panic that started it.
+/// The transaction must unwind before the next caller can claim the writer.
 #[test]
 fn a_panic_under_the_connection_lock_does_not_wedge_the_store() {
     let dir = tempfile::tempdir().unwrap();
@@ -323,22 +319,30 @@ fn a_panic_under_the_connection_lock_does_not_wedge_the_store() {
         .save_run(&run_record("run-1", None, NOW))
         .expect("the run saves");
 
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _held = store.connection();
-        panic!("a store call panicked while it held the connection");
+        let _: Result<(), StoreError> = store.in_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO attention (entity_id, record) VALUES ('unwound', '{}')",
+                [],
+            )
+            .unwrap();
+            panic!("a store call panicked during a write");
+        });
     }));
-    std::panic::set_hook(previous_hook);
-    assert!(panicked.is_err(), "the test did not poison the mutex");
+    assert_eq!(
+        panicked.unwrap_err().downcast_ref::<&str>(),
+        Some(&"a store call panicked during a write")
+    );
+    assert!(store.connection().is_autocommit());
+    assert!(!store.load_attention().contains_key("unwound"));
 
     store
         .save_run(&run_record("run-2", None, NOW))
-        .expect("a write after the poisoning still lands");
+        .expect("the next write lands");
     assert_eq!(
         store
             .load_all_runs()
-            .expect("a read after the poisoning still runs")
+            .expect("the runs remain readable")
             .len(),
         2
     );

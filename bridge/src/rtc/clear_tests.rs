@@ -406,3 +406,79 @@ fn a_terminal_budget_counts_the_whole_clear_frame() {
     drop(written);
     assert_eq!(budget.available(), chunk::MAX_REASSEMBLED_BYTES);
 }
+
+#[cfg(test)]
+pub(crate) async fn application_event_rtc_watch(intake: Arc<FrameIntake>, project: &str) {
+    let bus = intake.execution().event_bus().unwrap();
+    let (page, key) = page_with(&intake);
+    let mut app = page.ride(ChannelRole::App);
+    app.reader.opened().unwrap();
+    let mut codec = app
+        .bind(APP, &key, &page.transcript, ChannelRole::App)
+        .await;
+    say_app(
+        &mut app,
+        &mut codec,
+        json!({"id":"hello", "method":"session.hello", "params":{
+            "resource_protocol":"v2.request", "application_events":"v2.events", "changed_data":true,
+        }}),
+    )
+    .await
+    .unwrap();
+    let hello = read_application_push(&mut app, &mut codec, "hello").await;
+    let response = read_application_reply(&mut app, &mut codec, "hello").await;
+    assert_eq!(
+        response["result"]["application_events"]["binding"],
+        hello["binding"]
+    );
+    let binding = hello["binding"].as_str().unwrap();
+    for (id, path, body, status) in [
+        ("register", "/v2/session/client", json!({}), 200),
+        (
+            "watch",
+            "/v2/subscriptions/board",
+            json!({"topic":"project_tasks","project_id":project}),
+            201,
+        ),
+    ] {
+        let body = body.to_string();
+        let meta = json!({"method":"PUT","path":path,"headers":{"x-build-subscription":binding},"length":body.len()});
+        say_app(
+            &mut app,
+            &mut codec,
+            json!({"id":id,"type":"v2.request","request":format!("{meta}\n{body}")}),
+        )
+        .await
+        .unwrap();
+        let reply = read_application_reply(&mut app, &mut codec, id).await;
+        let line = reply["resource"]
+            .as_str()
+            .unwrap()
+            .split_once('\n')
+            .unwrap()
+            .0;
+        assert_eq!(
+            serde_json::from_str::<Value>(line).unwrap()["status"],
+            status
+        );
+    }
+    bus.note_tasks(project, &["t1".into()]);
+    bus.flush();
+    let changed = read_application_push(&mut app, &mut codec, "changed").await;
+    assert_eq!(changed["subscription"], "board");
+    assert_eq!(changed["resource"], format!("/v2/projects/{project}/tasks"));
+}
+
+async fn read_application_push(app: &mut Riding, codec: &mut ClearCodec, kind: &str) -> Value {
+    loop {
+        let outbound = tokio::time::timeout(Duration::from_secs(5), app.outbound.recv())
+            .await
+            .unwrap()
+            .expect("application push");
+        let frame = serde_json::from_str(&app.text.write(outbound).unwrap()).unwrap();
+        let frame = codec.admit(frame).unwrap();
+        if frame.payload["type"] == kind {
+            return frame.payload;
+        }
+    }
+}

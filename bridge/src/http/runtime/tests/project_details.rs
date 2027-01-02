@@ -687,6 +687,40 @@ async fn v2_task_history_reads_while_the_app_lock_is_held() {
 }
 
 #[tokio::test]
+async fn v2_task_timeline_uses_the_live_view_sync_cursor() {
+    use crate::api::v2::{operations, TASK_TIMELINE_CAPABILITY};
+    use crate::application_events::watch::Target;
+
+    let fixture = Fixture::with_tasks(1).await;
+    let task_id = first_v2_task(&fixture).await;
+    let target = format!("/v2/tasks/{task_id}/timeline?include=task");
+    let operations: Vec<_> = operations()
+        .filter(|op| op.method == "GET" && op.path == "/v2/tasks/{task}/timeline")
+        .map(|op| op.id)
+        .collect();
+    assert_eq!(operations, [TASK_TIMELINE_CAPABILITY]);
+
+    let read_view = fixture.state.lock().unwrap().read_service().event_views();
+    let snapshot = read_view(&Target::Task { task_id }).unwrap().response();
+    let page = fixture.v2_answer("GET", &target, true, 200).await;
+    assert_eq!(page["timeline_order"], "newest_first");
+    assert_eq!(page["sync_cursor"], snapshot["sync_cursor"]);
+    assert_eq!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .collect::<Vec<_>>(),
+        snapshot["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[tokio::test]
 async fn v2_task_history_continues_within_the_first_page_after_an_append() {
     let fixture =
         Fixture::with_task_data(1, |tasks| tasks[0].status = "ready".into(), |_, _, _| {}).await;
@@ -971,4 +1005,10 @@ async fn v2_full_opening_is_retryable_and_keeps_its_session() {
     let (status, reply) = resource_json(&fixture.app, "GET", target, &fixture.session, None).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
     assert_eq!(reply["items"], json!([]));
+}
+
+#[tokio::test]
+async fn application_event_rtc_watch_uses_the_bound_app_channel() {
+    let fixture = Fixture::with_tasks(1).await;
+    crate::rtc::clear_tests::application_event_rtc_watch(fixture.intake, &fixture.project).await;
 }

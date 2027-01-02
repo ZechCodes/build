@@ -142,6 +142,16 @@ function assetAccess({ endpoint, opening, closeListeners }) {
   return { assets: { ...streams, nativeSave, library: opening.transport.library_asset_stream?.version === 1 } };
 }
 
+function applicationWatchStream(endpoint, opening, subscription, check) {
+  if (!["websocket", "sse-v2"].includes(subscription.kind) || typeof endpoint.requestV2 !== "function") return null;
+  return {
+    binding: subscription.binding, databaseId: subscription.databaseId, carriedData: subscription.carriedData,
+    request(path, method, body, options) {
+      check(); return endpoint.requestV2(opening, path, method, body, options);
+    },
+  };
+}
+
 const validHello = (data, opening) => data?.durable === false && data.recovery === "current_state_refresh"
   && data.opening_generation === opening.opening_generation && data.bridge_epoch === opening.greeting.bridge_epoch;
 
@@ -201,9 +211,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
     if (!hello) { lose(stagedFailure("protocol", "protocol")); throw httpFailure("protocol"); }
     if (["reset_required", "closing"].includes(event)) { lose(streamFailure(data)); return; }
-    if (!["changes", "operation", "event"].includes(event)) return;
-    if (!bridgeEpoch.accepts(data)) { lose(stagedFailure("stream_reset", "epoch")); return; }
-    publishWrite(data);
+    await takePush(event, data);
+  };
+  const takePush = async (event, data) => {
+    if (event !== "v2-event") {
+      if (!["changes", "operation", "event"].includes(event)) return;
+      if (!bridgeEpoch.accepts(data)) { lose(stagedFailure("stream_reset", "epoch")); return; }
+      publishWrite(data);
+    }
     for (const listener of [...pushListeners]) await listener(data);
   };
   const publishWrite = (frame) => {
@@ -314,8 +329,11 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const budget = greetingBudget(Object.hasOwn(held, "timeoutMs") ? held.timeoutMs : defaultTimeout(method));
     try {
       for (let attempt = 1; ; attempt += 1) {
-        const outcome = await wireCall(method, params, { ...held, timeoutMs: budget.attemptTimeout() })
-          .then((greeting) => ({ greeting }), (error) => ({ error }));
+        const options = { ...held, timeoutMs: budget.attemptTimeout() };
+        const greeting = watchStream
+          ? watchStream.request("/v2/session/client", "PUT", params, { ...options, binding: watchStream.binding })
+          : wireCall(method, params, options);
+        const outcome = await greeting.then((greeting) => ({ greeting }), (error) => ({ error }));
         if (!outcome.error) return outcome.greeting;
         const delay = transientGreetingFailure(outcome.error) ? budget.pauseBefore(attempt + 1) : -1;
         if (delay < 0) throw outcome.error;
@@ -340,12 +358,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     pause: pauseOrEnd,
   });
 
+  const watchStream = applicationWatchStream(endpoint, opening, subscription, check);
+
   return {
     deviceId: endpoint.identity.deviceId, sessionId: opening.session_id, transport: "http",
     ...terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListeners, wssOnly }),
     ...voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }),
     ...assetAccess({ endpoint, opening, closeListeners }),
-    bridgeEpoch, rawCall, taskListV2: () => taskListV2,
+    bridgeEpoch, rawCall, watchStream, taskListV2: () => taskListV2,
     allowRefresh: refreshRelease,
     onClose(fn) { if (closed) fn(); else closeListeners.add(fn); return () => closeListeners.delete(fn); },
     async call(method, params = {}, options = {}) {

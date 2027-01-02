@@ -39,22 +39,53 @@ pub(super) type Streams = StreamSlot<HttpStream>;
 /// The installed application binding and the SSE queue it feeds.
 #[derive(Clone)]
 pub(super) struct HttpStream {
-    binding: EventBinding,
-    sender: SseSender,
+    pub(super) binding: EventBinding,
+    output: StreamOutput,
+}
+
+#[derive(Clone)]
+enum StreamOutput {
+    Sse(SseSender),
+    Socket(Arc<super::event_socket::EventSocket>),
+}
+
+impl HttpStream {
+    pub(super) fn socket(
+        binding: EventBinding,
+        socket: Arc<super::event_socket::EventSocket>,
+    ) -> Self {
+        Self {
+            binding,
+            output: StreamOutput::Socket(socket),
+        }
+    }
+
+    pub(super) fn event_socket(&self) -> Option<&Arc<super::event_socket::EventSocket>> {
+        match &self.output {
+            StreamOutput::Socket(socket) => Some(socket),
+            StreamOutput::Sse(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
 impl HttpStream {
     /// Events and bytes still charged to this stream's queue.
     pub(super) fn queued(&self) -> (usize, usize) {
-        self.sender.buffered()
+        match &self.output {
+            StreamOutput::Sse(sender) => sender.buffered(),
+            StreamOutput::Socket(socket) => socket.buffered(),
+        }
     }
 }
 
 impl RetireBinding for HttpStream {
     fn retire(&self) {
         self.binding.close();
-        self.sender.close();
+        match &self.output {
+            StreamOutput::Sse(sender) => sender.close(),
+            StreamOutput::Socket(socket) => socket.close(),
+        }
     }
 }
 
@@ -75,7 +106,7 @@ impl EventSink for SseSink {
     }
 }
 
-fn delivery_error(error: sse::DeliveryError) -> DeliveryError {
+pub(super) fn delivery_error(error: sse::DeliveryError) -> DeliveryError {
     match error {
         sse::DeliveryError::Closed => DeliveryError::Closed,
         sse::DeliveryError::Full => DeliveryError::Full,
@@ -247,37 +278,66 @@ async fn streamed(
         .reserve_stream(&opening.family_id)
         .map_err(|_| refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded"))?;
     let (sender, receiver) = sse::channel();
+    let database = event_database(state, &opening, &parts.headers)?;
     // Queued before the binding exists, so no application push precedes it.
     sender
-        .try_send(hello(&subscription_id, &opening.generation))
+        .try_send(hello(
+            &subscription_id,
+            &opening.generation,
+            database.as_deref(),
+        ))
         .map_err(|_| refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal"))?;
-    let stream = bind_stream(state, &opening, &subscription_id, sender)?;
+    let stream = bind_stream(state, &opening, &subscription_id, &sender, database)?;
     Ok(event_response(
         state,
         opening,
         subscription_id,
         stream,
+        sender,
         receiver,
         reservation,
     ))
 }
 
-fn hello(subscription_id: &str, generation: &str) -> SseEvent {
-    SseEvent::json(
-        "hello",
-        &json!({
-            "durable": false,
-            "recovery": "current_state_refresh",
-            "subscription_id": subscription_id,
-            "opening_generation": generation,
-            "bridge_epoch": crate::bridge_epoch::current(),
-        }),
-    )
-    .expect("the hello frame is small and named")
+const EVENTS_V2_ACCEPT: &str = "text/event-stream; build-events=2";
+
+fn event_database(
+    state: &HttpState,
+    opening: &StreamOpening,
+    headers: &HeaderMap,
+) -> HttpResult<Option<String>> {
+    if !state.execution.offers_v2()
+        || headers
+            .get(axum::http::header::ACCEPT)
+            .and_then(|value| value.to_str().ok())
+            != Some(EVENTS_V2_ACCEPT)
+    {
+        return Ok(None);
+    }
+    let greeting = state
+        .execution
+        .greeting(&opening.session)
+        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+    Ok(greeting["journal_incarnation"].as_str().map(str::to_owned))
+}
+
+fn hello(subscription_id: &str, generation: &str, database: Option<&str>) -> SseEvent {
+    let mut greeting = json!({
+        "durable": false,
+        "recovery": "current_state_refresh",
+        "subscription_id": subscription_id,
+        "opening_generation": generation,
+        "bridge_epoch": crate::bridge_epoch::current(),
+    });
+    if let Some(database) = database {
+        greeting["database_id"] = json!(database);
+        greeting["changed_data"] = json!(true);
+    }
+    SseEvent::json("hello", &greeting).expect("the hello frame is small and named")
 }
 
 /// Why a GET could not install its binding.
-enum BindRefusal {
+pub(super) enum BindRefusal {
     Slot(StreamError),
     Session(SessionError),
 }
@@ -293,20 +353,28 @@ fn bind_stream(
     state: &HttpState,
     opening: &StreamOpening,
     subscription_id: &str,
-    sender: SseSender,
+    sender: &SseSender,
+    database: Option<String>,
 ) -> HttpResult<HttpStream> {
     let sessions = state.execution.sessions();
     let bound = opening.streams.bind(subscription_id, |predecessor| {
+        let socket = database
+            .map(|database| super::event_socket::EventSocket::sse(sender.clone(), database));
+        let sink: Arc<dyn EventSink> = match &socket {
+            Some(socket) => socket.clone(),
+            None => Arc::new(SseSink(sender.clone())),
+        };
         sessions
             .replace_events(
                 &opening.session,
                 StreamClass::Application,
                 predecessor.map(|stream| &stream.binding),
-                Arc::new(SseSink(sender.clone())),
+                sink,
             )
             .map(|binding| HttpStream {
                 binding,
-                sender: sender.clone(),
+                output: socket
+                    .map_or_else(|| StreamOutput::Sse(sender.clone()), StreamOutput::Socket),
             })
             .map_err(BindRefusal::Session)
     });
@@ -322,6 +390,7 @@ fn event_response(
     opening: StreamOpening,
     subscription_id: String,
     stream: HttpStream,
+    sender: SseSender,
     receiver: SseReceiver,
     reservation: crate::http::limits::BufferReservation,
 ) -> Response {
@@ -335,6 +404,7 @@ fn event_response(
         deadline.clone(),
         opening.session.opening().clone(),
     )));
+    super::observe_output(state, &opening.output);
     let timing = opening.output.stream_timing();
     let streams = opening.streams.clone();
     let session = opening.session.clone();
@@ -349,7 +419,7 @@ fn event_response(
         }
     });
     let body = sse_stream::application_body(
-        stream.sender,
+        sender,
         receiver,
         Arc::new(reservation),
         check,
@@ -409,7 +479,7 @@ pub(super) fn resource_events(
     }
 }
 
-fn subscription_header(headers: &HeaderMap) -> HttpResult<Option<&str>> {
+pub(super) fn subscription_header(headers: &HeaderMap) -> HttpResult<Option<&str>> {
     match exact_header(headers, "X-Build-Subscription") {
         Ok(None) => Ok(None),
         Ok(Some(handle)) if !handle.is_empty() && handle.len() <= 128 => Ok(Some(handle)),
@@ -417,7 +487,7 @@ fn subscription_header(headers: &HeaderMap) -> HttpResult<Option<&str>> {
     }
 }
 
-fn stream_refusal(error: StreamError) -> Box<Response> {
+pub(super) fn stream_refusal(error: StreamError) -> Box<Response> {
     let code = match error {
         StreamError::Required => "stream_required",
         StreamError::Replaced | StreamError::Consumed => "stream_replaced",

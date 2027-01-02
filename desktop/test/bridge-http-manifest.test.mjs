@@ -39,6 +39,7 @@ const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const expectedHash =
   "a73cf3badfcb4197d8bb9f0afa67e308f741feb5805d3e66e57f3908b5cbfe2c";
 const v2TaskOperations = ["v2.tasks.list", "v2.tasks.detail", "v2.tasks.timeline", "v2.tasks.comments"];
+const bridgeV2Operations = [...v2TaskOperations, "v2.threads.messages", "v2.agents.status"];
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -61,6 +62,7 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   assert.equal(provenance.sourceTask, 950);
   assert.equal(provenance.sourceCommit, "52ddfd2c81caefe040cded3139bd41caa143363b");
   assert.deepEqual(provenance.v2Operations, v2TaskOperations);
+  assert.deepEqual(provenance.bridgeV2Operations, bridgeV2Operations);
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -336,7 +338,7 @@ test("the v2 task list adds an opt-in operation with bound project and query fie
   assert.equal(route.method, "GET");
   assert.equal(route.body, undefined);
   assert.equal(route.v2, true);
-  assert.equal(manifest().operations.length + v2TaskOperations.length, 236);
+  assert.equal(manifest().operations.length + bridgeV2Operations.length, 238);
   assert.throws(() => buildRoute(manifest(), "v2.tasks.list", {
     project: "project", query: [["target", "https://other.example/"]],
   }), { code: "invalid_params" });

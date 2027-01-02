@@ -4,6 +4,7 @@ mod classes;
 use super::StoreError;
 use crate::secrets::clock::SecretReadClock;
 pub(crate) use classes::ReadClass;
+use parking_lot::Mutex as WriterMutex;
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -28,7 +29,7 @@ struct Pool {
     // Fields drop in declaration order: close every idle reader before the
     // final writable connection, so SQLite can checkpoint and remove its WAL.
     // This is ownership only; read paths never acquire the writer mutex.
-    _writer_lifetime: Arc<Mutex<Connection>>,
+    _writer_lifetime: Arc<WriterMutex<Connection>>,
     #[cfg(test)]
     initialization: ReadPoolInitialization,
 }
@@ -71,7 +72,7 @@ fn open_read_connection(path: &Path) -> Result<Connection, StoreError> {
 impl ReadPool {
     pub(super) fn open(
         path: &Path,
-        writer: Arc<Mutex<Connection>>,
+        writer: Arc<WriterMutex<Connection>>,
         retries: Arc<super::secrets::SecretReadRetries>,
         secret_clock: Arc<SecretReadClock>,
     ) -> Result<Self, StoreError> {
@@ -114,7 +115,7 @@ impl ReadPool {
     fn from_connections(
         path: &Path,
         available: Vec<Connection>,
-        writer: Arc<Mutex<Connection>>,
+        writer: Arc<WriterMutex<Connection>>,
     ) -> Self {
         Self {
             inner: Arc::new(Pool {

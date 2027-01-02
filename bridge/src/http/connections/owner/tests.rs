@@ -37,6 +37,25 @@ pub(super) fn manual(root: &Path) -> (Connections, Offer) {
     (Connections::load(root).unwrap(), offer)
 }
 
+fn issued(root: &Path, offer: &Offer) -> Profile {
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = directory(root, offer, &id).join("current");
+    Profile {
+        id,
+        label: "Tailscale".into(),
+        bind: offer.bind,
+        tls_cert: path.join("cert.pem"),
+        tls_key: path.join("key.pem"),
+        ca: None,
+    }
+}
+
+fn assert_original_files(profile: &Profile) {
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    assert_eq!(read(&profile.tls_cert), "manual certificate");
+    assert_eq!(read(&profile.tls_key), "manual key");
+}
+
 #[test]
 fn switch_to_renewal_preserves_the_route_profile_and_original_files() {
     let tmp = crate::test_support::private_tempdir();
@@ -47,19 +66,7 @@ fn switch_to_renewal_preserves_the_route_profile_and_original_files() {
     let target = target(root, &state, &offer).unwrap();
     assert_eq!(target.renew_id(&state), Some(route.id.as_str()));
     assert_eq!(snapshot(root, &state)["addresses"][0]["managed"], false);
-    let id = uuid::Uuid::new_v4().to_string();
-    let path = directory(root, &offer, &id).join("current");
-    target.install(
-        &mut state,
-        Profile {
-            id,
-            label: "Tailscale".into(),
-            bind: offer.bind,
-            tls_cert: path.join("cert.pem"),
-            tls_key: path.join("key.pem"),
-            ca: None,
-        },
-    );
+    target.install(&mut state, issued(root, &offer));
     state.commit(root).unwrap();
     let fresh = Connections::load(root).unwrap();
     assert_eq!(fresh.revision, state.revision + 1);
@@ -76,14 +83,7 @@ fn switch_to_renewal_preserves_the_route_profile_and_original_files() {
     assert_eq!(snapshot(root, &fresh)["addresses"][0]["managed"], true);
     assert!(super::target(root, &fresh, &offer).is_none());
     assert!(current(root, state.revision).is_err());
-    assert_eq!(
-        std::fs::read_to_string(profile.tls_cert).unwrap(),
-        "manual certificate"
-    );
-    assert_eq!(
-        std::fs::read_to_string(profile.tls_key).unwrap(),
-        "manual key"
-    );
+    assert_original_files(&profile);
 }
 
 #[test]

@@ -44,3 +44,10 @@ it("opens a watched task with known unread at the first unread entry even before
   expect(visit.first()).toBe(false);
   expect(visit.boundary()).toBe("11");
 });
+
+it("keeps the description visible if a first visit has a count but no eligible unread entry", () => {
+  const visit = createTaskTimelineVisit();
+  visit.take(view([comment(11, "user")], 10, { read_through: null, unread_count: 1 }));
+  expect(visit.first()).toBe(true);
+  expect(visit.boundary()).toBeNull();
+});

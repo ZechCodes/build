@@ -592,7 +592,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["0294ba7e", "2812cdbd", "f9405ee6", "713b4136", "3649ff64", "1fccf350", "e39401c1", "b1fd363f"],
+  "core/agentRail.js": ["720a7a56", "4ba17e03", "961d4004", "7e0ec412", "f830bbe6", "743c3a70", "4a8ca99b", "efb6cf9c"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -629,7 +629,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["bb526603", "08d99dc3", "f658e500", "6e77708f", "5da4df73", "fdc0735a", "0677da45", "14aa53f5"],
+  "core/cacheSync.js": ["a23b2090", "74a8bb97", "31e307ab", "1183c298", "1b78e82a", "bf3e0cb6", "7e3a586f", "2067dddc"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -979,7 +979,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["2f4afeab", "159dd05a", "6e6322f9", "3ae2fe5b", "b1fd3988", "d89eb264", "7ebc263e", "90dff6a4"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
-  "core/threadSync.js": ["c0392ff7", "2a000f3b", "d7d5295d", "eac077f4", "b2e7e97d", "0b596387", "28248053", "0eab9fa8"],
+  "core/threadSync.js": ["e1d6a46a", "1f4c6abd", "38a9d5c8", "5d66ffc3", "c0967935", "bad50fde", "17416276", "499143a5"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.

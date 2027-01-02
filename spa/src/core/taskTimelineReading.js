@@ -15,7 +15,8 @@ function needsEarlierRows({ task, rows, partial, head }, floor) {
 
 function openingSnapshot({ task, rows, head }) {
   return {
-    first: !task.read_through && !(task.watched && task.unread_count > 0),
+    first: !task.read_through,
+    expectsUnread: task.watched && task.unread_count > 0,
     floor: keyOf(floorOf(task, rows)),
     ceiling: rows.reduce((mark, row) => latestTaskMark(mark, row.key), head),
     counters: { watched: task.watched, unread_count: task.unread_count },
@@ -54,7 +55,9 @@ export function createTaskTimelineVisit() {
         if (key > newest) newest = key;
       }
     },
-    first: () => opening?.first ?? false,
+    // A digest can arrive ahead of its rows. On a first visit only a
+    // real boundary, or pending history to find it, overrides the body.
+    first: () => Boolean(opening?.first && (!opening.expectsUnread || boundary === null)),
     boundary: () => boundary ?? null,
     pending: () => Boolean(opening && boundary === undefined),
     count: () => count,

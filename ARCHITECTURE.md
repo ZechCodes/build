@@ -11363,7 +11363,12 @@ Words written beside a staged secret are never sent without it.
   asks `thread.page` for the oldest items after the cache's `deliveredSequence`.
   A cold chat with unread messages starts after the greater of the read and
   watch cursors, including zero. Without a known boundary it gets the latest
-  page. The forward request omits `newest` regardless of activity projection.
+  page. If another device has read more than a page beyond the local window,
+  sync starts a replacement window at that read boundary and keeps provisional
+  sends, user marks and retention limits. Smaller gaps append to the held rows.
+  A confirmed zero count allows one newest page, replacing the window only
+  across an actual gap. Unknown counts and unfinished walks keep paging forward.
+  Forward requests omit `newest` regardless of activity projection.
   Each page commits to the cache before the next request. A partial page only
   advances coverage through the last creation it proves. The final page also
   covers the snapshot counter. Neither a later edit nor a repair can skip
@@ -11695,7 +11700,8 @@ them into new code; each is a candidate to bring under the rule.
 Agent and project chats, task chats and task timelines share a visit's
 opening position (`spa/src/core/openingPosition.js`). The first paint places
 Unread below the visible header and activity panel, leaving 12 pixels of
-context in chat when the scroll range permits. A read chat opens at the end.
+context in chat. A short last reply gets enough scroll range to land there
+on opening or an explicit jump. A read chat opens at the end.
 A cached window missing its read boundary shows its start without a guessed
 line. Once history reaches the boundary the view lands there unless the
 reader took over. The read cursor can be a number or a device journal decimal

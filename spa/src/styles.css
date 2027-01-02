@@ -2401,10 +2401,11 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-divider::before, .chat-divider::after { content:""; flex:1; height:1px; background:var(--line); }
 .chat-divider-unread { color:var(--accent); font-weight:650; }
 .chat-divider-unread::before { background:currentColor; opacity:.55; }
+.chat-divider-unread::after { display:none; }
 /* The scroll range belongs to the divider. As more replies fill that
    space the end grows naturally, with no padding left after the last one. */
 :is(.chat-divider-unread, .task-chat-unread) { position:relative; }
-:is(.chat-divider-unread, .task-chat-unread)::after {
+:is(.chat-divider-unread, .task-chat-unread) > span::after {
   content:""; display:block; position:absolute; top:0; left:0; width:1px;
   height:var(--unread-range, 0px); background:none; pointer-events:none;
 }

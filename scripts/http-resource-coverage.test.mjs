@@ -498,7 +498,7 @@ const stagedConsumerExclusions = {};
 // #965: Only module loading can retry. Callers still dispatch the same
 // RPC methods and payloads once the module arrives.
 const sourceFingerprintParts = {
-  "core/spacesSync.js": ["67e6ed43", "aa810722", "3735f78b", "91708099", "b4a34ab9", "3c0c8000", "887e1a02", "b51f50af"],
+  "core/spacesSync.js": ["3bf95eaa", "bf68b645", "f3b3e4da", "d663ff88", "e578b4a8", "274c217a", "c9d02d2d", "bfcf73f5"],
   "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
   "core/spaces.js": ["ec63170c", "5447fffb", "5feb0941", "4254aad2", "53ba6f59", "915eb8fc", "286db2da", "106a2c03"],
   "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],

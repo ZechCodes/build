@@ -108,7 +108,20 @@ async function reconcile(session, bridges, doc, revision) {
   if (!doc.deletedIds.length) return;
   const results = await Promise.allSettled(bridges.map(bridge => repair(bridge, doc.deletedIds)));
   session.check();
-  const done = new Set(bridges.filter((_, i) => results[i].value === true).map(b => b.device));
+  if (spaceState().revision !== revision) return;
+  // An absent bridge still prevents legacy wording, but its greeting owns
+  // the next repair attempt. Only failed calls warrant a periodic retry.
+  const done = new Set();
+  const failed = new Set();
+  bridges.forEach(({ device }, i) => {
+    if (results[i].value === true) done.add(device);
+    else failed.add(device);
+  });
+  spaceState().failedRepairs = failed;
+  for (const { deviceId } of liveContexts()) {
+    const adapter = bridgeAdapter(deviceId);
+    if (adapter && !adapter.capabilities.spaces?.v1) done.add(deviceId);
+  }
   if (done.size && App.devices.every(device => done.has(device.id))) completedRepairs(revision);
 }
 
@@ -120,7 +133,7 @@ function lock(session) {
 
 function idleRevision(state) {
   if (!state.known || state.locked) return undefined;
-  if (state.deletedIds.length && state.repaired !== state.revision) return undefined;
+  if (state.failedRepairs?.size && liveContexts().some(({ deviceId }) => state.failedRepairs.has(deviceId))) return undefined;
   return state.revision;
 }
 

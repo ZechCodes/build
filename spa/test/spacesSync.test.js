@@ -71,8 +71,17 @@ it("keeps names off the server, syncs a second bridge and repairs deleted assign
   await deleteSpace(saved.id, 1);
   expect(project.space_id).toBe("default");
   expect(readSpaces().openId).toBe("default");
-  harness.adapters.set("b", returning);
+  first.mockClear();
+  second.mockClear();
+  fetch.mockClear();
   await syncSpaces();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].headers["X-Build-Spaces-Revision"]).toBe("2");
+  expect(first).not.toHaveBeenCalled();
+  expect(second).not.toHaveBeenCalled();
+  expect(offline.space_id).toBe(saved.id);
+  harness.adapters.set("b", returning);
+  await harness.greet("b");
   expect(second).toHaveBeenCalledWith("project.set_space", { project_id: "proj-2", space_id: "default", if_space_id: saved.id });
 });
 
@@ -102,7 +111,7 @@ it("suppresses legacy wording on cold boot and until every deletion has been rec
   await deleteSpace(row.id, 1);
   expect(pushSpaceState().defaultOnly).toBe(false);
   bridge("b", { project_id: "proj-2", space_id: row.id });
-  await syncSpaces();
+  await harness.greet("b");
   expect(pushSpaceState().defaultOnly).toBe(true);
   harness.feed({ projects: [{ space_id: crypto.randomUUID() }] });
   expect(pushSpaceState().defaultOnly).toBe(false);
@@ -199,4 +208,48 @@ it("uses one small revision probe and no bridge calls on an idle tick", async ()
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][1].headers["X-Build-Spaces-Revision"]).toBe("1");
   expect(call).not.toHaveBeenCalled();
+});
+
+it("restores Default wording after deletion with a bridge that predates spaces", async () => {
+  const first = bridge("a", project);
+  const old = bridge("b", { project_id: "proj-2" });
+  harness.adapters.get("b").capabilities.spaces.v1 = false;
+  const row = await saveSpace({ name: "Private", icon: { kind: "default" } }, 0);
+  await deleteSpace(row.id, 1);
+  expect(pushSpaceState().defaultOnly).toBe(true);
+  first.mockClear();
+  await syncSpaces();
+  expect(first).not.toHaveBeenCalled();
+  expect(old).not.toHaveBeenCalled();
+});
+
+it("retries a failed live repair only while that bridge can answer", async () => {
+  const first = bridge("a", project);
+  const offline = { project_id: "proj-2" };
+  const second = bridge("b", offline);
+  const row = await saveSpace({ name: "Private", icon: { kind: "default" } }, 0);
+  offline.space_id = row.id;
+  const previous = second.getMockImplementation();
+  second.mockImplementation((method, params) => {
+    if (method === "project.list") throw new Error("busy");
+    return previous(method, params);
+  });
+  await deleteSpace(row.id, 1);
+  expect(pushSpaceState().defaultOnly).toBe(false);
+  second.mockClear();
+  await syncSpaces();
+  expect(second).toHaveBeenCalledWith("project.list", {});
+  const returning = harness.adapters.get("b");
+  harness.adapters.delete("b");
+  first.mockClear();
+  await syncSpaces();
+  expect(first).not.toHaveBeenCalled();
+  second.mockImplementation(previous);
+  harness.adapters.set("b", returning);
+  await harness.greet("b");
+  expect(offline.space_id).toBe("default");
+  expect(pushSpaceState().defaultOnly).toBe(true);
+  second.mockClear();
+  await syncSpaces();
+  expect(second).not.toHaveBeenCalled();
 });

@@ -3804,9 +3804,11 @@ space is a display filter. It grants no new project access.
   the browser's last selection only at first open. `spacesSync.js` refreshes
   on boot, greeting, return and visible periodic checks. Idle checks send
   `X-Build-Spaces-Revision`. An unchanged reply omits ciphertext and costs
-  no bridge key read. Greetings, edits and unresolved repairs can request
-  the full record. A storage event
-  adopts newer settings without following another window's selection.
+  no bridge key read. Greetings and edits fetch the full record. Only a
+  failed repair on a still-connected bridge triggers a periodic repair retry.
+  Offline bridges wait for their next greeting. Bridges without `spaces.v1`
+  need no repair. A storage event adopts newer settings without following
+  another window's selection.
   The encrypted document carries deleted IDs. After a successful save and on
   reconnect, conditional moves to Default compare `if_space_id` to avoid
   overwriting a subsequent choice.

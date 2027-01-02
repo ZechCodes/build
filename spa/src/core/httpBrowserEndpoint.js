@@ -2,6 +2,7 @@ import { advertisesDynamicModels } from "./dynamicModelCatalog.js";
 
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
 import { boundedJson, httpRequest, jsonHeaders } from "./httpFetch.js";
+import { APPLICATION_PROTOCOL, openApplicationSocket } from "./httpApplicationSocket.js";
 import { createStreamWatch, readTransientEvents } from "./httpSse.js";
 import { openTerminalWebSocket } from "./terminalWebSocket.js";
 import { createBrowserVoiceAccess } from "./voiceAgent/browserAccess.js";
@@ -106,7 +107,7 @@ export function createBrowserHttpEndpoint({
       timeoutMs: 12000, maxBytes: LIFECYCLE_BYTES, extra: {}, requestMaxBytes: REQUEST_BYTES, read: readResponse, ...options,
     };
     check();
-    if (!path.startsWith("/v1/") || /[?#]/.test(path)) throw httpFailure("protocol");
+    if (!bridgeRequestPath(path, origin)) throw httpFailure("protocol");
     const encoded = body === undefined ? undefined : JSON.stringify(body);
     if (encoded && new TextEncoder().encode(encoded).byteLength > requestMaxBytes) throw httpFailure("protocol");
     return httpRequest(async (requestSignal) => {
@@ -191,7 +192,7 @@ export function createBrowserHttpEndpoint({
     }
   };
 
-  const subscribe = async (heldOpening, consume) => {
+  const subscribeSse = async (heldOpening, consume) => {
     check();
     if (stream || !sameOpening(heldOpening, opening)) throw httpFailure("protocol");
     const binding = await json("/v1/subscriptions", "POST", { kind: "application" }, {
@@ -233,6 +234,50 @@ export function createBrowserHttpEndpoint({
       watch.watchWake();
       return stream;
     } catch (error) { stop(); throw error; }
+  };
+
+  const requestV2 = (heldOpening, path, method = "GET", body, options = {}) => {
+    check();
+    if (!sameOpening(heldOpening, opening) || !path.startsWith("/v2/")) throw httpFailure("protocol");
+    const extra = { "X-Build-Session": opening.session_id };
+    if (options.binding) extra["X-Build-Subscription"] = options.binding;
+    if (options.createOnly) extra["If-None-Match"] = "*";
+    return json(path, method, body, { ...options, extra, maxBytes: RESPONSE_BYTES, read: readV2Response });
+  };
+
+  const subscribe = (heldOpening, consume) => {
+    const offer = heldOpening?.transport?.application_events;
+    const url = applicationSocketUrl(origin, callerOrigin);
+    if (offer?.version !== 2 || offer.protocol !== APPLICATION_PROTOCOL || !url) return subscribeSse(heldOpening, consume);
+    return subscribeSocket(heldOpening, consume, url, offer.changed_data === true);
+  };
+
+  const subscribeSocket = async (heldOpening, consume, url, changedData) => {
+    check();
+    if (stream || !sameOpening(heldOpening, opening)) throw httpFailure("protocol");
+    const issue = () => requestV2(opening, "/v2/event-tickets", "POST",
+      changedData ? { changed_data: true } : {}, { timeoutMs: OPEN_TIMEOUT_MS });
+    const { ticket } = await issue();
+    if (typeof ticket !== "string" || !terminalTicket.test(ticket)) throw httpFailure("protocol");
+    try {
+      stream = await httpRequest((signal) => openApplicationSocket({
+        url, ticket, createWebSocket, signal, current: active,
+        accept: (data) => consume({ event: applicationEventKind(data), data }),
+        lost: (error) => lose(atStage(error, "stream")),
+        onHello: (frame) => consume({ event: "hello", data: {
+          durable: false, recovery: "current_state_refresh", opening_generation: opening.opening_generation,
+          bridge_epoch: opening.greeting.bridge_epoch, database_id: frame.database_id,
+        } }),
+      }), { signal: lifetime.signal, timeoutMs: OPEN_TIMEOUT_MS, isCurrent: active });
+    } catch (error) {
+      if (error.code !== "upgrade_unavailable") throw error;
+      // Browser upgrades hide the HTTP response. Use a fresh authenticated
+      // ticket request to rule out permission loss or an installed binding
+      // whose hello never reached us before selecting SSE on this Opening.
+      await issue();
+      return subscribeSse(heldOpening, consume);
+    }
+    return stream;
   };
 
   // The caller verifies the answer. A 401 fails that read alone; the opening's
@@ -296,9 +341,37 @@ export function createBrowserHttpEndpoint({
       if (route.dynamicModels) extra.Accept = dynamicModelAccept(opening, route);
       return json(route.path, route.method, route.body, { ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES });
     },
-    subscribe, openTerminal, fetchAsset, close,
+    subscribe, requestV2, openTerminal, fetchAsset, close,
     openVoice: voice.open, voiceCurrent: voice.current,
   };
+}
+
+const applicationEventKind = (data) => ["changed", "operation"].includes(data?.type) ? "v2-event" : "event";
+
+function bridgeRequestPath(path, origin) {
+  if (path.startsWith("/v1/")) return !/[?#]/u.test(path);
+  if (!path.startsWith("/v2/") || /[#\\]/u.test(path)) return false;
+  const url = new URL(path, origin);
+  return url.origin === origin && url.pathname.startsWith("/v2/");
+}
+
+function applicationSocketUrl(origin, callerOrigin) {
+  try {
+    const caller = new URL(canonicalBridgeOrigin(callerOrigin));
+    const url = new URL("/v2/events", origin);
+    if (caller.hostname === url.hostname) return null;
+    url.protocol = "wss:";
+    return url.href;
+  } catch { return null; }
+}
+
+async function readV2Response(response, maxBytes) {
+  if (response.status === 204) return null;
+  const body = await boundedJson(response, maxBytes);
+  if (response.ok) return body;
+  throw Object.assign(httpFailure(body?.code ?? body?.error_code ?? "protocol"), {
+    httpStatus: response.status, retryable: body?.retryable === true, bridgeRefusal: true,
+  });
 }
 
 const transientRenewalCodes = new Set(["timeout", "network", "busy", "overloaded", "unavailable"]);

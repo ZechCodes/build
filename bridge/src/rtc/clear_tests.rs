@@ -410,7 +410,7 @@ fn a_terminal_budget_counts_the_whole_clear_frame() {
 #[cfg(test)]
 pub(crate) async fn application_event_rtc_watch(intake: Arc<FrameIntake>, project: &str) {
     let bus = intake.execution().event_bus().unwrap();
-    let (page, key) = page_with(intake);
+    let (page, key) = page_with(&intake);
     let mut app = page.ride(ChannelRole::App);
     app.reader.opened().unwrap();
     let mut codec = app

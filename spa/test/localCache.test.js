@@ -752,6 +752,45 @@ it("batches dense sync keys in the same transaction, preserving holes, order and
   } finally { get.mockRestore(); }
 });
 
+it.each(["sync-task-revision", "tracker-task"])("batches %s over a few unrequested keys", async (kind) => {
+  const rows = Array.from({ length: 40 }, (_, index) => (
+    { deviceId: "d", entityId: "project", kind, sub: String(index + 100) }
+  ));
+  await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, index) => index));
+  const wanted = rows.filter((_, index) => index !== 20).reverse();
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  try {
+    const records = await cache.readCanonicalCachedMany(wanted);
+    expect(records.map((record) => record.value)).toEqual(wanted.map(({ sub }) => Number(sub) - 100));
+    expect(get).not.toHaveBeenCalled();
+    expect(getAll).toHaveBeenCalledTimes(1);
+  } finally {
+    get.mockRestore();
+    getAll.mockRestore();
+  }
+});
+
+it.each(["sync-task-revision", "tracker-task"])("keeps dense %s chunks batched on either side of a wide gap", async (kind) => {
+  const gap = kind === "sync-task-revision" ? 280 : 30;
+  const rows = Array.from({ length: 40 + gap }, (_, index) => (
+    { deviceId: "d", entityId: "project", kind, sub: String(index + 100) }
+  ));
+  await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, index) => index));
+  const wanted = [...rows.slice(0, 20), ...rows.slice(20 + gap)];
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  try {
+    const records = await cache.readCanonicalCachedMany(wanted);
+    expect(records.map((record) => record.value)).toEqual(wanted.map(({ sub }) => Number(sub) - 100));
+    expect(get).not.toHaveBeenCalled();
+    expect(getAll).toHaveBeenCalledTimes(2);
+  } finally {
+    get.mockRestore();
+    getAll.mockRestore();
+  }
+});
+
 it("does not fetch unrequested task bodies in a sparse project range", async () => {
   const rows = Array.from({ length: 70 }, (_, i) => ({ deviceId: "d", entityId: "project", kind: "tracker-task", sub: String(i + 100) }));
   await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, i) => i));

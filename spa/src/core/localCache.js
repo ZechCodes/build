@@ -167,6 +167,8 @@ const batchKinds = new Set([
   "sync-device-record", "sync-task-revision", "tracker-summary", "tracker-summary-identity", "tracker-task", "tracker-task-reads",
 ]);
 const MIN_BATCH = 12;
+// Revision stamps are compact. Full task records can hold large timelines.
+const rangeSurplus = new Map([["sync-task-revision", 256], ["tracker-task", 4]]);
 
 function readBatchedKeys(store, keys, records, complete) {
   let left = keys.length;
@@ -192,23 +194,38 @@ function readBatchedKeys(store, keys, records, complete) {
 }
 
 function readSiblings(store, group, single, land) {
-  const individually = () => group.forEach((index, key) => single(key, index));
-  if (group.size < MIN_BATCH) return individually();
+  if (group.size < MIN_BATCH) return group.forEach((index, key) => single(key, index));
   const sorted = [...group.keys()].sort();
-  const range = IDBKeyRange.bound(sorted[0], sorted.at(-1));
-  const details = partsOfKey(sorted[0])[2] === "tracker-task";
-  // Avoid cloning unrelated bodies in a sparse range. In particular, a
-  // watched task set may cover only a few of the project's cached details.
-  const keys = store.getAllKeys(range, group.size + 1);
-  keys.onsuccess = () => {
-    const found = keys.result;
-    if (found.length > group.size || (details && found.some((key) => !group.has(key)))) return individually();
-    const values = store.getAll(range, group.size);
-    values.onsuccess = () => {
-      const positions = new Map(found.map((key, index) => [key, index]));
-      group.forEach((index, key) => land(index, positions.has(key) ? values.result[positions.get(key)] : undefined));
+  const surplus = rangeSurplus.get(partsOfKey(sorted[0])[2]);
+
+  function readChunk(keys) {
+    const range = IDBKeyRange.bound(keys[0], keys.at(-1));
+    const limit = keys.length + (surplus ?? 0);
+    const scan = store.getAllKeys(range, limit + 1);
+    scan.onsuccess = () => {
+      const found = scan.result;
+      const tooMany = found.length > limit || (surplus !== undefined
+        && found.filter((key) => !group.has(key)).length > surplus);
+      if (tooMany) {
+        if (surplus === undefined || keys.length < MIN_BATCH) {
+          keys.forEach((key) => single(key, group.get(key)));
+          return;
+        }
+        // Keep dense parts batched even when a gap makes the whole range wide.
+        const middle = Math.floor(keys.length / 2);
+        readChunk(keys.slice(0, middle));
+        readChunk(keys.slice(middle));
+        return;
+      }
+      const values = store.getAll(range, limit);
+      values.onsuccess = () => {
+        const byKey = new Map(found.map((key, index) => [key, values.result[index]]));
+        keys.forEach((key) => land(group.get(key), byKey.get(key)));
+      };
     };
-  };
+  }
+
+  readChunk(sorted);
 }
 
 /** Read many records in one transaction — a view's first paint asks for

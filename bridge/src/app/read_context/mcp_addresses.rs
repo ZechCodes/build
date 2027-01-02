@@ -217,12 +217,11 @@ impl McpAddresses {
 
     pub(super) fn thread_target(&self, thread: &str) -> Option<IssuedCodingAddress> {
         let mut matches = self.owners.iter().flat_map(|(owner, record)| {
-            let mut agents = record
+            record
                 .agents
                 .iter()
-                .filter(|agent| agent.id == agent.binding && agent.thread_id == thread);
-            let agent = agents.next()?;
-            Some((owner, agent))
+                .filter(|agent| agent.id == agent.binding && agent.thread_id == thread)
+                .map(move |agent| (owner, agent))
         });
         let (owner, agent) = matches.next()?;
         if matches.next().is_some() || self.agent_owner(&agent.id)? != owner {

@@ -428,3 +428,81 @@ async fn retained_thread_reads_publish_the_same_boundary_on_catch_up_and_activit
             .all(|item| item["data"]["sequence"].as_u64().unwrap() >= 6));
     }
 }
+
+#[tokio::test]
+async fn v2_thread_changed_since_catches_an_older_edit_and_recovers_with_a_fresh_tail() {
+    use crate::api::v2::{
+        threads::{ListMessages, Selection},
+        Error,
+    };
+    use crate::app::conversations::sql_read::v2::page;
+    use crate::thread::ThreadItem;
+
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let mut record = stored_read_run(&mut state, "run-v2-messages", 2);
+    let store = state.store.as_ref().unwrap();
+    let agent = record.agents[0].id.clone();
+    let thread = record.agents[0].thread.id.clone();
+    let mut reader = store.read_pool().acquire().await;
+    let mut request = ListMessages {
+        thread,
+        selection: Selection::Tail,
+        limit: 1,
+    };
+    let tail = reader
+        .read(|read| page(read, &request, &agent, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(tail["items"][0]["body"], "follow-up");
+    let committed = tail["change_cursor"].as_str().unwrap().to_owned();
+
+    let conversation = &mut record.agents[0].thread;
+    let edit_sequence = conversation.last_sequence() + 1;
+    let ThreadItem::Message(message) = &mut conversation.items[0] else {
+        panic!("first row is a message")
+    };
+    message.seen_at = Some("2026-10-19T20:03:00Z".into());
+    message.updated_sequence = edit_sequence;
+    conversation.advance_sequence_to(edit_sequence);
+    conversation.post_agent("new answer", None, "2026-10-19T20:04:00Z");
+    store.save_run(&record).unwrap();
+
+    request.selection = Selection::ChangedSince(committed.clone());
+    let first = reader
+        .read(|read| page(read, &request, &agent, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["items"][0]["position"], "1");
+    assert_eq!(first["items"][0]["seen_at"], "2026-10-19T20:03:00Z");
+    assert!(first["change_cursor"].is_null());
+    request.selection = Selection::Cursor(first["next_cursor"].as_str().unwrap().into());
+    let last = reader
+        .read(|read| page(read, &request, &agent, 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(last["items"][0]["body"], "new answer");
+    assert!(last["next_cursor"].is_null());
+    assert!(last["change_cursor"].is_string());
+
+    request.selection = Selection::ChangedSince(committed.clone());
+    assert!(matches!(
+        reader.read(|read| page(read, &request, &agent, 1)).unwrap(),
+        Err(Error::CursorExpired)
+    ));
+    request.selection = Selection::Tail;
+    let refreshed = reader
+        .read(|read| page(read, &request, &agent, 1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(refreshed["items"][0]["body"], "new answer");
+    assert_ne!(refreshed["change_cursor"], committed);
+    request.selection =
+        Selection::ChangedSince(refreshed["change_cursor"].as_str().unwrap().into());
+    let current = reader
+        .read(|read| page(read, &request, &agent, 1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(current["items"], json!([]));
+    assert_eq!(current["change_cursor"], refreshed["change_cursor"]);
+}

@@ -8,7 +8,9 @@ fn task_list_matches_literal_targets_and_decodes_once() {
     )
     .unwrap();
     assert_eq!(matched.operation.id, "v2.tasks.list");
-    let Input::ListTasks(input) = matched.input;
+    let Input::ListTasks(input) = matched.input else {
+        panic!("expected task list")
+    };
     assert_eq!(input.project, "Case%2F");
     assert_eq!(input.filters.status, ["done", "ready"]);
     assert_eq!(input.filters.label, ["c++"]);
@@ -49,7 +51,9 @@ fn task_list_declares_the_contract_and_normalizes_the_query() {
         "/v2/projects/p/tasks?label=Tools&label=tools&assignee=agent%3AA&number=42&sort=anchor",
     )
     .unwrap();
-    let Input::ListTasks(input) = matched.input;
+    let Input::ListTasks(input) = matched.input else {
+        panic!("expected task list")
+    };
     assert_eq!(input.filters.label, ["tools"]);
     assert_eq!(input.filters.number, [42]);
     assert_eq!(input.sort, tasks::Sort::Anchor);

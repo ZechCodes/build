@@ -1293,7 +1293,7 @@ fn opening_body(
     if state.execution.offers_v2() {
         operation_ids.extend(crate::api::v2::operations().map(|operation| operation.id));
         if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
-            capabilities.push(json!(crate::api::v2::TASK_LIST_CAPABILITY));
+            capabilities.extend(crate::api::v2::operations().map(|operation| json!(operation.id)));
         }
     }
     let mut transport = json!({

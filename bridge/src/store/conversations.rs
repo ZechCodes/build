@@ -1,5 +1,6 @@
 use crate::store::ReadTransaction;
 mod newest_activity;
+mod v2_messages;
 
 use super::schema::{
     THREAD_CONVERSATION_STRUCTURE_SQL, THREAD_RUN_LAST_CALL_SQL, THREAD_RUN_OLDEST_SQL,

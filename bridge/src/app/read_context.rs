@@ -540,7 +540,9 @@ impl ReadService {
         connection: Option<ReadConnection>,
     ) -> Result<Value, crate::api::v2::Error> {
         use crate::api::v2::{Error, Input};
-        let Input::ListTasks(list) = input;
+        let Input::ListTasks(list) = input else {
+            return Err(Error::Internal);
+        };
         let _lease = self
             .admission
             .as_ref()
@@ -567,6 +569,55 @@ impl ReadService {
             .validate_fence(&fence)
             .map_err(|_| Error::NotFound)?;
         serde_json::to_value(page).map_err(|_| Error::Internal)
+    }
+
+    pub(crate) fn v2_thread_messages(
+        &self,
+        list: &crate::api::v2::threads::ListMessages,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::Error;
+        let _lease = self
+            .admission
+            .as_ref()
+            .map(|gate| gate.try_enter_read().ok_or(Error::Busy))
+            .transpose()?;
+        let context = self.context.load_full().ok_or(Error::Unavailable)?;
+        if context.deleting_project {
+            return Err(Error::Unavailable);
+        }
+        let target = context
+            .addresses
+            .thread_target(&list.thread)
+            .ok_or(Error::NotFound)?;
+        let mut connection = connection.ok_or(Error::Unavailable)?;
+        let page = connection
+            .read(|read| {
+                let (owner, canonical) = read
+                    .load_agent_record(&target.conversation)
+                    .map_err(Error::store)?
+                    .ok_or(Error::NotFound)?;
+                if owner != target.canonical_owner
+                    || canonical.thread.id != target.thread_id
+                    || canonical.thread.generation_revision != target.generation
+                {
+                    return Err(Error::CursorExpired);
+                }
+                super::conversations::sql_read::v2::page(
+                    read,
+                    list,
+                    &target.conversation,
+                    target.generation,
+                )
+            })
+            .map_err(Error::store)??;
+        let current = self.context.load_full().ok_or(Error::Unavailable)?;
+        if current.deleting_project
+            || current.addresses.thread_target(&list.thread).as_ref() != Some(&target)
+        {
+            return Err(Error::CursorExpired);
+        }
+        Ok(page)
     }
 
     fn read(

@@ -29,7 +29,7 @@ no-skips check as CI. The end-to-end tests use a separate Compose project.
 
 ## Workers
 
-One Linux machine works with no configuration. Install Git, Bash, Python 3.10+,
+One Linux machine works with no configuration. Install Git, Bash, Python 3.11+,
 uv, Node 22.23.4 with npm, Rust 1.101.0 with rustfmt and Clippy, the native
 build dependencies, Chromium, Liberation Sans and Mono, fontconfig, bsdtar,
 jq, ShellCheck, Docker with Compose v2 and the GitHub CLI. Configure `gh`
@@ -54,6 +54,7 @@ starts the web suite locally while the other Linux worker runs Rust and Docker.
   "macos": {"ssh": "mac-worker"},
   "parallel": 6,
   "spa_workers": 8,
+  "rust_test_threads": 8,
   "timeout": 5400
 }
 ```
@@ -68,7 +69,12 @@ starts the web suite locally while the other Linux worker runs Rust and Docker.
   object, accepts `path` to prepend to PATH and `scratch` for an existing
   directory with room for fresh checkouts. Use absolute paths.
 - The numbers shown are defaults. `parallel` limits simultaneous tiers across
-  hosts. `spa_workers` sets Vitest workers. `timeout` is the per-tier deadline
+  hosts. `spa_workers` sets Vitest workers. `rust_test_threads` sets
+  `RUST_TEST_THREADS` for each Rust tier, including the SPA's Cargo-backed
+  tests, with or without a heavy-build policy. Use a positive integer. Each
+  worker caps it at its available CPU count. This limits test concurrency
+  per Rust test binary. It leaves Cargo compilation jobs unchanged.
+  `timeout` is the per-tier deadline
   in seconds, including checkout and any wait for the heavy-build lock.
   Existing test timeouts stay in force. Policy hosts serialize heavy commands
   and control Cargo jobs.
@@ -94,8 +100,9 @@ information for dev and test. The heavy-build policy selects its target with
 The runner leaves existing cache contents intact. To reclaim artifacts from
 older random checkout paths, wait until all runs on that machine have stopped
 and clear only the affected tier's target directory. Its next build will also
-rebuild dependencies. If a hard stop leaves a scratch directory behind, check
-that the tier is idle before removing the abandoned directory named in the log.
+rebuild dependencies. After a hard stop, the next run acquires the tier lock,
+removes any leftover scratch checkout and starts clean. The dependency cache
+survives this cleanup.
 
 ## Failures and retries
 

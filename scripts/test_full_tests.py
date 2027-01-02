@@ -36,6 +36,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("npx vitest run", [s["run"] for s in plan["spa"]["steps"]])
         self.assertIn("cargo test --all --no-fail-fast", [s["run"] for s in plan["bridge"]["steps"]])
         self.assertEqual(plan["desktop"]["steps"], plan["desktop-macos"]["steps"])
+        self.assertEqual({tier for tier, job in plan.items() if "rust" in job},
+                         {"bridge", "bridge-macos", "bridge-http-runtime", "interop", "transport", "spa"})
         scripts = [s["run"] for s in plan["scripts"]["steps"]]
         self.assertIn(".github/test-changed-tiers.sh", scripts)
         self.assertIn("python3 .github/test-transport-workflow.py", scripts)
@@ -234,6 +236,7 @@ sh -c "$1" >/dev/null
         self.change_job("bridge", f"""
 test ! -e leftover
 touch leftover
+echo "$RUST_TEST_THREADS" >> "{self.root}/threads"
 echo "$PWD $CARGO_TARGET_DIR $CARGO_INCREMENTAL $CARGO_PROFILE_DEV_DEBUG $CARGO_PROFILE_TEST_DEBUG" >> "{self.root}/paths"
 """, rust=True)
         self.config.write_text(json.dumps({"local": {"scratch": str(self.root), "min_free_gib": 1}}))
@@ -241,23 +244,49 @@ echo "$PWD $CARGO_TARGET_DIR $CARGO_INCREMENTAL $CARGO_PROFILE_DEV_DEBUG $CARGO_
         self.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "next")
         self.sha = self.git("rev-parse", "HEAD")
         self.invoke("--no-publish", ok=True)
+        self.assertEqual((self.root / "threads").read_text().splitlines(),
+                         [str(min(8, len(os.sched_getaffinity(0))))] * 2)
         first, second = (self.root / "paths").read_text().splitlines()
         self.assertEqual(first, second)
         self.assertTrue(first.endswith(f" {expected_target} 0 line-tables-only line-tables-only"), first)
         self.assertFalse(Path(first.split()[0]).exists())
 
+    def test_ssh_spa_cargo_uses_worker_thread_limit(self):
+        self.fake_ssh()
+        self.fake("cargo", f'echo "$RUST_TEST_THREADS" >> "{self.root}/threads"')
+        self.change_job("spa", "cargo test --no-run", rust=True)
+        remote = {"ssh": "fixture", "source": str(self.repo), "tiers": ["spa"],
+                  "scratch": str(self.root), "min_free_gib": 1}
+        cpus = len(os.sched_getaffinity(0))
+        for limit in (2, cpus + 3):
+            self.config.write_text(json.dumps({"remote": [remote], "rust_test_threads": limit}))
+            self.invoke("--no-publish", ok=True)
+        self.assertEqual((self.root / "threads").read_text().splitlines(), [str(min(2, cpus)), str(cpus)])
+
+    def test_invalid_rust_threads_fail_before_work(self):
+        for value in (True, 0, -1, "2"):
+            self.config.write_text(json.dumps({"rust_test_threads": value}))
+            self.assertIn("positive integer", self.invoke().stderr)
+        self.assertFalse((self.root / "ran").exists())
+
     def test_stable_checkout_is_exclusive(self):
-        self.change_job("bridge", "exit 0", rust=True)
+        self.change_job("bridge", "test ! -e ../leftover", rust=True)
         self.config.write_text(json.dumps({"local": {"scratch": str(self.root), "min_free_gib": 1},
                                           "timeout": 2}))
         parent = self.root / f"full-tests-{os.getuid()}"
         parent.mkdir(mode=0o700)
+        stale = parent / "bridge"
+        stale.mkdir()
+        (stale / "leftover").touch()
+        (stale / "build").symlink_to(self.repo, target_is_directory=True)
         with (parent / "bridge.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.invoke()
             self.assertIn("timeout", next((self.root / "state").rglob("bridge.log")).read_text())
-            self.assertFalse((parent / "bridge").exists())
+            self.assertTrue((stale / "leftover").exists())
         self.invoke("--resume", ok=True)
+        self.assertFalse(stale.exists())
+        self.assertTrue((self.repo / "tracked").is_file())
 
     def test_low_space_stops_all_hosts_before_checks(self):
         self.fake_ssh()

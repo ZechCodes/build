@@ -104,7 +104,8 @@ def require_positive(mapping, key):
 def settings():
     path = directory("XDG_CONFIG_HOME", ".config") / "full-tests.json"
     config = json.loads(path.read_text()) if path.exists() else {}
-    if config.keys() - {"local", "remote", "macos", "timeout", "parallel", "spa_workers"}:
+    limits = {"timeout", "parallel", "spa_workers", "rust_test_threads"}
+    if config.keys() - {"local", "remote", "macos"} - limits:
         raise ValueError(f"unknown setting in {path}")
     local = config.get("local", {})
     if local.keys() - {"path", "scratch", "min_free_gib"}:
@@ -121,7 +122,7 @@ def settings():
         hosts.update(dict.fromkeys(MAC, config["macos"]))
     for host in hosts.values():
         require_positive(host, "min_free_gib")
-    for key in ("timeout", "parallel", "spa_workers"):
+    for key in limits:
         require_positive(config, key)
     return config, hosts
 
@@ -218,6 +219,7 @@ def run_all(worker, jobs, hosts, config, args, state):
         task = {
             "sha": args.sha, "tier": name, "job": job, "host": hosts[name],
             "timeout": config.get("timeout", 5400), "spa_workers": config.get("spa_workers", 8),
+            "rust_test_threads": config.get("rust_test_threads", 8),
         }
         if args.resume and reusable(task, state):
             results[name] = "reused"

@@ -249,6 +249,10 @@ def workspace(task, limit):
                 break
             except BlockingIOError:
                 time.sleep(0.25)
+        # A hard stop can bypass the finally block. Only discard this tier's
+        # private scratch directory after taking its lock, never the target.
+        if work.exists():
+            shutil.rmtree(work)
         work.mkdir(mode=0o700)
         try:
             yield work
@@ -318,6 +322,10 @@ def run(task):
         os.environ["PATH"] = host["path"] + os.pathsep + os.environ["PATH"]
     os.environ.update(CI="true", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
                       GITHUB_SHA=task["sha"])
+    if "rust" in task["job"]:
+        # Apply the limit on the worker, including Vitest's Cargo subprocesses.
+        cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+        os.environ["RUST_TEST_THREADS"] = str(min(task["rust_test_threads"], cpus))
     with workspace(task, limit) as scratch:
         repo = scratch / "build"
         os.environ["RUNNER_TEMP"] = str(repo.parent)

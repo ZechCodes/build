@@ -1276,6 +1276,10 @@ async fn overlapping_event_watches(sse: bool) {
     watched.note_state();
     tokio::time::sleep(watched.bus.window()).await;
     watched.bus.flush();
+    assert_both_watches_hear_it(&mut stream).await;
+}
+
+async fn assert_both_watches_hear_it(stream: &mut TestEventStream) {
     let first = stream.change().await;
     let second = stream.change().await;
     assert_eq!(

@@ -4673,9 +4673,27 @@ mod tests {
                     text(&create["description"]),
                     &[
                         TASK_NOTIFICATION_OPT_IN,
+                        WAIT_ON_RESULTS,
                         "post the ask in a comment with an ask alert after filing",
                         "file a sub-task for that work",
                     ],
+                ),
+                (
+                    "link_task",
+                    text(&tool("link_task")["description"]),
+                    &[WAIT_ON_RESULTS],
+                ),
+                (
+                    "create_task.status",
+                    text(&create["inputSchema"]["properties"]["status"]["description"]),
+                    &["Done means completed, not released."],
+                ),
+                (
+                    "move_task.status",
+                    text(
+                        &tool("move_task")["inputSchema"]["properties"]["status"]["description"],
+                    ),
+                    &["Done means completed, not released."],
                 ),
                 (
                     "comment_task",

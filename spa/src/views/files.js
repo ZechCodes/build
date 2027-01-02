@@ -65,6 +65,7 @@ import { canStreamMedia } from "../core/mediaStream.js";
 import { LOADING, mediaFailure, WAITING } from "../core/mediaPlaceholder.js";
 import { cannotStream } from "../core/assetStream.js";
 import { readFileAsset, streamedFileBody } from "../core/previewAsset.js";
+import { fileTextAssetPages, readFileTextAsset, retryFileVersion } from "../core/fileTextAssets.js";
 import { readHeldFile, watchHeldFile } from "../core/streamedFiles.js";
 import { attachPreviewMedia, isPicturePath, showMediaCard } from "../core/previewMedia.js";
 import { requestPriorityFields } from "../core/readRequests.js";
@@ -413,24 +414,38 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
 
   /** The reader of one page of `path` by range (#95). It asks at each read
    *  whether the bridge can page, so the view holding it never does. */
-  const pageReader = (path, file) =>
+  const textPageReader = (path, file, reportMove) =>
+    fileTextAssetPages(filesDeviceId(cacheScope), scopeOf(path), pathOf(path), file, selecting.signal, reportMove);
+  const rpcPageReader = (path, file) =>
     filePageReader(cacheScope?.deviceId, (range) => {
       const params = { ...scopeOf(path), path: pathOf(path), range };
       return fileBodyReading(file?.mime) === "media"
         ? callRpc("fs.read", params, requestPriorityFields("background"))
         : callRpc("fs.read", params);
     }, file?.mime);
+  const pageReader = (path, file, reportMove = true) => {
+    const readRpc = rpcPageReader(path, file);
+    return (offset, bytes) => (textPageReader(path, file, reportMove) ?? readRpc)(offset, bytes);
+  };
 
   /** What a store decides by, after an answer (so after a greeting): the page
    *  reader where this bridge can page, or null where it cannot. */
-  const storePageReader = (path, file) => (filePagesReadable(cacheScope?.deviceId) ? pageReader(path, file) : null);
+  const storePageReader = (path, file, useAssets = true) => {
+    if (useAssets && textPageReader(path, file)) return pageReader(path, file, false);
+    return filePagesReadable(cacheScope?.deviceId) ? rpcPageReader(path, file) : null;
+  };
+
+  const readTextAsset = (path, signal) => fileAddress(path) && readFileTextAsset(
+    filesDeviceId(cacheScope), scopeOf(path), pathOf(path),
+    (range) => callRpc("fs.read", { ...scopeOf(path), path: pathOf(path), range }), signal,
+  );
 
   /** Store one pulled body — whole, or as pages when it is too large for one
    *  record — and then read the stored record back: the view paints what the
    *  cache holds, never the answer. A mount handed no cache has nowhere to
    *  store, so it shows the answer as it came. Where the cache holds no file
    *  to show, answers what it does hold as `lost`. */
-  const storePulledFile = async (path, file, previousWrite, current, overtaken) => {
+  const storePulledFile = async (path, file, previousWrite, current, overtaken, useAssets) => {
     const address = fileAddress(path);
     if (!address) return { file };
     const before = await readHeldFile(address);
@@ -440,7 +455,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const sameWrite = recordStill(address, previousWrite);
     await cacheFileBody({
       deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file,
-      readPage: storePageReader(path, file), still: async () => await sameWrite() && current(), written: previousWrite,
+      readPage: storePageReader(path, file, useAssets), still: async () => await sameWrite() && current(), written: previousWrite,
     });
     const after = await readHeldFile(address);
     return current() ? shownFrom(after) : {};
@@ -453,20 +468,50 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   let restartedFrom = null;
   let restartedTo = null;
 
-  /** Read a paged file again from its first page: its next page was of a
-   *  changed file, or none of its pages are held any more. The new record's
-   *  announcement repaints. */
-  const restartPagedFile = async (path, file) => {
-    const address = fileAddress(path);
-    const key = `${path}\n${file.of}`;
-    const readPage = storePageReader(path, file);
-    if (!address || !readPage || key === restartedFrom || key === restartedTo) return;
-    restartedFrom = key;
+  const readWithVersionRetry = (path, read, current) => isMediaPath(pathOf(path)) ? read(true)
+    : retryFileVersion(() => read(true), async () => {
+      try {
+        return await read(false);
+      } catch (cause) {
+        throw Object.assign(new Error("Could not read this file.", { cause }), { code: "file_read_retry" });
+      }
+    }, current);
+
+  /** Read a paged file again from its first page. The cache announcement
+   *  repaints the viewer after the new record is stored. */
+  const storeRestartedFile = async (path, file, address, signal, current) => {
     const written = recordWriteOf(await heldRecord(address));
-    const stored = await cacheFileBody({
-      deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file, readPage, still: recordStill(address, written), written,
-    });
-    if (stored) restartedTo = `${path}\n${(await heldRecord(address))?.value?.file?.of}`;
+    const unchanged = recordStill(address, written);
+    return readWithVersionRetry(path, async (useAssets) => {
+      const refreshed = useAssets ? await readTextAsset(path, signal) ?? file : await readLegacyFileAnswer(path);
+      return cacheFileBody({
+        deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file: refreshed,
+        readPage: storePageReader(path, refreshed, useAssets), still: () => current() && unchanged(), written,
+      });
+    }, current);
+  };
+  const versionKey = (path, file) => `${path}\n${file?.of}`;
+  const runFileRestart = async (path, file, address, key) => {
+    const signal = selecting.signal;
+    const view = viewerState;
+    const current = () => !signal.aborted && editorIsCurrent(path, view);
+    restartedFrom = key;
+    let stored = false;
+    try {
+      stored = await storeRestartedFile(path, file, address, signal, current);
+      if (stored && !signal.aborted) restartedTo = versionKey(path, fileFromRecord(await heldRecord(address)));
+    } catch (error) {
+      if (current() && error?.code === "file_read_retry") showFileRetry(path);
+    } finally {
+      if (!stored && restartedFrom === key) restartedFrom = null;
+    }
+  };
+
+  const restartPagedFile = (path, file) => {
+    const address = fileAddress(path);
+    const key = versionKey(path, file);
+    if (!address || !storePageReader(path, file) || key === restartedFrom || key === restartedTo) return;
+    void runFileRestart(path, file, address, key);
   };
 
   /** Media over the asset GET, which answers bytes for the cache and so
@@ -478,9 +523,10 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return readFileAsset(address.deviceId, scopeOf(path), pathOf(path), { held, signal });
   };
 
-  const readFileAnswer = async (path, signal) => {
-    const asset = await readMediaAsset(path, signal);
-    if (asset) return asset;
+  const readFileAnswer = async (path, signal) =>
+    await readMediaAsset(path, signal) ?? await readTextAsset(path, signal) ?? readLegacyFileAnswer(path);
+
+  const readLegacyFileAnswer = (path) => {
     const raw = bridgeCapabilities(cacheScope?.deviceId)?.bodies?.mediaRawPages === true && isMediaPath(pathOf(path));
     const params = {
       ...scopeOf(path), path: pathOf(path),
@@ -489,11 +535,11 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return raw ? callRpc("fs.read", params, requestPriorityFields("background")) : callRpc("fs.read", params);
   };
 
-  /** Whether a media file not held at `written` has been written since. Its
+  /** Whether a file not held at `written` has been written since. Its
    *  write may be evicted again before the read under way answers, and "not
    *  held" would then look like nothing happened. */
   const watchForWrite = (path, written) => {
-    const address = written === null && isMediaPath(pathOf(path)) ? fileAddress(path) : null;
+    const address = written === null ? fileAddress(path) : null;
     let seen = false;
     const stop = address ? subscribeCache(address, () => { seen = true; }) : () => {};
     return { seen: () => seen, stop };
@@ -503,10 +549,14 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const current = () => stillSelected(request, path) && active();
     if (!current()) return {};
     const written = watchForWrite(path, previousWrite);
-    try {
-      const file = await readFileAnswer(path, selecting.signal);
+    const signal = selecting.signal;
+    const read = async (useAssets) => {
+      const file = await (useAssets ? readFileAnswer(path, signal) : readLegacyFileAnswer(path));
       if (!current()) return {};
-      return await storePulledFile(path, file, previousWrite, current, written.seen);
+      return storePulledFile(path, file, previousWrite, current, written.seen, useAssets);
+    };
+    try {
+      return await readWithVersionRetry(path, read, current) ?? {};
     } catch (error) {
       return current() ? { error } : {};
     } finally {
@@ -577,7 +627,25 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     if (result.file) takeSelectedFile(path, request, result.file);
   };
 
+  const showFileRetry = (path) => {
+    stopPagedView();
+    viewerState = null;
+    showPlaceholder("error", "Could not read this file.");
+    const retry = document.createElement("button");
+    retry.className = "btn mini";
+    retry.type = "button";
+    retry.textContent = "Retry";
+    retry.onclick = () => {
+      if (disposed || path !== selectedPath) return;
+      restartedFrom = restartedTo = null;
+      showFileLoading(path);
+      void rebindSelectedFile(path);
+    };
+    previewEl.querySelector(".fpidle").append(retry);
+  };
+
   const showReadFailure = (path, error, errorPrefix) => {
+    if (error.code === "file_read_retry") return showFileRetry(path);
     if (!isPicturePath(pathOf(path))) return showPlaceholder("error", `${errorPrefix}: ${error.message || "error"}`);
     const state = mediaFailure(error);
     waitingPicture = state === WAITING ? path : null;
@@ -621,12 +689,17 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   /** A directory moved to a different cache namespace. Keep its loaded viewer
    * and pull afresh: the destination's held body may belong to another root. */
   const rebindSelectedFile = async (path) => {
+    const previousView = viewerState;
     const request = beginRequest();
     watchFile(path, request);
     const record = await heldRecord(fileAddress(path));
     if (!stillSelected(request, path)) return;
     const result = await pullFile(path, request, recordWriteOf(record));
     showFileResult(path, request, result);
+    if (result.file && stillSelected(request, path) && viewerState === previousView && pagedView) {
+      carriedScroll = previewEl.querySelector(".file-reading-layer")?.scrollTop || null;
+      paintReadingMode(path, viewerState.snapshot());
+    }
   };
 
   /** Read a picture again from its card. A file that comes back as it was is
@@ -846,7 +919,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
       head: fileAddress(path),
       file,
       readPage: pageReader(path, file),
-      restart: () => void restartPagedFile(path, file).catch(() => {}),
+      restart: () => restartPagedFile(path, file),
       painter,
       releaseCompletedPages: !sourceOverride && (fileBodyReading(file.mime) === "media" || mode === "svg"),
       // A link to a line lands once the page holding it is painted, and a
@@ -1045,7 +1118,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const before = await heldRecord(address);
     const written = recordWriteOf(before);
     try {
-      const file = await callRpc("fs.read", { ...scopeOf(key), path: pathOf(key) });
+      const file = await readFileAnswer(key);
       if (address) {
         await cacheFileBody({
           deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file,

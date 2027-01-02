@@ -663,7 +663,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["f79b2a57", "a37b524c", "51d799a4", "39f692cd", "e7db3fed", "897e7673", "e7569c78", "b74a0cff"],
+  "core/cacheSync.js": ["868986bc", "2070f79b", "dba1eca0", "24ad1322", "5663504e", "e6ebec46", "7f700cea", "b67e5f98"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["3d8ed7bc", "b3bcc45f", "1950aa40", "ad7abb36", "c06a51a3", "350452e1", "65fbf7e4", "a24bbca7"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -1231,7 +1231,7 @@ const sourceFingerprintParts = {
   "views/environmentsSettings.js": ["19a7f382", "773325b7", "df99498a", "0f50b4cd", "b1a05abc", "7169ebad", "1e35f3c1", "fc6dd4ac"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
   // #2172: a picture, sound or video is read over one asset GET where the session has it; fs.read is unchanged.
-  "views/files.js": ["2ba15f09", "0dba4d2b", "6f83f88a", "a2f910cc", "2989fbbe", "90c971ff", "7d2ded87", "34e9cdab"],
+  "views/files.js": ["3868c80e", "d099f850", "45f05a28", "7edb5a42", "50a0d162", "c4ea247e", "57eeb200", "eeef4530"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.

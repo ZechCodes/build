@@ -127,6 +127,7 @@ import { onSyncReturn } from "./visibility.js";
 import { dropBodyPages } from "./bodyPages.js";
 import { isMediaPath } from "./fileViewer.js";
 import { readFileAsset } from "./previewAsset.js";
+import { fileTextAssetPages, readFileTextAsset, retryFileVersion } from "./fileTextAssets.js";
 import { writeUsageLimits } from "./usageLimits.js";
 import { prepareDraftPrune, removedOwnerId } from "./uiDraftLifetime.js";
 import {
@@ -2947,10 +2948,16 @@ const missingFile = (error) => error?.code === "not_found" || error?.error_code 
 async function readFileBody(context, entityId, scope, path) {
   context = { ...context, readScope: addressOf(context, entityId, FILE_RECORD_KIND, path) };
   const record = await readCached(addressOf(context, entityId, FILE_RECORD_KIND, path));
-  const held = record?.value;
   if (!context.active()) return "cancelled";
-  const readPage = backgroundPageReader(context, scope, path);
-  const file = await freshFileAnswer(context, scope, path, held?.file, readPage);
+  const read = (useAssets) => readAndKeepFile(context, entityId, scope, path, record, useAssets);
+  if (isMediaPath(path)) return read(true);
+  return await retryFileVersion(() => read(true), () => read(false), context.active) ?? "cancelled";
+}
+
+async function readAndKeepFile(context, entityId, scope, path, record, useAssets) {
+  const held = record?.value;
+  const file = useAssets ? await freshFileAnswer(context, scope, path, held?.file)
+    : await pagedOrWholeAnswer(context, scope, path);
   if (!context.active()) return "cancelled";
   // A read that answered nothing is a file that moved out from under the
   // reader, or a machine that stopped answering. The body held is the last one
@@ -2960,19 +2967,23 @@ async function readFileBody(context, entityId, scope, path) {
   // kept: a record left over from before the change would hand the reader
   // that body on their next open, with no round trip and nothing saying so.
   await cacheFileBody({ deviceId: context.deviceId, entityId, path, file, openedAt: held?.openedAt,
-    readPage: backgroundPageReader(context, scope, path, file.mime), still: context.active, written: recordWriteOf(record) });
+    readPage: backgroundPageReader(context, scope, path, file, useAssets), still: context.active, written: recordWriteOf(record) });
   return context.active() ? "settled" : "cancelled";
 }
 
 /** One page of a held file by range, from a bridge that pages, at background
  *  priority. A read answered after a newer reader took over gives nothing, so
  *  the store gives up rather than write under it. */
-function backgroundPageReader(context, scope, path, mime = "") {
-  if (!filePagesReadable(context.deviceId)) return null;
-  const readPage = filePageReader(context.deviceId, (range) =>
-    callWhileActive(context, "fs.read", { ...scope, path, range }, requestPriorityFields("background")), mime);
+const readFileRange = (context, scope, path, range) =>
+  callWhileActive(context, "fs.read", { ...scope, path, range }, requestPriorityFields("background"));
+
+function backgroundPageReader(context, scope, path, file, useAssets = true) {
+  const asset = () => useAssets ? fileTextAssetPages(context.deviceId, scope, path, file, undefined, false) : null;
+  if (!asset() && !filePagesReadable(context.deviceId)) return null;
+  const readRpc = filePageReader(context.deviceId, (range) => readFileRange(context, scope, path, range), file?.mime);
   return async (offset, bytes) => {
-    const page = await readPage(offset, bytes);
+    if (!context.active()) return null;
+    const page = await (asset() ?? readRpc)(offset, bytes);
     return context.active() ? page : null;
   };
 }
@@ -2981,9 +2992,11 @@ function backgroundPageReader(context, scope, path, mime = "") {
  *  alone (the store reads it), where the bridge can page; anything else is
  *  read whole, as it was opened. Unlike ask(), the refusal is kept, so
  *  recovery can tell a missing file apart. */
-const freshFileAnswer = async (context, scope, path, heldFile, readPage) => {
-  const asset = isMediaPath(path) ? await readFileAsset(context.deviceId, scope, path, { held: heldFile }) : null;
-  return asset ?? pagedOrWholeAnswer(context, scope, path, heldFile, readPage);
+const freshFileAnswer = async (context, scope, path, heldFile) => {
+  const asset = isMediaPath(path)
+    ? await readFileAsset(context.deviceId, scope, path, { held: heldFile })
+    : await readFileTextAsset(context.deviceId, scope, path, (range) => readFileRange(context, scope, path, range));
+  return asset ?? pagedOrWholeAnswer(context, scope, path, heldFile, backgroundPageReader(context, scope, path, heldFile));
 };
 
 const pagedOrWholeAnswer = (context, scope, path, heldFile, readPage) => {

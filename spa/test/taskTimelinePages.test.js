@@ -108,6 +108,20 @@ it("prepends one older page atomically without accepting its task header or body
   expect(saved.timeline_identities).toMatchObject({ departed: { name: "Departed author" }, current: { name: "Current name" } });
 });
 
+it("renews a rejected cursor without adopting the fresh head's task body", async () => {
+  greeting.paged = true;
+  await cache.writeCached(address, { ...record(["c", "d"], "legacy-before-c"), timeline_incarnation: "one" });
+  const head = { ...record(["c", "d"], "v2:before-c"), timeline_incarnation: "one", timeline_history_basis: "new-head",
+    task: { id: "t1", body: "wire body" } };
+  const callRpc = vi.fn(async () => head);
+  const renewed = await pages.renewTaskTimelineCursor(address, "legacy-before-c", { deviceId: "d1", taskId: "t1", callRpc });
+  expect(callRpc).toHaveBeenCalledWith("tasks.get", { task_id: "t1", timeline_paged: true, limit: 50 });
+  expect(renewed).toEqual({ cursor: "v2:before-c" });
+  expect((await cache.readCached(address)).value).toMatchObject({
+    next_cursor: "v2:before-c", timeline_history_basis: "new-head", task: { body: "saved body" },
+  });
+});
+
 it("rejects older replies after cursor replacement, removal or owner retirement", async () => {
   const incoming = record(["a", "b"]);
   await cache.writeCached(address, record(["d", "e"], "new"));
@@ -117,12 +131,12 @@ it("rejects older replies after cursor replacement, removal or owner retirement"
   expect(await pages.prependTaskTimeline(address, "new", incoming)).toBe(false);
 });
 
-it("replaces a retired cursor without dropping or reordering the saved timeline", async () => {
+it("renews a cursor without dropping or reordering the saved timeline", async () => {
   await cache.writeCached(address, record(["b", "c", "d"], "v2:retired"));
-  expect(await pages.retireTaskTimelineCursor(address, "v2:stale-owner")).toBe(false);
-  expect(await pages.retireTaskTimelineCursor(address, "v2:retired")).toBe(true);
-  const held = (await cache.readCached(address)).value;
-  const reloaded = pages.mergeTaskTimeline(held, record(["d", "e"], "v2:fresh"));
+  const options = { deviceId: "d1", taskId: "t1", callRpc: async () => record(["d", "e"], "v2:fresh") };
+  expect(await pages.renewTaskTimelineCursor(address, "v2:stale-owner", options)).toBeNull();
+  expect(await pages.renewTaskTimelineCursor(address, "v2:retired", options)).toEqual({ cursor: "v2:fresh" });
+  const reloaded = (await cache.readCached(address)).value;
   expect(reloaded.timeline.map((row) => row.id)).toEqual(["b", "c", "d", "e"]);
   expect(reloaded.next_cursor).toBe("v2:fresh");
   await cache.writeCached(address, reloaded);

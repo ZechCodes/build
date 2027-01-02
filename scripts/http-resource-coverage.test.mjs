@@ -945,7 +945,7 @@ const sourceFingerprintParts = {
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   // #538: a press that shares a quiet older read is told if it fails; the call is unchanged.
-  "core/taskChatReads.js": ["e60cda45", "2d8ca1e3", "5e269342", "81877956", "d69cb8d6", "9cca3ff9", "2dcc32ea", "2f7edaa7"],
+  "core/taskChatReads.js": ["be3a8cd6", "11e86bee", "e0e41ae9", "3aacf249", "3dd20113", "7febc820", "db7c23f3", "29bc004b"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
@@ -1007,7 +1007,7 @@ const sourceFingerprintParts = {
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
-  "core/taskHistoryV2.js": ["c0b981cb", "b73f7aa1", "290fa059", "fbeaccdb", "cfcd71a5", "ebe83e36", "e25d3cea", "3bc2168f"],
+  "core/taskHistoryV2.js": ["796edf3c", "c0f93a3f", "c7d98e1f", "c1b7b428", "fd59de9e", "c76c680a", "17b8e64f", "47745826"],
   "core/taskListV2.js": ["085edbd5", "79577f79", "5354c001", "d22633e4", "7339b4c4", "e957f0ea", "5833ba68", "6fbd9e6e"],
   "core/taskMetadataEdits.js": ["5bc27b4d", "798754ad", "b208e678", "f87beb34", "da773e36", "47f2b0d3", "0ca44ca6", "503a4a0a"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
@@ -1024,7 +1024,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
   // #906 refreshes cached secret times on the page clock. RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["d2f192bb", "1f7433e2", "e4297651", "7bc21a02", "88030d66", "748a741c", "e2e5d7da", "04638bf2"],
+  "core/trackerTaskPage.js": ["9ca12127", "5537a51e", "7ebac492", "6864e9d0", "c4ddb048", "5c08aa12", "bf6c13ab", "8982a845"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.
@@ -1247,7 +1247,7 @@ const sourceFingerprintParts = {
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
   // #1950: Voice reads the whole timeline with a plain tasks.get, the only form HTTPS carries; call sites are unchanged.
-  "core/taskTimelinePages.js": ["37ebb36d", "85a8c3f4", "a7f29fcc", "d33c35ce", "283e700b", "99ee09ec", "e3fc318f", "596e2d91"],
+  "core/taskTimelinePages.js": ["2e54b1a1", "e8ac03a2", "334ecd2a", "d8f7bcd5", "67ea5828", "1eb954ec", "a269a4ff", "3b8409b9"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["d6ca750c", "966772f3", "3fe89904", "c1a2c70d", "0c85f80b", "ddfe75df", "6161caaa", "a717c9e9"],
@@ -1275,8 +1275,8 @@ const sourceFingerprintParts = {
   // #2240 binds negotiated event delivery and catch-up to named v2 resources.
   "core/httpApplicationSocket.js": ["eb7bd6c5", "03dfa579", "7ab7fbd8", "28a03838", "ec9ba0c3", "e81c3fc5", "f7b0bb30", "541fee33"],
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
-  "core/liveProjectedView.js": ["fb84363f", "e376af5e", "abb63d73", "91db88a6", "768201b3", "3ad4aabf", "452b5623", "4b75da94"],
-  "core/liveTaskTimeline.js": ["7d6929f9", "0d53fb9e", "7f4ab882", "fa003a0d", "abc0db6f", "5f05339c", "22755245", "e406a7a1"],
+  "core/liveProjectedView.js": ["76a598ee", "93d90144", "b9e594a2", "7db7602b", "91d9a07e", "4c20fdf8", "9cad0ec5", "75556cc8"],
+  "core/liveTaskTimeline.js": ["3b806a59", "dc3914cd", "e71bbab1", "09e494e0", "61c5f35c", "87fb83e8", "5d928eb9", "f4394575"],
   "core/liveThreadWatch.js": ["0ff13da3", "c0284810", "fffff3e9", "c8f332e5", "3007fedf", "443f5cfa", "e6689c7b", "be235120"],
   "core/rtcResourceV2.js": ["a203da0f", "46f19716", "51ae854d", "6cc61667", "a035ba30", "68665157", "8e07ea19", "5e72a62f"],
 };

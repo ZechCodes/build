@@ -1,4 +1,4 @@
-import { cachedWriteOf, deleteCached, mergeCachedAtomically, mergeCachedIfUnwritten, readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
+import { cachedWriteOf, deleteCached, mergeCachedAtomically, mergeCachedIfUnwritten, readCanonicalCached, recordWriteOf, subscribeCache } from "./localCache.js";
 import { followThreadEvents, matchesResource } from "./liveThreadWatch.js";
 
 /** Install the interest before reading the independent view it describes. */
@@ -32,7 +32,7 @@ function followReadView({ session, watch, address, active, definition, apply, on
   let registration, closed;
   const stands = () => !abort.signal.aborted && active();
   const stored = (held) => held?.[field]?.databaseId === watch.databaseId && held[field].resource === resource ? held[field].cursor : null;
-  const current = async () => (await readCached(address))?.value;
+  const current = () => readCanonicalCached(address);
   const dispose = () => {
     if (abort.signal.aborted) return closed;
     abort.abort();
@@ -48,19 +48,21 @@ function followReadView({ session, watch, address, active, definition, apply, on
     }
     dispose();
   };
-  const commit = (before, data, cursor, snapshot) => mergeCachedAtomically(address, (held) => {
+  const commit = (before, data, cursor, snapshot, atWrite) => mergeCachedAtomically(address, (held) => {
     if (!stands() || stored(held) !== before) return null;
     const replace = Boolean(held?.[field]?.databaseId && held[field].databaseId !== watch.databaseId);
     const value = apply(held, data, cursor, watch.databaseId, replace, snapshot);
     return value && { ...value, [field]: { databaseId: watch.databaseId, resource, cursor } };
-  });
+  }, { atWrite });
   async function recover() {
     while (stands()) {
-      const before = stored(await current());
+      const held = await current();
+      const before = stored(held?.value);
+      const written = recordWriteOf(held);
       const data = await watch.request(resource, "GET", undefined, { signal: abort.signal });
       if (!validData(data) || !isCursor(data.sync_cursor)) throw new Error("Unexpected application view");
-      if (await commit(before, data, data.sync_cursor, true) || !stands()) return;
-      if (stored(await current()) === before) throw new Error("Could not save the application view");
+      if (await commit(before, data, data.sync_cursor, true, written) || !stands()) return;
+      if (recordWriteOf(await current()) === written) throw new Error("Could not save the application view");
     }
   }
   async function start() {

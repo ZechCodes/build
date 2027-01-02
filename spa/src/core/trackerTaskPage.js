@@ -112,7 +112,7 @@ import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
-import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, retireTaskTimelineCursor, taskDetailRecord } from "./taskTimelinePages.js";
+import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, renewTaskTimelineCursor, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK, matchingTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
@@ -1202,14 +1202,22 @@ export function mountTaskPage(host, options) {
   async function olderHistoryFailure(error, quiet, before, owner) {
     if (state.disposed || !owner.accept()) return false;
     if (isTaskTimelineCursorFence(error)) {
-      const address = taskAddress(owner.deviceId, owner.projectId, owner.taskId);
-      if (await retireTaskTimelineCursor(address, before, () => owner.accept())) {
-        void Promise.resolve(refresh()).catch(() => {});
+      try { return await renewOlderHistory(before, owner); }
+      catch (retryError) {
+        if (isTaskTimelineCursorFence(retryError)) return false;
+        error = retryError;
       }
-      return false;
     }
     if (!quiet) notifyError("Could not load older history", messageOf(error));
     return false;
+  }
+
+  async function renewOlderHistory(before, owner) {
+    const address = taskAddress(owner.deviceId, owner.projectId, owner.taskId);
+    const active = () => !state.disposed && owner.accept();
+    const renewed = await renewTaskTimelineCursor(address, before, { ...owner, active });
+    if (!renewed) return false;
+    return renewed.cursor ? readHistoryPage({ before: renewed.cursor }, active) : paintCachedHistory(owner);
   }
 
   function readCommentAnchor(anchor) {

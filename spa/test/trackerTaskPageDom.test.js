@@ -312,7 +312,7 @@ it("retains cached history and continuation when an older page fails", async () 
   expect(notifyError).toHaveBeenCalledWith("Could not load older history", "History unavailable");
 });
 
-it("silently replaces a refused foreign Older cursor without hiding cached history", async () => {
+it("continues after replacing a refused foreign Older cursor on the same click", async () => {
   carriesTimelinePaging = true;
   const cached = { ...answerFor({}, TIMELINE.slice(2)), has_more: true, next_cursor: "foreign-before", timeline_incarnation: "old-store" };
   let release;
@@ -320,6 +320,8 @@ it("silently replaces a refused foreign Older cursor without hiding cached histo
   let first = true;
   call = vi.fn(async (method, params) => {
     if (method !== "tasks.get") return {};
+    if (params.before === "current-before") return { ...cached, timeline: TIMELINE.slice(0, 2),
+      timeline_incarnation: "new-store", next_cursor: "earlier-before" };
     if (params.before) throw Object.assign(new Error("invalid task timeline cursor; read newest page again"), {
       code: "invalid_params", details: { reason: "task_timeline_cursor_invalid" },
     });
@@ -332,7 +334,8 @@ it("silently replaces a refused foreign Older cursor without hiding cached histo
   expect(entries().join(" ")).toContain("On it.");
   expect(notifyError).not.toHaveBeenCalled();
   release({ ...cached, timeline_incarnation: "new-store", next_cursor: "current-before" });
-  await vi.waitFor(async () => expect((await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1")).next_cursor).toBe("current-before"));
+  await vi.waitFor(() => expect(entries()).toHaveLength(4));
+  expect((await trackerCache.readTaskRecord("dev-1", "proj-1", "task-1")).next_cursor).toBe("earlier-before");
   expect(notifyError).not.toHaveBeenCalled();
 });
 

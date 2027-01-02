@@ -28,7 +28,7 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { subscribeTaskMutations, taskMutationsPendingFor } from "./taskMutationFence.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { createTaskBodyWrites } from "./taskBodyWrites.js";
-import { isTaskTimelineCursorFence, prependTaskTimeline, requestTaskDetail, retireTaskTimelineCursor, taskDetailRecord } from "./taskTimelinePages.js";
+import { isTaskTimelineCursorFence, prependTaskTimeline, renewTaskTimelineCursor, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { captureTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
 
 /** A read that lost to a write in flight, taken again once this task has no
@@ -133,9 +133,16 @@ export function createTaskChatReads(state, { host }) {
   async function olderFailure(error, quiet, before, owner) {
     if (state.disposed || !owner.accept()) return false;
     if (isTaskTimelineCursorFence(error)) {
-      if (await retireTaskTimelineCursor(address, before, () => owner.accept())) void refresh().catch(() => {});
+      try {
+        const renewed = await renewTaskTimelineCursor(address, before, { ...owner, active: active(owner) });
+        if (!renewed) return false;
+        return renewed.cursor ? await olderPage(renewed.cursor, owner) : true;
+      } catch (retryError) {
+        if (isTaskTimelineCursorFence(retryError)) return false;
+        error = retryError;
+      }
     }
-    else if (!quiet) notifyError("Could not load earlier messages", messageOf(error));
+    if (!quiet) notifyError("Could not load earlier messages", messageOf(error));
     return false;
   }
 

@@ -5,7 +5,7 @@ import { cachedTaskComments, copyCommentSecrets } from "./taskSecretCoverage.js"
 import { changedSince } from "./trackerModel.js";
 import { latestTaskMark, taskUnreadKey } from "./trackerUnread.js";
 
-const fields = ["timeline", "has_more", "next_cursor", "timeline_read_through", "timeline_incarnation", "timeline_identities", "timeline_anchor_pages", "timeline_legacy_complete", "timeline_ask_resolution"];
+const fields = ["timeline", "has_more", "next_cursor", "timeline_read_through", "timeline_incarnation", "timeline_identities", "timeline_anchor_pages", "timeline_legacy_complete", "timeline_ask_resolution", "timeline_history_basis"];
 export const taskTimelineFields = (record) => Object.fromEntries(fields
   .filter((field) => Object.hasOwn(record || {}, field)).map((field) => [field, record[field]]));
 export const timelineNeedsCounters = (detail) => detail?.stale === true || detail?.has_more === true
@@ -61,8 +61,15 @@ function askCompatibleHistory(held, incoming) {
 
 export const sameTimelineAskCoverage = (held, incoming) => timelineAskResolution(held) === timelineAskResolution(incoming);
 
+// A new v2 head certifies a different snapshot. Keep visible rows from the
+// overlapping window, but walk the new snapshot before calling it complete.
+const samePagingBasis = (next, held) => !next.timeline_history_basis
+  || next.timeline_history_basis === held.timeline_history_basis;
+
 function retainHistoryCursor(next, held) {
+  if (!samePagingBasis(next, held)) return;
   if (held.has_more === true && held.next_cursor === null) return;
+  if (held.timeline_history_basis) next.timeline_history_basis = held.timeline_history_basis;
   next.has_more = held.has_more === true;
   if (held.timeline_legacy_complete && !Object.hasOwn(next, "next_cursor")) next.timeline_legacy_complete = true;
   if (Object.hasOwn(held, "next_cursor") || Object.hasOwn(next, "next_cursor")) next.next_cursor = held.next_cursor || null;

@@ -2,8 +2,15 @@ export const TASK_DETAIL_V2 = "v2.tasks.detail";
 export const TASK_TIMELINE_V2 = "v2.tasks.timeline";
 export const TASK_COMMENTS_V2 = "v2.tasks.comments";
 
-const prefix = "v2:";
+const publicPrefix = "v2:";
+const secretPrefix = "v2-secret:";
 const taskRecordSlots = 8;
+
+export function taskHistoryCursorView(cursor) {
+  if (typeof cursor !== "string") return null;
+  if (cursor.startsWith(publicPrefix)) return "public";
+  return cursor.startsWith(secretPrefix) ? "secret" : null;
+}
 
 export function createTaskRecordValidators() {
   const saved = new Map();
@@ -35,31 +42,33 @@ function route(operationId, task, suffix, query = []) {
   };
 }
 
-export function readTaskTimelineV2(page, taskId) {
+export function readTaskTimelineV2(page, taskId, secret = false) {
   if (page?.task?.id !== taskId || !Array.isArray(page.items)) throw new Error("Invalid task history response");
-  const { items, next_cursor, ...shared } = page;
+  const { items, next_cursor, sync_cursor, ...shared } = page;
+  const prefix = secret ? secretPrefix : publicPrefix;
   return {
     ...shared, timeline: items.toReversed(), has_more: typeof next_cursor === "string",
     next_cursor: typeof next_cursor === "string" ? prefix + next_cursor : null,
+    ...(sync_cursor && { timeline_history_basis: sync_cursor }),
   };
 }
 
 function timelineQuery(params, secret, cursor) {
   const query = [["include", secret ? "task,secret_refs" : "task"]];
   if (params.limit !== undefined) query.push(["limit", String(params.limit)]);
-  if (cursor) query.push(["cursor", cursor.slice(prefix.length)]);
+  if (cursor) query.push(["cursor", cursor.slice((secret ? secretPrefix : publicPrefix).length)]);
   if (params.timeline_anchor) query.push(["anchor", params.timeline_anchor]);
   return query;
 }
 
 function timelineRequest(params, secret, enabled) {
   const before = params.before;
-  const v2Cursor = typeof before === "string" && before.startsWith(prefix);
-  if (v2Cursor && !enabled) throw taskHistoryCursorRefusal();
-  if (!enabled || (before && !v2Cursor)) return null;
+  const view = taskHistoryCursorView(before);
+  if (view && (!enabled || (view === "secret") !== secret)) throw taskHistoryCursorRefusal();
+  if (!enabled || (before && !view)) return null;
   return {
     route: route(TASK_TIMELINE_V2, params.task_id, "/timeline", timelineQuery(params, secret, before)),
-    result: (page) => readTaskTimelineV2(page, params.task_id),
+    result: (page) => readTaskTimelineV2(page, params.task_id, secret),
   };
 }
 

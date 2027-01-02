@@ -737,7 +737,7 @@ it("uses the same cache page shape for v2 history and the existing authorized HT
       expect(route.operationId).toBe(taskHistoryV2 ? v2 : "tasks_secretDetail");
       if (taskHistoryV2) expect(route.path).toBe("/v2/tasks/task/timeline?include=task%2Csecret_refs&limit=2");
       expect(result).toMatchObject({ task, timeline, has_more: true,
-        next_cursor: taskHistoryV2 ? "v2:v2-page" : "v1-page" });
+        next_cursor: taskHistoryV2 ? "v2-secret:v2-page" : "v1-page" });
     } finally { session.close(); }
   }
 });

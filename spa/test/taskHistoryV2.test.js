@@ -21,9 +21,15 @@ it("maps an explicitly paged task read and returns the existing cache's chronolo
 
 it("requests secret references only for the authorized legacy detail variant", () => {
   const anchor = { ...paged, timeline_anchor: "older" };
-  expect(taskHistoryV2("tasks.secretDetail", anchor, {}, supports).route.path)
+  const request = taskHistoryV2("tasks.secretDetail", anchor, {}, supports);
+  expect(request.route.path)
     .toBe("/v2/tasks/task%251/timeline?include=task%2Csecret_refs&limit=2&anchor=older");
   expect(taskHistoryV2("tasks.get", anchor, {}, supports).route.path).not.toContain("secret_refs");
+  const { next_cursor: before } = request.result({ task: { id: paged.task_id }, items: [], next_cursor: "secret-token" });
+  expect(taskHistoryV2("tasks.secretDetail", { ...paged, before }, {}, supports).route.path)
+    .toContain("include=task%2Csecret_refs&limit=2&cursor=secret-token");
+  expect(() => taskHistoryV2("tasks.get", { ...paged, before }, {}, supports))
+    .toThrow(expect.objectContaining({ code: "invalid_cursor" }));
 });
 
 it("keeps whole-history callers on v1 and maps explicit record-only reads", () => {

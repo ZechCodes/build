@@ -9,44 +9,16 @@ use crate::{
     store::ReadConnection,
 };
 
-pub(super) const OPERATIONS: &[Operation] = &[
-    Operation {
-        id: "v2.tasks.timeline.live",
-        method: "GET",
-        path: "/v2/tasks/{task}/timeline",
-        scope: "bridge:read",
-        execution: Execution::SqlRead,
-        response_max_bytes: 1024 * 1024,
-        handle,
-        parse: task,
-    },
-    Operation {
-        id: "v2.agents.status",
-        method: "GET",
-        path: "/v2/agents/{agent}",
-        scope: "bridge:read",
-        execution: Execution::SqlRead,
-        response_max_bytes: 64 * 1024,
-        handle,
-        parse: agent,
-    },
-];
-
-fn task(mut path: BTreeMap<&str, String>, mut query: Query) -> Result<Input, Error> {
-    let task_id = path
-        .remove("task")
-        .filter(|id| valid_id(id))
-        .ok_or(Error::InvalidTarget)?;
-    if query
-        .one("include")?
-        .as_deref()
-        .is_some_and(|include| include != "task")
-    {
-        return Err(Error::InvalidQuery);
-    }
-    query.check_empty()?;
-    Ok(Input::EventView(Target::Task { task_id }))
-}
+pub(super) const OPERATIONS: &[Operation] = &[Operation {
+    id: "v2.agents.status",
+    method: "GET",
+    path: "/v2/agents/{agent}",
+    scope: "bridge:read",
+    execution: Execution::SqlRead,
+    response_max_bytes: 64 * 1024,
+    handle,
+    parse: agent,
+}];
 
 fn agent(mut path: BTreeMap<&str, String>, query: Query) -> Result<Input, Error> {
     let agent_id = path

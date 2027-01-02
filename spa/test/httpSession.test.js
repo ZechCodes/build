@@ -728,3 +728,31 @@ it("selects filtered task v2 reads only when the bridge and HTTP endpoint suppor
     } finally { session.close(); }
   }
 });
+
+it("uses the same cache page shape for v2 history and the existing authorized HTTP read", async () => {
+  const v2 = "v2.tasks.timeline";
+  const greetingV2 = { ...greeting, capabilities: [...greeting.capabilities, v2] };
+  const transport = { ...resources.transport, operation_ids: [...resources.transport.operation_ids, v2] };
+  const task = { id: "task" };
+  const timeline = [{ id: "old" }, { id: "new" }];
+  for (const taskHistoryV2 of [false, true]) {
+    const { endpoint } = make({
+      resourceV2: true,
+      taskHistoryV2,
+      open: vi.fn().mockResolvedValue({ ...opening, greeting: greetingV2, transport }),
+      request: vi.fn().mockResolvedValue(taskHistoryV2
+        ? { task, items: timeline.toReversed(), next_cursor: "v2-page" }
+        : { ok: true, result: { task, timeline, has_more: true, next_cursor: "v1-page" }, bridge_epoch: "epoch" }),
+    });
+    const session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+    session.allowRefresh();
+    try {
+      const result = await session.rawCall("tasks.secretDetail", { task_id: task.id, limit: 2 });
+      const route = endpoint.request.mock.calls[0][1];
+      expect(route.operationId).toBe(taskHistoryV2 ? v2 : "tasks_secretDetail");
+      if (taskHistoryV2) expect(route.path).toBe("/v2/tasks/task/timeline?include=task%2Csecret_refs&limit=2");
+      expect(result).toMatchObject({ task, timeline, has_more: true,
+        next_cursor: taskHistoryV2 ? "v2-secret:v2-page" : "v1-page" });
+    } finally { session.close(); }
+  }
+});

@@ -68,6 +68,22 @@ impl Response {
         Ok(response)
     }
 
+    pub(crate) fn conditional(mut self, condition: Option<&super::request::IfNoneMatch>) -> Self {
+        if condition.is_some_and(|condition| condition.matches(&self.headers["etag"])) {
+            self.status = StatusCode::NOT_MODIFIED;
+            self.headers.remove("content-type");
+            self.body = Value::Null;
+        }
+        self
+    }
+
+    pub(crate) fn has_body(&self) -> bool {
+        !matches!(
+            self.status,
+            StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED
+        )
+    }
+
     fn new(status: StatusCode, id: &RequestId, body: Value) -> Self {
         Self {
             status,

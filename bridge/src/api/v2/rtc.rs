@@ -72,7 +72,7 @@ fn validate_wire(meta: &Metadata, body: &str) -> Result<(), Error> {
 fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
     validate_wire(meta, body)?;
     let mut matched = super::match_request(&meta.method, &meta.path)?;
-    matched.priority = super::request_priority(&meta.headers.0)?;
+    matched.read_headers(&meta.headers.0)?;
     validate_body(matched.operation.method, body.len())?;
     Ok(matched)
 }
@@ -146,10 +146,10 @@ pub(crate) async fn accept_with_scope(
 }
 
 pub(crate) fn output(wire_id: &str, response: Response) -> Value {
-    let body = if response.status == axum::http::StatusCode::NO_CONTENT {
-        String::new()
-    } else {
+    let body = if response.has_body() {
         response.body.to_string()
+    } else {
+        String::new()
     };
     let meta =
         json!({"status":response.status.as_u16(),"headers":response.headers,"length":body.len()});

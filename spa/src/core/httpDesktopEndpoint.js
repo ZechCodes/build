@@ -94,7 +94,8 @@ export function createDesktopHttpEndpoint({ api, identity, isCurrent = () => tru
 
   return {
     identity,
-    resourceV2: api.resourceV2 === 1,
+    resourceV2: api.resourceV2 === 1 || api.resourceV2 === 2,
+    taskHistoryV2: api.resourceV2 === 2,
     ...assets,
     async open(apiRange) {
       const opening = await invoke("open", identity.handle, apiRange).catch((error) => {

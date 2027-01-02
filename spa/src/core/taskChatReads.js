@@ -28,7 +28,7 @@ import { scopedSyncOwns, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { subscribeTaskMutations, taskMutationsPendingFor } from "./taskMutationFence.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { createTaskBodyWrites } from "./taskBodyWrites.js";
-import { isTaskTimelineCursorFence, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
+import { isTaskTimelineCursorFence, prependTaskTimeline, renewTaskTimelineCursor, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
 import { captureTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
 
 /** A read that lost to a write in flight, taken again once this task has no
@@ -117,8 +117,7 @@ export function createTaskChatReads(state, { host }) {
   const refresh = () => taskReads();
   const deferred = deferredReads(state, refresh);
 
-  async function olderPage(before) {
-    const owner = captureTaskAction(state);
+  async function olderPage(before, owner) {
     const [detailBasis, contentRead] = await Promise.all([
       captureTaskDetailRead(owner.deviceId, owner.projectId, owner.taskId),
       captureTaskContentRead(address, { revalidate: "full" }),
@@ -131,10 +130,19 @@ export function createTaskChatReads(state, { host }) {
     });
   }
 
-  function olderFailure(error, quiet) {
-    if (state.disposed) return false;
-    if (isTaskTimelineCursorFence(error)) void refresh().catch(() => {});
-    else if (!quiet) notifyError("Could not load earlier messages", messageOf(error));
+  async function olderFailure(error, quiet, before, owner) {
+    if (state.disposed || !owner.accept()) return false;
+    if (isTaskTimelineCursorFence(error)) {
+      try {
+        const renewed = await renewTaskTimelineCursor(address, before, { ...owner, active: active(owner) });
+        if (!renewed) return false;
+        return renewed.cursor ? await olderPage(renewed.cursor, owner) : true;
+      } catch (retryError) {
+        if (isTaskTimelineCursorFence(retryError)) return false;
+        error = retryError;
+      }
+    }
+    if (!quiet) notifyError("Could not load earlier messages", messageOf(error));
     return false;
   }
 
@@ -150,7 +158,9 @@ export function createTaskChatReads(state, { host }) {
     }
     if (state.disposed || !cursor) return Promise.resolve(false);
     olderQuiet = quiet;
-    olderRead = olderPage(cursor).then(Boolean, (error) => olderFailure(error, olderQuiet)).finally(() => { olderRead = null; });
+    const owner = captureTaskAction(state);
+    olderRead = olderPage(cursor, owner).then(Boolean, (error) => olderFailure(error, olderQuiet, cursor, owner))
+      .finally(() => { olderRead = null; });
     return olderRead;
   }
 

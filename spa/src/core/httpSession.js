@@ -1,4 +1,5 @@
-import { TASK_LIST_V2, supportsHttpTaskListV2, taskReadRoute, v2Refusal } from "./taskListV2.js";
+import { supportsHttpTaskListV2, taskReadRoute, v2Refusal } from "./taskListV2.js";
+import { createTaskRecordValidators, TASK_TIMELINE_V2, taskHistoryCursorRefusal, taskHistoryV2 } from "./taskHistoryV2.js";
 import { createAssetStreams } from "./assetRequests.js";
 import { SPA_API_RANGE } from "./bridgeApi/index.js";
 import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
@@ -178,12 +179,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   const writeListeners = new Set();
   const closeListeners = new Set();
   const bridgeEpoch = createBridgeEpoch();
+  const taskValidators = createTaskRecordValidators();
   const current = () => !closed && isCurrent();
   const check = () => { if (!current()) throw httpFailure("scope_ended"); };
 
   const close = () => {
     if (closed) return;
     closed = true;
+    taskValidators.close();
     gateRelease();
     refreshRelease();
     for (const controller of controllers) controller.abort(httpFailure("scope_ended"));
@@ -244,6 +247,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
   };
   const taskListV2 = supportsHttpTaskListV2(endpoint, opening);
+  const supportsHistory = (operation) => endpoint.resourceV2 === true && endpoint.taskHistoryV2 !== false
+    && opening.transport.operation_ids.includes(operation) && opening.greeting.capabilities?.includes(operation) === true;
+  const resourceFor = (method, params, options) => {
+    const history = taskHistoryV2(method, params, options, supportsHistory, taskValidators);
+    if (history) return history;
+    if (method === "tasks.get" && params.before) throw taskHistoryCursorRefusal();
+    return taskReadRoute(method, params, taskListV2, routes);
+  };
   const wireCall = async (method, params = {}, options = {}) => {
     check();
     // Time the refresh and large-call queues separately from the first
@@ -251,9 +262,9 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const timing = syncDiagnostics.itemQueued(method, scopedSyncDiagnosticKind(method, params));
     try {
       await awaitRefresh(method, options);
-      const { route, result } = taskReadRoute(method, params, taskListV2, routes);
-      if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
       const heldOptions = optionsOf(options) || {};
+      const { route, result } = resourceFor(method, params, heldOptions);
+      if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
       const response = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
       syncDiagnostics.itemSettled(timing, "reply");
       return result(response);
@@ -279,7 +290,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
         syncDiagnostics.itemStart(timing);
         const frame = await endpoint.request(opening, route, { ...heldOptions, timeoutMs, signal: requestSignal, subscriptionId: subscription.binding });
         assertReplyCurrent();
-        if (route.operationId === TASK_LIST_V2) {
+        if (route.v2) {
           if (typeof frame?.code === "string" && frame.status >= 400) throw v2Refusal(frame);
           return frame;
         }
@@ -368,7 +379,10 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return adapter.call(method, params, options);
     },
     installAdapter(selection, options) {
-      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes, iconRoutes, spaceRoutes }) : null;
+      adapter = selection && !selection.unsupported ? selection.create(rawCall, {
+        ...options, taskSecretRoute, managementRoutes, iconRoutes, spaceRoutes, v1TimelinePaging: false,
+        taskHistoryV2: supportsHistory(TASK_TIMELINE_V2),
+      }) : null;
       gateRelease(); return adapter;
     },
     adapter: () => adapter,

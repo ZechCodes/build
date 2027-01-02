@@ -13,6 +13,7 @@
 import { managementCallSupported, usesSecretManagement } from "../../secretManagementSupport.js";
 import { needsTaskApprovalWait, TASK_APPROVAL_WAIT_UPDATE } from "../../taskApprovalWaits.js";
 import { usesTaskSecrets } from "../../taskSecretSupport.js";
+import { TASK_DETAIL_V2, TASK_TIMELINE_V2 } from "../../taskHistoryV2.js";
 import { satisfies } from "../semver.js";
 import { compactionWriteError } from "./compactionParams.js";
 import { ackConfirmMethods, submitWrite } from "./writeMethods.js";
@@ -193,23 +194,32 @@ function supportsManagementFeature(names, greeting, mounted) {
 
 const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.dismiss_ask");
 
+function taskCapabilities(base, names, greeting, {
+  taskSecretRoute = true, taskHistoryV2 = true, v1TimelinePaging = true,
+}) {
+  const secretAttachments = taskSecretRoute && base.secrets.attachments
+    && supportsSecretFeature(names, greeting, ["tasks.secretAttachments", "tasks.secretDetail"]);
+  const timelinePaged = (v1TimelinePaging && base.tasks.timelinePaged) || (taskHistoryV2 && names.has(TASK_TIMELINE_V2));
+  const detailV2 = taskHistoryV2 && names.has(TASK_DETAIL_V2);
+  return { ...base.tasks, timelinePaged, detailV2, secretAttachments,
+    asks: supportsTaskAsks(names), waitingOnReviewApproval: names.has("tasks.waitingOnReviewApproval") };
+}
+
 /** The existing surface-facing flags, selected independently by name. Unknown
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
-export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true, iconRoutes, spaceRoutes,
-} = {}) {
+export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", routes = {}) {
+  const { managementRoutes = true, iconRoutes, spaceRoutes } = routes;
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
-  const secretAttachments = taskSecretRoute && base.secrets.attachments
-    && supportsSecretFeature(names, greeting, ["tasks.secretAttachments", "tasks.secretDetail"]);
-  const asks = supportsTaskAsks(names);
-  const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
-  const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
-  const spaces = { v1: supportsSpaces(names, greeting, version, spaceRoutes) };
-  return { ...base, spaces, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+  return {
+    ...base, spaces: { v1: supportsSpaces(names, greeting, version, spaceRoutes) },
+    icons: { v1: supportsIcons(names, greeting, version, iconRoutes) },
+    rift: { install: names.has("rift.install") },
+    tasks: taskCapabilities(base, names, greeting, routes),
+    secrets: { ...base.secrets, management },
+  };
 }
 
 function supportsSpaces(names, greeting, version, mounted = true) {
@@ -390,10 +400,10 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes, spaceRoutes } = {}) {
+export function create(call, greeting, { writeOperations, ...availableRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes, spaceRoutes });
+  const capabilities = capabilitiesOf(greeting, version, availableRoutes);
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);

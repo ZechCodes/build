@@ -10,7 +10,7 @@ import {
   buildRoute,
   compatibleTransport,
 } from "../src/bridge-http-contract.mjs";
-import { networkOptions } from "../src/bridge-http-network.mjs";
+import { jsonRequest, networkOptions } from "../src/bridge-http-network.mjs";
 
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 // Since 3.93.0: keeping one workspace out of the daily automatic suspension.
@@ -39,6 +39,8 @@ const spaceOperations = ["project_set_space", "space_key_get", "space_key_instal
 const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const expectedHash =
   "7988763fefa4e0859bacff62901454d03e2f48f1991a3265955b3ea8ecef9835";
+const v2TaskOperations = ["v2.tasks.list", "v2.tasks.detail", "v2.tasks.timeline", "v2.tasks.comments"];
+const bridgeV2Operations = [...v2TaskOperations, "v2.threads.messages", "v2.agents.status"];
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -60,8 +62,8 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   });
   assert.equal(provenance.sourceTask, 1049);
   assert.equal(provenance.sourceCommit, "2acc8597e0040db923490ed85361ffe9b6346b13");
-  assert.deepEqual(provenance.v2Operations, ["v2.tasks.list"]);
-  assert.deepEqual(provenance.bridgeV2Operations, ["v2.tasks.list", "v2.threads.messages", "v2.tasks.timeline.live", "v2.agents.status"]);
+  assert.deepEqual(provenance.v2Operations, v2TaskOperations);
+  assert.deepEqual(provenance.bridgeV2Operations, bridgeV2Operations);
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -339,8 +341,35 @@ test("the v2 task list adds an opt-in operation with bound project and query fie
   assert.equal(route.method, "GET");
   assert.equal(route.body, undefined);
   assert.equal(route.v2, true);
-  assert.equal(manifest().operations.length + 1, 236);
+  assert.equal(manifest().operations.length + bridgeV2Operations.length, 241);
   assert.throws(() => buildRoute(manifest(), "v2.tasks.list", {
     project: "project", query: [["target", "https://other.example/"]],
   }), { code: "invalid_params" });
+});
+
+test("the v2 task history routes keep selectors in a bodyless GET", () => {
+  const current = manifest();
+  const query = [["limit", "10"], ["anchor", "older&sealed"]];
+  assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [] }).path, "/v2/tasks/task");
+  assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [], ifNoneMatch: '"one"' }).ifNoneMatch, '"one"');
+  for (const [operation, suffix] of [["v2.tasks.timeline", "timeline"], ["v2.tasks.comments", "comments"]]) {
+    const route = buildRoute(current, operation, { task: "task%", query });
+    assert.equal(route.path, `/v2/tasks/task%25/${suffix}?limit=10&anchor=older%26sealed`);
+    assert.equal(route.method, "GET");
+    assert.equal(route.body, undefined);
+  }
+  assert.throws(() => buildRoute(current, "v2.tasks.detail", { task: "task", query }), { code: "invalid_params" });
+  assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query, ifNoneMatch: '"one"' }), { code: "invalid_params" });
+  assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query: [["after", "a"], ["after", "b"]] }),
+    { code: "invalid_params" });
+});
+
+test("native task record reads preserve the ETag on both 200 and 304", async () => {
+  const options = { taskDetail: true, v2: true, apiEnvelope: true };
+  const task = { id: "t" };
+  const headers = { ETag: '"one"', "Content-Type": "application/json" };
+  const fetch = async () => new Response(JSON.stringify(task), { headers });
+  assert.deepEqual(await jsonRequest(fetch, "https://device.example/v2/tasks/t", options), { task, etag: '"one"' });
+  const unchanged = async () => new Response(null, { status: 304, headers });
+  assert.deepEqual(await jsonRequest(unchanged, "https://device.example/v2/tasks/t", options), { unchanged: true, etag: '"one"' });
 });

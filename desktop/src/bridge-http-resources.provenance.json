@@ -10,12 +10,17 @@
   },
   "scope": "#1049 adds optional space key access and project assignment.",
   "v2Operations": [
-    "v2.tasks.list"
+    "v2.tasks.list",
+    "v2.tasks.detail",
+    "v2.tasks.timeline",
+    "v2.tasks.comments"
   ],
   "bridgeV2Operations": [
     "v2.tasks.list",
+    "v2.tasks.detail",
+    "v2.tasks.timeline",
+    "v2.tasks.comments",
     "v2.threads.messages",
-    "v2.tasks.timeline.live",
     "v2.agents.status"
   ]
 }

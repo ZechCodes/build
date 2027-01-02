@@ -46,6 +46,13 @@ impl TaskReadFence {
     pub(in crate::app) fn project_id(&self) -> &str {
         &self.project_id
     }
+
+    pub(in crate::app) fn deletion_pending(
+        &self,
+        addresses: &std::collections::HashSet<String>,
+    ) -> bool {
+        addresses.contains(&self.project_id) || addresses.contains(&self.project_path)
+    }
 }
 
 impl AppState {
@@ -385,6 +392,20 @@ impl TaskReadContext {
                 project_path: project.clone(),
             },
         ))
+    }
+
+    pub(super) fn v2_member_scope(
+        &self,
+        read: &crate::store::ReadTransaction<'_>,
+        task_id: &str,
+    ) -> Result<TaskReadFence, crate::api::v2::Error> {
+        use crate::api::v2::Error;
+        let (path, _) = read
+            .task_project_authority(task_id)
+            .map_err(Error::store)?
+            .ok_or(Error::NotFound)?;
+        let project = self.project_ids.get(&path).ok_or(Error::NotFound)?;
+        self.v2_project_scope(read, project).map(|(_, fence)| fence)
     }
 
     pub(in crate::app) fn has_project(&self, project_id: &str) -> bool {

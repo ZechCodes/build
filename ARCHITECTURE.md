@@ -12426,6 +12426,36 @@ decides what is routine, and it logs out every held token in all other cases.
   5.5." A saved model the CLI is too old for stays selected, named with the
   version it needs. A bridge before 2.2.0 sends neither, and nothing is drawn.
 
+### Spaces in a window (#1050)
+
+A space is a display choice for a window. It does not change the account's
+access, evict records, or stop sync. `core/spaceView.js` indexes each cached
+project by device and project ID. `taskFeed.js` keeps its input intact and
+projects every collection, including each device's copy, **before** computing
+agent rollups. Inbox, search, navigation, task followers, references and voice
+consume that projection. The legacy URL resolver alone asks for the full
+feed to locate the device and project without displaying a result. Independent
+readers such as alert delivery, creation, settings, archive, device activity,
+environment membership and source pickers use the same visibility rules.
+When a bridge supports spaces, an orphan row waits for its owner. A known
+project with no assignment belongs to Default. An assignment absent from the
+settings document gets a locked icon and keeps its separate identity.
+
+`app.js` checks a link's owner before mounting its page. A deliberate link
+opens that space in this window. Switching with the bar or moving a project
+from another window closes work that no longer belongs here and replaces its
+address with Inbox. A switch releases the mounted page, console, kept chat,
+dialogs and search results and starts a fresh Inbox frame synchronously.
+Ordinary Inbox row transitions keep copies of departing rows, so using them
+across spaces would expose the old content. The persistent bar and the project
+General select follow the cached settings and project index independently.
+Creation supplies the selected space on capable devices, both on the legacy
+project sheet and in environment creation. The Inbox has no assignment action.
+
+`test/browser/spacePrivacy.test.js` exercises cached boot, two tabs, deep links,
+incoming updates, switching and reassignment at phone and desktop widths.
+Set `BUILD_LAYOUT_SCREENSHOTS` to a directory to capture both themes.
+
 ### Surfaces
 
 Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and

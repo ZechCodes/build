@@ -187,7 +187,7 @@ async function readDeviceOnce(deviceId, state) {
   const isKnown = alreadyDelivered(deviceId, state, snapshot, namesMakers);
   byDevice.set(deviceId, snapshot);
   lineageSupport.set(deviceId, namesMakers);
-  registerSpaceProjects(deviceId, snapshot.projects, snapshot.workspaces, snapshot.items);
+  registerSpaceProjects(deviceId, snapshot.projects, snapshot.workspaces, [...snapshot.items, ...snapshot.runs]);
   if (isKnown) return;
   state.delivered = true;
   deliverFeed();
@@ -330,7 +330,7 @@ export function dropFeedProject(deviceId, projectKey) {
   if (!view || !projectKey) return null;
   const next = withoutProject(view, projectKey);
   byDevice.set(deviceId, next);
-  registerSpaceProjects(deviceId, next.projects, next.workspaces, next.items);
+  registerSpaceProjects(deviceId, next.projects, next.workspaces, [...next.items, ...next.runs]);
   deliverFeed();
   return view;
 }

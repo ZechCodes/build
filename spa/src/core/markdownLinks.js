@@ -196,10 +196,18 @@ function anchorHtml(place, reference, words) {
 /** One reference as markup, or null to leave the words exactly as typed. A
  *  resolved one is an anchor whose label says what it names, unless `words`
  *  brings the author's own: a `label`, already markup, and a `title`. */
+function privateLink(links, reference) {
+  return links.privateReference?.({
+    ...reference,
+    name: reference.name && unesc(reference.name),
+    workspace: reference.workspace && unesc(reference.workspace),
+  });
+}
+
 function markupFor(reference, links, words = {}) {
   const kind = KINDS[reference.kind];
   const found = kind?.find(reference, links);
-  if (!found && links.privateReference?.(reference)) return "Private reference";
+  if (!found && privateLink(links, reference)) return "Private reference";
   if (found === undefined) return null;
   if (!found) return missingHtml(words.label || reference.raw, kind.missing(reference));
   return anchorHtml(kind.link(found, reference), reference, words);
@@ -286,7 +294,7 @@ export function numberLinks(text, links = null) {
 function wordsFor(reference, links) {
   const kind = KINDS[reference.kind];
   const found = kind?.find(reference, links);
-  if (!found && links.privateReference?.(reference)) return "Private reference";
+  if (!found && privateLink(links, reference)) return "Private reference";
   return found ? unesc(kind.link(found, reference).label.replace(/<[^>]*>/g, "")) : null;
 }
 
@@ -301,7 +309,7 @@ const SET_APART = /`[^`\n]*`|(?<!!)\[((?:`[^`\n]*`|[^`[\]\n])+)\]\((\[\[[^[\]\n]
 function apartText([raw, words, address], links) {
   const ref = address && wholeReference(address);
   if (!ref) return raw;
-  return links.privateReference?.(ref) ? "Private reference" : words;
+  return privateLink(links, ref) ? "Private reference" : words;
 }
 
 /** Every resolved reference in one stretch of plain text replaced by its words,

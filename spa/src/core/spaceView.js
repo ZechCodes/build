@@ -40,6 +40,11 @@ export function projectSpace(deviceId, projectId) {
   return devices.get(deviceId)?.membership.get(projectId);
 }
 
+export function workspaceProject(deviceId, workspaceId) {
+  const rows = devices.get(deviceId)?.workspaces;
+  return rows?.find(row => (row.workspace_id || row.id) === workspaceId)?.project_id;
+}
+
 // Never infer Default from a missing owner on a bridge with space support.
 // Older bridges can supply board rows before their project list.
 export function projectVisible(deviceId, projectId) {
@@ -93,11 +98,19 @@ export function registerSpaceProjects(deviceId, projects, workspaces = [], rows 
   const membership = new Map((projects || []).map(row => [row.id || row.project_id, projectSpaceId(row)]));
   if (projects) devices.set(deviceId, { projects, membership, workspaces, rows });
   else devices.delete(deviceId);
-  const changed = [...membership].filter(([key, space]) => prior?.membership.get(key) !== space);
-  if (!changed.length && prior?.membership.size === membership.size) return;
-  const removed = Boolean(projects && prior && [...prior.membership].some(([key, space]) =>
-    space === readSpaces().openId && membership.get(key) !== space));
+  if (sameMembership(prior?.membership, membership)) return;
+  const removed = Boolean(projects && lostVisibleProject(prior, membership));
   publish({ switched: false, removed, deviceId });
+}
+
+function sameMembership(before, after) {
+  return before?.size === after.size && [...after].every(([key, space]) => before.get(key) === space);
+}
+
+function lostVisibleProject(prior, membership) {
+  if (!prior) return false;
+  const { openId } = readSpaces();
+  return [...prior.membership].some(([key, space]) => space === openId && membership.get(key) !== space);
 }
 
 // A named reference usually falls back to its literal spelling when a link
@@ -118,7 +131,13 @@ function hiddenTarget({ projects, membership, workspaces, rows }, openId, ref, w
     && namesRow(workspace, row, row.workspace_id || row.id));
   if (ref.kind === "project") return projects.some(row => hidden(row.project_id || row.id)
     && namesRow(ref.name, row, row.project_id || row.id));
-  return rows.some(row => hidden(row.project_id) && row.agents?.some(agent => agent.id === ref.id));
+  return hiddenAgent(ref.id, projects, rows, hidden);
+}
+
+function hiddenAgent(id, projects, rows, hidden) {
+  const found = holder => holder?.agents?.some(agent => agent.id === id);
+  return projects.some(project => hidden(project.id || project.project_id) && found(project.projectRoster))
+    || rows.some(row => hidden(row.project_id) && (found(row) || found(row.run)));
 }
 
 function namesRow(said, row, id) {

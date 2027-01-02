@@ -46,7 +46,7 @@ import {
   leaveProjectSettings, projectSettingsOrigin, rememberProjectSettingsRail,
   restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
-import { projectKeyVisible, projectSpace, subscribeSpaceView } from "./core/spaceView.js";
+import { projectKeyVisible, projectSpace, subscribeSpaceView, workspaceProject } from "./core/spaceView.js";
 import { openSpace, readSpaces, supportsSpaces } from "./core/spaces.js";
 import { clearConversation } from "./core/conversationHost.js";
 import { closeSpaceModals } from "./core/modal.js";
@@ -252,6 +252,8 @@ function commitRoute(route, options) {
 /** Draw the Device dialog the address bar names, or put it away. It stands only
  *  over a page: a gate screen that takes #root takes it down too. */
 function settleDeviceDialog() {
+  const key = dashboardProjectKey();
+  if (mountedRoute && key && !projectKeyVisible(key)) return render();
   if (mountedRoute && isOnDeviceDialog()) showDeviceDialog(closeDeviceDialog);
   else hideDeviceDialog();
 }
@@ -504,11 +506,33 @@ export function requestSpace(id) {
   });
 }
 
+function dashboardProjectKey() {
+  if (!isOnDeviceDialog()) return null;
+  const dashboard = routeFromHash(location.hash);
+  return dashboard.project ? deviceKey(dashboard.id, dashboard.project) : null;
+}
+
+// A project activity dialog has its own address and keeps the page underneath.
+// If the dialog crosses spaces, replace the page it will uncover with Inbox.
+function linkProjectKey() {
+  const dialog = dashboardProjectKey();
+  const page = openProjectKey(App.route);
+  if (dialog && page && (!projectKeyVisible(dialog) || !projectKeyVisible(page))) {
+    replacePage(null, standOn({ name: "inbox" }));
+  }
+  return dialog || page;
+}
+
 function followSpaceLink() {
-  const key = openProjectKey(App.route);
+  const key = linkProjectKey();
   pendingSpaceRoute = null;
   if (!key || App.route.name === "resolve") return true;
   const { deviceId, projectId } = splitDeviceKey(key);
+  const owner = App.route.name === "workspace" && workspaceProject(deviceId, App.route.workspaceId);
+  if (owner && owner !== projectId) {
+    history.replaceState(null, "", standOn({ name: "inbox" }));
+    return true;
+  }
   const id = projectSpace(deviceId, projectId);
   if (!id && supportsSpaces(deviceId)) {
     pendingSpaceRoute = App.route;
@@ -530,11 +554,18 @@ function clearSpaceContent() {
   clearConversation();
   closeSpaceModals();
   closeCompose();
+  // The composer fades file details out in a body-level popover.
+  document.querySelectorAll(".composer-popover").forEach(node => node.remove());
   $("#scrim")?.classList.remove("show");
   for (const id of ["sheet", "root", "dir-rail", "agent-rail", "task-chat", "console-region"]) {
     document.getElementById(id)?.replaceChildren();
   }
   resetSpaceInbox();
+}
+
+function leavingSpacePage(switched) {
+  if (App.route.name === "capture") return true;
+  return [dashboardProjectKey(), openProjectKey(App.route)].some(key => key && (switched || !projectKeyVisible(key)));
 }
 
 function spaceChanged({ switched, removed }) {
@@ -543,9 +574,7 @@ function spaceChanged({ switched, removed }) {
     return;
   }
   if (!mountedRoute && !pendingSpaceRoute) return;
-  const key = openProjectKey(App.route);
-  const leavePage = key && (switched || !projectKeyVisible(key));
-  if (!followingLink && (leavePage || App.route.name === "capture")) {
+  if (!followingLink && leavingSpacePage(switched)) {
     routeAttempt += 1;
     acceptedHash = null;
     forgetDeviceDialog();

@@ -10,8 +10,10 @@ use std::{
     borrow::Cow,
     sync::{Arc, Mutex},
 };
+use tokio::sync::OwnedSemaphorePermit;
 
 type Output = Arc<dyn Fn(Value) -> bool + Send + Sync>;
+type ReplyOutput = Arc<dyn Fn(Value, Option<OwnedSemaphorePermit>) -> bool + Send + Sync>;
 enum EventBudget<'a> {
     Ordinary,
     Snapshot(Arc<TerminalSnapshotReservation>),
@@ -28,7 +30,10 @@ pub struct CallContext {
     bridge_epoch: Arc<str>,
     opening: Opening,
     events: EventOutput,
-    reply: Output,
+    reply: ReplyOutput,
+    /// Clones of one admitted caller share a slot. Its reply moves the slot
+    /// into the writer; an abandoned caller releases it when its work drops.
+    reply_slot: Option<Arc<Mutex<Option<OwnedSemaphorePermit>>>>,
     session_live: Liveness,
     reply_live: Liveness,
     read_live: Liveness,
@@ -138,7 +143,8 @@ impl CallContext {
     pub(crate) fn event_context(&self) -> Self {
         let mut producer = self.clone();
         producer.terminal_producer = true;
-        producer.reply = Arc::new(|_| false);
+        producer.reply = Arc::new(|_, _| false);
+        producer.reply_slot = None;
         producer.reply_live = producer.event_live.clone();
         producer.read_live = Arc::new(|| true);
         producer
@@ -156,8 +162,8 @@ impl CallContext {
         observe: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let send = self.reply.clone();
-        self.reply = Arc::new(move |value| {
-            let accepted = send(value);
+        self.reply = Arc::new(move |value, slot| {
+            let accepted = send(value, slot);
             if accepted {
                 observe();
             }
@@ -166,8 +172,13 @@ impl CallContext {
         self
     }
 
+    pub(crate) fn with_reply_slot(mut self, slot: OwnedSemaphorePermit) -> Self {
+        self.reply_slot = Some(Arc::new(Mutex::new(Some(slot))));
+        self
+    }
+
     pub(crate) fn legacy(session_id: &str, opening: Opening, send: Output) -> Self {
-        Self::queued(session_id, opening, move |value, _| {
+        Self::queued(session_id, opening, move |value, _, _| {
             send(value).then_some(()).ok_or(DeliveryError::Closed)
         })
     }
@@ -175,7 +186,11 @@ impl CallContext {
     pub(crate) fn queued(
         session_id: &str,
         opening: Opening,
-        send: impl Fn(Value, Option<&Arc<TerminalQueue>>) -> Result<(), DeliveryError>
+        send: impl Fn(
+                Value,
+                Option<&Arc<TerminalQueue>>,
+                Option<OwnedSemaphorePermit>,
+            ) -> Result<(), DeliveryError>
             + Send
             + Sync
             + 'static,
@@ -193,9 +208,10 @@ impl CallContext {
                     EventBudget::Unsent(queue) => Some(queue),
                     _ => None,
                 };
-                event(payload, queue)
+                event(payload, queue, None)
             }),
-            reply: Arc::new(move |payload| send(payload, None).is_ok()),
+            reply: Arc::new(move |payload, slot| send(payload, None, slot).is_ok()),
+            reply_slot: None,
             session_live: Arc::new(|| true),
             reply_live: Arc::new(|| true),
             read_live: Arc::new(|| true),
@@ -243,7 +259,8 @@ impl CallContext {
                     snapshot,
                 )
             }),
-            reply: Arc::new(move |payload| reply.send(payload).is_ok()),
+            reply: Arc::new(move |payload, _| reply.send(payload).is_ok()),
+            reply_slot: None,
             session_live: Arc::new(move || session.is_live()),
             reply_live: Arc::new(move || reply_live.is_live()),
             read_live: request.read_interest(),
@@ -350,7 +367,14 @@ impl CallContext {
             return false;
         };
         let _gate = self.gate.lock().unwrap();
-        self.session_is_open() && (self.reply_live)() && (self.reply)(prepared.0)
+        if !self.session_is_open() || !(self.reply_live)() {
+            return false;
+        }
+        let slot = self
+            .reply_slot
+            .as_ref()
+            .and_then(|slot| slot.lock().unwrap().take());
+        (self.reply)(prepared.0, slot)
     }
     pub(crate) fn push_read_reply(&self, payload: Value) {
         if self.read_is_live() {

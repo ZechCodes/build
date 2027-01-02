@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 
 use super::{
     exceeds_parameter_budget, CarrierBinding, CarrierError, CarrierHandle, CarrierKind,
-    FrameIntake, OpenSession, OutboundEnvelope, SessionRegistry, SessionSender, Unsent,
+    FrameIntake, OpenSession, OutboundEnvelope, Outbox, SessionRegistry, SessionSender, Unsent,
 };
 use crate::execution::session::{DeliveryError, Opening};
 use crate::rtc::binding::{
@@ -101,12 +101,12 @@ impl SessionSender {
     pub(super) fn clear(
         session_id: &str,
         binding_id: Arc<str>,
-        out: mpsc::UnboundedSender<OutboundEnvelope>,
+        out: Outbox,
         opening: Opening,
     ) -> Self {
         let session = session_id.to_owned();
         let output_opening = opening.clone();
-        Self::queued(session_id, opening, move |payload, queue| {
+        Self::queued(session_id, opening, move |payload, queue, slot| {
             output_opening
                 .while_open(|| {
                     let unsent = match queue {
@@ -117,13 +117,15 @@ impl SessionSender {
                         }
                         None => Unsent::default(),
                     };
-                    out.send(OutboundEnvelope::Clear {
-                        session_id: session.clone(),
-                        binding_id: binding_id.clone(),
-                        payload,
-                        unsent,
-                    })
-                    .map_err(|_| DeliveryError::Closed)
+                    out.send_reply(
+                        OutboundEnvelope::Clear {
+                            session_id: session.clone(),
+                            binding_id: binding_id.clone(),
+                            payload,
+                            unsent,
+                        },
+                        slot,
+                    )
                 })
                 .unwrap_or(Err(DeliveryError::Closed))
         })
@@ -197,6 +199,7 @@ impl SessionRegistry {
             .insert(carrier.id, CarrierBinding::clear(binding_id));
         if let Some(replaced) = replaced {
             replaced.release();
+            carrier.wake_large_reads();
         }
         crate::rtc::diagnostic(&pending.session_id, "carrier_bound kind=Channel clear=true");
         Ok(ClearBinding {
@@ -260,6 +263,7 @@ impl CarrierHandle {
                 session_id: session_id.to_owned(),
                 message,
                 binds,
+                unsent: Unsent::default(),
             })
             .map_err(|_| BindError::ChannelClosed)
     }
@@ -343,7 +347,12 @@ impl SessionSender {
     pub(crate) fn observable_clear(session_id: &str) -> super::testing::Wire {
         let (out, pushes) = mpsc::unbounded_channel();
         let binding_id = fresh_token();
-        let sender = Self::clear(session_id, binding_id.as_str().into(), out, Opening::new());
+        let sender = Self::clear(
+            session_id,
+            binding_id.as_str().into(),
+            Outbox::new(out),
+            Opening::new(),
+        );
         (sender, pushes, binding_id)
     }
 }

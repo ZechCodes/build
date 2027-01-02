@@ -10,7 +10,7 @@ import {
   buildRoute,
   compatibleTransport,
 } from "../src/bridge-http-contract.mjs";
-import { networkOptions } from "../src/bridge-http-network.mjs";
+import { jsonRequest, networkOptions } from "../src/bridge-http-network.mjs";
 
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 // Since 3.93.0: keeping one workspace out of the daily automatic suspension.
@@ -346,6 +346,7 @@ test("the v2 task history routes keep selectors in a bodyless GET", () => {
   const current = manifest();
   const query = [["limit", "10"], ["anchor", "older&sealed"]];
   assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [] }).path, "/v2/tasks/task");
+  assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [], ifNoneMatch: '"one"' }).ifNoneMatch, '"one"');
   for (const [operation, suffix] of [["v2.tasks.timeline", "timeline"], ["v2.tasks.comments", "comments"]]) {
     const route = buildRoute(current, operation, { task: "task%", query });
     assert.equal(route.path, `/v2/tasks/task%25/${suffix}?limit=10&anchor=older%26sealed`);
@@ -353,6 +354,17 @@ test("the v2 task history routes keep selectors in a bodyless GET", () => {
     assert.equal(route.body, undefined);
   }
   assert.throws(() => buildRoute(current, "v2.tasks.detail", { task: "task", query }), { code: "invalid_params" });
+  assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query, ifNoneMatch: '"one"' }), { code: "invalid_params" });
   assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query: [["after", "a"], ["after", "b"]] }),
     { code: "invalid_params" });
+});
+
+test("native task record reads preserve the ETag on both 200 and 304", async () => {
+  const options = { taskDetail: true, v2: true, apiEnvelope: true };
+  const task = { id: "t" };
+  const headers = { ETag: '"one"', "Content-Type": "application/json" };
+  const fetch = async () => new Response(JSON.stringify(task), { headers });
+  assert.deepEqual(await jsonRequest(fetch, "https://device.example/v2/tasks/t", options), { task, etag: '"one"' });
+  const unchanged = async () => new Response(null, { status: 304, headers });
+  assert.deepEqual(await jsonRequest(unchanged, "https://device.example/v2/tasks/t", options), { unchanged: true, etag: '"one"' });
 });

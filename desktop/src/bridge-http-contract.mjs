@@ -205,9 +205,12 @@ function taskListV2Route(params) {
 }
 
 function taskHistoryV2Route(operationId, params) {
-  exact(params, ["task", "query"]);
   const task = parameterSegment(params.task);
   const suffix = taskHistoryV2Paths.get(operationId);
+  const taskDetail = suffix === "";
+  exact(params, taskDetail ? ["task", "query", "ifNoneMatch"] : ["task", "query"]);
+  if (params.ifNoneMatch !== undefined && (typeof params.ifNoneMatch !== "string"
+      || !/^"[!#-~]{1,256}"$/u.test(params.ifNoneMatch))) fail("invalid_params");
   if (!Array.isArray(params.query) || params.query.length > (suffix ? historyFields.size : 0))
     fail("invalid_params");
   const fields = new URLSearchParams();
@@ -219,7 +222,10 @@ function taskHistoryV2Route(operationId, params) {
   const search = fields.toString();
   const path = `/v2/tasks/${task}${suffix}${search ? `?${search}` : ""}`;
   if (path.length > 8192) fail("invalid_params");
-  return { path, method: "GET", maxBytes: 1024 * 1024, maxBody: 0, requiresEvents: false, v2: true };
+  return {
+    path, method: "GET", maxBytes: 1024 * 1024, maxBody: 0, requiresEvents: false, v2: true,
+    taskDetail, ifNoneMatch: params.ifNoneMatch,
+  };
 }
 
 export function buildRoute(manifest, operationId, params) {

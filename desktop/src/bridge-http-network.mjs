@@ -163,6 +163,9 @@ async function readRefusal(response, options, signal) {
   });
 }
 async function jsonResponse(response, options, signal) {
+  if (options.taskDetail && response.status === 304) {
+    return { unchanged: true, etag: response.headers.get("etag") };
+  }
   if (!response.ok && options.readRefusal) return options.readRefusal(response, signal);
   if (!response.ok && options.preserveErrorCode) return readRefusal(response, options, signal);
   if (response.status === 401) {
@@ -181,7 +184,7 @@ async function jsonResponse(response, options, signal) {
   );
   if (!response.ok && !domainError(value) && !(options.v2 && value?.status === response.status && typeof value.code === "string"))
     refuse("http_error", response.status);
-  return value;
+  return response.ok && options.taskDetail ? { task: value, etag: response.headers.get("etag") } : value;
 }
 
 export async function jsonRequest(fetch, url, options = {}) {

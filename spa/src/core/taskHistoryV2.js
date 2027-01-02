@@ -3,6 +3,22 @@ export const TASK_TIMELINE_V2 = "v2.tasks.timeline";
 export const TASK_COMMENTS_V2 = "v2.tasks.comments";
 
 const prefix = "v2:";
+const taskRecordSlots = 8;
+
+export function createTaskRecordValidators() {
+  const saved = new Map();
+  let closed = false;
+  return {
+    get: (taskId) => saved.get(taskId),
+    save(taskId, detail) {
+      if (closed) return;
+      saved.delete(taskId);
+      saved.set(taskId, structuredClone(detail));
+      if (saved.size > taskRecordSlots) saved.delete(saved.keys().next().value);
+    },
+    close() { closed = true; saved.clear(); },
+  };
+}
 
 export function taskHistoryCursorRefusal() {
   return Object.assign(new Error("Reopen the task to continue reading its history"), {
@@ -47,10 +63,25 @@ function timelineRequest(params, secret, enabled) {
   };
 }
 
-export function taskHistoryV2(method, params, options, supports) {
+function taskRecordRequest(taskId, validators) {
+  const held = validators?.get(taskId);
+  const resource = route(TASK_DETAIL_V2, taskId, "");
+  if (held) resource.params.ifNoneMatch = held.etag;
+  return {
+    route: resource,
+    result(value) {
+      if (value?.unchanged && held && held.etag === value.etag) return { task: structuredClone(held.task) };
+      if (value?.task?.id !== taskId || typeof value.etag !== "string") throw new Error("Invalid task detail response");
+      validators?.save(taskId, value);
+      return { task: value.task };
+    },
+  };
+}
+
+export function taskHistoryV2(method, params, options, supports, validators) {
   if (method === "tasks.secretDetail") return timelineRequest(params, true, supports(TASK_TIMELINE_V2));
   if (method !== "tasks.get") return null;
   if (params.timeline_paged) return timelineRequest(params, false, supports(TASK_TIMELINE_V2));
   if (!options.taskRecordOnly || !supports(TASK_DETAIL_V2)) return null;
-  return { route: route(TASK_DETAIL_V2, params.task_id, ""), result: (task) => ({ task }) };
+  return taskRecordRequest(params.task_id, validators);
 }

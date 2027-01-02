@@ -1,4 +1,5 @@
 import { TASK_LIST_V2 } from "./taskListV2.js";
+import { TASK_DETAIL_V2 } from "./taskHistoryV2.js";
 import { advertisesDynamicModels } from "./dynamicModelCatalog.js";
 
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
@@ -101,6 +102,12 @@ export function createBrowserHttpEndpoint({
     const value = await boundedJson(response, maxBytes);
     if (!response.ok && typeof (v2 ? value?.code : value?.error) !== "string") throw httpFailure("protocol");
     return value;
+  };
+  const readTaskRecord = async (response, maxBytes) => {
+    const etag = response.headers.get("etag");
+    if (response.status === 304) return { unchanged: true, etag };
+    const body = await readResponse(response, maxBytes, true);
+    return response.ok ? { task: body, etag } : body;
   };
   const json = (path, method, body, options = {}) => {
     const { signal, timeoutMs, maxBytes, extra, requestMaxBytes, read, resourceV2 } = {
@@ -297,12 +304,13 @@ export function createBrowserHttpEndpoint({
     async request(heldOpening, route, options) {
       check();
       if (!sameOpening(heldOpening, opening)) throw httpFailure("scope_ended");
-      const extra = resourceHeaders(opening, options);
+      const extra = resourceHeaders(opening, options, route);
       if (route.dynamicModels) extra.Accept = dynamicModelAccept(opening, route);
       const v2 = route.v2 || route.operationId === TASK_LIST_V2;
+      const detail = route.operationId === TASK_DETAIL_V2;
       return json(route.path, route.method, route.body, {
         ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES,
-        ...(v2 && { resourceV2: true, read: (response, limit) => readResponse(response, limit, true) }),
+        ...(v2 && { resourceV2: true, read: detail ? readTaskRecord : (response, limit) => readResponse(response, limit, true) }),
       });
     },
     subscribe, openTerminal, fetchAsset, close,
@@ -327,13 +335,16 @@ function assertLifecycle(value) {
   throw Object.assign(httpFailure(code), { bridgeRefusal: true, retryable: value.retryable === true });
 }
 
-function resourceHeaders(opening, options) {
+function resourceHeaders(opening, options, route) {
   if (Object.hasOwn(options, "headers")) throw httpFailure("protocol");
   const extra = {
     "X-Build-Session": opening.session_id, "X-Build-Request-Id": options.requestId || crypto.randomUUID(),
     "X-Build-Priority": options.priority === "background" ? "background" : "user",
   };
   if (options.subscriptionId) extra["X-Build-Subscription"] = options.subscriptionId;
+  if (route.operationId === TASK_DETAIL_V2 && route.params?.ifNoneMatch) {
+    extra["If-None-Match"] = route.params.ifNoneMatch;
+  }
   if (options.write) {
     extra["Idempotency-Key"] = options.write.operation_id;
     if (options.write.after !== undefined) extra["X-Build-After"] = JSON.stringify(options.write.after);

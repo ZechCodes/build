@@ -206,3 +206,17 @@ it("sends the literal v2 query with no body and returns the typed error", async 
     expect(new Headers(request.headers).get("x-build-request-id")).toBe("page-1");
   } finally { endpoint.close(); }
 });
+
+it("sends an authorized detail validator and handles a bodyless 304", async () => {
+  const fetchImpl = vi.fn().mockResolvedValueOnce(json(opening))
+    .mockResolvedValueOnce(new Response(null, { status: 304, headers: { ETag: '"one"' } }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  const endpoint = createBrowserHttpEndpoint({ grant: grant(), fetchImpl });
+  try {
+    const held = await endpoint.open("range");
+    const route = { v2: true, operationId: "v2.tasks.detail", method: "GET",
+      path: "/v2/tasks/t", params: { ifNoneMatch: '"one"' } };
+    expect(await endpoint.request(held, route, { requestId: "detail" })).toEqual({ unchanged: true, etag: '"one"' });
+    expect(new Headers(fetchImpl.mock.calls[1][1].headers).get("if-none-match")).toBe('"one"');
+  } finally { endpoint.close(); }
+});

@@ -1,5 +1,5 @@
 import { supportsHttpTaskListV2, taskReadRoute, v2Refusal } from "./taskListV2.js";
-import { TASK_TIMELINE_V2, taskHistoryCursorRefusal, taskHistoryV2 } from "./taskHistoryV2.js";
+import { createTaskRecordValidators, TASK_TIMELINE_V2, taskHistoryCursorRefusal, taskHistoryV2 } from "./taskHistoryV2.js";
 import { createAssetStreams } from "./assetRequests.js";
 import { SPA_API_RANGE } from "./bridgeApi/index.js";
 import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
@@ -167,12 +167,14 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   const writeListeners = new Set();
   const closeListeners = new Set();
   const bridgeEpoch = createBridgeEpoch();
+  const taskValidators = createTaskRecordValidators();
   const current = () => !closed && isCurrent();
   const check = () => { if (!current()) throw httpFailure("scope_ended"); };
 
   const close = () => {
     if (closed) return;
     closed = true;
+    taskValidators.close();
     gateRelease();
     refreshRelease();
     for (const controller of controllers) controller.abort(httpFailure("scope_ended"));
@@ -231,7 +233,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   const supportsHistory = (operation) => endpoint.resourceV2 === true && endpoint.taskHistoryV2 !== false
     && opening.transport.operation_ids.includes(operation) && opening.greeting.capabilities?.includes(operation) === true;
   const resourceFor = (method, params, options) => {
-    const history = taskHistoryV2(method, params, options, supportsHistory);
+    const history = taskHistoryV2(method, params, options, supportsHistory, taskValidators);
     if (history) return history;
     if (method === "tasks.get" && params.before) throw taskHistoryCursorRefusal();
     return taskReadRoute(method, params, taskListV2, routes);

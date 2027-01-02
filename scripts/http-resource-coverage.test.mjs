@@ -723,7 +723,7 @@ const sourceFingerprintParts = {
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
   // #963 keeps the existing session PATCH and resource routes through issuer outages.
-  "core/httpBrowserEndpoint.js": ["4a9faaf7", "751b0cdf", "002b6ad6", "0635cc62", "f664cc39", "ed2e3106", "27db4aec", "664ad53f"],
+  "core/httpBrowserEndpoint.js": ["d742590d", "66de1caa", "104b6999", "25d76380", "632de5da", "be7b4c50", "5495095f", "c6bdbcc4"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -745,7 +745,7 @@ const sourceFingerprintParts = {
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
-  "core/httpSession.js": ["0554222f", "2c3bd75b", "5032721e", "a3ae0d13", "5bfc13f6", "75908b0a", "30b19294", "e130dcc2"],
+  "core/httpSession.js": ["b636d2a1", "d236920e", "af6e2210", "10ab17c1", "6fc5dcf4", "d10f8401", "635bb388", "0592c830"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
@@ -886,9 +886,9 @@ const sourceFingerprintParts = {
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   // #2176: the accepted hello configures the asset lane without extra RPC calls.
   // #897: Reattaching signaling checks the negotiated renewal flag. RPC dispatch and the ping probe are unchanged.
-  "core/session.js": ["e4e1d1b7", "f716633e", "0256bd4d", "85486602", "254fa126", "f0e91ea0", "a8398df7", "2d7d1bfe"],
+  "core/session.js": ["2abb6a85", "1d448dd9", "c4891a12", "27a62162", "5f4dd012", "007a88e7", "ab3f1334", "43eae2d0"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
-  "core/sessionRpc.js": ["3f72e848", "9df75228", "83e59eea", "34b94f1f", "454f8186", "aa4d5df6", "18938522", "7e1fc77d"],
+  "core/sessionRpc.js": ["ffc737e4", "27f6558b", "ee7eea74", "7fba11b9", "3865eef3", "8463622c", "773b711c", "8b7f0b40"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
@@ -1000,7 +1000,7 @@ const sourceFingerprintParts = {
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
-  "core/taskHistoryV2.js": ["ced86f7f", "f956141c", "3676e38f", "e46128ba", "2f4bf011", "7bd7dc06", "d17e8325", "d78595c3"],
+  "core/taskHistoryV2.js": ["54531b0d", "6817d80f", "7864e9a9", "69c670eb", "6141e003", "f931f661", "77bb8da2", "cde93cb0"],
   "core/taskListV2.js": ["085edbd5", "79577f79", "5354c001", "d22633e4", "7339b4c4", "e957f0ea", "5833ba68", "6fbd9e6e"],
   "core/taskMetadataEdits.js": ["5bc27b4d", "798754ad", "b208e678", "f87beb34", "da773e36", "47f2b0d3", "0ca44ca6", "503a4a0a"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.

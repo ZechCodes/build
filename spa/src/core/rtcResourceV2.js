@@ -6,7 +6,11 @@ export function rtcResourceRequest(resource, id, priority) {
     id, type: REQUEST_V2,
     request: JSON.stringify({
       method: resource.method, path: resource.path, length: 0,
-      headers: { "x-build-request-id": id, "x-build-priority": priority === "background" ? "background" : "user" },
+      headers: {
+        accept: "application/json",
+        "x-build-request-id": id,
+        "x-build-priority": priority === "background" ? "background" : "user",
+      },
     }),
   };
 }

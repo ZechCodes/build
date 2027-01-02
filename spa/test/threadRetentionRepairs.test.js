@@ -22,7 +22,7 @@ it.each([false, true])("propagates an omitted exact/activity floor and skips rem
   await cache.writeCached(address, windowAt(message(1), ...old, message(200)));
   const requested = [];
   const call = vi.fn(async (method, params) => {
-    if (params.newest) return { thread_id: "thread", items: [], thread_last_sequence: 203 };
+    if (params.limit === 100) return { thread_id: "thread", items: [], thread_last_sequence: 203 };
     if (params.limit === 50) return { thread_id: "thread", items: [message(1)], has_more: true, thread_last_sequence: 203,
       activity_digests: lean ? [{ from_sequence: 100, through_sequence: 120, rows: 2 }] : [] };
     const sequence = method === "thread.activity" ? params.from_sequence : params.after_sequence + 1;
@@ -65,7 +65,7 @@ it("keeps the current floor when a stale capped repair arrives", () => {
 it("ignores an old generation's exact floor after a concurrent reset", async () => {
   await cache.writeCached(address, windowAt(message(1), message(100)));
   const call = vi.fn(async (_method, params) => {
-    if (params.newest) return { thread_id: "thread", items: [], thread_last_sequence: 103 };
+    if (params.limit === 100) return { thread_id: "thread", items: [], thread_last_sequence: 103 };
     if (params.limit === 50) return { thread_id: "thread", items: [message(1)], has_more: true, thread_last_sequence: 103 };
     await cache.writeCached(address, { thread_id: "replacement", items: [message(1)], historyStartSequence: 1, deliveredSequence: 1 });
     return { thread_id: "thread", items: [], history_start_sequence: 200, thread_last_sequence: 199 };
@@ -80,7 +80,7 @@ it("ignores an old generation's exact floor after a concurrent reset", async () 
 it("publishes a capped repair page's floor even when a retained exact copy fails", async () => {
   await cache.writeCached(address, windowAt(message(1), message(200)));
   const call = vi.fn(async (_method, params) => {
-    if (params.newest) return { thread_id: "thread", items: [], thread_last_sequence: 203 };
+    if (params.limit === 100) return { thread_id: "thread", items: [], thread_last_sequence: 203 };
     if (params.limit === 50) return { thread_id: "thread", items: [message(150)], history_start_sequence: 150,
       has_more: true, thread_last_sequence: 203 };
     expect(params.after_sequence).toBe(199);
@@ -96,7 +96,7 @@ it("publishes a capped repair page's floor even when a retained exact copy fails
 
 it("rejects a foreign generation's repair-page floor before publishing or reading exact copies", async () => {
   await cache.writeCached(address, windowAt(message(1), message(200)));
-  const call = vi.fn(async (_method, params) => params.newest
+  const call = vi.fn(async (_method, params) => params.limit === 100
     ? { thread_id: "thread", items: [], thread_last_sequence: 203 }
     : { thread_id: "foreign-thread", items: [], history_start_sequence: 500, has_more: true, thread_last_sequence: 600 });
   await sync.syncThreadWindow({ ...address, conversationId: address.sub, call });

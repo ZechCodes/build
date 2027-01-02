@@ -317,3 +317,35 @@
     position: absolute;
   }
 }
+
+@media (prefers-color-scheme: dark) {
+  [data-motion] :is(.walk, .bench) {
+    background: linear-gradient(105deg, var(--page) 3%, #14191ff9 32%, #1d253380 62%, transparent);
+  }
+  [data-motion] :is(.walk, .conversation, .bench, .code) p { color: #dee6ec; }
+  [data-motion] :is(.answer, .workspace, .changes) .screens::before,
+  [data-motion] .sound::before, [data-motion] .route-row::before {
+    border-color: #f7dec6ad;
+    background: radial-gradient(ellipse 19% 6px at 25% 0%, #fff4da, #ffc08e 24%, #b9a2ff 43%, transparent),
+                radial-gradient(ellipse 20% 6px at 78% 100%, white, #ffbd9d 20%, #9ae7ff 49%, transparent),
+                linear-gradient(118deg, #b2cded80, #536e8d9c 16%, #ffe4c28c 18%, #bcccef40 55%, #ffb78460 70%, #ffdebb99 72%, #42537875);
+    box-shadow: inset 0 -4px 4px #2a344d75, inset 0 0 0 3px #adbfde66, inset 0 2px 8px #f1ffff77,
+                0 3px 0 #111a2ab5, 0 6px 1px #dadaff85, 0 22px 65px -12px #070c1a99;
+  }
+  .route-row::after { background-image: url("/landing/generated/app/dark/dashboard.webp"); }
+  [data-motion] .conversation {
+    background: linear-gradient(var(--page), #14191ff5 36%, #14202aaf 62%, #14212e55 80%, var(--page)),
+                url("/landing/generated/app/dark/atrium.webp") center / cover;
+  }
+  [data-motion] .exchange dd { color: var(--ink); }
+  [data-motion] .exchange [data-speaking] { color: var(--green); }
+  [data-motion] .conversation .aside { background: #14191fea; box-shadow: 0 0 0 7px #14191fea; }
+  [data-motion] .workspace:not([data-manual]) .terminal { background-image: url("/landing/generated/app/dark/editor.webp"); }
+  [data-motion] .code { background: linear-gradient(var(--page), #14191ffa 17%, #14191f44 55%, transparent); }
+  [data-motion] .changes:not([data-manual]) .review::after, .changes .capture { background: var(--tasks); }
+}
+@media (prefers-color-scheme: dark) and (max-width: 760px) {
+  [data-motion] :is(.walk, .bench, .code) { background: linear-gradient(var(--page) 1%, #14191ffc 25%, #192333ad 53%, transparent); }
+  .route-row::after { background-image: url("/landing/generated/app/dark/dashboard-phone.webp"); }
+  [data-motion] .workspace:not([data-manual]) .terminal { background-image: url("/landing/generated/app/dark/editor-phone.webp"); }
+}

@@ -154,7 +154,7 @@ it.each(LOOKS)("shows the last readings in the menu and all of them on the overv
     await openMenu(page);
     const row = menuRow(page, "workstation");
     await row.getByText("Projects drive").waitFor();
-    expect(await row.textContent()).toMatch(/CPU\s*12%[\s\S]*Mem\s*20\/63 GB[\s\S]*Disk\s*95%\s*Projects drive\s*1 other drive has no reading[\s\S]*Updated \d+s ago/);
+    expect(await row.textContent()).toMatch(/CPU\s*12%[\s\S]*Mem\s*20\/63 GB[\s\S]*Disk\s*95%\s*Projects drive\s*1 other drive has no reading/);
     expect(await menuRow(page, "laptop").textContent()).toContain("No reading yet");
     await expectFits(page, ".connection-menu");
     await captureLayout(page, `device-menu-readings-${width}-${theme}.png`);
@@ -178,8 +178,8 @@ it.each([390, 1280])("says an offline device's reading age once in the menu and 
     await openApp(page, basePath, { theme: "dark", readAgo: 12 * 60_000 });
     await openMenu(page);
     const row = menuRow(page, "workstation");
-    await row.getByText("Last reading 12 min ago").waitFor();
-    expect((await row.textContent()).match(/min ago/g)).toHaveLength(1);
+    await row.getByText("No updates for 12 minutes").waitFor();
+    expect(await row.locator(".connection-reading-values").count()).toBe(0);
     await captureLayout(page, `device-menu-offline-age-${width}.png`);
     await page.locator('[data-device-overview="workstation"]').click();
     await page.locator(".device-reading-age").getByText("Last reading 12 min ago").waitFor();
@@ -328,3 +328,36 @@ it.each([390, 1280])("keeps the history's range in the address through Back, For
     await hashIs(page, "#/inbox");
   }, { width, height: 900, hasTouch: width <= 760 });
 }, 45_000);
+
+it.each(LOOKS.filter(({ width }) => width === 320 || width === 1280))(
+  "keeps wide device readings on one line at $width px in $theme", async ({ width, theme }) => {
+    await session.withPage(async ({ page, basePath }) => {
+      const cachedReading = {
+        ...reading,
+        cpu: { ...reading.cpu, busy_percent: 100 },
+        cpu_temperature: { celsius: 100, sampled_at: reading.now },
+        cpu_clock: { fastest_mhz: 5750, average_mhz: 3200, sampled_at: reading.now },
+        memory: { ...reading.memory, used_bytes: 128 * 1024 ** 3, total_bytes: 256 * 1024 ** 3 },
+        disks: { drives: [{ ...reading.disks.drives[0], available_bytes: 0 }] },
+      };
+      await openApp(page, basePath, { theme, cachedReading });
+      await openMenu(page);
+      const row = menuRow(page, "workstation");
+      const groups = row.locator(".connection-reading-values [title]");
+      await groups.first().waitFor();
+      expect(await groups.locator("[aria-hidden]").allTextContents().then((values) => values.map((value) => value.trim())))
+        .toEqual(["100% 100° 5.8 GHz", "128/256 GB", "100%"]);
+      await expectFits(page, ".connection-menu, .connection-device-readings, .connection-reading-values");
+      const boxes = await groups.evaluateAll((nodes) => nodes.map((node) => {
+        const { x, y, height } = node.getBoundingClientRect();
+        return { x, y, height };
+      }));
+      expect(boxes).toHaveLength(3);
+      expect(boxes[0].x).toBe((await row.locator(".mt").boundingBox()).x);
+      expect(new Set(boxes.map(({ y }) => y)).size).toBe(1);
+      expect(boxes[0].height).toBeLessThan(22);
+      await captureLayout(page, `device-menu-wide-${width}-${theme}.png`);
+      await groups.last().click();
+      await hashIs(page, OVERVIEW);
+    }, { width, height: 900, hasTouch: width === 320 });
+  }, 30_000);

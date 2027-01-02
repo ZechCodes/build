@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { agentReadCursor, createChatReadReporter, hasReadProgress } from "../src/core/chatReadReporter.js";
+import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProgress } from "../src/core/chatReadReporter.js";
 
 const deferred = () => {
   let resolve;
@@ -131,4 +131,11 @@ it("reads a device-journal decimal cursor as the same cursor a digest sends (#12
   expect(agentReadCursor(null)).toBeNull();
   expect(hasReadProgress({ unread_count: 0, read_through_sequence: "40" }, 41)).toBe(true);
   expect(hasReadProgress({ unread_count: 0, read_through_sequence: "41" }, 41)).toBe(false);
+});
+
+it("starts after the later of the read and watch cursors, including device journal strings", () => {
+  expect(agentUnreadCursor({ read_through_sequence: "9", watch_started_after: "100" })).toBe(100);
+  expect(agentUnreadCursor({ read_through_sequence: 9, watch_started_after: 4 })).toBe(9);
+  expect(agentUnreadCursor({ read_through_sequence: 0 })).toBe(0);
+  expect(agentUnreadCursor({})).toBeNull();
 });

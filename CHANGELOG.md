@@ -8,16 +8,18 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.94.0.
+### Changed
 
-### Added
+- Select the task number in a chat header to open the task in its project.
+- The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
 
-- Rename an agent from its Inbox row or conversation menu, even after it
-  finishes. The agent keeps your choice until you clear the name (#949).
+### Fixed
+
+- The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
 
 ## [0.2.18] - 2027-01-02
 
-Wire 3.93.0.
+Wire 3.94.0.
 
 ### Before you update
 
@@ -89,6 +91,8 @@ Wire 3.93.0.
 - Choose **Suspend** in **Workspace settings** to see how much space
   you could free before confirming. You can suspend and resume a workspace
   manually even with automatic suspension off (#2196).
+- Rename an agent from its Inbox row or conversation menu, even after it
+  finishes. The agent keeps your choice until you clear the name (#949).
 - Pin agents and tasks above the Inbox groups on every client. Pins stay
   in the order you chose, even while snoozed or after completion (#948).
 

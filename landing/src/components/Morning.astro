@@ -10,7 +10,10 @@ const tasks = [
 ];
 ---
 <div class="sky" aria-hidden="true">
-  <img src="/landing/generated/app/atrium.webp" loading="lazy" fetchpriority="low" alt="" width="1672" height="941" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="/landing/generated/app/dark/atrium.webp" />
+    <img src="/landing/generated/app/atrium.webp" loading="lazy" fetchpriority="low" alt="" width="1672" height="941" />
+  </picture>
 </div>
 <div class="portal" aria-hidden="true">
   {[0,1,2].map(() => <i></i>)}

@@ -8,6 +8,8 @@ from buildapp.root_controller import RootController
 
 FILM = "/landing/generated/_astro/day.1Ab-x93W.mp4"
 PHONE = "/landing/generated/_astro/day-phone.r83f9_aP.mp4"
+FILMS = (FILM, PHONE, FILM.replace("day", "evening"), PHONE.replace("day", "evening"))
+POSTERS = tuple(film.replace(".mp4", ".webp") for film in FILMS)
 CONTENT = b"0123456789"
 
 
@@ -17,13 +19,13 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr("buildapp.root_controller.LANDING_DIR", landing)
     generated = landing / "generated/_astro"
     generated.mkdir(parents=True)
-    for name in ("day.1Ab-x93W.mp4", "day-phone.r83f9_aP.mp4", "day.a1B2c3D4.webp"):
-        (generated / name).write_bytes(CONTENT)
+    for path in FILMS + POSTERS:
+        (generated / path.rsplit("/", 1)[-1]).write_bytes(CONTENT)
     with TestClient(Litestar([RootController])) as client:
         yield client
 
 
-@pytest.mark.parametrize("film", [FILM, PHONE])
+@pytest.mark.parametrize("film", FILMS)
 @pytest.mark.parametrize(
     ("request_range", "expected", "content_range"),
     [
@@ -84,8 +86,8 @@ def test_plain_poster_is_not_immutable(client, tmp_path):
     assert "immutable" not in response.headers.get("cache-control", "")
 
 
-def test_poster_ignores_ranges(client):
-    poster = "/landing/generated/_astro/day.a1B2c3D4.webp"
+@pytest.mark.parametrize("poster", POSTERS)
+def test_poster_ignores_ranges(client, poster):
     response = client.get(poster, headers={"Range": "bytes=0-1"})
     assert response.status_code == 200
     assert "accept-ranges" not in response.headers

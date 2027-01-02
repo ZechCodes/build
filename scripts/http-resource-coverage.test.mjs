@@ -592,7 +592,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["4fb206ea", "bf677875", "156ed78b", "59f8e3d6", "ccf9208b", "4a039592", "463366b5", "cea231ae"],
+  "core/agentRail.js": ["9fa45c50", "18e829ec", "69bfbef4", "f76e70e1", "7da68ab5", "640b3e2c", "cf4894cd", "c1a3ff65"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -629,7 +629,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["c68260b8", "f193e01e", "d692b57a", "6d5abf8c", "710bb02a", "b9c44690", "02756183", "f362b368"],
+  "core/cacheSync.js": ["a23b2090", "74a8bb97", "31e307ab", "1183c298", "1b78e82a", "bf3e0cb6", "7e3a586f", "2067dddc"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -671,7 +671,7 @@ const sourceFingerprintParts = {
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
-  "core/connectionMenuRows.js": ["3f7a25cd", "daee060c", "6a735150", "d8421bbe", "c9d6705f", "37a7abe8", "661646e2", "564581a2"],
+  "core/connectionMenuRows.js": ["e9b70dc1", "8395dc84", "e4fd945e", "f6b4c723", "e6a0fda8", "2250d0eb", "7dc50acc", "f1893633"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
@@ -909,8 +909,8 @@ const sourceFingerprintParts = {
   // #790: reveal an open task or follow the alert link through existing navigation. No RPC or producer changes.
   // #829 opens a sub-task alert in the existing task chat. No RPC, alias or producer changes.
   "core/conversationHost.js": ["7f0bf736", "d08e6b33", "2076a7d8", "2097fb67", "97e412fe", "b70a8e0d", "2794ad05", "a987805c"],
-  "core/inboxMarkAllRead.js": ["69a9715a", "0f9a64f5", "fb136312", "15c97738", "b24292f7", "681d55f2", "357cb805", "ff0e8d01"],
-  "core/inboxReadBounds.js": ["78ddcaa4", "9cca5e88", "81e3dc2d", "5ddcc55e", "4cd6ae80", "2ef2c151", "fb98bfd6", "2dfd239a"],
+  "core/inboxMarkAllRead.js": ["fe3254e2", "56b1f288", "7c76d810", "8a0f691c", "6e0993e8", "95fa64fe", "eaa6ae38", "9948ee57"],
+  "core/inboxReadBounds.js": ["7b923198", "f362236d", "10b0a5cc", "980fc7ca", "1c53047f", "9348067a", "a01dfe0d", "d8758ae4"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
   "core/taskActionDispatch.js": ["eb30c0ef", "04f0c1e8", "287d55bb", "8a9daba1", "ee21a785", "5751b2cd", "60c85810", "7c20c33e"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
@@ -918,7 +918,7 @@ const sourceFingerprintParts = {
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
   // #701: Chat shares the status notice. Attach and comment calls are unchanged.
-  "core/taskChatComposer.js": ["d2dd508d", "14090a94", "8e0ed02b", "4a64e352", "1c7ed00e", "783839c9", "598b4ef0", "b1c9e6a0"],
+  "core/taskChatComposer.js": ["3fdb570e", "1cfebf8e", "af3f6ca4", "0a390a26", "a8691e3b", "041b64c4", "82a07606", "043ec6d8"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -930,7 +930,7 @@ const sourceFingerprintParts = {
   // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
   // #568: compares the project's badge before repainting; RPC calls are unchanged.
   // #692: interleave cached answers for display. The only forwarded call is still tasks.attachment.
-  "core/taskChatTranscript.js": ["6f1c7393", "1da492c8", "3c86fb7e", "06b66ac9", "680d0738", "8b130900", "05132d1d", "66cb1fbc"],
+  "core/taskChatTranscript.js": ["df8f6760", "eddc2f82", "b88b27d8", "1d175940", "e970afb7", "02291236", "80d1a0ea", "af0297ce"],
   // #701: Reopen uses the existing versioned review repository. Status opens Task info.
   "core/taskCommentStatus.js": ["b1333806", "dcadba97", "97cdfaf3", "ebc6d9b5", "a2ac287c", "12e7e05b", "a23efb2e", "899dcca4"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
@@ -980,7 +980,8 @@ const sourceFingerprintParts = {
   // #2172: a whole preview comes over one asset GET where the session has it; thread.attachment pages are unchanged.
   "core/threadAttachmentPages.js": ["2f4afeab", "159dd05a", "6e6322f9", "3ae2fe5b", "b1fd3988", "d89eb264", "7ebc263e", "90dff6a4"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
-  "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
+  // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
+  "core/threadSync.js": ["e1d6a46a", "1f4c6abd", "38a9d5c8", "5d66ffc3", "c0967935", "bad50fde", "17416276", "499143a5"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -999,7 +1000,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
   // #906 refreshes cached secret times on the page clock. RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["547d65f7", "97c48705", "49a248fc", "3bd78146", "05ead7b3", "eb83dc9a", "2c7834a4", "b5aca1ce"],
+  "core/trackerTaskPage.js": ["6c7e9abc", "05365576", "5a7eb151", "4fa69347", "25ce355d", "7ee7dc7a", "203163c2", "d9e82406"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.

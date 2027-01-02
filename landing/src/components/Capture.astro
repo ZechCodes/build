@@ -21,9 +21,12 @@ interface Props { name: keyof typeof sizes; alt: string; desktopOnly?: boolean; 
 const { name, alt, desktopOnly } = Astro.props;
 const [width, height, phoneWidth, phoneHeight] = sizes[name];
 const base = `/landing/generated/app/${name}`;
+const dark = `/landing/generated/app/dark/${name}`;
 ---
 <a class:list={["capture", name]} href={`${base}.webp`} aria-label={`Enlarge — ${alt}`}>
   <picture>
+    {!desktopOnly && phoneWidth && <source media="(prefers-color-scheme: dark) and (max-width: 760px)" srcset={`${dark}-phone.webp`} width={phoneWidth} height={phoneHeight} />}
+    <source media="(prefers-color-scheme: dark)" srcset={`${dark}.webp`} width={width} height={height} />
     {!desktopOnly && phoneWidth && <source media="(max-width: 760px)" srcset={`${base}-phone.webp`} width={phoneWidth} height={phoneHeight} />}
     <img src={`${base}.webp`} width={width} height={height} alt={alt} loading="lazy" decoding="async" />
   </picture>

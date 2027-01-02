@@ -54,24 +54,29 @@ export function createUnreadMarker(onExpire, rules = chatItems) {
     clearTimeout(timer);
     timer = null;
   };
+  const startsNewBurst = (newest) => held !== null && !later(rules, held, latestRead) && later(rules, newest, latestRead);
+  const startGrace = (newest) => {
+    if (held === null || (timer !== null && !later(rules, newest, latestRead))) return;
+    cancel();
+    latestRead = maximum(rules, latestRead, newest);
+    timer = setTimeout(() => {
+      timer = null;
+      held = null;
+      onExpire();
+    }, UNREAD_LINE_GRACE_MS);
+  };
   return {
-    update(reading, { deferExpiry = false } = {}) {
+    update(reading, { deferExpiry = false, restartAfterRead = false } = {}) {
       const observation = readObservation(reading, readThrough, rules);
       const { newest, allRead } = observation;
       readThrough = observation.readThrough;
       const cursor = rules.valid(reading.cursor) ? maximum(rules, reading.cursor, latestRead) : reading.cursor;
+      // Once the reader has moved past a completed burst, its grace
+      // period must not pin the next arrival to the old divider.
+      if (restartAfterRead && startsNewBurst(newest)) held = null;
       held = unreadAnchorSequence({ ...reading, cursor, held }, rules);
-      const canExpire = !deferExpiry && allRead;
-      if (!canExpire) cancel();
-      if (held !== null && canExpire && (timer === null || later(rules, newest, latestRead))) {
-        cancel();
-        latestRead = maximum(rules, latestRead, newest);
-        timer = setTimeout(() => {
-          timer = null;
-          held = null;
-          onExpire();
-        }, UNREAD_LINE_GRACE_MS);
-      }
+      if (!deferExpiry && allRead) startGrace(newest);
+      else cancel();
       return held;
     },
     leave() {

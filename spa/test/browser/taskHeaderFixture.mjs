@@ -37,7 +37,9 @@ function headerRecord({ longTimeline = false, parent = null, status } = {}) {
   };
   if (!longTimeline) return { task, timeline: [timeline[0], comment] };
   task.title = "Keep the task header and its actions together while reading a long activity timeline";
+  // The header scroll scenarios start at the task description.
   task.read_through = null;
+  task.unread_count = 0;
   return { task, timeline: [timeline[0], ...Array.from({ length: 24 }, (_, index) => ({
     ...comment, id: `header-comment-${index.toString().padStart(2, "0")}`,
   }))] };

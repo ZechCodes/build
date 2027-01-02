@@ -16,7 +16,7 @@ it("ships one self-contained page with the server slots and same-origin assets",
   assert.match(html, /^<!doctype html>/i);
   assert.doesNotMatch(html, /<script(?![^>]* src=)|<style\b/);
   assert.deepEqual(new Set(html.match(/{{\w+}}/g)), new Set(["{{activity_section}}", "{{repository_url}}"]));
-  for (const [, path] of html.matchAll(/(?:src|srcset|href|data-phone-film|data-film)="\/landing\/([^"?#]+)/g)) {
+  for (const [, path] of html.matchAll(/(?:src|srcset|href|data-(?:evening-)?(?:phone-)?film)="\/landing\/([^"?#]+)/g)) {
     assert.ok(existsSync(new URL(path, landing)), path);
   }
   assert.ok(html.includes('href="/docs"'));
@@ -127,6 +127,8 @@ it("ships only the current homepage and fingerprints each film and poster", () =
   for (const [name, limit] of Object.entries({
     "day-phone.webp": 70000, "day.webp": 100000,
     "day-phone.mp4": 8000000, "day.mp4": 12000000,
+    "evening-phone.webp": 70000, "evening.webp": 100000,
+    "evening-phone.mp4": 8000000, "evening.mp4": 12000000,
   })) {
     const [stem, ext] = name.split(".");
     const asset = html.match(new RegExp(`/landing/generated/(_astro/${stem}\\.[a-zA-Z0-9_-]{8}\\.${ext})"`));
@@ -201,4 +203,18 @@ it("shows the working machine and both remote views, with explicit rollout stage
   const roadmap = html.slice(html.indexOf('aria-labelledby="future"'), html.indexOf('id="waitlist"'));
   assert.equal(roadmap.match(/<ul>/g).length, 3);
   for (const status of ["Available now", "Experimental", "Planned"]) assert.ok(roadmap.includes(status));
+});
+
+it("selects the dark art in markup, even without JavaScript", () => {
+  assert.ok(html.includes('name="color-scheme" content="light dark"'));
+  const pictures = [...html.matchAll(/<picture[^>]*>(.*?)<\/picture>/gs)];
+  assert.ok(pictures.length >= 16);
+  for (const [, picture] of pictures) {
+    const sources = [...picture.matchAll(/<source[^>]*>/g)].map(m => m[0]);
+    const dark = sources.filter(source => source.includes("prefers-color-scheme: dark"));
+    assert.equal(dark.length, sources.length === 3 ? 2 : 1);
+    assert.equal(dark[0], sources[0]);
+    if (dark.length === 2) assert.match(dark[0], /max-width: 760px/);
+    for (const source of dark) assert.match(source, /app\/dark\/|_astro\/evening/);
+  }
 });

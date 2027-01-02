@@ -53,7 +53,7 @@ describe("thread dismissal capability", () => {
     });
 
     expect(refreshCall).toHaveBeenCalledExactlyOnceWith("thread.page", {
-      ...target, newest: true, limit: expect.any(Number), ...dismissalParams,
+      ...target, limit: expect.any(Number), ...dismissalParams,
     });
   });
 });

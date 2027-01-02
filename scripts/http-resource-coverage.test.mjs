@@ -1017,7 +1017,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["4dd513b4", "4f9f2d2d", "e3b0a486", "1316f6b8", "eb8f1a23", "445f6ca2", "02397fab", "aa6edcd3"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
-  "core/threadSync.js": ["68308059", "89bfb217", "808501c2", "1ccbf6a7", "3051e982", "41e6a7be", "0ff63164", "dbfd73e4"],
+  "core/threadSync.js": ["44bc8132", "b47aba8a", "ed000670", "6adbe778", "487bf36c", "2e9878c3", "c36991d0", "73f997c7"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.

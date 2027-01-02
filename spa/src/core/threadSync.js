@@ -205,7 +205,8 @@ async function nextThreadPage(request, held) {
  *  owns the saved window. Apply its next page with the usual coverage cut. */
 export async function refreshThreadWindow(held, read) {
   if (!held?.catchingUpThrough) {
-    const page = threadPageWithDismissals(await read({ newest: true }));
+    // An unqualified backwards read starts at the newest stored message.
+    const page = threadPageWithDismissals(await read({}));
     return threadWindow(held, page, { newest: true });
   }
   const selection = pageSelection(held, undefined);

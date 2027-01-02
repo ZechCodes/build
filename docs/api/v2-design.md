@@ -8,19 +8,13 @@ The app can follow the same links and send the same requests over HTTPS or WebRT
 - **Write** — `POST /v2/threads/th9/messages` with `{"body":"Check the fix"}` returns `201` when saved. Retrying with the same key won’t send it twice.
 - **Live update** — A short reply arrives in the `changed` event. If the phone is up to date, it shows the reply without another request.
 
-## How far we can go
+## Approved rollout
 
-Covering **11 API families** and retiring old routes totals roughly **85–167 engineer-days**. Use these figures to compare the size of the work. Agents will do it, so elapsed time will vary. Each stopping point leaves a usable app.
-
-- **Steps 1–2 · 7–12 total.** Filter tasks and open long histories a page at a time. Existing writes and live updates still work.
-- **Through step 3 · 11–19 total.** See agent replies live over the WebSocket and catch up after sleep.
-- **Through step 4 · 17–29 total.** Track slow workspace creation, even after closing the app.
-- **Through step 5 · 25–45 total.** Send messages and edit tasks safely across connection changes.
-- **Through step 6 · 36–64 total.** Add resumable transfers and protected image links to the new API.
+Steps 1–3 are approved. They cover filtered task lists, paged task detail and history, and live updates with reconnect and catch-up. The later steps, including migration of the remaining API families and retirement of older routes, are proposals.
 
 ## 1. Finding the right resource
 
-Design baseline `2461cb14dda9`. Section 6 shows six examples, section 9 gives cost and rollout, and section 10 maps all 228 existing HTTP operations. Prefix unversioned paths with `/v2`. Use the returned same-bridge links. IDs are opaque and case-sensitive. They select objects without granting access.
+Design baseline `2461cb14dda9`. Section 6 shows six examples, section 9 describes the rollout, and section 10 maps all 228 HTTP operations at that baseline. Prefix unversioned paths with `/v2`. Use the returned same-bridge links. IDs are opaque and case-sensitive. They select objects without granting access.
 
 | Entry point | Where to go next |
 |---|---|
@@ -175,6 +169,8 @@ GET /v2/projects/p7/tasks?status=done&cursor=pg2
 The second page continues below the original time and ID of t8 even if t8 changed since the first read. A matching watch update moves or removes the row in the cached list.
 
 The task list accepts repeated `number`, `state`, `status`, `label`, `assignee`, `exclude_assignee`, `workspace`, `tracker`, `review`, `exclude_review`, and `parent` selectors. An assignee is `agent:<id>`, `user`, `project_agent`, `dispatch_pending`, `any`, or `none`. Review selectors accept `pull_request` and `snapshot`. A parent or workspace ID must belong to the task's project. The scalar flags are `watched`, `blocked`, `held`, `undelivered`, `unfinished`, `top_level`, and `later`. Activity selectors are `attention_rule=asked|legacy` and `done_since` in epoch milliseconds. Each page defaults to 100 items and accepts up to 500. Looking up a task by its number is the same list with `number` set.
+
+The page carries the opaque `project_id`, an opaque `basis` identifying the task projection for the cache, and an `identities` map keyed by agent ID. Each full summary includes `matched_memberships` with `linked_workspace_id` and `tracker_agent_id`. Each value is populated when exactly one corresponding selector was supplied. For either anchor sort, the row includes `order_anchor_ms` in epoch milliseconds or `null` when no anchor is available.
 
 ### B. Open a long task and read older comments
 
@@ -527,21 +523,20 @@ Avoid waiting on file work, response encoding or a slow reader under the app loc
 
 ## 9. Shipping in useful steps
 
-Each step ships behind an advertised capability. The 11 families are the 11 headings in section 10. Estimates include focused tests and review. They measure relative engineering work. Agents may work concurrently. The total assumes the remaining families and removal batches shown below.
+Each step ships behind an advertised capability. The 11 families are listed in section 10.
 
-| Step | Deliverable and release check | Engineer-days | Risk |
-|---:|---|---:|---|
-| 1 | Same filtered task GET on HTTPS and RTC, including typed errors. Verify identical pages and permission checks. | 3–5 | Medium |
-| 2 | Task detail, older history, anchors and validators. Check long tasks, older Voice asks and secret permissions. | 4–7 | Medium |
-| 3 | General WebSocket, subscriptions, v2 conversation reads and reconnect. Add the same RTC events and keep SSE fallback. Test small updates without a read, cursor gaps, oversized and merged events, sleep and failed upgrades. | 4–7 | High |
-| 4 | Operation lookup and durable workspace creation using existing receipts. Test restart, changed database, lost 202 and partial work. | 6–10 | High |
-| 5 | Thread writes, then task writes. Verify identical retries on a different connection, stale threads and conflicting edits. | 8–16 | High |
-| 6 | Protected file reads, signed uploads and image links. Test event replacement, new sessions, interrupted commits and range reads. | 11–19 | High |
-| 7a | Finish four partial families — tasks and inbox, conversations and runs, workspaces, sessions and recovery. Each takes 3–6. | 12–24 | Medium–high |
-| 7b | Four untouched families — reviews, environments and projects, Git, secrets and hooks. Each takes 6–12. Check approvals, sources, partial effects and authority. | 24–48 | High |
-| 7c | Device and speech families at 4–8 each. Check installer and session lifetimes. | 8–16 | Medium–high |
-| 8 | Retire old application adapters in five reviewable batches at 1–3 each, after the support gate. | 5–15 | Medium |
-| | **Total** | **85–167** | |
+| Step | Deliverable and release check | Risk |
+|---:|---|---|
+| 1 | Same filtered task GET on HTTPS and RTC, including typed errors. Verify identical pages and permission checks. | Medium |
+| 2 | Task detail, older history, anchors and validators. Check long tasks, older Voice asks and secret permissions. | Medium |
+| 3 | General WebSocket, subscriptions, v2 conversation reads and reconnect. Add the same RTC events and keep SSE fallback. Test small updates without a read, cursor gaps, oversized and merged events, sleep and failed upgrades. | High |
+| 4 | Operation lookup and durable workspace creation using existing receipts. Test restart, changed database, lost 202 and partial work. | High |
+| 5 | Thread writes, then task writes. Verify identical retries on a different connection, stale threads and conflicting edits. | High |
+| 6 | Protected file reads, signed uploads and image links. Test event replacement, new sessions, interrupted commits and range reads. | High |
+| 7a | Finish tasks and inbox, conversations and runs, workspaces, and sessions and recovery. | Medium–high |
+| 7b | Add reviews, environments and projects, Git, and secrets and hooks. Check approvals, sources, partial effects and authority. | High |
+| 7c | Add device and speech families. Check installer and session lifetimes. | Medium–high |
+| 8 | Retire old application adapters in five reviewable batches after the support gate. | Medium |
 
 **Why step 3 can come early.** The bridge already publishes changes and indexes messages by update order. Step 3 builds on small pushes. Until writes migrate in step 5, the app can send through v1 and receive the agent’s reply directly in a v2 event. Verify zero follow-up requests for a matching open-task comment and agent status update, including on a slow phone link.
 

@@ -361,10 +361,13 @@ describe('workspace wizard pages',()=>{
 
 it.each(['project','environment','new-environment'])('keeps the badge in the wizard %s target and summary slots',async kind=>{
  const {identityBadgeHtml}=await import('../src/core/environmentIdentity.js');
- const target={kind,id:'env',environment_id:'env',deviceId:'d1',name:'Target',label:'Shared › Target',summaryLabel:'Shared › Target',deviceLabel:'Laptop',sources:[]};
+ const badge = { key: 'd1/env', name: 'Target' };
+ const expected = kind === 'project'
+   ? identityBadgeHtml({ ...badge, deviceId: 'd1', projectId: 'proj-1' }, 'project')
+   : identityBadgeHtml(badge, 'environment');
+ const target={kind,id:kind==='project'?'proj-1':'env',environment_id:'env',deviceId:'d1',name:'Target',label:'Shared › Target',summaryLabel:'Shared › Target',deviceLabel:'Laptop',sources:[]};
  const host=document.createElement('div');
  host.innerHTML=createWorkspaceWizardHtml({page:3,target,sections:[{kind:'project',targets:[target]}]});
- const expected=identityBadgeHtml({key:'d1/env',name:'Target'},kind==='project'?'project':'environment');
  const label=host.querySelector('.create-summary-name');
  expect(label.textContent.trim()).toBe(label.title);
  for(const place of ['.create-target','.create-target-summary']) expect(host.querySelector(`${place} .chat-head-device`).textContent).toBe('Laptop');

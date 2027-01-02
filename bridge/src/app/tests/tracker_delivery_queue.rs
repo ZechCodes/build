@@ -170,8 +170,7 @@ fn delivery_queue_retains_completed_git_until_its_task_can_settle() {
     let state = app.shared();
     let _handler = super::tracker_scoped::scoped_tracker_handler(&state);
     let weak = Arc::downgrade(&state);
-    let (finished, finish) = mpsc::channel();
-    let worker = std::thread::spawn(move || finished.send(delivery_step(&weak, 1)).unwrap());
+    let worker = std::thread::spawn(move || delivery_step(&weak, 1));
     parked.wait_for_arrival();
     let claims = ScopeSet::builder()
         .exclusive(
@@ -186,19 +185,28 @@ fn delivery_queue_retains_completed_git_until_its_task_can_settle() {
         .scopes()
         .try_reserve("held provisioned task", claims)
         .unwrap();
+    // The sweep owns this queue from before Git preparation through the
+    // independent delivery. The inline provider handoff that follows can
+    // wait on our task reservation, so don't wait for the whole worker.
+    let observer = state.clone();
+    let (done, sweep) = mpsc::channel();
+    let watcher = std::thread::spawn(move || {
+        drop(observer.delivery_settlements.lock().unwrap());
+        done.send(()).unwrap();
+    });
     parked.release();
-    let completed = finish.recv_timeout(Duration::from_secs(3)).ok();
+    sweep
+        .recv_timeout(Duration::from_secs(30))
+        .expect("delivery sweep finished while the provisioned task was held");
+    watcher.join().unwrap();
     let independently_settled = store.load_delivery_intent(&second.id).unwrap().unwrap();
     let checkpoint = store.load_delivery_intent(&first.id).unwrap().unwrap();
     let reserved_workspace = checkpoint.reservation["workspace"]["id"].as_str().unwrap();
     drop(held);
-    worker.join().unwrap();
+    let completed = worker.join().unwrap();
 
     assert_eq!(independently_settled.state, "delivered");
-    assert!(completed
-        .unwrap_or_else(|| finish.recv().unwrap())
-        .unwrap()
-        .unwrap());
+    assert!(completed.unwrap().unwrap());
     assert_eq!(checkpoint.state, "provisioning");
     assert_ne!(checkpoint.reservation["materialized"], true);
     {

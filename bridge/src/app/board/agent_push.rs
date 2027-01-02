@@ -31,6 +31,8 @@ impl AppState {
         let owners = self.conversation_owner_candidates(entity_id)?;
         let project_id = self.projects.project_id_of(entity_id)?.to_string();
         let device_id = self.notifier.as_ref()?.device_id().to_string();
+        let space = self.project(&project_id)?.space_id.clone();
+        let account = self.space_account();
         let name = self.agent_name(entity_id, agent_id);
         let body = self.attention_line(entity_id, agent_id, attention_sequence?)?;
         let agent_id = agent_id.to_string();
@@ -47,7 +49,10 @@ impl AppState {
             };
             let url = conversation_url(&device_id, &place, &agent_id);
             let title = name.unwrap_or_else(|| owner.name.clone());
-            PushContent::new(&title, &body, url)
+            let mut content = PushContent::new(&title, &body, url)?;
+            content.space_id = Some(space);
+            content.account_id = account;
+            Some(content)
         })))
     }
 

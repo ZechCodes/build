@@ -68,7 +68,7 @@ export async function readPushKey(sid) {
 
 /** Every sid a key is stored under. */
 export async function storedKeyIds() {
-  return (await withKeys("readonly", (store) => store.getAllKeys())) || [];
+  return (await withKeys("readonly", (store) => store.getAllKeys()) || []).filter(sid => sid !== "spaces:last");
 }
 
 /** Forget every key but the one for `keepSid` (null forgets them all). */
@@ -117,4 +117,10 @@ async function ensureNow(sid) {
   await withKeys("readwrite", (store) => store.put(record));
   await deletePushKeysExcept(sid);
   return { sid, publicKey: b64u(record.publicKey), created: true };
+}
+
+// A reserved id outside the base64url subscription alphabet. Keep the worker
+// upgrade compatible with tabs still opening version one of the database.
+export function rememberPushSpace(state) {
+  return withKeys("readwrite", store => store.put({ sid: "spaces:last", ...state }));
 }

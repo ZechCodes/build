@@ -14,7 +14,7 @@ from datetime import datetime
 from uuid import UUID
 
 from advanced_alchemy.types import GUID, DateTimeUTC
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Integer, JSON, String, UniqueConstraint, false, true
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Table, Text, ForeignKey, Integer, JSON, String, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from skrift.db.base import Base
@@ -275,4 +275,16 @@ class TransportSession(Base):
 # Register HTTP authority tables with the same Alembic metadata loader.
 from buildapp.bridge_http_models import (  # noqa: E402,F401
     BridgeHttpClient, BridgeHttpChallenge, BridgeHttpEndpoint, BridgeHttpFamily, BridgeHttpReplay, BridgeHttpToken,
+)
+
+
+# A single opaque document per account. No plaintext indexing or project references.
+
+space_settings = Table(
+    "space_settings", Base.metadata,
+    Column("owner_id", GUID(length=16), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("revision", BigInteger, nullable=False),
+    Column("ciphertext", Text, nullable=False),
+    CheckConstraint("revision > 0", name="space_revision"),
+    CheckConstraint("length(ciphertext) BETWEEN 40 AND 1048576", name="space_size"),
 )

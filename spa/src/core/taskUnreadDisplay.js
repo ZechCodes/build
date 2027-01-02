@@ -33,6 +33,10 @@ const validLifetime = (context) => lifetime(context).every(nonempty);
 const reportFailure = (error) => console.info("Task unread display persistence unavailable", error);
 const familyAvailable = (task) => Boolean(task?.[TASK_FAMILY_CACHE]?.total || task?.[TASK_FAMILY_CACHE]?.paint?.total);
 const familyUnknown = (task) => Boolean(task?.[TASK_FAMILY_CACHE]?.unknown?.total);
+// Watching a task starts its count again. Until the press is answered, what the
+// previous watch left unread is no stand-in for the missing count, but is kept:
+// a refused press can put that watch back.
+const startingWatch = (task) => task?.watched === true && Boolean(task.__task_watch_intent);
 const timelineCurrent = (task, detail) => !timelineNeedsCounters(detail) && !changedSince(task, detail);
 
 function unknownTotal(task, detail, previous) {
@@ -101,7 +105,7 @@ const scopedTask = (scope, task) => nonempty(task?.id)
 const listedTask = (record, id) => record?.value?.tasks?.find((task) => task.id === id);
 const sameSelection = (left, right) => same([left?.total, left?.lineage, left?.origin], [right?.total, right?.lineage, right?.origin]);
 const noteSlot = (record, consumer) => record?.value?.[DISPLAY]?.[consumer];
-const canRecord = (task, detail, total, previous) => taskSpeaksUp(task)
+const canRecord = (task, detail, total, previous) => taskSpeaksUp(task) && !startingWatch(task)
   && !unknownTotal(task, detail, previous) && Boolean(sourceOrigin(task, detail)) && count(total);
 const shouldWrite = (slot, selected, context) => validLifetime(context)
   && !sameSelection(slot, selected);
@@ -122,6 +126,7 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
 
   const usable = () => !disposed && active();
   const previousOf = (task) => {
+    if (startingWatch(task)) return undefined;
     const previous = states.get(task.id);
     if (endedAssociation(previous, task, context, scope)) return undefined;
     return previous?.retired ? undefined : previous;

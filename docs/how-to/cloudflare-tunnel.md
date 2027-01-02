@@ -7,10 +7,12 @@ Cloudflare tunnels encrypt traffic in transit, but TLS terminates at
 Cloudflare’s edge, not at your Build bridge. A separate encrypted
 connection carries traffic to your computer.
 
-Invited accounts can use up to three **Build HTTPS tunnels**. Pairing a
-computer doesn’t create one. On an eligible computer, open **Connection**
-in its settings and choose **Set up Build HTTPS tunnel**. The bridge
-manages it for you. Automatic can use a ready Build tunnel.
+During the invite-only alpha, each account can use up to three Build tunnels. This limit applies to the alpha only and may change.
+
+Pairing a computer doesn’t create a tunnel. On a Linux computer running
+the bridge, open **Connection** in its settings and choose **Set up Build
+HTTPS tunnel**. The bridge manages it for you. Automatic can use a ready
+Build tunnel. Macs can use WebRTC, Tailscale or a personal tunnel.
 
 The steps below are for a personal tunnel you manage yourself.
 

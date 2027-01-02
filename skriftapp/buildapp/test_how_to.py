@@ -81,7 +81,12 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         assert "install-service" not in html
         assert "--direct-termination --accept-direct" not in html
         assert "Automatic skips personal tunnels" in text
-        assert "up to three" in text
+        assert (
+            "During the invite-only alpha, each account can use up to three Build tunnels. "
+            "This limit applies to the alpha only and may change."
+        ) in text
+        assert "On a Linux computer running the bridge" in text
+        assert "Macs can use WebRTC, Tailscale or a personal tunnel." in text
         assert "Set up Build HTTPS tunnel" in text
         assert "Automatic can use a ready Build tunnel" in text
         assert "--bind 127.0.0.1:9443" in html

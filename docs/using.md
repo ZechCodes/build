@@ -112,11 +112,12 @@ look for **Who can read this connection?** to see the privacy details.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. Invited accounts can use up to three Build tunnels. Pairing a new device does not create a tunnel.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. During the invite-only alpha, each account can use up to three Build tunnels. This limit applies to the alpha only and may change. Pairing a new device does not create a tunnel.
 
 In **App settings → Devices & keys**, open the computer’s **Settings…**
-and choose **Connection**. To reserve a tunnel slot on an eligible device,
-choose **Set up Build HTTPS tunnel** and confirm.
+and choose **Connection**. To reserve a tunnel slot for a bridge on Linux,
+choose **Set up Build HTTPS tunnel** and confirm. Macs can use WebRTC,
+Tailscale or a personal tunnel.
 
 **Automatic** is the default. It tries eligible Direct HTTPS addresses
 first, then a ready Build tunnel, then WebRTC if allowed. It never creates

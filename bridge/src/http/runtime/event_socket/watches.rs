@@ -130,14 +130,14 @@ impl Client {
     }
 
     async fn put(state: &HttpState, id: &str, request: Request<Body>) -> HttpResult<Response> {
-        if !valid_id(id)
-            || !matches!(
-                exact_header(request.headers(), "If-None-Match"),
-                Ok(None | Some("*"))
-            )
-        {
+        if !valid_id(id) {
             return Err(invalid());
         }
+        let create_only = match exact_header(request.headers(), "If-None-Match") {
+            Ok(Some("*")) => true,
+            Ok(None) => false,
+            _ => return Err(invalid()),
+        };
         let (parts, body) = request.into_parts();
         let client = Self::open(state, &parts).await?;
         let body = client.body(body).await?;
@@ -153,9 +153,27 @@ impl Client {
         if !client.socket.registered.load(Ordering::Acquire) {
             return Err(refusal(StatusCode::CONFLICT, "client_required").into());
         }
-        let status = match client.socket.watches.begin(id, target.clone()) {
+        if create_only && client.socket.watches.contains(id) {
+            return Err(refusal(StatusCode::PRECONDITION_FAILED, "subscription_exists").into());
+        }
+        let entity = match &target {
+            Target::Agent { agent_id } => Some(
+                state
+                    .execution
+                    .event_agent_owner(agent_id)
+                    .ok_or_else(|| refusal(StatusCode::NOT_FOUND, "not_found"))?,
+            ),
+            _ => None,
+        };
+        let status = match client
+            .socket
+            .watches
+            .begin(id, target.clone(), entity.clone())
+        {
             Ok(Install::New(token)) => {
-                client.install(state, id, &target, &token).await?;
+                client
+                    .install(state, id, target.subscribe(&token, entity.as_deref()))
+                    .await?;
                 StatusCode::CREATED
             }
             Ok(Install::Existing) => StatusCode::OK,
@@ -174,21 +192,13 @@ impl Client {
         Ok(response)
     }
 
-    async fn install(
-        &self,
-        state: &HttpState,
-        id: &str,
-        target: &Target,
-        token: &str,
-    ) -> HttpResult<()> {
+    async fn install(&self, state: &HttpState, id: &str, params: Value) -> HttpResult<()> {
         let mut registration = Registration {
             socket: &self.socket,
             binding: &self.binding,
             settled: false,
         };
-        let result = self
-            .call(state, "changes.subscribe", &target.subscribe(token))
-            .await;
+        let result = self.call(state, "changes.subscribe", &params).await;
         if result.is_ok() {
             self.socket.watches.confirm(id);
         } else {

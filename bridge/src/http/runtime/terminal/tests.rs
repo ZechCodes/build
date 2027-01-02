@@ -611,9 +611,18 @@ async fn application_event_ticket_is_single_use_and_replacement_retires_old_sock
     let ticket = case_text(&first["ticket"]).to_owned();
     let (code, mut old) = dial(ticket.clone()).await;
     assert_eq!(code, 101);
+    old.send(tokio_tungstenite::tungstenite::Message::Text(
+        r#"{"type":"ping","nonce":"immediate"}"#.into(),
+    ))
+    .await
+    .unwrap();
     let hello = receive(&mut old).await;
     assert_eq!(hello["type"], "hello");
     assert!(hello["database_id"].is_string());
+    assert_eq!(
+        receive(&mut old).await,
+        json!({"type":"pong","nonce":"immediate"})
+    );
     assert_eq!(dial(ticket).await.0, 401);
     assert_eq!(issue(None).await.0, 409);
 
@@ -638,5 +647,92 @@ async fn application_event_ticket_is_single_use_and_replacement_retires_old_sock
         .unwrap()
         .is_none_or(|message| message.is_err() || message.unwrap().is_close()));
     drop(current);
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn application_event_watch_accepts_browser_preflight_and_honors_create_precondition() {
+    use crate::http::listener::terminal_upgrade::{EVENTS_PATH, EVENTS_PROTOCOL};
+    use futures_util::StreamExt;
+
+    let fixture = Server::start(FrameHandler::new(FrameClock::new(), |_, frame, _| {
+        let result = match frame.payload["method"].as_str() {
+            Some("session.hello") => json!({}),
+            Some("changes.subscribe") => json!({"subscription_id": frame.payload["params"]["subscription_id"], "watch": "live"}),
+            method => panic!("unexpected dispatch: {method:?}"),
+        };
+        crate::api::reply(frame.payload["id"].clone(), Ok(result))
+    })).await;
+    let opening = fixture.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (code, ticket) = fixture
+        .json("POST", "/v2/event-tickets", "writer", session, json!({}))
+        .await;
+    assert_eq!(code, 201, "{ticket}");
+    let ticket = case_text(&ticket["ticket"]);
+    let mut headers = fixture.handshake(ticket);
+    headers.insert(
+        header::SEC_WEBSOCKET_PROTOCOL,
+        format!("{EVENTS_PROTOCOL}, ticket.{ticket}")
+            .parse()
+            .unwrap(),
+    );
+    let mut io = fixture.connect().await;
+    write_request(&mut io, EVENTS_PATH, &headers).await;
+    assert_eq!(status(&read_head(&mut io).await), 101);
+    let mut socket = WebSocketStream::from_raw_socket(io, Role::Client, None).await;
+    let hello = timeout(TIMEOUT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let hello: Value = serde_json::from_str(hello.as_str()).unwrap();
+    let binding = case_text(&hello["binding"]);
+    let (code, result) = fixture
+        .json_with_binding(
+            "PUT",
+            "/v2/session/client",
+            "writer",
+            session,
+            Some(binding),
+            json!({}),
+        )
+        .await;
+    assert_eq!(code, 200, "{result}");
+
+    let mut preflight = fixture.connect().await;
+    let request = format!("OPTIONS /v2/subscriptions/t9 HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {}\r\nAccess-Control-Request-Method: PUT\r\nAccess-Control-Request-Headers: authorization, x-build-session, x-build-subscription, content-type, if-none-match\r\nConnection: close\r\n\r\n", fixture.port, origin());
+    preflight.write_all(request.as_bytes()).await.unwrap();
+    preflight.flush().await.unwrap();
+    let head = read_head(&mut preflight).await;
+    assert_eq!(status(&head), 200);
+    assert!(String::from_utf8_lossy(&head)
+        .to_lowercase()
+        .contains("if-none-match"));
+
+    let put = || async {
+        let body = r#"{"topic":"task","task_id":"t9"}"#;
+        let mut io = fixture.connect().await;
+        let request = format!("PUT /v2/subscriptions/t9 HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {}\r\nAuthorization: Bearer writer\r\nX-Build-Session: {session}\r\nX-Build-Subscription: {binding}\r\nIf-None-Match: *\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", fixture.port, origin(), body.len());
+        io.write_all(request.as_bytes()).await.unwrap();
+        io.flush().await.unwrap();
+        status(&read_head(&mut io).await)
+    };
+    assert_eq!(put().await, 201);
+    assert_eq!(put().await, 412);
+    let (code, _) = fixture
+        .json_with_binding(
+            "PUT",
+            "/v2/subscriptions/t9",
+            "writer",
+            session,
+            Some(binding),
+            json!({"topic":"task", "task_id":"t9"}),
+        )
+        .await;
+    assert_eq!(code, 200);
+    drop(socket);
     fixture.stop().await;
 }

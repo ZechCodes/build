@@ -143,6 +143,7 @@ struct SocketBinding {
     binding: EventBinding,
     streams: Arc<Streams>,
     handle: String,
+    hello: String,
     socket: Arc<EventSocket>,
 }
 
@@ -154,12 +155,11 @@ impl SocketBinding {
             .map_err(|_| unauthorized())?;
         let handle = uuid::Uuid::new_v4().to_string();
         let queue = Queue::new(MAX_QUEUED_EVENTS, MAX_QUEUED_BYTES);
-        queue.push(Frame::control(json!({
+        let hello = json!({
             "type": "hello",
             "binding": handle,
             "database_id": greeting["journal_incarnation"].as_str().unwrap_or(crate::bridge_epoch::current()),
-            "changed_data": ticket.carried_data,
-        }).to_string()));
+        }).to_string();
         let socket = Arc::new(EventSocket {
             queue,
             watches: Watches::default(),
@@ -194,6 +194,7 @@ impl SocketBinding {
             binding: stream.binding,
             streams: ticket.streams.clone(),
             handle,
+            hello,
             socket,
         })
     }
@@ -221,6 +222,9 @@ impl SocketBinding {
     }
 
     async fn serve(self, wire: &mut TerminalSocket) {
+        if !send(wire, &self.hello).await {
+            return;
+        }
         let mut heartbeat = Heartbeat::new();
         let mut checks = interval_at(Instant::now(), CHECK_INTERVAL);
         checks.set_missed_tick_behavior(MissedTickBehavior::Skip);

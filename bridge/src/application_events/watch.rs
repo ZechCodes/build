@@ -68,17 +68,20 @@ impl Target {
         }
     }
 
-    pub(crate) fn subscribe(&self, token: &str) -> Value {
+    pub(crate) fn subscribe(&self, token: &str, entity: Option<&str>) -> Value {
         let (scope, kind) = match self {
             Self::Task { .. } => (Scope::All, "tasks"),
-            Self::Agent { agent_id } => (Scope::Entity(agent_id.clone()), "state"),
+            Self::Agent { .. } => (
+                Scope::Entity(entity.expect("resolved agent owner").to_owned()),
+                "state",
+            ),
             Self::ProjectTasks { project_id } => (Scope::Entity(project_id.clone()), "tasks"),
             Self::Thread { .. } => (Scope::All, "thread"),
         };
         json!({"subscription_id": token, "scope": scope, "kinds": [kind]})
     }
 
-    fn changed(&self, item: &Value) -> bool {
+    fn changed(&self, item: &Value, entity: Option<&str>) -> bool {
         if item["state"]["resync"] == true || item["entity_id"] == "board" {
             return true;
         }
@@ -89,8 +92,8 @@ impl Target {
                         .as_array()
                         .is_some_and(|tasks| tasks.iter().any(|id| id == task_id))
             }
-            Self::Agent { agent_id } => {
-                item["entity_id"] == *agent_id && item.get("state").is_some()
+            Self::Agent { .. } => {
+                item["entity_id"].as_str() == entity && item.get("state").is_some()
             }
             Self::ProjectTasks { project_id } => {
                 item["entity_id"] == *project_id && item.get("tasks").is_some()
@@ -108,6 +111,7 @@ pub(crate) struct Watches(Mutex<HashMap<String, Option<Watch>>>);
 struct Watch {
     target: Target,
     token: String,
+    entity: Option<String>,
     confirmed: bool,
 }
 
@@ -124,11 +128,20 @@ pub(crate) enum WatchError {
 
 impl Watches {
     /// Insert receiving state before exposing the interest to ChangeBus.
-    pub(crate) fn begin(&self, id: &str, target: Target) -> Result<Install, WatchError> {
+    pub(crate) fn begin(
+        &self,
+        id: &str,
+        target: Target,
+        entity: Option<String>,
+    ) -> Result<Install, WatchError> {
         let mut watches = self.0.lock().unwrap();
         if let Some(existing) = watches.get(id) {
             return match existing {
-                Some(watch) if watch.confirmed && watch.target == target => Ok(Install::Existing),
+                Some(watch)
+                    if watch.confirmed && watch.target == target && watch.entity == entity =>
+                {
+                    Ok(Install::Existing)
+                }
                 _ => Err(WatchError::Conflict),
             };
         }
@@ -143,6 +156,7 @@ impl Watches {
             Some(Watch {
                 target,
                 token: token.clone(),
+                entity,
                 confirmed: false,
             }),
         );
@@ -184,10 +198,11 @@ impl Watches {
             .filter_map(|(id, watch)| Some((id, watch.as_ref()?)))
             .find(|(_, watch)| watch.token == token)
         {
-            if payload["items"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| watch.target.changed(item)))
-            {
+            if payload["items"].as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| watch.target.changed(item, watch.entity.as_deref()))
+            }) {
                 queue.push(Frame::changed(id, &watch.target.resource(), None));
             }
         }

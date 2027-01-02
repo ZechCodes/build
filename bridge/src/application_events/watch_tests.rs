@@ -9,7 +9,7 @@ fn flush_before_install_reply_is_kept_even_if_no_other_change_arrives() {
     let target = Target::Task {
         task_id: "last".into(),
     };
-    let Install::New(token) = watches.begin("task", target.clone()).unwrap() else {
+    let Install::New(token) = watches.begin("task", target.clone(), None).unwrap() else {
         panic!("watch occupied")
     };
     let notification = json!({
@@ -18,12 +18,12 @@ fn flush_before_install_reply_is_kept_even_if_no_other_change_arrives() {
     });
     assert!(watches.publish(&notification, &queue));
     assert!(matches!(
-        watches.begin("task", target.clone()),
+        watches.begin("task", target.clone(), None),
         Err(WatchError::Conflict)
     ));
     watches.confirm("task");
     assert!(matches!(
-        watches.begin("task", target),
+        watches.begin("task", target, None),
         Ok(Install::Existing)
     ));
     let Top::Frame(frame) = queue.take() else {
@@ -47,6 +47,7 @@ fn truncation_invalidates_an_open_task_omitted_from_the_first_two_hundred_ids() 
             Target::Task {
                 task_id: "201".into(),
             },
+            None,
         )
         .unwrap()
     else {
@@ -71,7 +72,10 @@ fn removed_watch_ids_are_not_reused_and_late_bus_events_are_ignored() {
     let target = Target::Agent {
         agent_id: "agent".into(),
     };
-    let Install::New(token) = watches.begin("agent", target.clone()).unwrap() else {
+    let Install::New(token) = watches
+        .begin("agent", target.clone(), Some("owner".into()))
+        .unwrap()
+    else {
         panic!("watch occupied")
     };
     watches.confirm("agent");
@@ -81,7 +85,7 @@ fn removed_watch_ids_are_not_reused_and_late_bus_events_are_ignored() {
         Some(token.as_str())
     );
     assert!(matches!(
-        watches.begin("agent", target),
+        watches.begin("agent", target, Some("owner".into())),
         Err(WatchError::Conflict)
     ));
     assert!(watches.publish(&json!({"type":"changes", "subscription_id":token, "items":[{"entity_id":"agent", "state":{}}]}), &queue));

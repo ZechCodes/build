@@ -208,6 +208,31 @@ impl McpAddresses {
         self.has_collisions = has_collisions;
     }
 
+    pub(super) fn agent_owner(&self, agent: &str) -> Option<&str> {
+        if self.has_collisions {
+            return None;
+        }
+        self.agents.get(agent).map(String::as_str)
+    }
+
+    pub(super) fn thread_target(&self, thread: &str) -> Option<IssuedCodingAddress> {
+        let mut matches = self.owners.iter().flat_map(|(owner, record)| {
+            let mut agents = record
+                .agents
+                .iter()
+                .filter(|agent| agent.id == agent.binding && agent.thread_id == thread);
+            let agent = agents.next()?;
+            Some((owner, agent))
+        });
+        let (owner, agent) = matches.next()?;
+        if matches.next().is_some() || self.agent_owner(&agent.id)? != owner {
+            return None;
+        }
+        self.resolve(owner, Some(&agent.id))
+            .ok()
+            .map(|address| address.issued)
+    }
+
     fn agent(&self, owner: &str, id: Option<&str>) -> Result<&AgentIdentity, String> {
         let roster = self.owners.get(owner).ok_or("unknown id")?;
         match id {

@@ -1304,7 +1304,6 @@ fn opening_body(
         "application_events": {
             "version": 2,
             "protocol": super::listener::terminal_upgrade::EVENTS_PROTOCOL,
-            "changed_data": true,
         },
         "asset_stream": {"version": 1},
         "library_asset_stream": {"version": 1},

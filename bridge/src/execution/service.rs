@@ -131,6 +131,10 @@ impl ExecutionService {
         self.submit_frame(sender, frame, WaitTimer::start()).await;
         Ok(call)
     }
+    pub(crate) fn event_agent_owner(&self, agent: &str) -> Option<String> {
+        self.dispatcher.handler().event_agent_owner(agent)
+    }
+
     pub(crate) fn offers_v2(&self) -> bool {
         self.dispatcher.handler().offers_v2()
     }

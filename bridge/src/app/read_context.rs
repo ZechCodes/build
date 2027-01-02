@@ -525,6 +525,15 @@ impl ReadService {
         api::reply(id, result)
     }
 
+    pub(crate) fn event_agent_owner(&self, agent: &str) -> Option<String> {
+        let context = self.context.load();
+        context
+            .as_ref()?
+            .addresses
+            .agent_owner(agent)
+            .map(str::to_owned)
+    }
+
     pub(crate) fn v2_task_list(
         &self,
         input: crate::api::v2::Input,

@@ -1,11 +1,11 @@
-/* The rail already ends above the phone controls and the bottom safe area. */
+/* The rail clears the safe area. Keep hit targets inside this row, between
+   the last Inbox item and the phone controls. */
 .space-bar {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 10px 8px calc(10px + env(safe-area-inset-left, 0px));
-  gap: 4px;
+  padding: 0 6px 0 calc(6px + env(safe-area-inset-left, 0px));
 }
 .space-list {
   display: flex;
@@ -13,38 +13,41 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
-  gap: 4px;
 }
 .space-bar button {
   flex: none;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 12px;
   background: transparent;
+  /* interactions.css paints hover and press fills with inset shadows. */
+  box-shadow: none !important;
   color: var(--secondary);
+  font: 18px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji;
   cursor: pointer;
   -webkit-touch-callout: none;
   user-select: none;
 }
-.space-bar button:hover { background: var(--hover); color: var(--text); }
-.space-bar button[aria-pressed=true] {
-  color: var(--selected-text);
-  background: var(--selected);
-  box-shadow: inset 0 0 0 1px var(--selected-border);
+@media (max-width: 520px), (any-pointer: coarse) {
+  .space-bar button { width: 44px; height: 40px; }
 }
 .space-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .space-bar button:disabled { opacity: .5; cursor: default; }
-.space-bar button span {
-  display: grid;
-  place-items: center;
-  font: 22px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji;
+.space-bar button span { display: grid; place-items: center; }
+.space-bar svg, .space-bar img { width: 1em; height: 1em; }
+.space-bar img { border-radius: 4px; }
+.space-bar [aria-pressed=true] { color: var(--accent); font-size: 20px; }
+.space-bar [aria-pressed=true] svg { stroke-width: 2.5; }
+.space-bar [aria-pressed=false] span { opacity: .8; }
+.space-bar [aria-pressed=false] span:not(:has(svg)) { filter: grayscale(1) brightness(.6); opacity: .7; }
+:root[data-theme="dark"] .space-bar [aria-pressed=false] span:not(:has(svg)) { filter: grayscale(1); }
+@media (hover: hover) {
+  .space-bar button:hover:not(:disabled, [aria-pressed=true]) { color: var(--text); }
+  .space-bar button[aria-pressed=false]:hover span { opacity: .95; }
 }
-.space-bar svg { width: 21px; height: 21px; }
-.space-bar img { width: 28px; height: 28px; border-radius: 7px; }
 .splitmenu.space-menu { min-width: 9rem; }
 
 .modal.space-dialog { max-width: 400px; max-height: 100%; overflow: auto; }

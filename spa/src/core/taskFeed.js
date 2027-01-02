@@ -21,6 +21,7 @@
 //
 // The merge is pure and lives in core/feedMerge.js.
 
+import { notifyEach } from "./notifyEach.js";
 import { App } from "../appState.js";
 import { liveContexts } from "./deviceContexts.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
@@ -98,7 +99,7 @@ export function deliverFeed() {
   const snapshot = merged();
   deliveredOrder = deviceOrder();
   if (running) snoozes.follow(feedConversations(snapshot));
-  subscribers.forEach((fn) => fn(snapshot));
+  notifyEach(subscribers, snapshot);
 }
 
 // ─── One device's snapshot ───────────────────────────────────────────────────

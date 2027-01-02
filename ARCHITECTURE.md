@@ -8964,7 +8964,9 @@ This uses the exact review or a unique active review linked to the work.
 A confirmed merge preserves release while the work remains open. Task detail
 reports `merged` and names the work's assignee for an outstanding Done wait. A closed
 or rejected exact PR triggers the prerequisite assessment path. Agents choosing
-Done own getting the prerequisite to Done. `unlink_task` removes only
+Done own getting the prerequisite to Done. Agents are told never to make a task
+wait on a release or the task tracking it; the bridge does not refuse such a
+link. `unlink_task` removes only
 waiting-on edges, and `list_task_dependents` pages same-project reverse digests
 with an opaque scoped cursor and a maximum of 100 rows. Every endpoint is
 validated before a write lands. `assign_task` accepts `retry_deferred_id` alone
@@ -12550,10 +12552,18 @@ opens that space in this window. On a capable device the router waits for
 the project list, then treats a missing project the same as a deletion in
 browser history. A pending cache read delays a miss until the feed catches
 up with a newly created project. An unchanged list resumes only a waiting
-link, leaving the Inbox alone. Switching with the bar or moving a project
-from another window closes work that no longer belongs here and replaces its
-address with Inbox. A switch releases the mounted page, console, kept chat,
-dialogs and search results and starts a fresh Inbox frame synchronously.
+link, leaving the Inbox alone.
+
+Changing Space in either General page follows the project in the submitting
+window. The feed can report the assignment before or after the save returns.
+When the index first reflects the requested assignment, that window switches
+in the same paint, retaining General and the project's chat. Rejection, leaving
+the page or choosing another space cancels the follow. Other windows keep
+their own selection. A space button or a move from elsewhere closes work
+that no longer belongs here and replaces its address with Inbox. Clearing
+the only visible chat returns the panel to its list so the space bar stays
+reachable. A broken observer cannot stop delivery to the remaining readers.
+Each switch closes overlays and starts a fresh Inbox frame synchronously.
 Ordinary Inbox row transitions keep copies of departing rows, so using them
 across spaces would expose the old content. The persistent bar and the project
 General select follow the cached settings and project index independently.

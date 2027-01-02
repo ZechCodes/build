@@ -8,6 +8,7 @@
 // panel to the list and keeps the conversation mounted, so its draft and scroll
 // are there when the reader returns.
 
+import { notifyEach } from "./notifyEach.js";
 import { closeAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { go } from "../app.js";
 import { $ } from "../dom.js";
@@ -91,7 +92,7 @@ function tellListeners() {
   if (key === toldKey && origin === toldOrigin) return;
   toldKey = key;
   toldOrigin = origin;
-  for (const listener of [...listeners]) listener();
+  notifyEach(listeners);
 }
 
 function fillTaskHeaderSlot() {
@@ -237,6 +238,9 @@ export function clearConversation() {
   unpark();
   listReturn = null;
   closeAttachmentLightboxes();
+  // A single panel on the empty detail face has no Back button. Keep
+  // the Inbox (including its space bar) reachable when its chat leaves.
+  if (detailShown() && !paneShown("list")) revealFace("list", { still: true });
   sync();
 }
 

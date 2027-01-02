@@ -7,7 +7,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 
 const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const modules = {
-  notices: "src/core/notify.js", noticeScope: "src/core/spaceNotices.js",
+  layout: "src/core/layoutController.js", shell: "src/core/shell.js", conversation: "src/core/conversationHost.js", notices: "src/core/notify.js", noticeScope: "src/core/spaceNotices.js",
   popover: "src/core/composerPopover.js", app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
   settings: "src/core/settingsRecords.js", store: "src/core/spaces.js", alerts: "src/core/alertCache.js",
   alertStore: "src/core/alertStore.js", theme: "src/core/theme.js", view: "src/core/spaceView.js",
@@ -103,7 +103,7 @@ async function seedCache(page, count) {
       await cache.writeCached({deviceId, entityId:item.run_id, kind:"row"},item);
     }
     await cache.writeCached(address("feed"), { items, projects, workspaces, runs: items });
-    await cache.writeCached(address("environment-support"), { list: true, createProject: true, projectOnly: true });
+    await cache.writeCached(address("environment-support"), { list: true, createProject: true, projectOnly: true, projectRename: true });
     await cache.writeCached(address("environments"), [{environment_id:"env",name:"Development",project_ids:["p0","p1"]}]);
     await alerts.rememberAlertSupport(deviceId, { alerts: { v1: true } });
     for (const project of projects) {
@@ -416,4 +416,200 @@ it("opens a newly cached project even before the feed delivers its new list", as
     expect(new URL(page.url()).hash).toContain("/project/fresh");
     await clean(page);
   });
+},30_000);
+
+const general = "#/device/computer/project/p0/settings/general";
+const deviceGeneral = "#/device/computer/settings/projects/p0";
+const desktop = {width:1440,height:900};
+
+async function moveSetup(page, basePath, hash, mode = "two") {
+  await boot(page,basePath,true);
+  await page.evaluate(mode => {
+    window.watch = "";
+    window.__layoutModules.layout.setLayoutPreference(mode);
+    const {cache,store} = window.__layoutModules;
+    window.move = async (deviceId, project, space) => {
+      const address = {deviceId,entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      projects.find(row => row.id === project).space_id = space;
+      await cache.writeCached(address,projects);
+    };
+    store.bindSpaces({assign: (...args) => window.move(...args)});
+  },mode);
+  await page.locator('#inbox-list .conversation-row[data-kind="chat"] .conversation-name').first().click();
+  await page.locator(".thread-composer textarea").waitFor({state:"attached"});
+  await route(page,hash);
+  await page.locator("#project-space").waitFor();
+  await page.locator("#psproject").fill("Unfinished name");
+}
+
+for (const hash of [general,deviceGeneral]) {
+  it("keeps General and the chat through a move and back at " + hash, async () => {
+    await session.withPage(async ({page,basePath}) => {
+      await moveSetup(page,basePath,hash);
+      await page.locator(".thread-composer textarea").fill("Unsent message");
+      await page.evaluate(() => {
+        window.chat = document.querySelector(".thread-composer textarea");
+        window.nameField = document.querySelector("#psproject");
+      });
+      for (const id of [work,"default"]) {
+        await page.locator("#project-space").selectOption(id);
+        await page.waitForFunction(id => window.__layoutModules.view.projectSpace("computer","p0") === id,id);
+        expect(await openId(page)).toBe(id);
+        expect(new URL(page.url()).hash).toBe(hash);
+        expect(await page.evaluate(() => window.nameField.isConnected && window.chat?.isConnected)).toBe(true);
+        expect(await page.locator(".thread-composer textarea").inputValue()).toBe("Unsent message");
+        expect(await page.locator("#psproject").inputValue()).toBe("Unfinished name");
+      }
+    },desktop);
+  },30_000);
+}
+
+it("can switch on Inbox after another window moves the open project", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general,"one");
+    await page.evaluate(id=>window.move("computer","p0",id),work);
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    expect(await openId(page)).toBe("default");
+    await page.locator("#root .shell-stub").waitFor();
+    expect(await page.locator("#inbox-rail[inert]").count()).toBe(0);
+    await page.locator(`[data-space-id="${work}"]`).click();
+    await page.locator("#inbox-list .conversation-row").first().waitFor();
+    await expect.poll(()=>openId(page)).toBe(work);
+    await page.locator('[data-space-id="default"]').click();
+    await expect.poll(()=>openId(page)).toBe("default");
+  },desktop);
+},30_000);
+
+it("keeps Device settings usable but releases a different project's chat", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,deviceGeneral);
+    await page.evaluate(async () => {
+      const {cache} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      delete projects[1].space_id;
+      await cache.writeCached(address,projects);
+    });
+    await page.waitForFunction(() => window.__layoutModules.view.projectSpace("computer","p1") === "default");
+    await route(page,"#/device/computer/settings/projects/p1");
+    await page.waitForFunction(() => document.querySelector("#psproject")?.value.includes("HiddenOnly"));
+    await page.locator("#project-space").selectOption(work);
+    await page.waitForFunction(id => window.__layoutModules.view.projectSpace("computer","p1") === id,work);
+    expect(await openId(page)).toBe(work);
+    expect(await page.locator("#agent-rail").textContent()).not.toContain("PublicOnly");
+    await page.locator("#psproject").fill("Still editable");
+    expect(await page.locator("#project-space").inputValue()).toBe(work);
+  },desktop);
+},30_000);
+
+it("leaves the page and drafts alone on rejection and ignores a late success after navigation", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general);
+    await page.evaluate(() => {
+      const move = window.move;
+      window.move = async (...args) => {
+        window.move = (...args) => new Promise(resolve => { window.finish = () => resolve(move(...args)); });
+        throw new Error("Move refused");
+      };
+    });
+    await page.locator("#project-space").selectOption(work);
+    await page.getByText("Move refused").waitFor();
+    expect(await openId(page)).toBe("default");
+    expect(await page.locator("#project-space").inputValue()).toBe("default");
+    expect(await page.locator("#psproject").inputValue()).toBe("Unfinished name");
+    await page.locator("#project-space").selectOption(work);
+    const hash = "#/account/settings/appearance";
+    await route(page,hash);
+    await page.evaluate(() => window.finish());
+    await page.waitForFunction(id => window.__layoutModules.view.projectSpace("computer","p0") === id,work);
+    expect(await openId(page)).toBe("default");
+    expect(new URL(page.url()).hash).toBe(hash);
+  },desktop);
+},30_000);
+
+it("finishes the move even if a space observer or outgoing chat listener throws", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general,"one");
+    await page.evaluate(() => {
+      const {conversation,layout,view,store} = window.__layoutModules;
+      window.failures = [];
+      const fail = name => () => {
+        window.failures.push(name);
+        throw new Error("broken " + name);
+      };
+      conversation.subscribeConversation(fail("chat"));
+      view.subscribeSpaceView(fail("view"));
+      store.subscribeSpaces(fail("selection"));
+      layout.subscribeLayout(fail("layout"));
+    });
+    await page.evaluate(id=>window.move("computer","p0",id),work);
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    await page.locator("#root .shell-stub").waitFor({state:"attached"});
+    await show(page);
+    await page.locator(`[data-space-id="${work}"]`).click();
+    await page.locator("#inbox-list .conversation-row").first().waitFor();
+    expect(await page.evaluate(() => window.failures)).toEqual(expect.arrayContaining(["chat","view","selection","layout"]));
+  },desktop);
+},30_000);
+
+it("follows after another of the project's chats is chosen while the move saves", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general);
+    await page.evaluate(() => {
+      const move = window.move;
+      window.move = (...args) => new Promise(resolve => { window.finish = () => resolve(move(...args)); });
+    });
+    await page.locator("#project-space").selectOption(work);
+    await page.evaluate(() => window.__layoutModules.app.replaceChatSelection({agent:"a0"}));
+    expect(new URL(page.url()).hash).not.toBe(general);
+    await page.evaluate(() => window.finish());
+    await page.waitForFunction(id => window.__layoutModules.view.projectSpace("computer","p0") === id,work);
+    expect(await openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toContain("/project/p0/settings/general");
+    expect(await page.locator("#psproject").inputValue()).toBe("Unfinished name");
+  },desktop);
+},30_000);
+
+it("switches only the window that moved the project", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general);
+    const other = await page.context().newPage();
+    await other.goto(new URL(basePath + "src/styles.css",page.url()).href);
+    await boot(other,basePath);
+    await other.evaluate(() => { window.watch = ""; });
+    await route(other,general);
+    await other.locator("#project-space").waitFor();
+    await page.locator("#project-space").selectOption(work);
+    await expect.poll(() => openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toBe(general);
+    await other.waitForFunction(() => location.hash === "#/inbox");
+    expect(await openId(other)).toBe("default");
+    await show(other);
+    await other.locator(`[data-space-id="${work}"]`).click();
+    await expect.poll(() => openId(other)).toBe(work);
+    await other.locator("#inbox-list .conversation-row").first().waitFor();
+  },desktop);
+},30_000);
+
+it("returns a single panel to its list when Device settings moves another project than its chat's", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,deviceGeneral,"one");
+    await page.evaluate(async () => {
+      const {cache} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      await cache.writeCached(address,[...projects,{...projects[0],id:"p2",project_id:"p2",projectKey:"computer/p2",name:"Third project"}]);
+    });
+    await page.waitForFunction(() => window.__layoutModules.view.projectSpace("computer","p2") === "default");
+    await page.evaluate(() => window.__layoutModules.shell.openChatRoute({name:"project",deviceId:"computer",projectId:"p2",agent:"a2"}));
+    expect(await page.evaluate(() => window.__layoutModules.layout.layoutState().face)).toBe("detail");
+    await page.locator("#project-space").selectOption(work);
+    await expect.poll(() => openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toBe(deviceGeneral);
+    expect(await page.evaluate(() => window.__layoutModules.layout.layoutState().face)).toBe("list");
+    await show(page);
+    await page.locator('[data-space-id="default"]').click();
+    await expect.poll(() => openId(page)).toBe("default");
+  },desktop);
 },30_000);

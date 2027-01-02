@@ -90,11 +90,15 @@ Wire 3.96.0.
   versions of Claude Code, Codex and Pi. Existing agents keep their
   original setup (#979, #984, #985, #993).
 - Task-filing guidance tells agents to enable notifications only when you explicitly ask for them.
+- Agents are told not to make tasks wait on a release or launch, and to mark
+  work Done once it’s finished and checked (#1062).
 
 ### Added
 
 - Inbox spaces keep each project in one space. Space names and icons sync
   encrypted across devices. Keep a paired bridge with the key to recover them.
+  Moving a project in General now opens its new space in that window and
+  keeps the project and its chat open. Other windows stay in their own space.
 - Choose **Suspend** in **Workspace settings** to see how much space
   you could free before confirming. You can suspend and resume a workspace
   manually even with automatic suspension off (#2196).

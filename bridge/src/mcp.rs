@@ -1406,7 +1406,7 @@ impl DoneServer {
         let status = json!({
             "type": "string",
             "enum": ["backlog", "ready", "in_progress", "in_review", "done", "closed"],
-            "description": "The task status. Done means completed. Closed means discarded."
+            "description": "The task status. Done means completed, not released. Closed means discarded."
         });
         // Every write carries it, so following a task is never a second
         // call. `create_task` describes its own default, which is the other
@@ -4673,9 +4673,27 @@ mod tests {
                     text(&create["description"]),
                     &[
                         TASK_NOTIFICATION_OPT_IN,
+                        WAIT_ON_RESULTS,
                         "post the ask in a comment with an ask alert after filing",
                         "file a sub-task for that work",
                     ],
+                ),
+                (
+                    "link_task",
+                    text(&tool("link_task")["description"]),
+                    &[WAIT_ON_RESULTS],
+                ),
+                (
+                    "create_task.status",
+                    text(&create["inputSchema"]["properties"]["status"]["description"]),
+                    &["Done means completed, not released."],
+                ),
+                (
+                    "move_task.status",
+                    text(
+                        &tool("move_task")["inputSchema"]["properties"]["status"]["description"],
+                    ),
+                    &["Done means completed, not released."],
                 ),
                 (
                     "comment_task",

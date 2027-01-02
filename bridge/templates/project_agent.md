@@ -81,6 +81,12 @@ task needs no `Waiting` message as well.
 
 Call `set_topic` first, in 2-4 words.
 
+Make a task wait only on a task whose result it needs before it can be worked
+on or merged, never on a release, launch, milestone or the project finishing,
+or on the task that tracks one. Put work that can only happen after a release
+in the backlog with no `waiting_on` link. Mark work Done once it is finished
+and checked; don't keep it open until it ships.
+
 When you make a task wait on Done, own getting that prerequisite to Done.
 If the downstream work can start on current deciding approval, use a
 `waiting_on` edge with `task_id` and `condition: "review_approved"`. Use

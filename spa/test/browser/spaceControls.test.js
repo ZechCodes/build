@@ -23,6 +23,7 @@ const store = {
       export const subscribeSpaces = fn => { listeners.add(fn); return () => listeners.delete(fn); };
       window.update = patch => { Object.assign(window.state, patch); listeners.forEach(fn => fn()); };
       export const subscribeSpaceView = subscribeSpaces;
+      export const followProjectMove = () => () => {};
       export const requestSpace = openId => window.update({ openId });
       export async function saveSpace(space, revision) {
         if (window.missingKey) throw Error("Reconnect to a bridge that supports spaces.");
@@ -248,4 +249,91 @@ it("keeps verified spaces readable and retries the same edit after reconnecting"
     await button(page, "Delete").click();
     await renamed.waitFor({ state: "detached" });
   });
+}, 30_000);
+
+function fillBar(theme) {
+  document.documentElement.dataset.theme = theme;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "coral";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  window.update({ spaces: [
+    ...window.state.spaces,
+    { id: "photo", name: "Photo", icon: { kind: "image", png_base64: canvas.toDataURL().split(",")[1] } },
+    { id: "unknown", name: "Locked space", locked: true },
+    ...Array.from({ length: 36 }, (_, i) => ({ id: String(i), name: "Space " + i })),
+  ] });
+}
+
+async function readBar(bar) {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const list = bar.querySelector(".space-list");
+  const box = bar.getBoundingClientRect();
+  const items = [...bar.querySelectorAll("button")].map(button => {
+    const style = getComputedStyle(button);
+    const icon = getComputedStyle(button.firstElementChild);
+    const { width, height, right } = button.getBoundingClientRect();
+    const drawing = button.querySelector("svg, img");
+    return {
+      width, height, right, color: style.color, pressed: button.getAttribute("aria-pressed"),
+      size: drawing ? drawing.getBoundingClientRect().width : parseFloat(icon.fontSize),
+      filter: icon.filter, opacity: Number(icon.opacity), outline: style.outlineStyle,
+      plain: style.backgroundColor === "rgba(0, 0, 0, 0)" && style.boxShadow === "none"
+        && style.borderWidth === "0px" && style.padding === "0px",
+    };
+  });
+  return { items, height: box.height, right: box.right, scrolling: list.scrollWidth > list.clientWidth };
+}
+
+const sizes = [320, 390, 1440].flatMap(width => ["light", "dark"].map(theme => ({ width, theme })));
+it.each(sizes)("keeps the $theme space bar compact and the open icon distinct at $width", async ({ width, theme }) => {
+  const phone = width <= 520;
+  await session.withPage(async fixture => {
+    const { page } = fixture;
+    await mount(fixture);
+    await page.evaluate(fillBar, theme);
+    const bar = page.locator(".space-bar");
+    await bar.locator("img").evaluate(image => image.decode());
+    const { items, height, scrolling } = await bar.evaluate(readBar);
+    expect(height).toBe(phone ? 40 : 30);
+    expect(scrolling).toBe(true);
+    expect(items.every(item => item.plain && item.outline === "none")).toBe(true);
+    expect(items.every(item => item.width >= (phone ? 44 : 36) && item.height === height)).toBe(true);
+    expect(items.at(-1).size).toBe(18);
+    expect(items.at(-1).color).toBe(items[3].color);
+    expect(items[0].color).not.toBe(items[3].color);
+    for (const [index, name] of ["Default", "Second", "Photo", "Locked space"].entries()) {
+      await button(page, name).click();
+      await page.mouse.move(0, 100);
+      const { items: icons } = await bar.evaluate(readBar);
+      expect(icons.filter(icon => icon.pressed === "true")).toEqual([icons[index]]);
+      expect(icons[index], name).toMatchObject({ size: 20, plain: true, outline: "none", filter: "none", opacity: 1 });
+      expect(icons[index].color).toBe(items[0].color);
+      for (const other of icons.slice(0, 4).filter(icon => icon.pressed === "false")) {
+        expect(other.size).toBe(18);
+        expect(other.opacity).toBeLessThan(1);
+      }
+      for (const other of [icons[1], icons[2]].filter(icon => icon.pressed === "false")) {
+        expect(other.filter).toContain("grayscale(1)");
+      }
+    }
+    if (!phone) {
+      await button(page, "Photo").hover();
+      const hovered = (await bar.evaluate(readBar)).items[2];
+      expect(hovered.plain).toBe(true);
+      expect(hovered.opacity).toBeGreaterThan(items[2].opacity);
+      expect(hovered.filter).toContain("grayscale(1)");
+      await page.mouse.down();
+      expect((await bar.evaluate(readBar)).items[2].plain).toBe(true);
+      await page.mouse.up();
+    }
+    await page.keyboard.press("Tab");
+    expect(await page.locator(".space-bar :focus-visible").evaluate(node => getComputedStyle(node).outlineStyle)).toBe("solid");
+    await page.evaluate(() => window.update({ openId: "35" }));
+    const end = await bar.evaluate(readBar);
+    expect(end.items.at(-1).right).toBe(items.at(-1).right);
+    expect(end.items.at(-2).right).toBeLessThanOrEqual(end.right - end.items.at(-1).width);
+    await button(page, "New space").click();
+    await page.getByLabel("Space name").waitFor();
+  }, { width, height: 800, hasTouch: phone });
 }, 30_000);

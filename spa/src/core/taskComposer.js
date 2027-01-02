@@ -67,7 +67,7 @@ import { levelFieldHtml, levelParam, mountLevelField, startingLevelOr } from "./
 import { fieldTraits } from "./fieldTraits.js";
 import { uploadedTaskFiles } from "./taskAttachments.js";
 import { uploadTaskFile } from "./attachmentUpload.js";
-import { contextFor } from "./deviceContexts.js";
+import { contextFor, deviceContextIdentity } from "./deviceContexts.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
 import { taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { mountVoiceMessage } from "./voiceMessage.js";
@@ -336,7 +336,7 @@ export function openTaskComposer(host, {
       onAccepted: (_answer, attempt, current) => clearAcceptedFilingDraft({ deviceId, projectId, starting }, attempt, current) });
   }
   const secrets = secretForm || makeSecrets();
-  const trayKey = JSON.stringify([App.accountEpoch, draftAddress]);
+  const trayKey = JSON.stringify([App.accountEpoch, deviceContextIdentity(deviceId), draftAddress]);
   let lastChips = "", files = takeFilingTray(trayKey), restoredAttempt = null;
 
   function restoreFiles() {

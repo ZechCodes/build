@@ -33,4 +33,5 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
     assert_eq!(omitted, [crate::api::v1::voice_services::OPERATION_ID]);
     assert_eq!(operation_ids.as_array().unwrap().len(), 227);
     assert_eq!(manifest.operations.len(), 228);
+    assert_eq!(manifest.operations.len() + crate::api::v2::operations().count(), 229);
 }

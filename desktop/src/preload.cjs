@@ -23,6 +23,7 @@ const facade = {
   unsubscribe: (stream) => invoke("unsubscribe", [stream]),
   cancel: (requestId) => invoke("cancel", [requestId]),
   close: (handle) => invoke("close", [handle]),
+  resourceV2: 1,
   assetStream: 1,
   assetOpen: (handle, requestId, locator, options) => invoke("assetOpen", [handle, requestId, locator, options]),
   assetSave: (handle, requestId, locator, options) => invoke("assetSave", [handle, requestId, locator, options]),

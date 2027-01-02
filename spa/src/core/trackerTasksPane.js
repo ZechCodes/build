@@ -792,8 +792,9 @@ export function mountTasksPane(host, options) {
     const scope = projectSyncScope(projectId, selected);
     const addresses = [tasksQueryAddress(deviceId, projectId, cachedParams)];
     if (!narrowsTheRead(filters)) addresses.push(tasksAddress(deviceId, projectId));
+    const summary = session?.taskListV2?.() === true && narrowsTheRead(filters) && !state.term.trim();
     await pullTaskPages({
-      ask: (asked) => state.callRpc("tasks.list", asked),
+      ask: (asked) => state.callRpc("tasks.list", summary ? { ...asked, summary: true } : asked),
       deviceId,
       projectId,
       params,

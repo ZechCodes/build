@@ -210,7 +210,8 @@ async function landPage(deviceId, projectId, asked, answer, contentRead, active)
     if (!active() || Number(held?.value?.read_order) > read) return null;
     const old = new Map((held?.value?.tasks || []).map((task) => [task.id, task]));
     const results = (answer.tasks || []).map((task) => reconcileTaskContentWrite(old.get(task.id),
-      observeTaskContent(task, { contentRead, coverage: "full" }), { context, address, heldWritten: recordWriteOf(held) }));
+      observeTaskContent(task, { contentRead, coverage: answer.summary === true ? "summary" : "full" }),
+      { context, address, heldWritten: recordWriteOf(held) }));
     if (results.some((result) => !result.task)) return null;
     return { values: [{ ...answer, tasks: results.flatMap((result, index) => result.task
       ? [withTaskContentComponents(pageTaskFacts(address, old.get(answer.tasks[index].id), answer.tasks[index], contentRead, context), result.task)] : []), read_order: read,
@@ -268,7 +269,10 @@ async function foldLandedPage({ sub, page, place, read, fold }) {
   const next = nextCursorOf(page, place.cursor);
   const own = { read: page.read_order, readAt: userSessionOf(page)?.now_ms ?? null };
   const stretch = { ...stretchOf(page, place, own, next), pullRead: place.pullRead ?? read, contentRead: page.content_read };
-  if (page.content_read) stretch.tasks = stretch.tasks.map((task) => observeTaskContent(task, { contentRead: page.content_read, coverage: "full" }));
+  if (page.content_read) {
+    const coverage = page.summary === true ? "summary" : "full";
+    stretch.tasks = stretch.tasks.map((task) => observeTaskContent(task, { contentRead: page.content_read, coverage }));
+  }
   // An exhausted or refused canonical write did not lay this stretch. Keep
   // its cursor out of the walk so a later page cannot conceal the gap.
   if (coversNumbers(stretch) && await fold(stretch, page) === false) return null;

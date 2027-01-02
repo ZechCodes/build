@@ -8,6 +8,7 @@ const store = {
   resolveId(source, importer) {
     if (!/\/(spaceControls|spaceDialog|projectSettingsGeneral)\.js$/.test(importer)) return null;
     if (source.endsWith("/app.js") && !importer.endsWith("/spaceControls.js")) return null;
+    if (source.endsWith("/spaceView.js") && importer.endsWith("/spaceDialog.js")) return null;
     return /\/(spaces|spaceView|app)\.js$/.test(source) ? "\0space-controls-store" : null;
   },
   load(id) {
@@ -220,9 +221,13 @@ it("keeps verified spaces readable and retries the same edit after reconnecting"
     await menu(page, "Delete").click();
     await button(page, "Delete").click();
     const reconnect = "Reconnect to a bridge that supports spaces.";
-    await page.getByText("Could not delete space").waitFor();
-    await button(page, "Show details").click();
-    await page.getByText(reconnect).waitFor();
+    const dialog = page.getByRole("dialog", { name: "Delete Second?" });
+    await dialog.getByRole("alert").filter({ hasText: reconnect }).waitFor();
+    await page.evaluate(() => { window.missingKey = false; window.update({ revision: 4 }); });
+    await button(page, "Delete").click();
+    await dialog.getByText("Changed elsewhere").waitFor();
+    await button(page, "Cancel").click();
+    await page.evaluate(() => { window.missingKey = true; });
     await second.press("ContextMenu");
     await menu(page, "Edit").click();
     const name = page.getByLabel("Space name");
@@ -232,6 +237,15 @@ it("keeps verified spaces readable and retries the same edit after reconnecting"
     expect(await name.inputValue()).toBe("Updated name");
     await page.evaluate(() => { window.missingKey = false; });
     await button(page, "Save").click();
-    await button(page, "Updated name").waitFor();
+    const renamed = button(page, "Updated name");
+    await renamed.waitFor();
+    await page.evaluate(() => { window.missingKey = true; });
+    await renamed.press("ContextMenu");
+    await menu(page, "Delete").click();
+    await button(page, "Delete").click();
+    await page.getByRole("dialog").getByText(reconnect).waitFor();
+    await page.evaluate(() => { window.missingKey = false; });
+    await button(page, "Delete").click();
+    await renamed.waitFor({ state: "detached" });
   });
 }, 30_000);

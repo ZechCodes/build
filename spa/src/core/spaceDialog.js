@@ -1,9 +1,9 @@
-import { confirmAction } from "./confirm.js";
+import { confirmModalHtml } from "./confirm.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { mountSpaceIconPicker } from "./iconPicker.js";
 import { ICON_DEFAULT_SPACE, ICON_SPACE } from "./icons.js";
 import { modalDialogHtml, openModal } from "./modal.js";
-import { spaceErrorNotice } from "./spaceNotices.js";
+import { spaceStillCurrent } from "./spaceView.js";
 import { deleteSpace, readSpaces, saveSpace, subscribeSpaces } from "./spaces.js";
 import { esc, messageOf } from "./text.js";
 
@@ -77,22 +77,52 @@ export function editSpace(origin, space) {
   input.select();
 }
 
-export async function confirmSpaceDeletion(origin, space) {
+export function confirmSpaceDeletion(origin, space) {
   const { revision, locked, spaces } = readSpaces();
   if (locked || space.locked || space.id === "default") return;
   const home = spaces.find(row => row.id === "default")?.name;
   const destination = home && home !== "Default" ? `Default (${home})` : "Default";
-  const notifyError = spaceErrorNotice();
-  const confirmed = await confirmAction({
-    title: `Delete ${space.name}?`,
-    intro: `Its projects will move to ${destination} and become visible there.`,
+  const current = spaceStillCurrent();
+  const title = `Delete ${space.name}?`;
+  const dialogHtml = confirmModalHtml({
+    title, intro: `Its projects will move to ${destination} and become visible there.`,
     confirmLabel: "Delete", danger: true, scrollable: true,
   });
-  origin.focus({ preventScroll: true });
-  if (!confirmed) return;
-  try {
-    await deleteSpace(space.id, revision);
-  } catch (error) {
-    notifyError("Could not delete space", messageOf(error));
-  }
+  let deleting = false;
+  const modal = openModal({
+    dialogHtml, scrimId: "confirm-scrim", trap: true, initialFocus: "[data-confirm-cancel]",
+    restoreFocus: () => origin, canDismiss: () => !deleting, onClosing: () => unwatch(),
+  });
+  modal.body.setAttribute("aria-label", title);
+  const cancel = modal.body.querySelector("[data-confirm-cancel]");
+  const submit = modal.body.querySelector("[data-confirm-ok]");
+  const error = document.createElement("div");
+  error.className = "adderr";
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  modal.body.querySelector(".confirm-preview-body").append(error);
+  const update = () => {
+    cancel.disabled = deleting;
+    submit.disabled = deleting || readSpaces().locked;
+  };
+  const unwatch = subscribeSpaces(update);
+  cancel.onclick = modal.close;
+  submit.onclick = async () => {
+    if (submit.disabled || modal.isClosing()) return;
+    deleting = true;
+    update();
+    error.hidden = true;
+    try {
+      await deleteSpace(space.id, revision);
+      void modal.close();
+    } catch (reason) {
+      if (!current() || modal.isClosing()) return void modal.close();
+      deleting = false;
+      update();
+      error.textContent = messageOf(reason);
+      error.hidden = false;
+      error.scrollIntoView({ block: "nearest" });
+      cancel.focus();
+    }
+  };
 }

@@ -12457,8 +12457,8 @@ Ordinary Inbox row transitions keep copies of departing rows, so using them
 across spaces would expose the old content. The persistent bar and the project
 General select follow the cached settings and project index independently.
 A verified, unchanged document stays readable without its key. Save and
-Delete report a rejected write through the inline error and the notice details,
-respectively. The editor retains its draft for retry after reconnecting.
+Delete show rejected writes in the open dialog. Retrying keeps the draft and
+the opening revision so a concurrent change still triggers a stale error.
 A switch stops recording immediately. Unsent audio and New task uploads
 stay in memory with the originating composer in that tab. A late transcript
 rejoins its own draft. A successful reply upload that finishes after the

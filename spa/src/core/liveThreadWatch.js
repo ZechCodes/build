@@ -91,7 +91,7 @@ class ThreadWatch {
       if (!epoch.walked && !await this.walk(epoch)) return;
       await this.drainChanges(epoch);
     } catch (error) {
-      this.recoverFrom(epoch, error);
+      await this.recoverFrom(epoch, error);
     }
   }
 
@@ -213,11 +213,19 @@ class ThreadWatch {
     }, RETRY_MS);
   }
 
-  recoverFrom(epoch, error) {
+  async recoverFrom(epoch, error) {
     if (!this.stands(epoch)) return;
-    if (refused(error)) this.fail(error);
-    else if (error instanceof ResumeLegacy || error?.httpStatus === 410) void this.start(true, epoch.revalidate && !epoch.cursor);
-    else this.retry(epoch);
+    const status = error?.httpStatus;
+    if (refused(error) || [404, 405, 501].includes(status)) { this.fail(error); return; }
+    if (error instanceof ResumeLegacy || status === 410) {
+      void this.start(true, epoch.revalidate && !epoch.cursor);
+      return;
+    }
+    if (!epoch.baseline) {
+      await this.bootstrap({ active: () => this.stands(epoch) });
+      epoch.revalidate = true;
+    }
+    if (this.stands(epoch)) this.retry(epoch);
   }
 
   fail(error) {

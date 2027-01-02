@@ -137,6 +137,26 @@ it("applies a small carried reply with no follow-up and keeps an older edit behi
   }
 });
 
+it("loads the v1 window when the first cursor request is temporarily unavailable", async () => {
+  const model = source(1, 40);
+  let failed = false;
+  const active = open(model, { request(path) {
+    if (path.endsWith("limit=1") && !failed) {
+      failed = true;
+      throw Object.assign(new Error("Temporarily unavailable"), { httpStatus: 503 });
+    }
+    return model.get(path);
+  } });
+  try {
+    expect(await active.view.ready).toBe(true);
+    expect((await read()).items).toHaveLength(40);
+    expect((await read()).v2Messages).toBeUndefined();
+    await vi.waitFor(async () => expect((await read()).v2Messages?.cursor).toBe("c40"), { timeout: 2500 });
+  } finally {
+    await active.dispose();
+  }
+});
+
 it.each([60, 3600])("recovers older edits from the saved cursor after %i seconds away", async (seconds) => {
   const model = source(1, 70);
   await writeCached(address, { ...thread, items: model.items.map(legacy), deliveredSequence: 70, v2Messages: saved("c70") });

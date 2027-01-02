@@ -407,21 +407,21 @@ it.each(taskScreens)("holds the beginning of a long task reply and offers a keyb
       return Math.round(line.getBoundingClientRect().top - edge);
     });
     expect(await divider.count()).toBe(1);
-    await expect.poll(offset).toBeCloseTo(12, -1);
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
     expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("The first paragraph.");
     const withRelations = { ...read, unread_count: 2, subtasks: { required: 1 } };
     rows.push(said(51, { author: AGENT, body: "And a follow-up." }));
     await writeChat(page, rows, withRelations);
     await page.getByText("And a follow-up.", { exact: true }).waitFor();
     await page.locator("[data-floating-panels-bar]").waitFor();
-    await expect.poll(offset).toBeCloseTo(12, -1);
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
     await scroller.evaluate((pane) => { pane.scrollTop = 0; });
     const jump = page.locator("button[data-unread='2']");
     await jump.waitFor();
     expect(await scroller.evaluate((pane) => pane.scrollTop)).toBe(0);
     expect((await jump.boundingBox()).height).toBeGreaterThanOrEqual(44);
     await jump.press("Enter");
-    await expect.poll(offset).toBeCloseTo(12, -1);
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
     expect(await jump.isVisible()).toBe(false);
     await page.locator("[data-task-composer] textarea").fill("My reply from history.");
     await page.locator("[data-task-chat-send]").click();
@@ -444,8 +444,8 @@ it.each(taskScreens)("keeps a partial task chat off the tail until its first unr
     await page.locator("[data-task-chat-unread]").waitFor({ timeout: 4000 });
     await expect.poll(async () => {
       const seen = await page.evaluate(boxes);
-      return seen.unread.top - seen.scroll.top;
-    }).toBeCloseTo(12, -1);
+      return Math.abs(seen.unread.top - seen.scroll.top - 12);
+    }).toBeLessThanOrEqual(1);
     expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("Note 52.");
   }, viewport);
 }, 30_000);

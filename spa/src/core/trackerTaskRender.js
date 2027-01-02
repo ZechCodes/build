@@ -249,7 +249,7 @@ const timelineEntryParts = (row, context, previous) => {
   const entry = timelineRowPart(row, { ...context, adjacentComment, opinionEvent: Boolean(verdict) });
   const parts = verdict ? [opinionPart(row, context, verdict, snapshotLabel(row.opinion.snapshot_id, context.reviewSnapshots)), entry] : [entry];
   if (!unread) return parts;
-  return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>New</span></li>' }, ...parts];
+  return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>Unread</span></li>' }, ...parts];
 };
 
 const rowSnapshotId = (row) => row?.opinion?.snapshot_id || row?.anchor?.snapshot_id || row?.payload?.snapshot_id;

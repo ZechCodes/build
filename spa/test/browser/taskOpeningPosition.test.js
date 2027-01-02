@@ -698,6 +698,7 @@ it("lands at comment 11 and only advances through comments shown above the float
       expect(dividerOffset).toBeGreaterThanOrEqual(-1);
       expect(dividerOffset).toBeLessThanOrEqual(8);
       expect(next).toBe("comment-tc-11");
+      expect(await page.locator(".task-unread-line span").textContent()).toBe("Unread");
       expect(await page.locator(".task-unread-line span").evaluate((label) =>
         parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(11);
       await page.waitForFunction(() => window.__taskReads.length > 0);
@@ -857,5 +858,11 @@ it.each([phone, { width: 1280, height: 800 }])("stops at a tall live task commen
     await pill.press("Enter");
     await expect.poll(async () => Math.abs((await readingPosition(page, 41)).dividerOffset)).toBeLessThanOrEqual(8);
     expect(await pill.isVisible()).toBe(false);
+    const input = page.locator("#task-pane [data-task-comment-bar] textarea");
+    await input.fill("My comment from history.");
+    await input.press("Control+Enter");
+    await page.locator(".task-timeline").getByText("My comment from history.", { exact: true }).waitFor();
+    await expect.poll(() => page.locator("#task-pane").evaluate((pane) =>
+      pane.scrollHeight - pane.clientHeight - pane.scrollTop)).toBeLessThanOrEqual(1);
   }, screen);
 }, 30_000);

@@ -94,9 +94,11 @@ export function sendTaskWords(state, { params, draft, previousOperationId }, sur
     }
   };
 
-  drawFromBox(host, operationId, () =>
+  drawFromBox(host, operationId, () => {
     outbox.add(operationId, { ...params, ...commentReplyParams(draft.reply) },
-      { parts: draft.parts, files: draft.files || [], reply: draft.reply }, state.rows));
+      { parts: draft.parts, files: draft.files || [], reply: draft.reply }, state.rows);
+    surface.toEnd?.();
+  });
   return outbox.inOrder(async (handOver) => {
     try {
       const prepared = await prepare();

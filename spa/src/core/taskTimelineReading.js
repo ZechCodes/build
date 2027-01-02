@@ -13,32 +13,51 @@ function needsEarlierRows({ task, rows, partial, head }, floor) {
   return !Number.isSafeInteger(task.unread_count) || task.unread_count > count;
 }
 
+function openingSnapshot({ task, rows, head }) {
+  return {
+    first: !task.read_through && !(task.watched && task.unread_count > 0),
+    floor: keyOf(floorOf(task, rows)),
+    ceiling: rows.reduce((mark, row) => latestTaskMark(mark, row.key), head),
+    counters: { watched: task.watched, unread_count: task.unread_count },
+    head,
+  };
+}
+
+function openingBoundary(timeline, opening) {
+  // A live arrival cannot fill an older gap. Only count rows from the
+  // opening snapshot when deciding if the oldest unread is present.
+  const ceiling = taskUnreadKey(opening.ceiling);
+  const rows = ceiling === null ? timeline.rows : timeline.rows.filter((row) => keyOf(row.key) <= ceiling);
+  if (needsEarlierRows({ ...timeline, task: opening.counters, rows, head: opening.head }, opening.floor)) return undefined;
+  return keyOf(rows.find((row) => unreadAfter(row, opening.floor))?.key) || null;
+}
+
 export function createTaskTimelineVisit() {
-  let firstVisit = false;
   let opening = null;
   let boundary;
-  let pending = false;
+  let newest = "";
+  let count = 0;
   return {
     take(timeline) {
-      if (boundary !== undefined) return;
-      const { task, rows, head } = timeline;
-      if (!opening) {
-        firstVisit = !task.read_through;
-        opening = {
-          floor: keyOf(floorOf(task, rows)),
-          ceiling: rows.reduce((mark, row) => latestTaskMark(mark, row.key), head),
-          counters: { watched: task.watched, unread_count: task.unread_count },
-          head,
-        };
+      opening ??= openingSnapshot(timeline);
+      if (boundary === undefined) boundary = openingBoundary(timeline, opening);
+      if (boundary === undefined) return;
+      const { task, rows } = timeline;
+      const floor = keyOf(floorOf(task, rows));
+      const unread = rows.filter((row) => unreadAfter(row, floor));
+      count = unread.length;
+      // Receipts alone never move a divider. Start another burst only when
+      // the previous one was read before the next comment arrived.
+      if (count && (!boundary || (newest && floor >= newest))) boundary = keyOf(unread[0].key);
+      for (const row of unread) {
+        const key = keyOf(row.key);
+        if (key > newest) newest = key;
       }
-      const ceiling = taskUnreadKey(opening.ceiling);
-      const eligible = ceiling === null ? rows : rows.filter((row) => keyOf(row.key) <= ceiling);
-      pending = needsEarlierRows({ ...timeline, task: opening.counters, rows: eligible, head: opening.head }, opening.floor);
-      if (!pending) boundary = keyOf(eligible.find((row) => unreadAfter(row, opening.floor))?.key) || null;
     },
-    first: () => firstVisit,
+    first: () => opening?.first ?? false,
     boundary: () => boundary ?? null,
-    pending: () => pending,
+    pending: () => Boolean(opening && boundary === undefined),
+    count: () => count,
   };
 }
 
@@ -62,14 +81,12 @@ const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .ta
 const entryRowKeys = ({ dataset }) => dataset.rowKeys?.split(" ") ?? [dataset.key];
 
 export function unreadJumpBelow(host, task, rows, markedThrough) {
-  if (!task) return { first: null, count: 0 };
-  const { bottom } = taskReadingViewport(host);
+  const line = host.querySelector(".task-unread-line");
+  if (!task || !line?.getClientRects().length || line.getBoundingClientRect().top < taskReadingViewport(host).bottom) {
+    return { first: null, count: 0 };
+  }
   const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
-  const unread = new Map(rows.filter((row) => unreadAfter(row, floor)).map((row) => [row.key, row.type]));
-  const below = entries(host).filter((element) => entryRowKeys(element).some((key) => unread.has(key)) &&
-    element.getClientRects().length && element.getBoundingClientRect().top >= bottom);
-  const count = below.filter((element) => unread.get(element.dataset.key) === "comment").length;
-  return { first: below[0] ?? null, count };
+  return { first: line, count: rows.filter((row) => unreadAfter(row, floor)).length };
 }
 
 // The RPC stores a prefix. Preserve an unseen gap when a link or fast scroll
@@ -132,7 +149,7 @@ export function taskTimelineLandingTop(host, element) {
   const shift = element.getBoundingClientRect().top - readingTop(host, host.getBoundingClientRect().top);
   // Stay on the visible side of the header when layout leaves a fractional
   // scroll offset and the browser rounds the scroll write to a whole pixel.
-  const top = Math.max(0, Math.floor(host.scrollTop + shift));
+  const top = Math.max(0, Math.floor(host.scrollTop + shift - 6));
   // A short final comment still needs to be able to meet the reading area's
   // top. Extra padding only supplies the scroll range for that landing.
   const maximum = host.scrollHeight - host.clientHeight;

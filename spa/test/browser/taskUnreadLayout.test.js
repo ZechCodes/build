@@ -163,16 +163,24 @@ for (const { label, width, height } of [
 
 it("updates the pill when only the task panel changes width", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
-    await mountTaskFixture(page, basePath, { width: "900px", height: "550px", readThrough: "tc-0005" });
+    await mountTaskFixture(page, basePath, { width: "900px", height: "550px" });
+    // Keep the scroll offset fixed. Wrapping the earlier comments pushes the
+    // divider below the composer and widening the panel reveals it again.
+    await page.evaluate(() => {
+      const host = document.querySelector("#task-layout");
+      host.style.overflowAnchor = "none";
+      const line = host.querySelector(".task-unread-line").getBoundingClientRect();
+      const bar = host.querySelector("[data-task-comment-bar]").getBoundingClientRect();
+      host.scrollTop += line.top - bar.top + 120;
+    });
     const jump = page.getByRole("button", { name: /Jump to unread/ });
-    const count = async () => await jump.isVisible() ? Number((await jump.textContent()).match(/\d+/)[0]) : 0;
-    const initial = await count();
+    await expect.poll(() => jump.isVisible()).toBe(false);
     const windowWidth = await page.evaluate(() => innerWidth);
     await page.evaluate(() => { document.querySelector("#task-layout").style.width = "300px"; });
-    await expect.poll(count).toBeGreaterThan(initial);
+    await expect.poll(() => jump.isVisible()).toBe(true);
     expect(await page.evaluate(() => innerWidth)).toBe(windowWidth);
     await page.evaluate(() => { document.querySelector("#task-layout").style.width = "900px"; });
-    await expect.poll(count).toBe(initial);
+    await expect.poll(() => jump.isVisible()).toBe(false);
     await page.evaluate(() => window.__layoutPill.dispose());
   }, { width: 1200, height: 800 });
 }, 30_000);

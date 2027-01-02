@@ -11,6 +11,7 @@ use crate::app::{
 };
 use crate::isolation::{Isolation, IsolationAvailability};
 use crate::lifecycle::{PendingRow, WorktreeChange};
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::timing::{FrameTimer, LoggedAppLock};
 use crate::worktree::ExternalWorktree;
 use serde_json::{json, Value};
@@ -149,6 +150,7 @@ pub(in crate::app) struct DeferredJob {
 impl DeferredJob {
     /// The lock-free phase, keeping the check for the write-back.
     pub(in crate::app) fn run(self) -> DeferredDone {
+        let _worker = profile::stage(Stage::Worker);
         DeferredDone {
             outcome: self.work.map_or_else(
                 |refusal| DeferredOutcome::Read(Err(refusal.to_owned())),
@@ -203,7 +205,11 @@ impl DeferredDone {
         method: &str,
         params: &Value,
     ) -> (DeferredNext, bool, Option<UserActivityWrite>) {
-        let mut app = self.lock_settlement(state, timer);
+        let _settlement = profile::stage(Stage::Settlement);
+        let mut app = {
+            let _lock = profile::stage(Stage::SettlementLock);
+            self.lock_settlement(state, timer)
+        };
         if let DeferredOutcome::Git { git, .. } = &self.outcome {
             if git
                 .call

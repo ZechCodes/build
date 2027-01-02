@@ -21,6 +21,7 @@ use crate::app::{
 use crate::mcp::control_timing;
 use crate::mcp::{BridgeAction, DoneReport, TASK_SECRET_MCP_UNAVAILABLE};
 use crate::store::now_rfc3339;
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::timing::{FrameClock, FrameTimer, WaitTimer};
 use crate::update::AdmissionLease;
 use serde_json::{json, Value};
@@ -164,7 +165,10 @@ impl ControlPlane {
         }
         self.start_delivery_worker(&state);
         let timer = arrived.start_internal(control_timing::writer(&frame));
-        let turn = Turn::take(self, &timer).await;
+        let action = frame["request"]["action"]
+            .as_str()
+            .and_then(profile::Action::of);
+        let turn = Turn::take_profiled(self, &timer, action).await;
         answer_off_the_workers(state, frame, timer, turn)
             .await
             .map(|response| (response, Default::default()))
@@ -233,13 +237,24 @@ impl ControlPlane {
 pub(in crate::app) struct Turn {
     plane: Arc<ControlPlane>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    action: Option<profile::Action>,
 }
 
 impl Turn {
+    #[cfg(test)]
     pub(in crate::app) async fn take(plane: &Arc<ControlPlane>, timer: &FrameTimer) -> Turn {
+        Self::take_profiled(plane, timer, None).await
+    }
+
+    async fn take_profiled(
+        plane: &Arc<ControlPlane>,
+        timer: &FrameTimer,
+        action: Option<profile::Action>,
+    ) -> Turn {
         let mut turn = Turn {
             plane: Arc::clone(plane),
             permit: None,
+            action,
         };
         turn.take_again(timer).await;
         turn
@@ -264,7 +279,11 @@ impl Turn {
             .acquire_owned()
             .await
             .expect("the control plane's turns are never closed");
-        timer.record_permit_wait(waiting.elapsed());
+        let waited = waiting.elapsed();
+        timer.record_permit_wait(waited);
+        if let Some(action) = self.action {
+            action.record(Stage::PermitWait, waited);
+        }
         #[cfg(test)]
         {
             use std::sync::atomic::Ordering::SeqCst;
@@ -321,6 +340,7 @@ pub(in crate::app) async fn apply_off_the_socket(
     turn: &mut Turn,
     mut deferred: DeferredJob,
 ) -> Result<Value, String> {
+    let action = turn.action;
     let dispatch_scope = deferred.dispatch_scope();
     loop {
         let waiting = WaitTimer::start();
@@ -333,13 +353,18 @@ pub(in crate::app) async fn apply_off_the_socket(
                     #[cfg(test)]
                     let _scope_trace = scope_trace.map(|context| context.enter());
                     let waited = waiting.elapsed();
-                    (deferred.run(), waited)
+                    (profile::in_action(action, || deferred.run()), waited)
                 }),
             )
             .await
             .expect("the lifecycle job panicked");
         timer.record_pool_wait(pool_wait);
-        let (next, _, activity) = done.settle_stage(state, timer, MCP_CONTROL_METHOD, &Value::Null);
+        if let Some(action) = action {
+            action.record(Stage::PoolWait, pool_wait);
+        }
+        let (next, _, activity) = profile::in_action(action, || {
+            done.settle_stage(state, timer, MCP_CONTROL_METHOD, &Value::Null)
+        });
         UserActivityWrite::persist(activity);
         match next {
             DeferredNext::Answered(answer) => return answer,
@@ -456,7 +481,11 @@ async fn answer_off_the_workers(
     let runtime = tokio::runtime::Handle::current();
     let waiting = WaitTimer::start();
     off_the_workers(move || {
-        timer.record_pool_wait(waiting.elapsed());
+        let waited = waiting.elapsed();
+        timer.record_pool_wait(waited);
+        if let Some(action) = turn.action {
+            action.record(Stage::PoolWait, waited);
+        }
         #[cfg(test)]
         let _scope_trace = state.scopes().trace_enabled().then(|| {
             use super::scopes::{ScopeTraceContext, ScopeTracePhase};
@@ -609,24 +638,26 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Ok(files) => files,
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
-    let (answered, deferred) = {
+    let profile_action = turn.action;
+    let (answered, deferred) = match profile::in_action(profile_action, || {
+        let _dispatch = profile::stage(Stage::Dispatch);
         let (guard, task_admission) =
             match scoped::lock_action(state, timer, &action, &frame["request"], generation) {
                 Ok(app) => app,
-                Err(error) => return Some(mcp_action_response(Err(error.into()))),
+                Err(error) => return Err(error.into()),
             };
         let mut app = AgentWrite::reserved(state, timer, guard);
-        match app.authorized_agent_action(
+        app.authorized_agent_action(
             frame,
             generation,
             action,
             &turn.plane,
             &task_admission,
             &files,
-        ) {
-            Ok(dispatched) => dispatched,
-            Err(error) => return Some(mcp_action_response(Err(error))),
-        }
+        )
+    }) {
+        Ok(dispatched) => dispatched,
+        Err(error) => return Some(mcp_action_response(Err(error))),
     };
     let result = match deferred {
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,

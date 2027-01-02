@@ -28,6 +28,8 @@ use crate::logline::Throttle;
 #[cfg(test)]
 pub(crate) mod phase_samples;
 
+pub(crate) mod workspace_review;
+
 mod elapsed;
 pub(crate) use elapsed::{ClockSample, Elapsed};
 mod sync_span;
@@ -341,6 +343,7 @@ impl FrameClock {
         };
         json!({
             "publication": self.publication.stats(),
+            "workspace_review_stages": workspace_review::stats(),
             "activity_lagged_reports": self.activity_lagged_reports.load(Ordering::Relaxed),
             "frames_served": self.served.load(Ordering::Relaxed),
             "slow_frames": self.slow.load(Ordering::Relaxed),

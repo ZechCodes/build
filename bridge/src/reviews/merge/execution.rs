@@ -3,6 +3,7 @@ use crate::reviews::actions::{self, plan::PreparedSource};
 use crate::reviews::git_actions::{self, GitActionError};
 use crate::source_sync::{SyncLock, SERVICE_FETCH_DEADLINE};
 use crate::store::now_rfc3339;
+use crate::timing::workspace_review::{self as profile, Stage};
 use std::collections::BTreeMap;
 
 type Targets = BTreeMap<(String, String), String>;
@@ -100,6 +101,7 @@ fn execute(
     let step = &prepared.action.steps[index];
     match step.kind {
         StepKind::Merge => {
+            let _integrate = profile::stage(Stage::LocalIntegration);
             if publication_only {
                 return Err(GitActionError::Failed(
                     "Saved publication retry may only publish recorded successful tips".into(),
@@ -115,7 +117,10 @@ fn execute(
                 expected,
             )
         }
-        StepKind::Push => publish(store, intent, prepared, index),
+        StepKind::Push => {
+            let _publish = profile::stage(Stage::RemotePublication);
+            publish(store, intent, prepared, index)
+        }
     }
 }
 
@@ -199,6 +204,7 @@ fn save(
     intent: &mut ReviewMergeIntent,
     source: &PreparedSource,
 ) -> Result<(), String> {
+    let _save = profile::stage(Stage::MergeIntent);
     *intent = store
         .save_review_merge_action(intent, &source.action)
         .map_err(|error| error.to_string())?;

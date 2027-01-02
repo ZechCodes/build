@@ -8,6 +8,7 @@ mod preparation;
 pub(crate) use preparation::before_source_lock_for_test;
 mod recovery;
 
+use crate::timing::workspace_review::{self as profile, Stage};
 use delivery::{deliver_reviewer, initialize_dispatch};
 pub use delivery::{retry_reviewer_dispatch, reviewer_dispatch, settle_reviewer_dispatch};
 pub use preparation::preview_branches;
@@ -57,6 +58,10 @@ pub trait OpeningHooks {
     fn source_placement_current(&self) -> Result<bool, String> {
         Ok(true)
     }
+    /// Opt in only when the directory checks can run off the app lock.
+    fn parallel_preparation_checks(&self) -> Option<&dyn OpeningPreparationChecks> {
+        None
+    }
     fn workspace_changed(&self, workspace: &Workspace) -> Result<(), String>;
     fn watch_on_create(&self) -> bool {
         false
@@ -73,6 +78,13 @@ pub trait OpeningHooks {
     fn checkpoint(&self, _step: OpeningStep) -> Result<(), String> {
         Ok(())
     }
+}
+
+/// Off-lock placement checks used by directory workers. The generation is
+/// carried by each lock attempt so a sibling cannot replace its witness.
+pub trait OpeningPreparationChecks: Sync {
+    fn check(&self, workspace: &Workspace) -> Result<i64, String>;
+    fn source_current(&self, generation: i64) -> Result<bool, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +108,10 @@ pub fn open(
     request: &OpenReviewRequest,
     hooks: &dyn OpeningHooks,
 ) -> Result<OpenedReview, String> {
-    let _lock = journal::lock(request)?;
+    let _lock = {
+        let _wait = profile::stage(Stage::OpeningLock);
+        journal::lock(request)?
+    };
     if let Some(existing) = store
         .load_review_opening(&request.project_path, &request.request_id)
         .map_err(|error| error.to_string())?
@@ -110,13 +125,16 @@ pub fn open(
     }
     hooks.check_workspace(&request.workspace)?;
     validate_request(request)?;
-    let mut opening = store
-        .reserve_review_opening(
-            &request.project_path,
-            &request.request_id,
-            request.request.clone(),
-        )
-        .map_err(|error| opening_claim_error(error, &request.request))?;
+    let mut opening = {
+        let _reserve = profile::stage(Stage::OpeningReserve);
+        store
+            .reserve_review_opening(
+                &request.project_path,
+                &request.request_id,
+                request.request.clone(),
+            )
+            .map_err(|error| opening_claim_error(error, &request.request))?
+    };
     if opening.state == ReviewOpeningState::Cancelled {
         return Err("conflict: review opening was cancelled; use a new request_id".into());
     }
@@ -137,6 +155,7 @@ pub fn open(
 }
 
 fn save(store: &Store, opening: &mut ReviewOpening) -> Result<(), String> {
+    let _save = profile::stage(Stage::OpeningSave);
     *opening = store
         .save_review_opening(opening, opening.version)
         .map_err(|error| opening_claim_error(error, &opening.request))?;

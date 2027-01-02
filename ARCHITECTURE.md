@@ -1425,6 +1425,15 @@ A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
 applies and MCP frames use bounded `app.off_lock_job.apply.*` and
 `mcp.control.*` families.
 
+Workspace create, delete and reclaim and review open, push, refresh and merge
+also expose `workspace_review_stages` in `bridge.stats`. Fixed action and
+stage names label process-wide wall-time histograms for foreground work,
+including MCP permit and pool waits. Stage counts reflect attempts at the
+instrumented operations. Nested timers overlap, and workspace base preparation
+and review opening can each run independent Git groups concurrently. Use the
+frame and worker totals for elapsed wall time and the finer stages for
+attribution.
+
 A spawn waiter gives back its reservation before waiting on the agent's
 completion. The `spawn_wait_ms` interval covers this wait, including a
 timeout. Fresh admission records its own `scope_wait` and app-mutex hold,
@@ -7102,6 +7111,11 @@ edits before taking its source Git lock. After admission it compares the
 captured registry generation through a fresh SQLite reader. A generation
 change releases the Git lock and repeats the live check within the original
 acquisition budget.
+Opening can prepare two independent directory groups at once. Directories
+that share a source or working Git common directory or receiver stay in
+binding order. Each worker keeps its own placement witness, and records its
+progress against the latest journal version. Preparation joins before
+snapshot capture or failure recording.
 
 Merge progress saves each Git step and publishes the observation after releasing
 that source's Git lock. Background review sync also loads observations off

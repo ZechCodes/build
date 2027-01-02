@@ -96,6 +96,9 @@ pub(super) fn initialize_receiver(receiver: &ReviewReceiver) -> Result<(), Strin
     ] {
         git(&receiver.path, &["config", "--local", key, value])?;
     }
+    let _seed = crate::timing::workspace_review::stage(
+        crate::timing::workspace_review::Stage::ReceiverSeed,
+    );
     super::storage::seed(receiver)
 }
 

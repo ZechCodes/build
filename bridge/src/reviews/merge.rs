@@ -11,6 +11,7 @@ use super::actions::{ActionSource, ActionStatus, StepKind, StepStatus};
 use super::model::{PullRequestStatus, ReviewMergeIntent, ReviewMergeRequest, ReviewMergeState};
 use super::records::Review;
 use crate::store::Store;
+use crate::timing::workspace_review::{self as profile, Stage};
 use progress::{publication_settled, pushed, successful_merge};
 
 pub struct MergeJob {
@@ -85,7 +86,10 @@ fn merge_prepared_observed(
     }
     let review = load(store, &job.request.task_id)?;
     plan::validate_actor(&review, job)?;
-    let _lease = fence::lease(&review)?;
+    let _lease = {
+        let _lock = profile::stage(Stage::MergeLock);
+        fence::lease(&review)?
+    };
     let existing = store
         .load_review_merge_intent(&job.project_path, &job.request_id)
         .map_err(|error| error.to_string())?;
@@ -150,6 +154,7 @@ fn admit(store: &Store, job: &MergeJob, review: &Review) -> Result<ReviewMergeIn
         error: None,
     };
     fence::with_refs(review, &temporary, true, || {
+        let _save = profile::stage(Stage::MergeIntent);
         store
             .reserve_review_merge(&job.project_path, &job.request_id, job.request.clone())
             .map_err(|error| error.to_string())
@@ -172,9 +177,11 @@ fn run(
             .iter()
             .map(|source| source.action.clone())
             .collect::<Vec<_>>();
+        let save = profile::stage(Stage::MergeIntent);
         *intent = store
             .start_review_merge_actions(intent, review.version, &rows)
             .map_err(|error| error.to_string())?;
+        drop(save);
         notify();
         checkpoint(MergeCheckpoint::Admitted)?;
         let mut targets = plan::targets(review, intent);
@@ -268,6 +275,7 @@ fn finalize_and_settle(
                     &source.head,
                 )?;
             }
+            let _save = profile::stage(Stage::PublishSave);
             store
                 .finalize_review_merge(intent)
                 .map_err(|error| error.to_string())

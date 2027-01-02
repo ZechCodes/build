@@ -180,6 +180,12 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
     fn unlock_then(&mut self, after_release: impl FnOnce(Elapsed)) -> Elapsed {
         let guard = self.guard.take().expect("held until unlock");
         let (held, ()) = guard.finish_hold(self.acquired_at, drop);
+        if let Some(action) = super::workspace_review::current() {
+            action.record(
+                super::workspace_review::Stage::NestedAppHold,
+                held.elapsed.wall,
+            );
+        }
         after_release(held.elapsed);
         report_app_lock_hold(self.callsite, held, &self.sink);
         held.elapsed

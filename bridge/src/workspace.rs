@@ -6,6 +6,7 @@
 //! guessing from directory names.
 
 use crate::isolation::Isolation;
+use crate::timing::workspace_review::{self as profile, Stage};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -1548,6 +1549,7 @@ fn git_output(path: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn persist(workspace: &Workspace) -> Result<(), String> {
+    let _manifest = profile::stage(Stage::ManifestSave);
     if workspace.status == WorkspaceStatus::RecoveryBlocked {
         return Err(format!(
             "workspace {} is staged for manual recovery; normal workspace changes are blocked",
@@ -1572,6 +1574,7 @@ pub fn publish_review_branches(
     expected: &Workspace,
     bindings: &[crate::reviews::model::ReviewBranchBinding],
 ) -> Result<Workspace, String> {
+    let _record = profile::stage(Stage::WorkspaceRecord);
     record_review_branches(expected, bindings, false)
 }
 

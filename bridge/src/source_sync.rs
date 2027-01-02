@@ -37,6 +37,7 @@ mod upstream;
 use crate::git_process::said_before_deadline;
 use crate::lifecycle::refuse_unusable_branch_name;
 use crate::remote_url::usable_remote_url;
+use crate::timing::workspace_review::{self as profile, Stage};
 use git::{sync_git, sync_git_within};
 pub use reason::without_credentials;
 use reason::{fetch_failure, fetch_timeout};
@@ -348,6 +349,7 @@ impl<'a> BaseSync<'a> {
     /// nothing else: no tags, no submodules. No `+`: a remote whose branch
     /// was rewritten is refused by git, not followed.
     fn fetch(&self, deadline: Duration) -> Step<()> {
+        let _fetch = profile::stage(Stage::Fetch);
         let refspec = format!("refs/heads/{}:{}", self.followed, self.tracking_ref());
         let args = [
             "fetch",
@@ -539,6 +541,7 @@ impl SyncLock {
     /// waiting at most `within`. The flag reports contention only; the prior
     /// holder might have mutated Git without fetching.
     pub fn acquire(path: &Path, within: Duration) -> Option<(Self, bool)> {
+        let _lock = profile::stage(Stage::SourceLock);
         crate::app::scopes::assert_git_order();
         let path = sync_lock_identity(path);
         let (held, released) = held_checkouts();

@@ -21,6 +21,7 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::reclaim::containment::{CheckoutCleanupMarker, ValidatedBoundary, WorkspaceBoundary};
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{
     ManifestPublication, StorageRoots, TopologyRevision, Workspace, WorkspaceStatus,
@@ -163,9 +164,12 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
     }
 
     fn run(&self, _: &Value) -> Result<Value, String> {
-        self.validate_physical_aliases()?;
-        self.cleanup_boundary()?;
-        self.verify_locks()?;
+        {
+            let _preflight = profile::stage(Stage::RemovalPreflight);
+            self.validate_physical_aliases()?;
+            self.cleanup_boundary()?;
+            self.verify_locks()?;
+        }
         // Done writes down what it finished before it removes anything: a
         // removal that fails halfway must not lose the record of where the
         // work was left. It measures the Git work once more here, off the
@@ -179,6 +183,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             Removal::Delete(_) | Removal::Reclaim(_) => None,
         };
         for retirement in &self.retirements {
+            let _wait = profile::stage(Stage::ProcessRetirement);
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
                 return Err("Workspace cleanup stopped because a process did not exit; workspace files were preserved. Retry the deletion".into());
             }
@@ -194,6 +199,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             std::time::Duration::from_secs(24 * 60 * 60),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
+        let files = profile::stage(Stage::RemoveFiles);
         if let Removal::Reclaim(reclaiming) = &self.removal {
             self.remove_reclaimed_files(reclaiming, &registrations, &budget)?;
         } else {
@@ -207,6 +213,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             *self.cleanup_marker.borrow_mut() = Some(marker);
             self.remove_files(&guard, &registrations, &budget, &[])?;
         }
+        drop(files);
         Ok(self.take_branches(finished))
     }
 

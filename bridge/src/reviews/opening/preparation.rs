@@ -1,4 +1,9 @@
+mod directories;
+#[cfg(test)]
+pub(crate) use directories::before_source_lock_for_test;
+
 use super::*;
+use crate::timing::workspace_review::{self as profile, Stage};
 
 pub(super) fn validate_request(request: &OpenReviewRequest) -> Result<(), String> {
     if !request.workspace.managed {
@@ -67,10 +72,11 @@ pub(super) fn prepare(
     validate_opening_workspace(request, opening)?;
     save(store, opening)?;
     hooks.checkpoint(OpeningStep::Planned)?;
-    for index in 0..opening.bindings.len() {
-        prepare_directory(store, request, hooks, opening, index)?;
-    }
-    let snapshot = capture_initial(request, opening)?;
+    directories::prepare(store, request, hooks, opening)?;
+    let snapshot = {
+        let _capture = profile::stage(Stage::CapturePin);
+        capture_initial(request, opening)?
+    };
     hooks.checkpoint(OpeningStep::SnapshotPinned)?;
     hooks.check_workspace(&request.workspace)?;
     let workspace =
@@ -95,6 +101,7 @@ pub(super) fn prepare(
         &opening.task.id,
         &snapshot.id,
         || {
+            let save = profile::stage(Stage::PublishSave);
             let review = store
                 .publish_review_opening(
                     &opening.project_path,
@@ -104,6 +111,7 @@ pub(super) fn prepare(
                     &events,
                 )
                 .map_err(errors::opening_store)?;
+            drop(save);
             hooks.review_published(&opening.project_path, &review);
             Ok(review)
         },
@@ -193,142 +201,6 @@ pub fn preview_branches(
         reserved.insert(binding.remote_name.clone());
     }
     Ok(bindings)
-}
-
-fn prepare_directory(
-    store: &Store,
-    request: &OpenReviewRequest,
-    hooks: &dyn OpeningHooks,
-    opening: &mut ReviewOpening,
-    index: usize,
-) -> Result<(), String> {
-    let source = opening.bindings[index].source_repository.clone();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let source_lock = checked_source_lock(request, hooks, &source, deadline)?;
-    let binding = &opening.bindings[index];
-    let receiver = receivers::plan_receiver(&binding.source_repository, &request.receiver_root)?;
-    if receiver.path != binding.receiving_repository
-        || receiver.repository_id != binding.repository_id
-    {
-        return Err(
-            "review receiver identity changed; restore its original placement before retrying"
-                .into(),
-        );
-    }
-    receivers::ensure_receiver(&receiver)?;
-    hooks.checkpoint(OpeningStep::ReceiverCreated)?;
-    publication::validate_bases(std::slice::from_ref(binding))?;
-    git::prepare_branch(
-        &opening.task.id,
-        &opening.request_id,
-        &mut opening.bindings[index],
-    )?;
-    hooks.checkpoint(OpeningStep::BranchCreated)?;
-    save(store, opening)?;
-    drop(source_lock);
-
-    let source_lock = checked_source_lock(request, hooks, &source, deadline)?;
-    git::validate_current(
-        &opening.bindings[index],
-        ReviewPreparationState::BranchCreated,
-    )?;
-    publication::configure_remote(&opening.bindings[index])?;
-    opening.bindings[index].preparation = ReviewPreparationState::RemoteConfigured;
-    hooks.checkpoint(OpeningStep::RemoteConfigured)?;
-    save(store, opening)?;
-    drop(source_lock);
-
-    let _source_lock = match checked_source_lock(request, hooks, &source, deadline) {
-        Ok(lock) => lock,
-        Err(refusal) => {
-            let task_id = &opening.task.id;
-            let request_id = &opening.request_id;
-            let binding = &mut opening.bindings[index];
-            if let Err(error) =
-                recovery::undo_unreceived_remote(task_id, request_id, binding, deadline)
-            {
-                eprintln!("preserve review opening {request_id} remote: {error}");
-                return Err(format!(
-                    "{refusal}. Local review remote cleanup remains pending"
-                ));
-            }
-            return Err(refusal);
-        }
-    };
-    git::validate_current(
-        &opening.bindings[index],
-        ReviewPreparationState::RemoteConfigured,
-    )?;
-    let received = publication::publish_initial(&opening.bindings[index])
-        .map_err(|error| error.to_string())?;
-    opening.bindings[index].last_received_head = Some(received);
-    opening.bindings[index].preparation = ReviewPreparationState::Ready;
-    opening.bindings[index].publication = ReviewPublicationState::Published;
-    opening.bindings[index].recovery = None;
-    hooks.checkpoint(OpeningStep::RefReceived)?;
-    save(store, opening)
-}
-
-#[cfg(test)]
-struct SourceLockProbe {
-    skip: usize,
-    callback: Box<dyn FnOnce()>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static BEFORE_SOURCE_LOCK: std::cell::RefCell<Option<SourceLockProbe>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn before_source_lock_for_test(skip: usize, callback: impl FnOnce() + 'static) {
-    BEFORE_SOURCE_LOCK.with(|slot| {
-        slot.replace(Some(SourceLockProbe {
-            skip,
-            callback: Box::new(callback),
-        }))
-    });
-}
-
-#[cfg(test)]
-fn probe_source_lock() {
-    let ready = BEFORE_SOURCE_LOCK.with_borrow_mut(|slot| {
-        let probe = slot.as_mut()?;
-        if probe.skip == 0 {
-            return slot.take();
-        }
-        probe.skip -= 1;
-        None
-    });
-    if let Some(probe) = ready {
-        (probe.callback)();
-    }
-}
-
-fn checked_source_lock(
-    request: &OpenReviewRequest,
-    hooks: &dyn OpeningHooks,
-    source: &std::path::Path,
-    deadline: std::time::Instant,
-) -> Result<crate::source_sync::SyncLock, String> {
-    loop {
-        hooks.check_workspace(&request.workspace)?;
-        #[cfg(test)]
-        probe_source_lock();
-        let (lock, _) = crate::source_sync::SyncLock::acquire(
-            source,
-            deadline.saturating_duration_since(std::time::Instant::now()),
-        )
-        .ok_or("busy: source repository is being synchronized")?;
-        if hooks.source_placement_current()? {
-            return Ok(lock);
-        }
-        drop(lock);
-        if std::time::Instant::now() >= deadline {
-            return Err("busy: review source placement kept changing".into());
-        }
-    }
 }
 
 fn capture_initial(

@@ -3,6 +3,7 @@ use crate::reviews::model::*;
 use crate::reviews::publication::{self, ReceivedCommit};
 use crate::reviews::records::Review;
 use crate::store::Store;
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::tracker::Actor;
 use std::time::Duration;
 
@@ -122,7 +123,11 @@ fn finish_reconciliation(
     mut result: SyncResult,
     actor: &Actor,
 ) -> Result<SyncResult, String> {
-    let received = observe_all(&review);
+    let _reconcile = profile::stage(Stage::Reconcile);
+    let received = {
+        let _observe = profile::stage(Stage::ReceiverObserve);
+        observe_all(&review)
+    };
     let capture_error = if active(&review) {
         update_snapshot(store, &mut review, journal, &received, &mut result, actor)?
     } else {
@@ -312,6 +317,7 @@ fn publish_locked(
             binding.recovery = None;
         }
         publication::with_received_snapshot_locked(&bindings, &review.task_id, &snapshot_id, || {
+            let _save = profile::stage(Stage::PublishSave);
             store
                 .save_review_received_snapshot(&review.task_id, review.version, snapshot, &bindings)
                 .map_err(|error| error.to_string())
@@ -332,6 +338,7 @@ pub(crate) fn capture(
     snapshot_id: &str,
     received: &[ReceivedCommit],
 ) -> Result<ReviewSnapshot, String> {
+    let _capture = profile::stage(Stage::CapturePin);
     let previous = latest(review)?;
     let mut snapshot = ReviewSnapshot {
         id: snapshot_id.into(),

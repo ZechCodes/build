@@ -1,6 +1,7 @@
 //! Literal review refs with registered, recoverable Git file locks.
 
 use super::locks::{acquire_git_lock, acquire_git_lock_with_wait, OwnedGitFileLock, RecoveryWait};
+use crate::timing::workspace_review::{self as profile, Stage};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -138,6 +139,7 @@ pub(crate) fn with_expected_reference_locked<T>(
     expected: Option<git2::Oid>,
     locked: impl FnOnce(&PackedReferenceLease<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    let _check = profile::stage(Stage::WorkingRefCheck);
     validate_reference(reference)?;
     let directory = repository.commondir();
     let (packed_guard, _) = acquire_git_lock(directory, Path::new("packed-refs.lock"))?;
@@ -168,6 +170,7 @@ pub(crate) fn update_expected_reference_checked(
     new: git2::Oid,
     publish: impl FnOnce(&mut dyn FnMut() -> Result<(), String>) -> Result<(), String>,
 ) -> Result<bool, String> {
+    let _check = profile::stage(Stage::ReceiverRefUpdate);
     validate_reference(reference)?;
     let directory = repository.commondir();
     let (packed_guard, _) = acquire_git_lock(directory, Path::new("packed-refs.lock"))?;

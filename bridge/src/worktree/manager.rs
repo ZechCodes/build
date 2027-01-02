@@ -1,6 +1,7 @@
 use crate::isolation::{
     Isolation, IsolationAvailability, IsolationBackend, RiftBackend, WorktreeBackend, WorktreeError,
 };
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::workspace::StorageRoots;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -87,6 +88,7 @@ impl WorktreeManager {
     }
 
     pub(super) fn lock_creation(&self) -> Result<MutexGuard<'_, ()>, WorktreeError> {
+        let _lock = profile::stage(Stage::CheckoutCreationLock);
         self.creation_lock.lock().map_err(|_| {
             WorktreeError::Refused(
                 "checkout creation is unavailable because its coordination lock is poisoned"

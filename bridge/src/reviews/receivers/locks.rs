@@ -2,6 +2,7 @@
 
 use super::write_owned_json;
 use crate::process_identity;
+use crate::timing::workspace_review::{self as profile, Stage};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -523,6 +524,7 @@ pub(crate) fn acquire_git_lock_with_wait(
     relative_path: &Path,
     wait: RecoveryWait,
 ) -> Result<(OwnedGitFileLock, File), String> {
+    let _lock = profile::stage(Stage::GitFileLock);
     if !valid_lock_path(relative_path) {
         return Err("invalid owned Git lock path".into());
     }

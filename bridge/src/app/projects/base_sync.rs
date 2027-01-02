@@ -21,6 +21,7 @@ use crate::source_sync::{
     sync_base_for_a_cut, sync_base_observing_git, Failure, Fetch, GitSyncInputs,
     GitSyncObservation, SyncOutcome, SyncReport, CUT_FETCH_DEADLINE, SERVICE_FETCH_DEADLINE,
 };
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::timing::LoggedAppLock;
 use crate::workspace::{TopologyRevision, WorkspaceSource};
 use serde::{Deserialize, Serialize};
@@ -472,6 +473,7 @@ fn sync_for_the_service(
 /// minutes: that is left to the service, and the cut branches from the
 /// commit the checkout is moving to ([`SyncOutcome::CheckoutLeft`]).
 fn sync_for_a_cut(subject: SyncSubject, deadline: Instant) -> Result<Synced, String> {
+    let _sync = profile::stage(Stage::BaseSync);
     subject.validate_revision()?;
     let mut report = if subject.enabled {
         let fetch = match subject.fetch {
@@ -492,6 +494,7 @@ fn sync_for_a_cut(subject: SyncSubject, deadline: Instant) -> Result<Synced, Str
     report.ahead = report.ahead.max(local_base_commits(&subject));
     // Pin while the repository is protected. Materialization must never resolve
     // the mutable base ref again after this lock drops (#271, #530).
+    let _pin = profile::stage(Stage::BasePin);
     let start = match &report.outcome {
         SyncOutcome::CheckoutLeft { cut_from } => cut_from.clone(),
         _ => git2::Repository::open(&subject.path)
@@ -573,12 +576,14 @@ pub(in crate::app) fn sync_before_cut(
     subjects: &[SyncSubject],
     state: Option<&std::sync::Weak<AppMutex>>,
 ) -> Result<Vec<Synced>, String> {
+    let _preparation = profile::stage(Stage::BasePreparation);
     if subjects.is_empty() {
         return Ok(Vec::new());
     }
     let state = state.and_then(std::sync::Weak::upgrade);
     let state = state.as_deref();
     let registrations = state.map(|state| {
+        let _registration = profile::stage(Stage::SourceRegistration);
         let mut inputs = LoggedAppLock::lock_device_read(state, "project.cut.registrations")
             .capture_git_registrations();
         for subject in subjects {
@@ -588,17 +593,23 @@ pub(in crate::app) fn sync_before_cut(
     });
     let shared = state.zip(registrations.as_ref());
     let mut groups: std::collections::BTreeMap<PathBuf, Vec<SyncSubject>> = Default::default();
-    for subject in subjects {
-        groups
-            .entry(crate::source_sync::sync_lock_identity(&subject.path))
-            .or_default()
-            .push(subject.clone());
+    {
+        let _topology = profile::stage(Stage::SourceTopology);
+        for subject in subjects {
+            groups
+                .entry(crate::source_sync::sync_lock_identity(&subject.path))
+                .or_default()
+                .push(subject.clone());
+        }
     }
+    let action = profile::current();
     std::thread::scope(|scope| {
         let running: Vec<_> = groups
             .into_iter()
             .map(|(common_dir, group)| {
-                scope.spawn(move || sync_cut_group(common_dir, group, shared))
+                scope.spawn(move || {
+                    profile::in_action(action, || sync_cut_group(common_dir, group, shared))
+                })
             })
             .collect();
         let batches: Result<Vec<_>, String> = running

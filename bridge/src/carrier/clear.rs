@@ -13,8 +13,9 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::{
-    exceeds_parameter_budget, CarrierBinding, CarrierError, CarrierHandle, CarrierKind,
-    FrameIntake, OpenSession, OutboundEnvelope, Outbox, SessionRegistry, SessionSender, Unsent,
+    exceeds_parameter_budget, AdmissionLane, CarrierBinding, CarrierError, CarrierHandle,
+    CarrierKind, FrameIntake, OpenSession, OutboundEnvelope, Outbox, PendingDispatch,
+    SessionRegistry, SessionSender, Unsent,
 };
 use crate::execution::session::{DeliveryError, Opening};
 use crate::rtc::binding::{
@@ -320,8 +321,16 @@ impl FrameIntake {
         payload: Value,
         carrier: &CarrierHandle,
     ) -> Result<(), CarrierError> {
+        let arrived = WaitTimer::start();
         let sender = self.registry.clear_sender(binding, carrier)?;
-        crate::api::v2::rtc::accept(&self.execution(), sender, payload).await;
+        let execution = self.execution();
+        if let Some(read) = crate::api::v2::rtc::prepare(&execution, sender, payload, arrived) {
+            if carrier.is_app() {
+                self.admit(carrier, AdmissionLane::Sql, PendingDispatch::Resource(read));
+            } else {
+                read.submit(&execution).await;
+            }
+        }
         Ok(())
     }
 

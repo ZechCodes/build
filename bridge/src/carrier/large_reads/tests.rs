@@ -96,11 +96,12 @@ async fn legacy_middle_page_waits_off_intake_and_resumes_after_one_reply_drains(
             return Value::Null;
         };
         started.send((id, Instant::now())).unwrap();
-        if !matches!(id, 1 | 4 | 7) {
+        if !matches!(id, 1 | 4 | 5 | 7) {
             return json!({"id": id, "ok": true, "result": {}});
         }
         let offset = frame.payload["params"]["range"]["offset"].as_u64().unwrap() as usize;
-        let end = (offset + PAGE_BYTES).min(file.len());
+        let bytes = frame.payload["params"]["range"]["bytes"].as_u64().unwrap() as usize;
+        let end = (offset + bytes).min(file.len());
         json!({"id": id, "ok": true, "result": {
             "content_b64": crate::encoding::b64encode(&file[offset..end]),
             "range": {"offset": offset, "end": end, "total": file.len(), "version": "one"}
@@ -128,7 +129,8 @@ async fn legacy_middle_page_waits_off_intake_and_resumes_after_one_reply_drains(
     assert_eq!(wire.read().await.0["result"]["pong"], true);
     wire.request(5, "fs.read", range("tiny.txt", 0, 4096)).await;
     assert_eq!(testing::within_patience(observed.recv()).await.0, 5);
-    assert_eq!(wire.read().await.0["id"], 5);
+    assert_eq!(page(wire.read().await.0, 5, 0), expected[..4096]);
+    assert_eq!(wire.reads().slots.available_permits(), 0);
     wire.request(6, "tasks.get", json!({"id": "small"})).await;
     assert_eq!(testing::within_patience(observed.recv()).await.0, 6);
     assert_eq!(wire.read().await.0["id"], 6);

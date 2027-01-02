@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::execution::terminal_queue::{QueueCharge, TerminalQueue};
 use serde_json::{json, value::RawValue, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use crate::api::ApiError;
 use crate::timing::WaitTimer;
@@ -898,11 +898,9 @@ pub struct FrameIntake {
     registry: Arc<SessionRegistry>,
     dispatcher: Arc<Dispatcher>,
     execution: Arc<crate::execution::ExecutionService>,
-    /// Each live wire's admitter: the queue its frames wait in, in arrival
-    /// order, for the dispatcher — so the wire's reader never does the
-    /// waiting itself (see [`FrameIntake::admit`]).
-    admitters: Mutex<HashMap<CarrierId, Admitter>>,
-    /// How many frames one wire may have waiting before its next is refused.
+    /// Each live wire's ordered queues for the dispatcher, one per lane.
+    admitters: Mutex<HashMap<(CarrierId, AdmissionLane), Admitter>>,
+    /// How many frames each admission queue can hold before refusing the next.
     admission_depth: usize,
     /// The device's durable X25519 keypair clients wrap session keys to. The
     /// intake is its one owner: it opens every `session_init` — the one moment
@@ -1033,6 +1031,17 @@ impl FrameIntake {
     #[cfg(test)]
     pub(crate) fn retained_admitters(&self) -> usize {
         self.admitters.lock().unwrap().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sql_admission_budget(&self) -> (Arc<Semaphore>, u32) {
+        let admitters = self.admitters.lock().unwrap();
+        let budget = admitters
+            .iter()
+            .find(|((_, lane), _)| *lane == AdmissionLane::Sql)
+            .and_then(|(_, admitter)| admitter.queue.bytes.clone())
+            .expect("test app has a SQL admission queue");
+        (budget, READ_ADMISSION_BYTES as u32)
     }
 
     /// The ledger this intake's sessions are written to — the peer transport
@@ -1224,15 +1233,27 @@ impl FrameIntake {
                 });
             return Ok(());
         }
-        if crate::api::effects::is_observation_read(&frame.payload)
-            || crate::api::effects::is_sql_read(&frame.payload)
-        {
-            // Fast reads still pass shared request admission before entering their lane.
-            self.dispatcher.dispatch_since(sender, frame, arrived).await;
-            return Ok(());
-        }
-        self.admit(carrier, sender, frame, arrived);
+        self.admit_frame(
+            carrier,
+            Admitted {
+                sender,
+                frame,
+                arrived,
+            },
+        )
+        .await;
         Ok(())
+    }
+
+    async fn admit_frame(&self, carrier: &CarrierHandle, request: Admitted) {
+        let lane = AdmissionLane::for_frame(&request.frame);
+        if lane != AdmissionLane::Ordinary && !carrier.is_app() {
+            self.dispatcher
+                .dispatch_since(request.sender, request.frame, request.arrived)
+                .await;
+        } else {
+            self.admit(carrier, lane, PendingDispatch::Frame(request));
+        }
     }
 
     /// Metrics only: avoid the shared blocking pool as well as dispatch queues.
@@ -1253,50 +1274,37 @@ impl FrameIntake {
     /// wait. That caller used to be the wire's reader, and a reader waiting
     /// is a wire that reads nothing: not the next frame, not the ping whose
     /// whole meaning is the round trip, not the relay's own ping either. So
-    /// the wait is somebody else's — one task per wire that feeds the
-    /// dispatcher in arrival order — and the reader's queue is deeper than a
-    /// convoy and refuses, with a retryable `busy`, past that.
-    fn admit(
-        &self,
-        carrier: &CarrierHandle,
-        sender: SessionSender,
-        frame: Frame,
-        arrived: WaitTimer,
-    ) {
-        let admitter = self.admitter_for(carrier);
-        match admitter.try_send(Admitted {
-            sender,
-            frame,
-            arrived,
-        }) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(Admitted { sender, frame, .. })) => {
-                self.refuse_as_behind(&sender, &frame);
+    /// the wait belongs to a task that feeds its lane in arrival order. App SQL
+    /// and observation admission are independent of each other and of writes.
+    fn admit(&self, carrier: &CarrierHandle, lane: AdmissionLane, request: PendingDispatch) {
+        let Some(admitter) = self.admitter_for(carrier, lane) else {
+            return;
+        };
+        if let Some(request) = admitter.enqueue(request) {
+            match request {
+                PendingDispatch::Frame(request) => {
+                    self.refuse_as_behind(&request.sender, &request.frame);
+                }
+                PendingDispatch::Resource(read) => read.refuse_as_busy(),
             }
-            // The wire closed under the frame: its session's end is the
-            // registry's to report, and nobody is left to answer.
-            Err(mpsc::error::TrySendError::Closed(_)) => {}
         }
     }
 
-    /// This wire's admitter, started the first time the wire carries a frame.
-    /// Runs wherever the wire's reader runs — the liveness runtime — and
-    /// waits, when it waits, on the dispatcher's queue alone.
-    fn admitter_for(&self, carrier: &CarrierHandle) -> mpsc::Sender<Admitted> {
+    /// Start a wire's admitter for this lane on the reader's runtime.
+    fn admitter_for(&self, carrier: &CarrierHandle, lane: AdmissionLane) -> Option<AdmissionQueue> {
         let mut admitters = self.admitters.lock().unwrap();
-        if let Some(admitter) = admitters.get(&carrier.id) {
-            return admitter.queue.clone();
+        if carrier.released.load(Ordering::SeqCst) {
+            return None;
         }
-        let (queue, rx) = mpsc::channel(self.admission_depth);
-        let task = tokio::spawn(admit_in_order(rx, Arc::clone(&self.dispatcher)));
-        admitters.insert(
-            carrier.id,
-            Admitter {
-                queue: queue.clone(),
-                task,
-            },
-        );
-        queue
+        let admitter = admitters.entry((carrier.id, lane)).or_insert_with(|| {
+            let (tx, rx) = mpsc::channel(self.admission_depth);
+            let bytes = (lane != AdmissionLane::Ordinary)
+                .then(|| Arc::new(Semaphore::new(READ_ADMISSION_BYTES)));
+            let queue = AdmissionQueue { tx, bytes };
+            let task = tokio::spawn(admit_in_order(rx, self.execution()));
+            Admitter { queue, task }
+        });
+        Some(admitter.queue.clone())
     }
 
     /// The wire has more waiting than the bridge can promise to answer: say
@@ -1306,9 +1314,8 @@ impl FrameIntake {
             crate::logline::Throttle::new(std::time::Duration::from_secs(60));
         if let Some(suppressed) = LINES.admit("behind") {
             crate::logline::say(format!(
-                "carrier: session {} has {} frames waiting; refusing {} as busy{}",
+                "carrier: session {} admission queue is full; refusing {} as busy{}",
                 sender.session_id(),
-                self.admission_depth,
                 frame
                     .payload
                     .get("method")
@@ -1393,13 +1400,16 @@ impl FrameIntake {
     }
 
     pub(crate) fn close_carrier(&self, carrier: &CarrierHandle) {
-        // Its admitter ends with it, and what it still held is dropped: those
-        // frames arrived on a wire that is gone, and their answers would have
-        // gone out on it. Aborted, not drained — a drain would feed a wire's
-        // worth of parked frames to the dispatcher on behalf of nobody, and a
-        // reconnecting client would leave one such queue per lost wire.
-        if let Some(admitter) = self.admitters.lock().unwrap().remove(&carrier.id) {
-            admitter.task.abort();
+        // Retire before removing the admitters so concurrent intake cannot
+        // recreate them. Aborting the tasks also drops their parked frames.
+        carrier.retire();
+        {
+            let mut admitters = self.admitters.lock().unwrap();
+            for lane in AdmissionLane::ALL {
+                if let Some(admitter) = admitters.remove(&(carrier.id, lane)) {
+                    admitter.task.abort();
+                }
+            }
         }
         let ended = self.registry.release_carrier(carrier);
         self.dispatcher.prune_sql();
@@ -1425,11 +1435,120 @@ fn validate_incoming_request(frame: &Frame, oversized: bool) -> Result<(), ApiEr
     crate::api::v1::validate_write_metadata(&frame.payload)
 }
 
-/// One wire's admitter: its queue, and the task that drains it, which lives
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum AdmissionLane {
+    Ordinary,
+    Sql,
+    Observation,
+}
+
+impl AdmissionLane {
+    const ALL: [Self; 3] = [Self::Ordinary, Self::Sql, Self::Observation];
+
+    fn for_frame(frame: &Frame) -> Self {
+        if crate::api::effects::is_observation_read(&frame.payload) {
+            Self::Observation
+        } else if crate::api::effects::is_sql_read(&frame.payload) {
+            Self::Sql
+        } else {
+            Self::Ordinary
+        }
+    }
+}
+
+/// An admitter's queue and the task that drains it, which lives
 /// exactly as long as the wire does (`FrameIntake::close_carrier`).
 struct Admitter {
-    queue: mpsc::Sender<Admitted>,
+    queue: AdmissionQueue,
     task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Clone)]
+struct AdmissionQueue {
+    tx: mpsc::Sender<QueuedDispatch>,
+    bytes: Option<Arc<Semaphore>>,
+}
+
+impl AdmissionQueue {
+    /// Returns the request for a busy reply when either admission limit is
+    /// reached. The wire never waits for a count or byte reservation.
+    fn enqueue(&self, request: PendingDispatch) -> Option<PendingDispatch> {
+        let slot = match self.tx.try_reserve() {
+            Ok(slot) => slot,
+            Err(mpsc::error::TrySendError::Full(())) => return Some(request),
+            Err(mpsc::error::TrySendError::Closed(())) => return None,
+        };
+        let bytes = if let Some(budget) = &self.bytes {
+            let size = request.retained_bytes();
+            if size > READ_ADMISSION_BYTES {
+                return Some(request);
+            }
+            match budget.clone().try_acquire_many_owned(size as u32) {
+                Ok(permit) => Some(permit),
+                Err(_) => return Some(request),
+            }
+        } else {
+            None
+        };
+        slot.send(QueuedDispatch {
+            request,
+            _bytes: bytes,
+        });
+        None
+    }
+}
+
+struct QueuedDispatch {
+    request: PendingDispatch,
+    _bytes: Option<OwnedSemaphorePermit>,
+}
+
+enum PendingDispatch {
+    Frame(Admitted),
+    Resource(crate::api::v2::rtc::BoundRead),
+}
+
+impl PendingDispatch {
+    fn retained_bytes(&self) -> usize {
+        // Allow for the request context, queue entry and small allocations.
+        const ENTRY_OVERHEAD: usize = 2048;
+        ENTRY_OVERHEAD
+            + match self {
+                Self::Frame(Admitted { frame, .. }) => {
+                    let header = [
+                        &frame.session_id,
+                        &frame.message_id,
+                        &frame.frame_type,
+                        &frame.sender,
+                        &frame.created_at,
+                    ];
+                    header.into_iter().map(String::capacity).sum::<usize>()
+                        + value_heap_bytes(&frame.payload)
+                }
+                Self::Resource(read) => read.retained_bytes(),
+            }
+    }
+}
+
+/// Count retained allocations in a decoded legacy frame. The incoming byte
+/// count alone misses the backing storage for arrays and object members.
+fn value_heap_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.capacity() + 16,
+        Value::Array(items) => {
+            items.capacity() * std::mem::size_of::<Value>()
+                + items.iter().map(value_heap_bytes).sum::<usize>()
+                + 16
+        }
+        Value::Object(fields) => {
+            // Allow for partially filled tree nodes, keys and their values.
+            1024 + fields
+                .iter()
+                .map(|(key, value)| 256 + key.capacity() + value_heap_bytes(value))
+                .sum::<usize>()
+        }
+        _ => 0,
+    }
 }
 
 /// One frame a wire admitted, waiting for the dispatcher.
@@ -1439,30 +1558,34 @@ struct Admitted {
     arrived: WaitTimer,
 }
 
-/// How many frames one wire may have waiting for the dispatcher before the
-/// next is refused as busy. A phone sends a few frames a second, so this is
-/// minutes of a convoy; a frame is a small JSON payload, so it is kilobytes.
-/// The dispatcher's own queue (`dispatch::DISPATCH_QUEUE_DEPTH`) still bounds
-/// what is in flight across every wire; this bounds what one wire may park.
+/// Per-lane intake limits. The dispatcher's own queues bound work that has
+/// left intake. The read byte allowance also counts the head during handoff.
 const ADMISSION_DEPTH: usize = 1024;
+const READ_ADMISSION_BYTES: usize = 16 * 1024 * 1024;
 
-/// Feed one wire's frames to the dispatcher in the order they arrived, waiting
+/// Feed one lane's frames to the dispatcher in the order they arrived, waiting
 /// on its queue for each — the wait the wire's reader must never do.
-async fn admit_in_order(mut admitted: mpsc::Receiver<Admitted>, dispatcher: Arc<Dispatcher>) {
-    while let Some(Admitted {
-        sender,
-        frame,
-        arrived,
-    }) = admitted.recv().await
-    {
-        // A frame whose opening ended while it waited here goes no further:
-        // the dispatcher would refuse to run it, but not before giving it a
-        // lane, and a lane opened for a session that is gone is a lane
-        // nothing ever closes.
-        if !sender.session_is_open() {
-            continue;
+async fn admit_in_order(
+    mut admitted: mpsc::Receiver<QueuedDispatch>,
+    execution: Arc<crate::execution::ExecutionService>,
+) {
+    while let Some(QueuedDispatch { request, _bytes }) = admitted.recv().await {
+        match request {
+            PendingDispatch::Frame(Admitted {
+                sender,
+                frame,
+                arrived,
+            }) => {
+                // An opening that ended while parked must never reserve a lane.
+                if sender.session_is_open() {
+                    execution
+                        .dispatcher
+                        .dispatch_since(sender, frame, arrived)
+                        .await;
+                }
+            }
+            PendingDispatch::Resource(read) => read.submit(&execution).await,
         }
-        dispatcher.dispatch_since(sender, frame, arrived).await;
     }
 }
 

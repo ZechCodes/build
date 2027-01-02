@@ -1,6 +1,7 @@
 //! Application metadata and exact body bytes inside a bound RTC data frame.
-use super::{validate_body, validate_headers, Error, RequestId, Response};
+use super::{validate_body, validate_headers, Error, Matched, RequestId, Response};
 use crate::execution::{CallContext, ExecutionService};
+use crate::timing::WaitTimer;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use serde::{de, Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -77,32 +78,97 @@ fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
     Ok(matched)
 }
 
-pub(crate) async fn accept(execution: &ExecutionService, sender: CallContext, payload: Value) {
-    // The bound app channel authenticates the owner device.
-    accept_with_scope(execution, sender, payload, |scope| scope == "bridge:read").await;
+pub(crate) struct BoundRead {
+    sender: CallContext,
+    matched: Matched,
+    id: RequestId,
+    wire_id: String,
+    arrived: WaitTimer,
+    retained_bytes: usize,
 }
 
+impl BoundRead {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.retained_bytes
+    }
+
+    pub(crate) async fn submit(self, execution: &ExecutionService) {
+        let Self {
+            sender,
+            matched,
+            id,
+            wire_id,
+            arrived,
+            ..
+        } = self;
+        let reply_sender = sender.clone();
+        execution
+            .submit_v2_since(
+                sender,
+                matched,
+                id,
+                move |response| {
+                    reply_sender.push_read_reply(output(&wire_id, response));
+                },
+                arrived,
+            )
+            .await;
+    }
+
+    pub(crate) fn refuse_as_busy(self) {
+        self.sender
+            .push_read_reply(output(&self.wire_id, Error::Busy.respond(&self.id)));
+    }
+}
+
+pub(crate) fn prepare(
+    execution: &ExecutionService,
+    sender: CallContext,
+    payload: Value,
+    arrived: WaitTimer,
+) -> Option<BoundRead> {
+    // The bound app channel authenticates the owner device.
+    prepare_with_scope(execution, sender, payload, arrived, |scope| {
+        scope == "bridge:read"
+    })
+}
+
+#[cfg(test)]
+pub(crate) async fn accept(execution: &ExecutionService, sender: CallContext, payload: Value) {
+    if let Some(read) = prepare(execution, sender, payload, WaitTimer::start()) {
+        read.submit(execution).await;
+    }
+}
+
+#[cfg(test)]
 pub(crate) async fn accept_with_scope(
     execution: &ExecutionService,
     sender: CallContext,
     payload: Value,
     allows: impl FnOnce(&str) -> bool,
 ) {
-    let Some(wire_id) = payload["id"]
+    if let Some(read) = prepare_with_scope(execution, sender, payload, WaitTimer::start(), allows) {
+        read.submit(execution).await;
+    }
+}
+
+fn prepare_with_scope(
+    execution: &ExecutionService,
+    sender: CallContext,
+    payload: Value,
+    arrived: WaitTimer,
+    allows: impl FnOnce(&str) -> bool,
+) -> Option<BoundRead> {
+    let wire_id = payload["id"]
         .as_str()
-        .filter(|id| RequestId::new(Some(id)).is_ok())
-    else {
-        return;
-    };
+        .filter(|id| RequestId::new(Some(id)).is_ok())?;
     let default = || RequestId::new(Some(wire_id)).expect("validated frame ID");
-    let reply_sender = sender.clone();
-    let reply_id = wire_id.to_string();
-    let complete = move |response| reply_sender.push_read_reply(output(&reply_id, response));
-    let (meta, body) = match payload["request"]
-        .as_str()
-        .ok_or(Error::InvalidRequest)
-        .and_then(metadata)
-    {
+    let complete = |response| {
+        sender.push_read_reply(output(wire_id, response));
+        None
+    };
+    let request = payload["request"].as_str().unwrap_or_default();
+    let (meta, body) = match metadata(request) {
         Ok(parts) => parts,
         Err(error) => return complete(error.respond(&default())),
     };
@@ -142,7 +208,16 @@ pub(crate) async fn accept_with_scope(
         Err(error) => return complete(error.respond(&id)),
     };
     sender.push_read_reply(json!({"id":wire_id,"accepted":true}));
-    execution.submit_v2(sender, matched, id, complete).await;
+    Some(BoundRead {
+        sender,
+        matched,
+        id,
+        wire_id: wire_id.to_owned(),
+        arrived,
+        // Only validated resource metadata is kept. Allow for separate
+        // allocations in parsed selectors and conditional tags.
+        retained_bytes: request.len() * 32 + wire_id.len(),
+    })
 }
 
 pub(crate) fn output(wire_id: &str, response: Response) -> Value {

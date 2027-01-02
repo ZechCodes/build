@@ -158,6 +158,18 @@ impl ExecutionService {
         id: crate::api::v2::RequestId,
         complete: impl FnOnce(crate::api::v2::Response) + Send + Sync + 'static,
     ) {
+        self.submit_v2_since(sender, matched, id, complete, WaitTimer::start())
+            .await;
+    }
+
+    pub(crate) async fn submit_v2_since(
+        &self,
+        sender: CallContext,
+        matched: crate::api::v2::Matched,
+        id: crate::api::v2::RequestId,
+        complete: impl FnOnce(crate::api::v2::Response) + Send + Sync + 'static,
+        arrived: WaitTimer,
+    ) {
         if sender.read_is_live() {
             self.dispatcher
                 .dispatch_v2(
@@ -167,7 +179,7 @@ impl ExecutionService {
                         id,
                         complete: Box::new(complete),
                     },
-                    WaitTimer::start(),
+                    arrived,
                 )
                 .await;
         }

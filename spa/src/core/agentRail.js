@@ -94,6 +94,7 @@ import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProg
 import { onReaderReturns } from "./readerPresence.js";
 import { notifySuccess } from "./notify.js";
 import { spaceErrorNotice } from "./spaceNotices.js";
+import { projectVisible } from "./spaceView.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
 import { deviceCatalog, followDeviceCatalog, modelPickerOpened } from "./inboxDevices.js";
@@ -890,7 +891,7 @@ const projectAgentContext = (context, known, workspaceName, openAgentId = null) 
   entityId: known.entityId,
   workspaceId: null,
   pinnedOnly: true,
-  fromWorkspace: workspaceStamp(context, workspaceName),
+  fromWorkspace: workspaceStamp(context, projectVisible(context.deviceId, context.projectAgent.projectId) ? workspaceName : null),
   selection: null,
   openAgentId,
   projectAgent: { ...context.projectAgent, ...known },
@@ -1268,14 +1269,13 @@ function mountRailOnContext(host, context, swap) {
   // Whether this conversation may hear what the page shows (#1661), and what
   // the tray was last told of it: the page can turn under an open conversation.
   const contextShare = contextShareFor(context, () => entity.projectId || projectOfRail(context, projectId));
-  const readWorkspaceList = () => {
+  const readWorkspaceName = async (workspaceId) => {
     const address = cacheScope?.address({ entityId: "", kind: "workspaces" });
-    return address ? readCached(address) : null;
+    const listed = address && await readCached(address);
+    const row = listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === workspaceId);
+    return row && projectVisible(context.deviceId, row.project_id) ? row.name : null;
   };
-  const pageWorkspace = pageWorkspaceStamps(context, contextShare, async (workspaceId) => {
-    const listed = await readWorkspaceList();
-    return listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === workspaceId)?.name;
-  });
+  const pageWorkspace = pageWorkspaceStamps(context, contextShare, readWorkspaceName);
   /** Where the reader stands, as a message says it: the workspace the route
    *  reached this conversation from, or the one whose page it is shown over. */
   const whereStamp = () => standingStamp(context, fromWorkspace) || pageWorkspace.stamp();
@@ -2160,10 +2160,9 @@ function mountRailOnContext(host, context, swap) {
   /// how to start one instead, which is not a read.
   const refreshWorkspaceStamp = async (captured) => {
     if (captured.kind !== "workspace") return;
-    const listed = await readWorkspaceList();
+    const name = await readWorkspaceName(captured.workspaceId);
     if (!railReadCurrent() || captured !== alongside) return;
-    const row = listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === captured.workspaceId);
-    fromWorkspace = workspaceStamp(captured, row?.name);
+    fromWorkspace = workspaceStamp(captured, name);
     restamp();
   };
 

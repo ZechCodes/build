@@ -197,7 +197,7 @@ describe("making an agent", () => {
     await flush();
     expect(mocks.call.mock.calls).toEqual([
       ["project.ensure_conversation", { project_id: "proj-1" }],
-      ["agent.add", expect.objectContaining({ entity_id: "run-p", project_role: "worker", name: "Rail" })],
+      ["agent.add", expect.objectContaining({ entity_id: "run-p", project_role: "worker", name: "Rail", provider: "claude_adk" })],
     ]);
     expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-1", deviceId: "dev-1", agent: "agent-9" }));
     expect(dialog()).toBeNull();
@@ -497,7 +497,7 @@ describe("making an agent", () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
     field("form").requestSubmit();
     await flush();
-    expect(field(".inbox-create-error").textContent).toBe("Update this device to use project agents.");
+    expect(field(".inbox-create-error").textContent).toBe("Update this device to use project workers.");
     expect(mocks.call).not.toHaveBeenCalled();
   });
 
@@ -537,14 +537,19 @@ describe("filing a task", () => {
   });
 
   it("offers a new agent in a ready workspace and not in one held for manual recovery", async () => {
-    const offered = () => [...field("[data-assignee-select]").options].map((option) => option.value);
+    const offered = () => {
+      const select = field("[data-assignee-select]");
+      select.value = [...select.options].find(one => one.label === "New agent…").value;
+      select.dispatchEvent(new Event("change"));
+      return [...field("[data-assignee-workspace]").options].map(option => option.value);
+    };
     const withStatus = (status) => workspaces.map((workspace) => ({ ...workspace, status }));
     await open("task", { projectKey: "dev-1/proj-1", workspaces: withStatus("ready") });
     expect(offered()).toContain("new_agent:ws-1");
     await opened.close();
 
     await open("task", { projectKey: "dev-1/proj-1", workspaces: withStatus("recovery_blocked") });
-    expect(offered()).toContain("project_agent");
+    expect(field("[data-assignee-select] option[value=project_agent]")).not.toBeNull();
     expect(offered()).not.toContain("new_agent:ws-1");
   });
 });

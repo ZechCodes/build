@@ -156,10 +156,11 @@
 /* Keep both controls above the overview link covering the rest of this row. */
 .connection-pin-problem .btn { position:relative; z-index:1; flex:auto; min-height:44px; padding:8px; }
 .connection-pin-problem [role=status]:empty { display:none; }
-.connection-device-readings { display:grid; gap:2px; padding:0 6px 8px 0; color:var(--dim); font-size:11.5px; }
-.connection-reading-values { display:flex; flex-wrap:wrap; gap:2px 12px; color:var(--ink2); font-variant-numeric:tabular-nums; }
-.connection-reading-values em { color:var(--dim); }
-.connection-reading-age { font-variant-numeric:tabular-nums; }
+.connection-device-readings { padding:0 6px 8px 0; color:var(--dim); font-size:11.5px; }
+.connection-reading-values { position:relative; display:flex; gap:clamp(8px, 3vw, 16px); white-space:nowrap;
+  color:var(--ink2); text-decoration:none; font-variant-numeric:tabular-nums; }
+.connection-reading-values [aria-hidden] { display:flex; align-items:center; gap:4px; }
+.connection-reading-values svg { width:13px; height:13px; color:var(--dim); }
 @media (max-width:760px) {
   .connection-menu { width:calc(100vw - 16px); max-width:none; }
 }
@@ -465,7 +466,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   }
   select option {
     display:block; position:relative; min-width:0; padding:9px 32px 9px 10px;
-    font:inherit; color:var(--ink); background:var(--panel); border:0; border-radius:6px;
+    font:inherit; color:var(--ink); background:var(--raised); border:0; border-radius:6px;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
   }
   select option:hover, select option:focus-visible { background:var(--accent-soft); outline:none; }
@@ -473,22 +474,22 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   select option::checkmark { position:absolute; inset-inline-end:10px; color:var(--accent); }
   select option:disabled { color:var(--dim); cursor:not-allowed; }
   select optgroup { font:inherit; color:var(--dim); }
-  /* The Inbox creation menus keep their last option against the menu edge.
+  /* Only the direct last option sticks, never the last agent in each group.
      Reserve its line, padding, divider and a pixel for scroll rounding. */
-  select.inbox-create-picker::picker(select) {
+  select.create-picker::picker(select) {
     padding-bottom:0;
   }
-  select.inbox-create-picker hr { margin:0; border:0; border-top:1px solid var(--line); }
-  select.inbox-create-picker option:not(:last-child) {
+  select.create-picker hr { margin:0; border:0; border-top:1px solid var(--line); }
+  select.create-picker > option:not(:last-child), select.create-picker optgroup option {
     scroll-margin-bottom:calc(1lh + 20px);
   }
-  select.inbox-create-picker option:last-child {
+  select.create-picker > option:last-child {
     position:sticky; bottom:0; z-index:1; margin-inline:-4px; padding-inline-start:14px;
     border-top:1px solid var(--line); border-radius:0;
   }
 }
 @media (max-width:720px) {
-  select, select.mini, select.snug, button.select-face.snug { font-size:16px; }
+  select, select.mini, select.snug, button.select-face.snug, button.select-face.project-agent-picker-trigger { font-size:16px; }
   .console-source-control { font-size:16px; }
   select::picker(select) { font-size:16px; }
   select.mini { max-width:min(180px, 100%); }
@@ -640,6 +641,15 @@ body.inbox-collapsed #root.device-settings { padding-top:calc(48px + env(safe-ar
   padding:7px 18px; font-size:12.5px; }
 #verbar[hidden] { display:none; }
 #verbar .btn { padding:3px 12px; font-size:12px; color:var(--accent); border-color:currentColor; background:transparent; }
+/* A missing feature can be requested inside a modal. Keep Reload reachable
+   and the close controls of a full-screen viewer below the offer. */
+body:has(> #verbar[role="alert"]) { --reload-bar:52px; }
+#verbar[role="alert"] { z-index:161; min-height:var(--reload-bar); justify-content:center;
+  gap:10px; padding:6px 12px; font-size:14px; font-weight:500; }
+#verbar[role="alert"] .btn { flex:none; min-height:36px; font-size:13px;
+  background:var(--accent-fill); color:var(--accent-ink); border-color:transparent; }
+#verbar[role="alert"] ~ .modal-scrim { top:var(--reload-bar); }
+#verbar[role="alert"] ~ .modal-scrim > .thread-lightbox { max-height:100%; }
 /* The reading page: a capped column, centred in whatever the shell gives it.
    The cap carries the frame as well as the 1180px, because `margin:0 auto`
    stops the grid item stretching and sizes it to its own content instead — a
@@ -2045,6 +2055,27 @@ a.projrow:hover { background:var(--row-hover); }
   text-overflow:ellipsis; white-space:nowrap; }
 .modal-create .branch-row-mark, .modal-create .branch-row-detail { flex:none; font-size:11px; color:var(--dim); }
 .modal-create .branch-picker-note { padding:6px 10px; font-size:12px; }
+/* The phone bar already reserves the keyboard and safe area. On larger
+   screens use the visible viewport and reserve the safe area once. */
+.modal-scrim.modal-fit-keyboard {
+  top:var(--modal-top, 0px);
+  bottom:max(var(--modal-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
+.modal:is(.inbox-create[data-create-kind], .create-workspace-wizard) {
+  --create-gutter:20px;
+  padding-inline:var(--create-gutter);
+  max-height:100%;
+}
+/* Before a project is chosen the inbox has no footer to supply the gutter. */
+.modal.inbox-create:has(.inbox-create-row, .task-compose-row),
+.modal.create-workspace-sheet.create-workspace-wizard {
+  padding-bottom:0;
+}
+.inbox-create[data-create-kind] :is(.inbox-create-row, .task-compose-row),
+.create-workspace-bottom {
+  border-top:1px solid var(--line);
+  padding:10px 0 var(--create-gutter);
+}
 /* Create-workspace pages share the same sheet through creation progress. */
 .create-workspace-sheet { max-width:560px; max-height:calc(100dvh - 32px); overflow-y:auto; }
 /* Targets and the open Advanced body scroll independently. */
@@ -2053,8 +2084,7 @@ a.projrow:hover { background:var(--row-hover); }
 .create-workspace-top, .create-workspace-bottom { flex:none; min-width:0; }
 .create-workspace-top h3 { margin:0 0 10px; }
 .create-workspace-scroll { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
-.create-workspace-bottom { border-top:1px solid var(--line); padding-top:10px;
-  display:flex; flex-direction:column; flex:0 1 auto; min-height:0; }
+.create-workspace-bottom { display:flex; flex-direction:column; flex:0 1 auto; min-height:0; }
 .create-workspace-bottom > :not(details) { flex:none; }
 .create-workspace-bottom details { min-height:44px; flex:0 1 auto; }
 .create-workspace-bottom details[open] { display:flex; flex-direction:column; }
@@ -2122,6 +2152,7 @@ a.projrow:hover { background:var(--row-hover); }
 .create-workspace-sheet :is(.create-progress-detail, .create-progress-outcome) { overflow-wrap:anywhere; white-space:pre-wrap; }
 @keyframes create-workspace-page-enter { from { opacity:0; transform:translateX(14px); } to { opacity:1; transform:translateX(0); } }
 @media (max-width:760px) {
+  .modal:is(.inbox-create[data-create-kind], .create-workspace-wizard) { --create-gutter:16px; }
   .create-workspace-page-enter { animation:create-workspace-page-enter 140ms ease-out; }
   .modal-scrim:has(> .create-workspace-sheet) { padding:0; align-items:stretch; }
   .modal.create-workspace-sheet { width:100%; max-width:none; height:100dvh; max-height:100dvh; border:0; border-radius:0;
@@ -2378,6 +2409,13 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-divider-unread { color:var(--accent); font-weight:650; }
 .chat-divider-unread::before { background:currentColor; opacity:.55; }
 .chat-divider-unread::after { display:none; }
+/* The scroll range belongs to the divider. As more replies fill that
+   space the end grows naturally, with no padding left after the last one. */
+:is(.chat-divider-unread, .task-chat-unread) { position:relative; }
+:is(.chat-divider-unread, .task-chat-unread) > span::after {
+  content:""; display:block; position:absolute; top:0; left:0; width:1px;
+  height:var(--unread-range, 0px); background:none; pointer-events:none;
+}
 /* Above a timeline drawn from its newest entries (core/timelineSlice.js): the
    press that shows more, drawn like the Git pane's "Load older commits…" row. */
 .thread-earlier { align-self:center; padding:4px 10px; border:0; background:none; color:var(--accent);
@@ -2404,6 +2442,10 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 :is(.new-messages-pill, .timeline-edge-pill):hover { background:var(--accent-soft); }
 :is(.new-messages-pill, .timeline-edge-pill):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.timeline-edge-pill[data-unread], .timeline-edge-pill[data-unread]:hover {
+  min-height:44px; min-width:44px; border-color:var(--mint); background:var(--mint); color:var(--on-mint);
+}
+.rail-body > .new-messages-dock { bottom:calc(var(--rail-composer-clearance, 0px) + 10px); }
 @keyframes working-pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
 @media (prefers-reduced-motion: reduce) { }
 .thread-revision-link { border:0; padding:0; background:none; color:var(--accent); font:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }

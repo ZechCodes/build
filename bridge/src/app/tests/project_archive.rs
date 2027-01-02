@@ -51,7 +51,7 @@ fn archive_refused_names_each_blocker() {
     for blocker in [
         "finish or delete workspace Unfinished checkout".to_string(),
         "stop worker Editor".into(),
-        "stop coordinator".into(),
+        "stop Project Builder".into(),
         format!("pending delivery for #{}", waiting["task"]["number"]),
         format!("answer #{}", attention["task"]["number"]),
         format!("give a verdict on #{}", review["task"]["number"]),
@@ -142,6 +142,10 @@ fn archived_project_refuses_mutations_on_every_path() {
             json!({"workspace_id":workspace,"name":"Refused"}),
         ),
         ("agent.add", json!({"entity_id":owner})),
+        (
+            "agent.rename",
+            json!({"entity_id":owner, "agent_id":pin, "name":"Refused"}),
+        ),
         (
             "thread.post",
             json!({"entity_id":owner,"agent_id":pin,"body":"Refused"}),

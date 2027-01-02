@@ -197,7 +197,7 @@ it("coalesces same-counter floor tips while retaining a real repair obligation",
   const stalled = gate(), previous = context.rpc.getMockImplementation();
   context.rpc.mockClear();
   context.rpc.mockImplementation((method, params) => method === "thread.page"
-    ? (params.newest ? stalled.promise : { thread_id: "thread:c0", items: [{ ...row, data: { ...row.data, updated_sequence: 10, body: "fresh" } }], thread_last_sequence: 10 })
+    ? (params.limit === 100 ? stalled.promise : { thread_id: "thread:c0", items: [{ ...row, data: { ...row.data, updated_sequence: 10, body: "fresh" } }], thread_last_sequence: 10 })
     : previous(method, params));
   const event = tip(10, 10); event.thread[0].history_start_sequence = 8;
   const first = push([event]);
@@ -220,7 +220,7 @@ it("retries an exhausted same-counter suffix when a higher floor removes its fai
   const previous = context.rpc.getMockImplementation(); context.rpc.mockClear();
   context.rpc.mockImplementation((method, params) => {
     if (method !== "thread.page") return previous(method, params);
-    if (params.newest) return { thread_id: "thread:c0", items: [], thread_last_sequence: 10 };
+    if (params.limit === 100) return { thread_id: "thread:c0", items: [], thread_last_sequence: 10 };
     if (params.limit === 1) throw new Error("removed representative unavailable");
     return { thread_id: "thread:c0", items: [{ ...retained, data: { ...retained.data, body: "fresh", updated_sequence: 10 } }], has_more: true, thread_last_sequence: 10 };
   });
@@ -238,4 +238,53 @@ it("retries an exhausted same-counter suffix when a higher floor removes its fai
   const lower = tip(10, 10); lower.thread[0].history_start_sequence = 7;
   await push([lower]); await push([advanced]);
   expect(calls("thread.page")).toHaveLength(8);
+});
+
+it("never appends a carried live tip beyond a partial forward page", async () => {
+  const target = address("run-0", "thread", "c0");
+  await cache.writeCached(target, { thread_id: "thread:c0", items: page(2).items, deliveredSequence: 2 });
+  const stalled = gate(), previous = context.rpc.getMockImplementation();
+  context.rpc.mockClear();
+  context.rpc.mockImplementation((method, params) => {
+    if (method !== "thread.page") return previous(method, params);
+    if (params.after_sequence === 2) return { ...page(6), items: page(4).items.slice(2), has_more: true };
+    if (params.after_sequence === 4) return stalled.promise;
+    return { ...page(7), items: page(7).items.slice(6) };
+  });
+  const first = push([tip(2, 6)]);
+  await called(context.rpc, () => calls("thread.page").length >= 1);
+  await vi.waitFor(async () => expect((await cache.readCached(target)).value.deliveredSequence).toBe(4));
+  const event = tip(6, 7);
+  event.thread[0].items = page(7).items.slice(6);
+  const second = push([event]);
+  await vi.waitFor(() => expect(sync.threadCatchupsInFlight("dev-1").pending).toBe(1));
+  expect((await cache.readCached(target)).value.items).toEqual(page(4).items);
+  stalled.release({ ...page(6), items: page(6).items.slice(4) });
+  await Promise.all([first, second]);
+  expect((await cache.readCached(target)).value).toMatchObject({ items: page(7).items, deliveredSequence: 7 });
+  expect(calls("thread.page").map(([, params]) => params.after_sequence)).toEqual([2, 4, 6]);
+});
+
+it("rechecks the cursor inside a carried tip's transaction when an unread page replaced a cold tail", async () => {
+  const target = address("run-0", "thread", "c0");
+  await cache.writeCached(target, { thread_id: "thread:c0", items: page(6).items.slice(4), deliveredSequence: 6 });
+  const merge = cache.mergeCachedAtomically;
+  let replaced = false;
+  vi.spyOn(cache, "mergeCachedAtomically").mockImplementation(async (address, ...args) => {
+    if (!replaced && address.kind === "thread" && address.sub === "c0") {
+      replaced = true;
+      await cache.writeCached(target, { thread_id: "thread:c0", items: page(2).items, deliveredSequence: 2, catchingUpThrough: 6 });
+    }
+    return merge(address, ...args);
+  });
+  const previous = context.rpc.getMockImplementation();
+  context.rpc.mockClear();
+  context.rpc.mockImplementation((method, params) => method === "thread.page"
+    ? { ...page(7), items: page(7).items.slice(params.after_sequence) } : previous(method, params));
+  const event = tip(6, 7);
+  event.thread[0].items = page(7).items.slice(6);
+  await push([event]);
+  expect(replaced).toBe(true);
+  expect((await cache.readCached(target)).value.items).toEqual(page(7).items);
+  expect(calls("thread.page").map(([, params]) => params.after_sequence)).toEqual([2]);
 });

@@ -293,7 +293,7 @@ fn use_hosted(
     if connections.direct.iter().any(|route| !route.named) {
         return Err("Remove the Direct HTTPS route before requesting hosted HTTPS.".into());
     }
-    let disclosure = "Requesting hosted HTTPS can provision a Build tunnel for eligible devices. Cloudflare terminates TLS and can read or change code, prompts, authorization headers, and terminal traffic.";
+    let disclosure = "Requesting hosted HTTPS can provision a Build tunnel for eligible devices. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.";
     match flags {
         ["--confirm-hosted"] => (),
         [] => {
@@ -862,10 +862,14 @@ mod tests {
             .unwrap();
         assert_eq!(fixture.state().mode, OriginMode::Personal);
         assert!(fixture.state().direct.is_empty());
-        assert!(fixture.execute(owned(&["hosted"])).is_err());
-        fixture
+        let disclosure = "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.";
+        let error = fixture.execute(owned(&["hosted"])).unwrap_err();
+        assert!(error.contains(disclosure), "{error}");
+        assert!(error.contains("--confirm-hosted"));
+        let output = fixture
             .execute(owned(&["hosted", "--confirm-hosted"]))
             .unwrap();
+        assert!(output.contains(disclosure), "{output}");
         assert_eq!(fixture.state().mode, OriginMode::Hosted);
     }
 

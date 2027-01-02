@@ -59,12 +59,14 @@ covered by the secret wire contract. [Hosted claim and withdrawal tests](../../.
 
 Opening PATCH revalidates the exact binding. A successful
 renewal preserves the opening and live SSE stream. Verified revocation of
-the token backing the opening ends that authority. On an issuer outage,
-the last verified deadline remains in force.
+the token backing the opening ends that authority. During an issuer outage,
+a timely PATCH can continue only that live Opening with the same credential.
+See [issuer outage controls](<../Connection Outages Security Checklist.md>).
 A bridge bearer lasts at most five minutes and is capped by its desktop OAuth
 parent when applicable. Cached authority expires by token expiry or 30
-seconds after verification began, whichever comes first. Offline logout can
-leave remote grants usable until their applicable deadline. After a routine
+seconds after verification began, whichever comes first. The Opening can
+survive bearer expiry while checks cannot reach the issuer. A remote sign-out
+may therefore take effect only when the issuer answers. After a routine
 desktop refresh moves a family to the new access token, revoking the replaced
 token alone no longer ends it. Revoking or logging out the new token does. The 25 ms idle
 and stalled output checks measure local authority invalidation. [Mounted TLS renewal](../../../bridge/src/http/runtime/tests/subscriptions/verified_renewal.rs),

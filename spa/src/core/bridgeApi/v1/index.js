@@ -71,6 +71,7 @@ export const EVENT_TYPES = Object.freeze([
   "rtc.diagnostics",
   "bridge.update_status",
   "models.changed",
+  "icons.changed",
   "harnesses.changed",
   "compaction.changed",
   "secrets.changed",
@@ -156,6 +157,7 @@ function namesOf(greeting, version) {
   if (typeof greeting?.api_version !== "string" || !satisfies(version, range)) return new Set();
   const names = new Set(Array.isArray(greeting.capabilities) ? greeting.capabilities : []);
   if (!satisfies(version, ">=3.90.0 <4.0.0")) names.delete("connections.setup");
+  if (!satisfies(version, ">=3.94.0 <4.0.0")) names.delete("agent.rename");
   return names;
 }
 
@@ -194,7 +196,7 @@ const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true,
+  taskSecretRoute = true, managementRoutes = true, iconRoutes,
 } = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
@@ -204,7 +206,14 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
   const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  return { ...base, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+  const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
+  return { ...base, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+}
+
+function supportsIcons(names, greeting, version, mounted = true) {
+  if (!mounted || !satisfies(version, ">=3.95.0 <4.0.0")) return false;
+  return ["icons.v1", "icon.list", "icon.read", "icon.set"].every(name => names.has(name))
+    && eventsOf(greeting).includes("icons.changed");
 }
 
 function alertCapabilities(names, greeting) {
@@ -294,7 +303,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     compaction: { harnessThresholds: names.has("compaction.harnessThresholds"), harnessDefault: names.has("compaction.harnessDefault") },
     conversations: { settings: names.has("conversations.settings"), reset: names.has("conversation.reset") },
     github: { repos: names.has("github.repos") },
-    inbox: { messageFacts: names.has("inbox.messageFacts") },
+    inbox: { pin: names.has("inbox.pin") && satisfies(version, ">=3.92.0 <4.0.0"), messageFacts: names.has("inbox.messageFacts") },
     messages: { context: names.has("messages.context") },
     threads: {
       postOperations: names.has("threads.postOperations"),
@@ -307,7 +316,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     branches: { finishDelete: names.has("branches.finishDelete") },
     push: { registerKey: names.has("push.registerKey"), revokeKey: names.has("push.revokeKey") },
     agents: { createdBy: names.has("agents.createdBy"), projectWorkers: names.has("agents.projectWorkers"),
-      projectWorkerSurfaces: names.has("agents.projectWorkerSurfaces") },
+      projectWorkerSurfaces: names.has("agents.projectWorkerSurfaces"), rename: names.has("agent.rename") },
     projects: { updateSource: names.has("project.update_source"), syncBase: names.has("sources.syncBase"), syncBasePath: names.has("sources.syncBasePath") },
     environments: {
       list: names.has("environments"),
@@ -326,6 +335,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     workspaces: {
       measureSizes: names.has("workspace.measure_sizes"),
       setLocked: names.has("workspace.set_locked"),
+      setAutoSuspend: names.has("workspace.set_auto_suspend"),
       suspends: names.has("workspace.suspend") && names.has("workspace.resume"),
     },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
@@ -372,10 +382,10 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes } = {}) {
+export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes });
+  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes });
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);

@@ -34,21 +34,29 @@ impl RemovalAliases {
     }
 
     pub(super) fn physically_current(&self) -> bool {
-        self.validate_paths(path_is_inside)
+        self.validate_paths(path_is_inside, false)
     }
 
     pub(super) fn reclaim_physically_current(&self) -> bool {
-        self.validate_paths(reclaim_alias_is_inside)
+        self.validate_paths(reclaim_alias_is_inside, false)
     }
 
-    fn validate_paths(&self, inside: fn(&WorkspacePlacement, &Path) -> Option<bool>) -> bool {
+    pub(super) fn suspension_physically_current(&self) -> bool {
+        self.validate_paths(reclaim_alias_is_inside, true)
+    }
+
+    fn validate_paths(
+        &self,
+        inside: fn(&WorkspacePlacement, &Path) -> Option<bool>,
+        allow_own_lock: bool,
+    ) -> bool {
         self.validated.store(None);
         if self.claims.overlaps(&self.root, resolve_path) {
             return false;
         }
         for _ in 0..3 {
             let candidate = self.placements.load();
-            let matches = self.matches_physical(&candidate, inside);
+            let matches = self.matches_physical(&candidate, inside, allow_own_lock);
             let current = self.placements.load();
             if Arc::ptr_eq(&candidate, &current)
                 || (matches && self.covers_current(&candidate, &current))
@@ -73,11 +81,12 @@ impl RemovalAliases {
         &self,
         rows: &WorkspacePlacementRows,
         inside: fn(&WorkspacePlacement, &Path) -> Option<bool>,
+        allow_own_lock: bool,
     ) -> bool {
         self.covers_captured_owners(rows)
             && rows.iter().all(|(id, row)| {
                 if *id == self.workspace_id {
-                    return !row.locked;
+                    return allow_own_lock || !row.locked;
                 }
                 let was_alias = self.aliases.contains(id);
                 (!was_alias || !row.locked) && inside(row, &self.root) == Some(was_alias)

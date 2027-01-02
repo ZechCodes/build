@@ -13,6 +13,7 @@ function taskRecord() {
   const task = structuredClone(answer.result.task);
   task.number = 557;
   task.read_through = null;
+  task.unread_count = 0; // Start at the description with the task header expanded.
   task.title = "Task comment: reply icon in a sticky header";
   task.body = "Keep the comment identity and reply action visible while reading a long comment.";
   const paragraph = "The comment header stays with the comment while the task history scrolls. Readers can see who wrote the update and reply without losing their place. ".repeat(3);

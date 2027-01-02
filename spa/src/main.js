@@ -7,6 +7,7 @@ import "@fontsource/inter/700.css";
 import "@fontsource/inter/800.css";
 import "./styles.css";
 
+import { warmChunksWhenIdle } from "./core/loadChunk.js";
 import { $ } from "./dom.js";
 import { initBuildChannel } from "./core/buildChannel.js";
 import { App, followNotificationLink, initRouter } from "./app.js";
@@ -14,6 +15,7 @@ import { mountDeviceFilterCache } from "./core/deviceFilter.js";
 import { installPushOpenListener, registerPushWorker } from "./push.js";
 import { startPushKeySync } from "./core/pushKeySync.js";
 import { startAlertSync } from "./core/alertSync.js";
+import { startIconSync } from "./core/iconSync.js";
 import { installAlertLinks } from "./core/alertWanted.js";
 import { createVersionWatcher, fetchServedVersion } from "./core/version.js";
 import { requestSheetDismiss } from "./core/sheetDismiss.js";
@@ -102,7 +104,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 void restoreHttpConnections().catch(() => {}).then(() => {
-  void boot();
+  // A cached tab can be usable long before the device list answers.
+  void boot({ onCachePaint: warmChunksWhenIdle }).then(warmChunksWhenIdle);
   resumeAddByUrl(() => boot());
 });
 // The user arriving, told to each bridge: where "Done since you left" starts.
@@ -113,3 +116,4 @@ startPushKeySync();
 // Every bridge that keeps alerts lists its open ones into the cache when it
 // greets, and its pushes keep them current (#425).
 startAlertSync();
+startIconSync();

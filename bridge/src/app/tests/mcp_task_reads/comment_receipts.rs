@@ -308,11 +308,11 @@ fn comment_receipts_keep_the_coordinator_default_at_post_time() {
     let second = history_reviews::comment(&f);
     assert_eq!(
         coordinator_reader(&f, &first).unwrap()["name"],
-        "Garden Bot"
+        "Garden Builder"
     );
     assert_eq!(
         coordinator_reader(&f, &second).unwrap()["name"],
-        "Orchard Bot"
+        "Orchard Builder"
     );
 }
 
@@ -327,5 +327,8 @@ async fn comment_receipts_keep_a_late_coordinators_default_at_first_read() {
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(receipts(&f), std::slice::from_ref(&id));
     set_coordinator_tracking(&f, false, "Fields");
-    assert_eq!(coordinator_reader(&f, &id).unwrap()["name"], "Orchard Bot");
+    assert_eq!(
+        coordinator_reader(&f, &id).unwrap()["name"],
+        "Orchard Builder"
+    );
 }

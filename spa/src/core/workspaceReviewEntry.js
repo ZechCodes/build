@@ -1,3 +1,4 @@
+import { loadDeviceContexts, loadTaskFeed } from "./appChunks.js";
 import "../styles/taskReview.css";
 import "../styles/workspaceReview.css";
 import { esc } from "./text.js";
@@ -13,7 +14,7 @@ import { createWorkspaceReviewReads } from "./workspaceReviewReads.js";
 
 async function reviewOptions(options) {
   if (options.callRpc) return options;
-  const { contextFor } = await import("./deviceContexts.js");
+  const { contextFor } = await loadDeviceContexts();
   return { ...options, callRpc: (...asked) => {
     const context = contextFor(options.deviceId);
     if (!context) throw new Error("This machine is unavailable.");
@@ -117,8 +118,8 @@ function entryHtml(context, options) {
 
 async function switchReviewBranch(options, fact) {
   await options.callRpc("git.checkout_ref", { workspace_id: options.workspaceId, source_id: fact.binding.source_id, full_ref: fact.binding.dedicated_branch_ref });
-  const { refreshFeed } = await import("./taskFeed.js");
-  const { contextFor } = await import("./deviceContexts.js");
+  const { refreshFeed } = await loadTaskFeed();
+  const { contextFor } = await loadDeviceContexts();
   const entityId = fact.source.entityId;
   await deleteCached(["refs", "status", "log", "unpushed", "diff"].map((kind) => ({ deviceId: options.deviceId, entityId, kind })));
   if (contextFor(options.deviceId)) void refreshFeed(options.deviceId);

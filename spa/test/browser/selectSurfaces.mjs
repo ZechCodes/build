@@ -5,12 +5,12 @@ import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs
 
 export const SELECT_SOURCES = {
   "core/agentChoice.js": "task controls / compose / sheets",
-  "core/agentModes.js": "device settings",
   "core/agentRail.js": "new conversation / clear conversation",
   "core/agentRolesPanel.js": "device settings",
   "core/captureDecision.js": "task controls",
   "core/composeView.js": "compose",
   "core/composerSettings.js": "dynamic model picker",
+  "core/createProjectForm.js": "createProject.test.js / project name and environment",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
   "core/createWorkspaceLegacy.js": "task controls",
@@ -50,9 +50,9 @@ export const SELECT_SOURCES = {
 export const SELECT_SURFACES = [
   { name: "project Terminal", selectors: ['[aria-label="Terminal source"]'] },
   { name: "local settings", selectors: ["#creationdev", "#defprovider", "[data-harness-model]", "[data-harness-effort]"] },
-  { name: "device settings", selectors: ["[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
+  { name: "device settings", selectors: ["#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
   { name: "transcription settings", selectors: ["#transcription-mode", "#transcription-device", "#transcription-transcriber"] },
-  { name: "task controls", selectors: ["#task-status", "#task-priority", "[data-waiting-choice]", "#assign-assignee", "#assign-isolation", "#assign-choice-provider", "#assign-choice-model", "#assign-choice-effort", "#capture-project", "#create-work-isolation", ".diffsort-select", "select.mini"] },
+  { name: "task controls", selectors: ["#task-status", "#task-priority", "[data-waiting-choice]", "#assign-assignee", "#assign-placement", "#assign-isolation", "#assign-choice-provider", "#assign-choice-model", "#assign-choice-effort", "#capture-project", "#create-work-isolation", ".diffsort-select", "select.mini"] },
   { name: "new environment", selectors: ["#create-environment-device", "#create-environment-isolation"] },
   { name: "workspace advanced folders", selectors: ["#create-work-isolation", "[data-create-advanced][open]"] },
   { name: "compose", selectors: ["#compose-project", "#compose-choice-provider", "#compose-choice-model", "#compose-choice-effort"] },
@@ -75,7 +75,7 @@ export const SELECT_SURFACES = [
 const catalog = {
   default_provider: "claude_adk", providers: [
     { id: "claude_adk", label: "Claude Code", models: [{ id: "claude-opus-4", label: "Claude Opus 4", supports_effort: true }], efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
-    { id: "codex", label: "Codex", models: [{ id: "gpt-6", label: "GPT-6", supports_effort: true }], efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+    { id: "codex_app_server", label: "Codex", models: [{ id: "gpt-6", label: "GPT-6", supports_effort: true }], efforts: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
   ],
 };
 const device = { id: "select-device", name: "Laptop", status: "online", fingerprint: "fixture-key" };
@@ -180,8 +180,8 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   if (name === "task controls") {
     const task = { id: "task-1", state: "open", status: "backlog", priority: "medium", labels: [] };
     const info = m.taskInfo.taskInfoHtml(task, { ...scope, columns: [{ id: "backlog", name: "Backlog" }, { id: "review", name: "In review" }], links: [] });
-    const options = [{ id: "none", label: "Nobody" }, { id: "workspace", label: "New workspace", form: "workspace" }];
-    const draft = { optionId: "workspace", name: "", isolation: "", choiceOpen: true, choice: { provider: "claude_adk", model: "claude-opus-4", effort: "high" } };
+    const options = [{ id: "none", label: "Nobody" }, { id: "new_workspace", kind: "new_workspace", form: "workspace" }];
+    const draft = { optionId: "new_workspace", name: "", isolation: "", choiceOpen: true, choice: { provider: "claude_adk", model: "claude-opus-4", effort: "high" } };
     const assignee = m.assignee.assigneeControlHtml(options, draft, { prefix: "assign", catalog });
     const capture = m.capture.captureDecisionHtml(m.capture.captureDecisionModel({ id: "capture-1", text: "Fix selects", state: "needs_input" }), { projects: [project], projectId: project.id });
     root.innerHTML = info + m.subtasks.subtaskSheetHtml() + `<div class="modal-create">${assignee}</div>` + capture + `<div class="modal-create">${m.create.createWorkspaceWizardBodyHtml({ page: 1, target: { kind: "project", id: project.id, deviceId: device.id, name: project.name, label: project.name, sources: project.sources, taskText: "0 tasks" }, name: "", isolation: "", error: "", advancedExpanded:true })}</div><div class="modal-create">${m.legacyCreate.createWorkspaceLegacyBodyHtml({ projectName: project.name, name: "", isolation: "", error: "", busy: false }).replaceAll('create-work-', 'legacy-create-work-')}</div>` + m.sort.diffSortHtml("latest") + '<label>Compact control<select class="mini"><option>First</option><option>Second</option></select></label>';

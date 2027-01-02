@@ -1,6 +1,7 @@
 //! What the project agent is told, once a day, about its quiet workspaces
 //! (#958).
 
+use super::automatic::{AutomaticOutcome, AutomaticOutcomes};
 use super::Quiet;
 use crate::reclaim::{LifecycleRecord, LinkedTask, ReclaimPolicy, Subject, HOLD_LOCKED};
 use crate::templates::{
@@ -19,7 +20,11 @@ pub(super) const PHASE: &str = "workspace_idle";
 /// everything a decision needs, the ones the user locked in their own group
 /// with what else holds them, then when the user needs to hear about it and,
 /// if any is not locked, how to decide about those.
-pub(super) fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> String {
+pub(super) fn digest_with_outcomes(
+    workspaces: &[Quiet],
+    policy: &ReclaimPolicy,
+    outcomes: &AutomaticOutcomes,
+) -> String {
     let hours = (policy.idle_after.as_secs() / 3600).to_string();
     let count = workspaces.len().to_string();
     let these = if workspaces.len() == 1 {
@@ -30,15 +35,37 @@ pub(super) fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> 
     let quiet = fill(these, &[("count", count.as_str())]);
     let (locked, unlocked): (Vec<&Quiet>, Vec<&Quiet>) = workspaces
         .iter()
+        .filter(|quiet| quiet.suspended.is_none())
         .partition(|quiet| is_locked(&quiet.record));
     let mut groups = Vec::new();
+    let suspended: Vec<_> = workspaces
+        .iter()
+        .filter_map(|quiet| {
+            let report = quiet.suspended.as_ref()?;
+            let space = report.space;
+            let resumed = if report.since_resumed {
+                " It has since resumed."
+            } else {
+                ""
+            };
+            let bytes = crate::reclaim::human_bytes(space.freed_bytes);
+            let qualifier = if space.upper_limit { "up to " } else { "" };
+            Some(format!(
+                "- {} (workspace {}): {qualifier}{bytes} freed.{resumed}",
+                quiet.subject.name, quiet.subject.workspace_id
+            ))
+        })
+        .collect();
+    if !suspended.is_empty() {
+        groups.push(format!("Suspended automatically\n{}\nMessage or assign its agent, or resume it, to bring it back.", suspended.join("\n")));
+    }
     if !unlocked.is_empty() {
-        groups.push(lines(&unlocked));
+        groups.push(lines(&unlocked, outcomes));
     }
     if !locked.is_empty() {
         groups.push(format!(
             "{MESSAGE_WORKSPACES_QUIET_LOCKED}\n{}",
-            lines(&locked)
+            lines(&locked, outcomes)
         ));
     }
     let digest = fill(
@@ -56,10 +83,26 @@ pub(super) fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> 
     }
 }
 
-fn lines(workspaces: &[&Quiet]) -> String {
+#[cfg(test)]
+fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> String {
+    digest_with_outcomes(workspaces, policy, &AutomaticOutcomes::new())
+}
+
+fn lines(workspaces: &[&Quiet], outcomes: &AutomaticOutcomes) -> String {
     workspaces
         .iter()
-        .map(|quiet| quiet_workspace_line(&quiet.subject, &quiet.record))
+        .map(|quiet| {
+            let line = quiet_workspace_line(&quiet.subject, &quiet.record);
+            if quiet.opted_out {
+                format!("{line} This workspace opted out of automatic suspension.")
+            } else if let Some(AutomaticOutcome::Failed { reason, .. }) =
+                outcomes.get(&quiet.subject.workspace_id)
+            {
+                format!("{line} Build couldn't suspend automatically: {reason}")
+            } else {
+                line
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -81,7 +124,14 @@ fn quiet_workspace_line(subject: &Subject, record: &LifecycleRecord) -> String {
     };
     let size = record
         .size_bytes
-        .map(crate::reclaim::human_bytes)
+        .map(|bytes| {
+            let size = crate::reclaim::human_bytes(bytes);
+            if record.size_upper_limit == Some(true) {
+                format!("up to {size}")
+            } else {
+                size
+            }
+        })
         .unwrap_or_else(|| "unmeasured".to_string());
     let last_activity = record
         .last_activity_ms
@@ -203,6 +253,8 @@ mod tests {
             },
             record,
             first: true,
+            suspended: None,
+            opted_out: false,
         }
     }
 
@@ -263,14 +315,15 @@ mod tests {
         };
         assert_eq!(
             quiet_workspaces(&[locked, finished, only_locked], &policy),
-            "3 workspaces have had no activity for 24 hours or more. This is Build's daily \
-             list of every quiet workspace, including ones it listed on earlier days. This \
-             message is from Build, not from the user.\n\n\
+            "3 workspaces have had no activity for 24 hours or more. This is Build's daily report \
+             for the Project Builder. Each automatic suspension appears once. Other quiet \
+             workspaces can appear again on later days. This message is from Build, not from the user.\n\n\
              - alpha (ws-alpha): #1 Quiet work (Done). Branch task/1; 0 uncommitted files, 0 \
              unpushed commits, 2 behind. 1.5 MB on disk. Last activity 2025-09-20T04:00:00Z. \
              reclaimable: reclaim_workspace removes it.\n\n\
-             Locked by the user, so kept on purpose. Do not reclaim these or ask the user to \
-             unlock them; evaluate whether the user should be reminded about one:\n\
+             Locked by the user against removal. These workspaces can suspend while keeping \
+             their lock. Do not reclaim these or ask the user to unlock them; evaluate whether \
+             the user should be reminded about one:\n\
              - beta (ws-beta): no linked task. Branch none; 3 uncommitted files, 1 unpushed \
              commits, 0 behind. unmeasured on disk, 2.0 KB of build output dropped. Last \
              activity unknown. kept because the user locked it; also held: it has commits no \
@@ -282,7 +335,7 @@ mod tests {
              Otherwise handle or leave the workspace without posting to the user. If a \
              user decision is necessary, ask one question on the linked task if it is active. If it is \
              Done or Closed, file an active task for the decision. Leave the workspace alone while you wait.\n\n\
-             For each workspace that is not locked, decide: merge it (branch reviewed and \
+             For each listed workspace that is still active and unlocked, decide: merge it (branch reviewed and \
              green: merge to main, then reclaim_workspace), delete it (abandoned or \
              superseded: delete_workspace), or leave it. Never delete a workspace with \
              uncommitted or unpushed work without asking the user first."
@@ -312,7 +365,7 @@ mod tests {
             "{digest}"
         );
         assert!(digest.contains(
-            "earlier days. This message is from Build, not from the user.\n\nLocked by the user"
+            "later days. This message is from Build, not from the user.\n\nLocked by the user"
         ));
         assert!(
             digest.ends_with("Leave the workspace alone while you wait."),

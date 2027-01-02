@@ -27,14 +27,14 @@ import { normalizeModelCatalog } from "../core/providerCatalog.js";
 import { forgetWorkspaceDefaults, workspaceDefaultsStorage } from "../core/workspaceDefaults.js";
 import { settingsSheetHtml } from "./settingsSheet.js";
 import { deviceModelsAddress, projectSettingsAddress, watchSettingsRecord, workspaceSettingsAddress } from "../core/settingsRecords.js";
-import { deleteCached, subscribeCache } from "../core/localCache.js";
+import { deleteCached, mergeCachedAtomically, subscribeCache } from "../core/localCache.js";
 import { uiAddress, watchUiState } from "../core/localUiState.js";
 import { fieldTraits } from "../core/fieldTraits.js";
 import { refreshGithubRepos } from "../core/githubRepos.js";
 import { attachRepoPicker, disposeRepoPickers } from "./repoPicker.js";
 import { upsertSessionRow } from "../core/sessionListCache.js";
-import { changeWorkspaceSuspension, suspensionButtonHtml, suspensionErrorHtml, suspensionSpaceHtml } from "../core/workspaceSuspension.js";
-import { readWorkspaceSuspensionSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
+import { autoSuspendWorkspaceHtml, changeWorkspaceSuspension, setWorkspaceAutoSuspension, suspensionButtonHtml, suspensionErrorHtml, suspensionSpaceHtml } from "../core/workspaceSuspension.js";
+import { readWorkspaceSuspensionCapabilities, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
 import { refreshFeed, subscribeFeed } from "../core/taskFeed.js";
 
 /** The defaults panel's own element ids. Distinct from the account page's
@@ -504,18 +504,24 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
   const host = sheet.querySelector("[data-suspension-controls]");
   const abort = new AbortController();
   let row = workspace;
-  let supported = false;
+  let support = {};
   let fromCurrentFeed = false;
   let pending = "";
   let error;
+  let savingPreference = false;
+  let painted = "";
   const paint = () => {
-    const button = suspensionButtonHtml(row, supported, pending);
-    host.hidden = !button;
-    host.innerHTML = button ? `<h4>Workspace suspension</h4>${button}
-      ${suspensionSpaceHtml(row)}${suspensionErrorHtml(error)}` : "";
+    const button = suspensionButtonHtml(row, support.supportsSuspension, pending || (savingPreference ? "Saving…" : ""));
+    const preference = autoSuspendWorkspaceHtml(row, support.setsAutoSuspend, pending || savingPreference);
+    host.hidden = !button && !preference;
+    const html = host.hidden ? "" : `<h4>Workspace suspension</h4>${button}${preference}
+      ${suspensionSpaceHtml(row)}${suspensionErrorHtml(error)}`;
+    if (html === painted) return;
+    host.innerHTML = html;
+    painted = html;
   };
   const read = async () => {
-    supported = await readWorkspaceSuspensionSupport(deviceId);
+    support = await readWorkspaceSuspensionCapabilities(deviceId);
     if (!abort.signal.aborted) paint();
   };
   const unwatchSupport = subscribeCache({ deviceId }, (address) => {
@@ -529,7 +535,7 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
   };
   const progress = (label) => { pending = label; paint(); };
   host.onclick = async (event) => {
-    if (!event.target.closest("[data-workspace-suspension]") || pending) return;
+    if (!event.target.closest("[data-workspace-suspension]") || pending || savingPreference) return;
     error = undefined;
     try {
       const outcome = await changeWorkspaceSuspension(callRpc, row, progress, abort.signal);
@@ -538,6 +544,37 @@ function mountSuspensionControls(sheet, workspace, deviceId, callRpc) {
       error = refusal;
     } finally {
       if (!abort.signal.aborted) progress("");
+    }
+  };
+  host.onchange = async (event) => {
+    if (!event.target.matches("[data-workspace-auto-suspend]") || pending || savingPreference) return;
+    const enabled = event.target.checked;
+    const document = host.ownerDocument;
+    const restoreFocus = event.target === document.activeElement;
+    savingPreference = true;
+    error = undefined;
+    paint();
+    try {
+      const saved = await setWorkspaceAutoSuspension(callRpc, row, enabled);
+      const patch = { auto_suspend: saved.auto_suspend };
+      row = { ...row, ...patch };
+      await Promise.all([
+        mergeCachedAtomically(workspaceSettingsAddress(deviceId, workspace.id), (detail) => detail ? { ...detail, ...patch } : null),
+        mergeCachedAtomically({ deviceId, entityId: "", kind: "workspaces" }, (rows) => rows?.map(
+          (each) => (each.workspace_id || each.id) === workspace.id ? { ...each, ...patch } : each,
+        ) || null),
+      ]);
+      await refreshFeed(deviceId);
+    } catch (refusal) {
+      error = refusal;
+    } finally {
+      savingPreference = false;
+      if (!abort.signal.aborted) {
+        paint();
+        if (restoreFocus && document.activeElement === document.body) {
+          host.querySelector("[data-workspace-auto-suspend]")?.focus();
+        }
+      }
     }
   };
   void read();

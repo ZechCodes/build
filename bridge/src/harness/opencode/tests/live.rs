@@ -24,6 +24,8 @@ use tokio::sync::{mpsc, Semaphore};
 
 use super::super::{Error, McpBinding, OpenCode};
 use crate::config::Channel;
+#[cfg(target_os = "macos")]
+use crate::harness::child_process::{mac_identity::process_info, macos};
 use crate::harness::{dynamic_catalog::SelectionError, HarnessContext};
 use crate::orchestrator::SpawnOptions;
 
@@ -43,10 +45,17 @@ struct Paths {
     bridge: PathBuf,
 }
 
+fn scratch_parent() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    return "/tmp".into();
+    #[cfg(target_os = "macos")]
+    std::env::temp_dir()
+}
+
 impl Paths {
     fn new() -> Self {
-        let parent =
-            std::env::var_os("BUILD_TEST_OPENCODE_SCRATCH").map_or("/tmp".into(), PathBuf::from);
+        let parent = std::env::var_os("BUILD_TEST_OPENCODE_SCRATCH")
+            .map_or_else(scratch_parent, PathBuf::from);
         let root = tempfile::Builder::new()
             .prefix("oc2061-")
             .tempdir_in(parent)
@@ -140,6 +149,8 @@ impl Paths {
 
 fn clean_environment(command: &mut Command, root: &Path) {
     command.env_clear().env("PATH", "/usr/bin:/bin");
+    #[cfg(target_os = "macos")]
+    command.env("TMPDIR", root);
     for (var, name) in [
         ("HOME", "home"),
         ("XDG_CONFIG_HOME", "config"),
@@ -470,7 +481,7 @@ async fn live_permission_and_scoped_mcp_round_trip() {
 async fn live_refuses_a_disabled_configured_build_mcp() {
     let paths = Paths::new();
     paths.write_config(json!({
-        "mcp":{"servers":{"build":{"type":"local","command":["/bin/false"],"disabled":true}}}
+        "mcp":{"servers":{"build":{"type":"local","command":["/usr/bin/false"],"disabled":true}}}
     }));
     let mut server = paths.launch().await;
     assert_eq!(
@@ -493,6 +504,26 @@ async fn abrupt_owner_fixture() {
     let (_daemon, _) = synthetic_daemon(&paths).await;
     let mut server = paths.launch().await;
     server.attach_build_mcp(paths.binding()).await.unwrap();
+    let info: Value = server.client.read("/api/info").await.unwrap();
+    let pid = info["pid"].as_u64().unwrap();
+    #[cfg(target_os = "linux")]
+    let extra = detached_child(&paths, &mut server).await;
+    // A detached process already reparented to launchd is outside the Mac
+    // cleanup guarantee. Verify that the supervisor itself exits instead.
+    #[cfg(target_os = "macos")]
+    let extra = supervised_server(pid).0;
+    let stamp = json!({
+        "pids":[pid, server.mcp.as_ref().unwrap().pid, extra],
+        "port":server.client.test_port(),
+    });
+    let pending = report.with_extension("pending");
+    std::fs::write(&pending, stamp.to_string()).unwrap();
+    std::fs::rename(pending, report).unwrap();
+    std::future::pending::<()>().await;
+}
+
+#[cfg(target_os = "linux")]
+async fn detached_child(paths: &Paths, server: &mut OpenCode) -> u64 {
     let session = server.create_session().await.unwrap();
     let detached = paths.project.join("detached-pid");
     let shell = server.client.send(
@@ -502,28 +533,17 @@ async fn abrupt_owner_fixture() {
     ).await.unwrap();
     assert!(shell.status().is_success());
     wait_until(async || detached.is_file()).await;
-    let descendant: u64 = std::fs::read_to_string(detached)
+    std::fs::read_to_string(detached)
         .unwrap()
         .trim()
         .parse()
-        .unwrap();
-    let info: Value = server.client.read("/api/info").await.unwrap();
-    let stamp = json!({
-        "server":info["pid"],
-        "port":server.client.test_port(),
-        "mcp":server.mcp.as_ref().unwrap().pid,
-        "descendant":descendant,
-    });
-    let pending = report.with_extension("pending");
-    std::fs::write(&pending, stamp.to_string()).unwrap();
-    std::fs::rename(pending, report).unwrap();
-    std::future::pending::<()>().await;
+        .unwrap()
 }
 
 #[tokio::test]
 #[ignore = "requires native OpenCode and the compiled build-bridge binary"]
 async fn live_abrupt_owner_death_closes_server_and_mcp() {
-    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let scratch = tempfile::tempdir_in(scratch_parent()).unwrap();
     let report = scratch.path().join("ready");
     let mut owner = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args([
@@ -541,26 +561,69 @@ async fn live_abrupt_owner_death_closes_server_and_mcp() {
         .unwrap();
     wait_until(async || report.is_file()).await;
     let stamp: Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
-    let server_pid = stamp["server"].as_u64().unwrap();
-    let mcp_pid = stamp["mcp"].as_u64().unwrap();
-    let descendant = stamp["descendant"].as_u64().unwrap();
+    let pids: [u64; 3] = serde_json::from_value(stamp["pids"].clone()).unwrap();
     let port = stamp["port"].as_u64().unwrap() as u16;
-    let address = ("127.0.0.1", port);
-    assert!(running(server_pid));
-    assert!(running(mcp_pid));
-    assert!(running(descendant));
-    assert!(tokio::net::TcpStream::connect(address).await.is_ok());
-
+    assert_live(&pids, port).await;
     owner.kill().await.unwrap();
+    wait_for_cleanup(&pids, port).await;
+}
+
+async fn assert_live(pids: &[u64], port: u16) {
+    assert!(pids.iter().copied().all(running));
+    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_ok());
+}
+
+async fn wait_for_cleanup(pids: &[u64], port: u16) {
     wait_until(async || {
-        !running(server_pid)
-            && !running(mcp_pid)
-            && !running(descendant)
-            && tokio::net::TcpStream::connect(address).await.is_err()
+        !pids.iter().copied().any(running)
+            && tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_err()
     })
     .await;
 }
 
+#[cfg(target_os = "macos")]
+fn supervised_server(pid: u64) -> (u64, macos::Birth) {
+    let server = process_info(pid.try_into().unwrap()).unwrap();
+    let parent = server.bsd.pbi_ppid;
+    let supervisor = process_info(parent.try_into().unwrap()).unwrap();
+    assert_eq!(server.parent_id, supervisor.unique_id);
+    assert_eq!(supervisor.bsd.pbi_ppid, std::process::id());
+    (parent.into(), macos::Birth::from(&server))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires native OpenCode and the compiled build-bridge binary"]
+async fn live_abrupt_server_death_closes_listener_and_mcp() {
+    let paths = Paths::new();
+    let provider = Provider::start(&paths).await;
+    paths.configure(&provider.endpoint, false, false);
+    let (_daemon, _) = synthetic_daemon(&paths).await;
+    let mut server = paths.launch().await;
+    server.attach_build_mcp(paths.binding()).await.unwrap();
+    let info: Value = server.client.read("/api/info").await.unwrap();
+    let pid = info["pid"].as_u64().unwrap();
+    let (supervisor, birth) = supervised_server(pid);
+    let pids = [pid, server.mcp.as_ref().unwrap().pid.into(), supervisor];
+    let port = server.client.test_port();
+    assert_live(&pids, port).await;
+    let agent = rustix::process::Pid::from_raw(pid.try_into().unwrap()).unwrap();
+    macos::stop_if_same(agent, birth).unwrap();
+    // Retain the bridge and both leases so cleanup has to follow server death.
+    wait_for_cleanup(&pids, port).await;
+    drop(server);
+}
+
+#[cfg(target_os = "macos")]
+fn running(pid: u64) -> bool {
+    process_info(pid.try_into().unwrap()).is_some()
+}
+
+#[cfg(target_os = "linux")]
 fn running(pid: u64) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
@@ -617,17 +680,22 @@ async fn live_four_servers_share_storage_with_ordinary_opencode() {
     );
     let mut private = [first, second, third, fourth];
     let mut sessions = std::collections::HashSet::from([ordinary_session]);
+    #[cfg(target_os = "linux")]
     let mut memory = Vec::new();
     for server in &mut private {
         assert!(sessions.insert(server.create_session().await.unwrap()));
-        let info: Value = server.client.read("/api/info").await.unwrap();
-        memory.push(idle_rss(info["pid"].as_u64().unwrap()));
+        #[cfg(target_os = "linux")]
+        {
+            let info: Value = server.client.read("/api/info").await.unwrap();
+            memory.push(idle_rss(info["pid"].as_u64().unwrap()));
+        }
     }
     let listed: Value = ordinary.read("/api/session").await.unwrap();
     let seen = listed["data"].as_array().unwrap();
     for id in sessions {
         assert!(seen.iter().any(|row| row["id"] == id));
     }
+    #[cfg(target_os = "linux")]
     eprintln!(
         "OpenCode server VmRSS (KiB) after creation with shared synthetic storage: {memory:?}"
     );
@@ -637,6 +705,7 @@ async fn live_four_servers_share_storage_with_ordinary_opencode() {
     ordinary_lease.shutdown().await.unwrap();
 }
 
+#[cfg(target_os = "linux")]
 fn idle_rss(pid: u64) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/status"))
         .unwrap()
@@ -670,7 +739,7 @@ async fn unreleased_owner_fixture() {
 #[tokio::test]
 #[ignore = "requires the compiled build-bridge binary"]
 async fn live_bridge_death_before_gate_release() {
-    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let scratch = tempfile::tempdir_in(scratch_parent()).unwrap();
     let root = scratch.path();
     make_gate(root);
     let fixture = root.join("fixture-server");
@@ -774,6 +843,16 @@ fn gate_open(path: &Path) -> bool {
         .is_ok()
 }
 
+#[cfg(target_os = "macos")]
+fn children(pid: u64) -> Vec<u64> {
+    let parent = rustix::process::Pid::from_raw(pid.try_into().unwrap()).unwrap();
+    macos::children(parent)
+        .into_iter()
+        .map(|child| child.try_into().unwrap())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
 fn children(pid: u64) -> Vec<u64> {
     std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
         .unwrap()

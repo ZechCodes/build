@@ -96,7 +96,8 @@ impl ServiceManager for Systemd {
                 format!("Environment={}\n", systemd_quote(&format!("{key}={value}")))
             })
             .collect::<String>();
-        // Clear inherited user-manager values when the dev device opted out.
+        // On dev, removing a TOML override restores discovery even if the
+        // user manager still has an old value. Production honors drop-ins.
         let unset_harnesses = ["BRIDGE_OPENCODE_BIN", "BRIDGE_PI_BIN"]
             .into_iter()
             .filter(|name| {
@@ -285,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn dev_unit_only_discovers_opencode_when_installation_opts_in() {
+    fn dev_unit_removes_stale_opencode_overrides() {
         let mut config = sample_config(HOME);
         let dev = Systemd::for_channel(Channel::Dev);
         assert!(dev
@@ -297,6 +298,24 @@ mod tests {
         let configured = dev.render_unit(&config);
         assert!(configured.contains("Environment=\"BRIDGE_OPENCODE_BIN=auto\"\n"));
         assert!(!configured.contains("UnsetEnvironment=BRIDGE_OPENCODE_BIN"));
+    }
+
+    #[test]
+    fn production_unit_keeps_auto_discovery_and_explicit_overrides() {
+        let mut config = sample_config(HOME);
+        let manager = Systemd::for_channel(Channel::Prod);
+        let automatic = manager.render_unit(&config);
+        for name in ["BRIDGE_PI_BIN", "BRIDGE_OPENCODE_BIN"] {
+            assert!(!automatic.contains(name));
+        }
+        config.env.extend([
+            ("BRIDGE_PI_BIN".into(), "off".into()),
+            ("BRIDGE_OPENCODE_BIN".into(), "/opt/native opencode".into()),
+        ]);
+        let unit = manager.render_unit(&config);
+        assert!(unit.contains("Environment=\"BRIDGE_PI_BIN=off\"\n"));
+        assert!(unit.contains("Environment=\"BRIDGE_OPENCODE_BIN=/opt/native opencode\"\n"));
+        assert!(!unit.contains("UnsetEnvironment=BRIDGE_"));
     }
 
     #[test]

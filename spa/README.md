@@ -9,7 +9,7 @@ The app connects to your bridge over WebRTC or verified HTTPS.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge. This option is planned.
 
 ## Layout
 
@@ -186,6 +186,27 @@ add a 320px narrow-screen check, verify the timing table fits all three columns,
 exercise local scrolling for genuinely wide tables/code, and keep loaded images
 inside the message. See the Markdown Rendering
 Security Checklist for the fixed output vocabulary and adversarial evidence.
+
+## Opening features across releases
+
+Declare dynamic imports at module scope with `defineChunk` from
+`src/core/loadChunk.js`. Reuse the loaders in `src/core/appChunks.js` where
+possible. The name matches the emitted filename before Vite's hash. Pass
+only the import itself, since the loader retries once. Keep actions such as
+submitting a form outside the retry.
+
+After boot the app loads these modules once during idle time. Use
+`{ onDemand: true }` for large, infrequently used libraries. Keep those
+libraries independent of the shell so a change to the app can leave their
+hashed URLs intact. A background failure stays quiet. If a requested module
+still fails after retry, check the served version before offering a reload.
+Only a confirmed change gets the banner. Otherwise a normal notice asks
+the user to try again in the same tab.
+No previous release is required on the server for a warmed module.
+
+`test/browser/releaseSwap.test.js` switches from one production bundle to
+another with no retained files. Exercise new lazy windows there and check
+the idle download budget.
 
 ## PDF previews
 

@@ -32,6 +32,8 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+#[cfg(test)]
+pub(in crate::app) use reclaim::{before_auto_suspend_inspection, before_idle_digest_for_test};
 pub(crate) mod suspension;
 pub(crate) use branch_delete::checkouts::held_elsewhere as suspension_branch_hold;
 mod removal_aliases;
@@ -514,7 +516,7 @@ impl AppState {
             .to_lowercase());
         }
         self.refuse_conversation_in_removing_checkout(&workspace.root)?;
-        let model_choice = model_choice_from(params, self.default_harness)?;
+        let model_choice = model_choice_from(params, self.default_harness.for_new_agent())?;
         self.cli_readings.admit_choice(&model_choice)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let level = crate::app::asked_level(params);
@@ -1526,7 +1528,7 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
         "project_id": workspace.project_id,
         "name": workspace.name,
         "root": workspace.root.display().to_string(),
-        "status": workspace.suspension.as_ref().map_or_else(|| json!(workspace.status), |saved| json!(saved.wire_status())),
+        "status": workspace.status,
         "finished_at": workspace.archived_at,
         // False for a checkout Build only adopted. A row with no conversation
         // has no work summary and no Done to offer, and saying which of the
@@ -1547,9 +1549,7 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             "error": directory.error,
         })).collect::<Vec<_>>()
     });
-    if let Some(suspension) = &workspace.suspension {
-        value["suspension_size"] = json!(suspension.space);
-    }
+    apply_suspension_projection(workspace, &mut value);
     if workspace.archived_at.is_none() {
         value
             .as_object_mut()
@@ -1557,6 +1557,17 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             .remove("finished_at");
     }
     value
+}
+
+pub(in crate::app) fn apply_suspension_projection(workspace: &Workspace, row: &mut Value) {
+    if workspace.managed {
+        row["auto_suspend"] = json!(!workspace.auto_suspend_disabled());
+    }
+    if let Some(suspension) = &workspace.suspension {
+        row["status"] = json!(suspension.wire_status());
+        row["suspension_size"] = json!(suspension.space);
+        row["locked"] = json!(workspace.user_locked());
+    }
 }
 
 #[cfg(test)]

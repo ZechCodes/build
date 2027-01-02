@@ -19,9 +19,15 @@ export function rememberWorkspaceSizeSupport(deviceId, capabilities) {
   if (!deviceId) return Promise.resolve(false);
   const measuresSizes = capabilities?.workspaces?.measureSizes === true;
   const supportsSuspension = capabilities?.workspaces?.suspends === true;
+  const setsAutoSuspend = capabilities?.workspaces?.setAutoSuspend === true;
   return mergeCachedAtomically(workspaceSizeSupportAddress(deviceId), (held) =>
-    held?.measuresSizes === measuresSizes && (held?.supportsSuspension === true) === supportsSuspension
-      ? null : { measuresSizes, ...(supportsSuspension ? { supportsSuspension } : {}) });
+    held?.measuresSizes === measuresSizes && Boolean(held?.supportsSuspension) === supportsSuspension
+      && Boolean(held?.setsAutoSuspend) === setsAutoSuspend
+      ? null : {
+        measuresSizes,
+        ...(supportsSuspension ? { supportsSuspension } : {}),
+        ...(setsAutoSuspend ? { setsAutoSuspend } : {}),
+      });
 }
 
 /** Whether this machine measures its workspaces' sizes when asked. */
@@ -33,7 +39,12 @@ export async function readWorkspaceSizeSupport(deviceId) {
 
 /** Suspension is available only when a cached greeting advertised both methods. */
 export async function readWorkspaceSuspensionSupport(deviceId) {
-  if (!deviceId) return false;
+  const support = await readWorkspaceSuspensionCapabilities(deviceId);
+  return support.supportsSuspension === true;
+}
+
+export async function readWorkspaceSuspensionCapabilities(deviceId) {
+  if (!deviceId) return {};
   const record = await readCached(workspaceSizeSupportAddress(deviceId));
-  return record?.value?.supportsSuspension === true;
+  return record?.value || {};
 }

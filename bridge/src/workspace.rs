@@ -124,10 +124,40 @@ pub struct Workspace {
     #[serde(default)]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quiet_state: Option<Box<QuietState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) suspension: Option<Box<suspension::Suspension>>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct QuietState {
+    /// A workspace-specific opt-out from the daily check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto_suspend_disabled: bool,
+    /// Restoring a checkout starts a new quiet period without a new turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resumed_at_ms: Option<i64>,
+    /// The workspace can resume before its daily report lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_automatic_suspension: Option<suspension::AutomaticReport>,
+}
+
 impl Workspace {
+    pub(crate) fn auto_suspend_disabled(&self) -> bool {
+        self.quiet_state
+            .as_ref()
+            .is_some_and(|state| state.auto_suspend_disabled)
+    }
+
+    pub(crate) fn resumed_at_ms(&self) -> Option<i64> {
+        self.quiet_state.as_ref()?.resumed_at_ms
+    }
+    pub(crate) fn user_locked(&self) -> bool {
+        self.suspension
+            .as_ref()
+            .map_or(self.locked, |record| record.user_locked)
+    }
+
     pub(crate) fn remember_creation_name(&mut self, requested: &str) {
         let unnamed = requested.trim().is_empty();
         self.waiting_for_name = unnamed && !self.created_by_agent;
@@ -401,7 +431,14 @@ impl WorkspaceRegistry {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
-        workspace.locked = locked;
+        if let Some(suspension) = workspace.suspension.as_mut() {
+            if suspension.wire_status() != "suspended" {
+                return Err(crate::reclaim::BUSY.into());
+            }
+            suspension.user_locked = locked;
+        } else {
+            workspace.locked = locked;
+        }
         if workspace.managed {
             persist(&workspace)?;
         } else {
@@ -415,6 +452,38 @@ impl WorkspaceRegistry {
                 fs::remove_file(path).map_err(|error| error.to_string())?;
             }
         }
+        self.install_workspace(workspace.clone());
+        Ok(workspace)
+    }
+
+    pub(crate) fn set_auto_suspend(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Workspace, String> {
+        let mut workspace = self
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
+        if !workspace.managed {
+            return Err("Automatic suspension settings belong to managed workspaces.".into());
+        }
+        if workspace
+            .suspension
+            .as_ref()
+            .is_some_and(|record| record.wire_status() != "suspended")
+        {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        let disabled = !enabled;
+        if workspace.auto_suspend_disabled() == disabled {
+            return Ok(workspace);
+        }
+        workspace
+            .quiet_state
+            .get_or_insert_with(Default::default)
+            .auto_suspend_disabled = disabled;
+        persist(&workspace)?;
         self.install_workspace(workspace.clone());
         Ok(workspace)
     }
@@ -742,6 +811,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            quiet_state: None,
             suspension: None,
         };
         Ok(workspace)
@@ -1150,6 +1220,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: registry_root.join(".locks").join(&id).is_file(),
+            quiet_state: None,
             suspension: None,
         };
         if let Some(proof) = proof {

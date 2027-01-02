@@ -257,6 +257,9 @@ async function warmCache() {
   const { writeCached, DEVICES_ADDRESS } = modules.cache;
   const conversation = wire.conversation;
   await writeCached(DEVICES_ADDRESS, wire.listed);
+  // Let project.ensure_conversation resolve the default from disk so the
+  // held settings.get belongs to the mounted rail, not owner creation.
+  await writeCached({ deviceId: DEVICE, entityId: "", kind: "settings" }, {});
   if (conversation) await writeCached({ deviceId: DEVICE, entityId: conversation.entity_id, kind: "row" }, conversation);
   await writeCached({ deviceId: DEVICE, entityId: "", kind: "feed" }, {
     items: conversation ? [conversation] : [],

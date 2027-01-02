@@ -51,6 +51,13 @@ impl ValidatedBoundary {
         sync_directory(&destination)
     }
 
+    pub(crate) fn suspension_open_file(&self, path: &Path) -> io::Result<std::fs::File> {
+        let (parent, name) = self.suspension_parent(path)?;
+        let file = open_file(parent.as_raw_fd(), name)?;
+        same_volume(&self.root, &file)?;
+        Ok(file.into())
+    }
+
     pub(crate) fn suspension_set_mode(&self, path: &Path, inode: u64, mode: u32) -> io::Result<()> {
         let (parent, name) = self.suspension_parent(path)?;
         let child = open_child(parent.as_raw_fd(), name)?;
@@ -58,6 +65,7 @@ impl ValidatedBoundary {
         if file_id(child.as_raw_fd())?.inode != inode {
             return Err(refused());
         }
+        let mode = (mode & 0o7777) as rustix::fs::RawMode;
         rustix::fs::fchmod(&child, rustix::fs::Mode::from_bits_truncate(mode))?;
         sync_directory(&child)
     }
@@ -67,11 +75,11 @@ impl ValidatedBoundary {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
             result => result?,
         };
-        match remove_entry(&parent, name, budget, 0) {
+        match remove_entry(&parent, name, budget, 0, &mut None) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
             result => {
                 sync_directory(&parent)?;
-                result
+                result.map(|size| size.bytes)
             }
         }
     }
@@ -88,14 +96,15 @@ impl ValidatedBoundary {
         budget: &Budget,
         device: u64,
         inode: u64,
-    ) -> io::Result<u64> {
+    ) -> io::Result<DiskSpace> {
         let (parent, name) = self.suspension_parent(path)?;
         let child = open_child(parent.as_raw_fd(), name)?;
         let id = file_id(child.as_raw_fd())?;
         if id.device != device || id.inode != inode {
             return Err(refused());
         }
-        let freed = remove_directory(&parent, &child, name, budget, 0, id)?;
+        let mut counter = Some(space::Counter::default());
+        let freed = remove_directory(&parent, &child, name, budget, 0, id, &mut counter)?;
         sync_directory(&parent)?;
         Ok(freed)
     }
@@ -136,24 +145,34 @@ fn mount_id(fd: &OwnedFd) -> Option<u64> {
     (stat.stx_mask & StatxFlags::MNT_ID.bits() != 0).then_some(stat.stx_mnt_id)
 }
 
-fn remove_entry(parent: &OwnedFd, name: &OsStr, budget: &Budget, depth: usize) -> io::Result<u64> {
+fn remove_entry(
+    parent: &OwnedFd,
+    name: &OsStr,
+    budget: &Budget,
+    depth: usize,
+    counter: &mut Option<space::Counter>,
+) -> io::Result<DiskSpace> {
     if depth >= 256 {
         return Err(refused());
     }
     budget.spend().map_err(|_| refused())?;
     let raw = parent.as_raw_fd();
     let stat = child_stat(raw, name)?;
-    let directory = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
-    let bytes = if stat.st_nlink == 1 {
-        (stat.st_blocks as u64).saturating_mul(512)
-    } else {
-        0
-    };
-    if directory {
+    if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
         let child = open_child(raw, name)?;
         let id = file_id(child.as_raw_fd())?;
-        return remove_directory(parent, &child, name, budget, depth, id);
+        return remove_directory(parent, &child, name, budget, depth, id, counter);
     }
+    let bytes = counter.as_mut().map_or_else(
+        || {
+            DiskSpace::known(if stat.st_nlink == 1 {
+                (stat.st_blocks as u64).saturating_mul(512)
+            } else {
+                0
+            })
+        },
+        |counter| counter.entry(raw, name, &stat, budget),
+    );
     unlink_child(raw, name, false)?;
     Ok(bytes)
 }
@@ -165,11 +184,12 @@ fn remove_directory(
     budget: &Budget,
     depth: usize,
     initial: FileId,
-) -> io::Result<u64> {
+    counter: &mut Option<space::Counter>,
+) -> io::Result<DiskSpace> {
     same_volume(parent, child)?;
-    let mut bytes = fd_blocks(child.as_raw_fd())?;
+    let mut bytes = DiskSpace::known(fd_blocks(child.as_raw_fd())?);
     for name in directory_names(child.as_raw_fd(), budget)? {
-        bytes = bytes.saturating_add(remove_entry(child, &name, budget, depth + 1)?);
+        bytes.add(remove_entry(child, &name, budget, depth + 1, counter)?);
     }
     let current = open_child(parent.as_raw_fd(), name)?;
     if file_id(current.as_raw_fd())? != initial {

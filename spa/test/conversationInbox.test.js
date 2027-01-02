@@ -388,3 +388,83 @@ it("puts every device's unread count on the app icon, whatever the filters list"
     vi.unstubAllGlobals();
   }
 });
+
+const pinTime = "2026-12-13T11:00:00.000000000Z";
+
+it.each(["inbox", "projects"])("keeps pins above every fold in %s, with no heading, count or duplicate", (face) => {
+  mount();
+  const feed = feedOf("laptop", [
+    agent("quiet", { name: "Quiet", watched: false, level: "muted", inbox_pinned_at: pinTime, unread_count: 8 }),
+    agent("busy", { name: "Busy", unread_count: 3, inbox_pinned_at: "2026-12-13T11:00:00.000000001Z" }),
+    agent("other", { name: "Other", unread_count: 1 }),
+  ]);
+  extra = { feed, face, folds: new Map([["laptop/project-1", true]]) };
+  update();
+  const first = () => list.querySelector(".inbox-open > [data-inbox-group]");
+  expect(first().dataset.inboxGroup).toBe("pinned");
+  expect(first().querySelector(".conversation-heading, .conversation-group-count, [aria-expanded]")).toBeNull();
+  expect(names("[data-inbox-group=pinned]")).toEqual(["Quiet", "Busy"]);
+  expect(first().querySelector(".conversation-context").textContent).toContain("Build");
+  expect(first().querySelectorAll(".conversation-count")).toHaveLength(1);
+  expect(names().filter(name => name === "Busy")).toEqual(["Busy"]);
+  expect(readPass.prepare.mock.lastCall[0].map(row => row.agentId)).toEqual(["busy", "other"]);
+  first().querySelector("[data-conversation-key]").click();
+  expect(calls.open).toHaveBeenCalledWith(expect.objectContaining({ agentId: "quiet", inbox_pinned_at: pinTime }));
+  if (face === "inbox") {
+    list.querySelector("[data-inbox-mark-read]").click();
+    expect(readPass.run.mock.lastCall[0].map(row => row.agentId)).toEqual(["busy", "other"]);
+  }
+  for (const item of feed.items[0].agents) delete item.inbox_pinned_at;
+  update();
+  expect(list.querySelector("[data-inbox-group=pinned]")).toBeNull();
+});
+
+it("keeps the selected control and keyboard focus while pinning, reading and unpinning", () => {
+  mount();
+  const feed = feedOf("laptop", [agent("a", { name: "Reader", unread_count: 2 })]);
+  const current = feed.items[0].agents[0];
+  extra = { feed };
+  update();
+  const button = list.querySelector("[data-conversation-key]");
+  extra.activeKey = button.dataset.conversationKey;
+  button.focus();
+  current.inbox_pinned_at = pinTime;
+  update();
+  expect(list.querySelector("[data-inbox-group=pinned] [aria-current]")).toBe(button);
+  expect(document.activeElement).toBe(button);
+  current.unread_count = 0;
+  update();
+  expect(button.querySelector(".conversation-count")).toBeNull();
+  expect(document.activeElement).toBe(button);
+  delete current.inbox_pinned_at;
+  update();
+  expect(list.querySelector("[data-inbox-group=pinned]")).toBeNull();
+  expect(document.activeElement).toBe(headingFor("idle"));
+  headingFor("idle").click();
+  expect(list.querySelector("#group-idle [aria-current]").dataset.conversationKey).toBe(extra.activeKey);
+});
+
+it.each(["inbox", "projects"])("keeps a snoozed pin in place and out of Mark all read until its deadline in %s", (face) => {
+  mount();
+  const end = NOW + 60000;
+  const feed = feedOf("laptop", [
+    agent("a", { name: "Sleeping", unread_count: 3, working: true, inbox_pinned_at: pinTime, snooze: { until: new Date(end).toISOString() } }),
+    agent("b", { name: "Awake", unread_count: 1, inbox_pinned_at: pinTime }),
+  ]);
+  extra = { feed, face };
+  expect(update()).toBe(end);
+  const pinned = "[data-inbox-group=pinned]";
+  const first = list.querySelector(pinned + " .conversation-row");
+  expect(names(pinned)).toEqual(["Sleeping", "Awake"]);
+  const mark = first.querySelector(".conversation-snooze");
+  expect(mark.textContent).toBe("zzz");
+  expect(mark.getAttribute("aria-label")).toMatch(/^Snoozed until /);
+  expect(first.querySelector(".conversation-count, .conversation-working")).toBeNull();
+  expect(readPass.prepare.mock.lastCall[0].map(row => row.agentId)).toEqual(["b"]);
+  vi.setSystemTime(end);
+  update({ now: end });
+  expect(names(pinned)).toEqual(["Sleeping", "Awake"]);
+  expect(first.querySelector(".conversation-snooze")).toBeNull();
+  expect(first.querySelector(".conversation-count").textContent).toBe("3");
+  expect(readPass.prepare.mock.lastCall[0].map(row => row.agentId)).toEqual(["a", "b"]);
+});

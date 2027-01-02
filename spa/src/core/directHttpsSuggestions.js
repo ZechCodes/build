@@ -1,9 +1,10 @@
 // The signed inventory is short-lived. Keep profile IDs and proposed origins
 // inside the open editor, and get a fresh authorization for each operation.
 import { isTailscaleHostname } from "./httpEndpoint.js";
+import { httpsPrivacy } from "./deviceTransportSelection.js";
 import { esc } from "./text.js";
 
-export const disclosure = `<p>Use this only when the address leads straight to this computer. Your app and bridge can read code, prompts and terminal traffic.</p>
+export const disclosure = `<p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. ${esc(httpsPrivacy)}</p>
   <p>Build learns this address, even if it’s private. Saving makes it available to Automatic on all your signed-in devices.</p>`;
 export const verificationFailed = "The bridge couldn’t verify this setup. Check the address, certificate and listener, then test again.";
 export const otherDevice = "This address is registered to a different device. Choose an address for this computer.";

@@ -49,9 +49,9 @@ impl ProjectRole {
 pub(crate) fn coordinator_name(project: &str) -> String {
     let name = project.split_whitespace().collect::<Vec<_>>().join(" ");
     match name.split_whitespace().next_back() {
-        None => "Project agent".into(),
-        Some(last) if last.eq_ignore_ascii_case("bot") => name,
-        _ => format!("{name} Bot"),
+        None => "Project Builder".into(),
+        Some(last) if last.eq_ignore_ascii_case("builder") => name,
+        _ => format!("{name} Builder"),
     }
 }
 
@@ -144,15 +144,17 @@ mod tests {
     use crate::models::ModelChoice;
 
     #[test]
-    fn coordinator_names_keep_the_whole_project_and_one_bot_suffix() {
-        assert_eq!(coordinator_name("  "), "Project agent");
-        assert_eq!(coordinator_name("Build Bot"), "Build Bot");
-        assert_eq!(coordinator_name("News BOT"), "News BOT");
-        assert_eq!(coordinator_name("Robot"), "Robot Bot");
-        assert_eq!(coordinator_name(" North   Star "), "North Star Bot");
+    fn coordinator_names_keep_the_whole_project_and_one_builder_suffix() {
+        assert_eq!(coordinator_name("Trailhead"), "Trailhead Builder");
+        assert_eq!(coordinator_name("  "), "Project Builder");
+        assert_eq!(coordinator_name("Site Builder"), "Site Builder");
+        assert_eq!(coordinator_name(" Site bUiLdEr "), "Site bUiLdEr");
+        assert_eq!(coordinator_name("News Bot"), "News Bot Builder");
+        assert_eq!(coordinator_name("Rebuilder"), "Rebuilder Builder");
+        assert_eq!(coordinator_name(" North   Star "), "North Star Builder");
         for end in ["east", "west"] {
             let name = format!("International shipping and logistics {end}");
-            assert_eq!(coordinator_name(&name), format!("{name} Bot"));
+            assert_eq!(coordinator_name(&name), format!("{name} Builder"));
         }
     }
 

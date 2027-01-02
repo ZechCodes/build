@@ -6,7 +6,6 @@
 import { describe, expect, it } from "vitest";
 import indexHtml from "../index.html?raw";
 import { agentMenuEntries } from "../src/core/agentMenuView.js";
-import { agentModesPanelHtml } from "../src/core/agentModes.js";
 import { bubbleHtml, panelHeadHtml } from "../src/core/agentRail.js";
 import { projectAgentBubble, railBubbles } from "../src/core/agentRailModel.js";
 import { agentRolesPanelHtml } from "../src/core/agentRolesPanel.js";
@@ -133,10 +132,9 @@ describe("a surface", () => {
     ["a project page that names no icon", () => pageTabs({ pages: [{ id: "a", title: "A" }] })[0].icon, "app-window"],
     ["a review's status", () => taskReviewSummaryHtml({ status: "open" }), "git-pull-request"],
     ["New terminal", () => consoleNewTerminalHtml(), "terminal"],
-    ["Agent modes", () => agentModesPanelHtml(), "bot"],
     ["Models and roles", () => agentRolesPanelHtml(), "bot"],
     ["Fallback agent", () => defaultHarnessPanelHtml(), "bot"],
-    ["Project agent", () => projectAgentPanelHtml(), "bot"],
+    ["Project Builder", () => projectAgentPanelHtml(), "bot"],
     ["Agent defaults", () => harnessDefaultsPanelHtml(), "bot"],
     ["Quiet workspaces", () => workspaceLifecyclePanelHtml(), "monitor"],
     ["Work isolation", () => isolationPanelHtml(), "monitor"],
@@ -163,7 +161,7 @@ const roster = [
   { id: WORKER, project_role: "worker", provider: "codex", name: "Astra" },
 ];
 const agentModels = Object.fromEntries(roster.map((agent) => [agent.id, agent]));
-const BADGE = Object.freeze({ key: "d/env-1", name: "Build" });
+const BADGE = Object.freeze({ key: "d/env-1", name: "Build", deviceId: "d", projectId: "p" });
 const contextWith = (projectBadge) => ({ projectName: "Build", projectBadge, identities: agentModels });
 const placeWith = (projectBadge) => ({ deviceId: "d", projectId: "p", projectName: "Build", projectBadge });
 
@@ -256,7 +254,7 @@ describe("a project's own agent", () => {
   it("wears the initial over a message it sends to another agent, as that agent's other senders do", () => {
     for (const id of [PIN, WORKER]) {
       const face = fragment(arrived(id)).querySelector(".chat-avatar");
-      expect([face.className, face.innerHTML]).toEqual(["thread-avatar chat-avatar is-project", agentModels[id].name[0]]);
+      expect([face.className, face.textContent]).toEqual(["thread-avatar chat-avatar is-project", agentModels[id].name[0]]);
     }
   });
 
@@ -267,13 +265,14 @@ describe("a project's own agent", () => {
   });
 
   it("names the provider in the badge's tooltip, which the logo used to show", () => {
-    expect(agentIconHtml({ provider: "claude", isProjectAgent: true, projectBadge: BADGE })).toMatch(/title="Project agent · Claude[^"]*"/);
+    expect(agentIconHtml({ provider: "claude", isProjectAgent: true, projectBadge: BADGE })).toMatch(/title="Project Builder · Claude[^"]*"/);
     expect(agentIconHtml({ isProjectAgent: true, projectBadge: BADGE })).not.toContain("title=");
   });
 
   it("is told from the others by one helper", () => {
     const direct = srcJsFiles().filter((file) => /\bharnessIconHtml\(/.test(srcSourceOf(file)));
-    // Only the helper itself and pickers for providers can draw a logo directly.
-    expect(direct).toEqual(["core/agentRail.js", "core/harnessIcon.js", "core/projectAgentPicker.js"]);
+    // The "Harness icon" option previews the provider even when the current
+    // icon is a project badge, upload or emoji. Agent identities still use the helper.
+    expect(direct).toEqual(["core/agentRail.js", "core/harnessIcon.js", "core/iconPicker.js", "core/projectAgentPicker.js"]);
   });
 });

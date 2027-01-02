@@ -1,4 +1,5 @@
 // Greetings write capabilities once; review surfaces paint this cached fact.
+import { loadDeviceContexts } from "./appChunks.js";
 import { mergeCachedAtomically, readCached } from "./localCache.js";
 import { ApiError, REVIEW_METHODS } from "./bridgeApi/v1/index.js";
 
@@ -63,7 +64,7 @@ export function reviewRpc(context, callRpc = (...asked) => context.rpc(...asked)
   return async (...asked) => {
     const verb = verbsByMethod.get(asked[0]);
     if (!verb) throw unsupportedOperation();
-    const { whenGreeted } = await import("./deviceContexts.js");
+    const { whenGreeted } = await loadDeviceContexts();
     const request = await whenGreeted(context, () => {
       const support = context?.adapter?.capabilities?.reviews;
       if (!supportedRequest(support, verb, asked[1])) throw unsupportedOperation();
@@ -79,7 +80,7 @@ export function reviewRpc(context, callRpc = (...asked) => context.rpc(...asked)
  * latest greeting. The original caller retains its captured request priority. */
 export function reviewMutationRpc(deviceId, callRpc) {
   return async (...asked) => {
-    const { contextFor } = await import("./deviceContexts.js");
+    const { contextFor } = await loadDeviceContexts();
     const context = contextFor(deviceId);
     return context ? reviewRpc(context, callRpc)(...asked) : callRpc(...asked);
   };

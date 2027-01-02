@@ -1,6 +1,8 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { drawsAlert } from "./alertsDrawn.js";
 import { answerRowHtml, interleaveAnswers, threadAnswers } from "./alertReplies.js";
+import { agentIconHtml } from "./harnessIcon.js";
+import { projectBadgeIdentity } from "./environmentIdentity.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { replyExcerpt } from "./replyComposer.js";
@@ -14,7 +16,7 @@ import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
+import { followConversation, paintKeepingPlace, readerIsMoving, readingBottom, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
@@ -407,7 +409,7 @@ export function createThreadCache() {
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
-        userMarks: saved.userMarks };
+        userMarks: saved.userMarks, forwardFrom: saved.forwardFrom, catchingUpThrough: saved.catchingUpThrough };
       return true;
     },
   };
@@ -811,7 +813,7 @@ function speakersOf(speakers, agentLabel, projectBadge) {
     user: { name: user.name, avatarHtml: chatAvatarHtml({ kind: "user" }) },
     agent: {
       name: agent.name,
-      avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
+      avatarHtml: chatAvatarHtml({ kind: "harness", agentId: agent.agentId, provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
     },
   };
 }
@@ -823,10 +825,22 @@ const speakingAt = (speakers, agentLabel, place, now) => ({
   now: now ?? Date.now(),
 });
 
-/// The face of an agent that wrote in from elsewhere: its name's initial,
-/// squared off when it stands in the project.
-const senderAvatarHtml = (sender) =>
-  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
+// Sender snapshots can predate an agent rename. The current roster supplies
+// the provider, while the durable ID identifies both ends of a hand-off.
+function correspondent(sender, { place, agentModels }) {
+  const agent = agentModels?.[sender.id] || {};
+  const owner = sender.owner || {};
+  const { deviceId, projectId: current, projectBadge: badge } = place || {};
+  const projectId = owner.kind === "project" ? owner.id : current;
+  const projectBadge = projectId === current ? badge : projectBadgeIdentity({ deviceId, id: projectId, name: owner.name });
+  return { deviceId, projectId, projectBadge, provider: agent.provider, agentId: sender.id,
+    isProjectAgent: agent.project_role === "coordinator" };
+}
+
+function senderAvatarHtml(sender, context) {
+  return chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial",
+    initial: topicLabel(sender, context.agentModels?.[sender.id]), speaker: correspondent(sender, context) });
+}
 
 /// What a conversation nobody has named is called, so the second half of a
 /// reference is always something a reader can aim at.
@@ -837,7 +851,10 @@ const UNTITLED_CONVERSATION = "Untitled conversation";
 /// tells them what that agent is on, and the name is the better answer to "who
 /// is this".
 function topicLabel(reference, agent) {
-  if (agentName(reference)) return agentName(reference);
+  // A roster can explicitly clear a name. Only an absent agent needs the
+  // sender or recipient snapshot captured with the message.
+  const name = agentName(agent || reference);
+  if (name) return name;
   if (agent?.project_role === "coordinator") return projectAgentName(reference.owner?.name, agent);
   return String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
 }
@@ -1033,7 +1050,7 @@ function arrivedMessageHtml(message, context, { written, actions, card }) {
   const cardId = `thread-arrival-${esc(key)}`;
   const long = !context.compact && bodyRunsLong(written);
   const open = !long || context.threadState.arrivalIsOpen(key);
-  const sender = `${senderAvatarHtml(message.from_agent)}
+  const sender = `${senderAvatarHtml(message.from_agent, context)}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>`;
   return `<article class="thread-message thread-comment from-agent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(sender, actions)}
@@ -1054,7 +1071,8 @@ const agentMessageSequenceAttribute = (message, { compact }) => compact ? "" : s
 function compactMessagePreview(message, { agentLabels, agentModels, place }) {
   const other = message.sent_to || message.from_agent;
   const direction = message.sent_to ? "To" : "From";
-  const name = agentName(other) || agentLabels[other.id] || topicLabel(other, agentModels[other.id]);
+  const agent = agentModels[other.id];
+  const name = agentName(agent || other) || agentLabels[other.id] || topicLabel(other, agent);
   const preview = message.body || message.attachments?.length
     ? replyExcerpt(firstLine(message.body), message.attachments, place, undefined, message.secrets)
     : secretSummary(message.secrets);
@@ -1091,7 +1109,7 @@ function sentMessageHtml(message, context) {
   const open = compact || threadState.sentIsOpen(key);
   const body = String(message.body || "");
   const destination = `<div class="thread-sent-head">
-    <span class="thread-sent-label">Sent a message to ${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
+    <span class="thread-sent-label">Sent a message to ${agentIconHtml(correspondent(message.sent_to, context), "empty")}${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
     ${timeHtml(message.created_at)}
   </div>`;
   // markdownHtml escapes all input before adding its fixed safe tag set.
@@ -1713,7 +1731,7 @@ export function activityRunOpenKeysAt(scroller, runKey) {
 export function readThroughSequence(scroller) {
   const timeline = scroller && scroller.querySelector(".thread-items");
   if (!timeline) return 0;
-  const floor = scroller.getBoundingClientRect().bottom;
+  const floor = readingBottom(scroller);
   return [...timeline.children].reduce((read, row) => {
     const reaches = rowReachesSequence(row);
     if (!reaches || row.getBoundingClientRect().bottom > floor) return read;
@@ -2868,9 +2886,9 @@ function restoreActivityToggle(scroller, anchor) {
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
-export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false, activityChanged = true } = {}) {
+export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, unreadTop, fallbackToStart = false, activityChanged = true } = {}) {
   const opens = (element) => opening ?? !element.querySelector(".review-thread");
-  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
+  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, unreadTop, fallbackToStart });
   let motion;
   paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, () => paint(motion)), {
     opening: opens,

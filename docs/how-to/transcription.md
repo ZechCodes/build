@@ -29,8 +29,9 @@ Your browser sends the audio to the computer you chose, even for a chat on
 another computer. The built-in transcriber runs there and sends no audio
 onward. Its settings and downloaded files stay on that computer.
 
-WebRTC encrypts the audio end to end. On hosted HTTPS, Cloudflare can read
-the audio. With personal HTTPS, who can read it depends on where the secure
+WebRTC encrypts the audio end to end. On hosted HTTPS, audio is encrypted in
+transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
+With personal HTTPS, who can read it depends on where the secure
 connection ends.
 
 ## Try it in a chat

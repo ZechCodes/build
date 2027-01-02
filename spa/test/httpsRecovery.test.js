@@ -26,3 +26,13 @@ it("never offers pin recovery for Automatic, a changed route or a different tran
   expect(pinnedHttpsProblem(model, "transport-change")).toBeNull();
   expect(pinnedHttpsProblem(model, null)).toBeNull();
 });
+
+it("discloses a ready tunnel before switching to Automatic from a failed pin", () => {
+  const model = pin("https://desk.example");
+  const describe = (state) => pinnedHttpsProblem({
+    ...model, options: [{ source: "hosted", state }],
+  }, "http-network").message;
+  expect(describe("ready")).toContain("Automatic can use this device’s tunnel");
+  expect(describe("ready")).toContain("Cloudflare");
+  expect(describe("blocked")).not.toContain("tunnel");
+});

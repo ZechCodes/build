@@ -12,19 +12,33 @@ afterAll(async () => { await session?.close(); });
 it.each([390, 1280])("keeps device status above the waiting screen's connection picker at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "online",
-      transport: { source: "hosted", rtc_allowed: false, origin: "https://workstation.example", assignment_revision: 1 },
+      transport: { source: "hosted", build_webrtc: false, rtc_allowed: false, origin: "https://workstation.example", assignment_revision: 1 },
     }];
     await page.route("**/api/devices", route => route.fulfill({ json: { devices } }));
     await mountLayout(page, body, { basePath });
-    await loadBrowserModules(page, { gate: "src/views/gate.js", ring: "src/connectionStatus.js" }, basePath);
-    await page.evaluate(async () => {
-      const { gate, ring } = window.__layoutModules;
+    await loadBrowserModules(page, {
+      gate: "src/views/gate.js", ring: "src/connectionStatus.js", connections: "src/core/httpConnections.js",
+      choices: "src/core/connectionChoices.js", ui: "src/core/localUiState.js",
+    }, basePath);
+    await page.evaluate(async (device) => {
+      const { gate, ring, connections, choices, ui } = window.__layoutModules;
+      // A ready tunnel now works automatically unless this pairing requires encryption.
+      const account = document.createElement("meta");
+      account.name = "build-account-id";
+      account.content = crypto.randomUUID();
+      document.head.append(account);
+      const address = ui.uiAddress({ entityId: account.content, view: "account", kind: "connection-choices" });
+      await ui.updateUiState(address, () => [{
+        deviceId: device.id, pairing: choices.pairingOf(device), choice: { id: "automatic-e2ee" },
+      }]);
+      await connections.restoreHttpConnections();
       ring.mountConnectionStatus();
       await gate.boot();
-    });
+    }, devices[0]);
     const connection = page.getByRole("button", { name: "Connection", exact: true });
     expect(await connection.count()).toBe(1);
     expect(await page.locator("#waittitle").textContent()).toBe("Choose a connection");
+    expect(await page.locator("#waitintro").textContent()).toContain("No end-to-end encrypted connection");
     expect(await page.locator("#watchmsg").textContent()).not.toContain("come online");
     await captureLayout(page, `hosted-only-waiting-${width}.png`);
     await connection.click();
@@ -32,6 +46,7 @@ it.each([390, 1280])("keeps device status above the waiting screen's connection 
     await dialog.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "wait-transport-title");
     expect(await dialog.getByRole("button", { name: "Build HTTPS tunnel", exact: true }).getAttribute("aria-disabled")).toBe("false");
+    expect(await dialog.getByRole("switch").getAttribute("aria-checked")).toBe("true");
     await captureLayout(page, `hosted-only-picker-${width}.png`);
     const status = page.locator("#connection-status-button");
     expect(await status.evaluate(button => {

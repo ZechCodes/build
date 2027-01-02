@@ -123,11 +123,11 @@ body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not
 /* Sheets and fixed notices reserve the same row as the in-flow app panes. */
 body:has(> #phone-bottom-bar:not([hidden])) > :is(#scrim, .modal-scrim) { bottom:var(--phone-bottom-clearance); }
 body:has(> #phone-bottom-bar:not([hidden])) > #scrim { z-index:60; }
-body:has(> #phone-bottom-bar:not([hidden])) > .modal-scrim > .create-workspace-sheet { height:100%; max-height:100%; }
+body:has(> #phone-bottom-bar:not([hidden])) > .modal-scrim > .create-workspace-sheet:not(.create-project[data-create-page="1"]) { height:100%; max-height:100%; }
 body:has(> #phone-bottom-bar:not([hidden])) :is(.task-compose, [data-settings-overlay] .modal-scrim.modal-scrim-local) {
   bottom:var(--phone-bottom-clearance);
 }
-body:has(> #phone-bottom-bar:not([hidden])) .task-compose {
+body:has(> #phone-bottom-bar:not([hidden])) .task-compose:not(.inbox-create *) {
   padding-bottom:14px; max-height:calc(100dvh - var(--phone-bottom-clearance) - 12px); overflow:auto;
 }
 body:has(> #phone-bottom-bar:not([hidden])) .task-review-sheet-open .task-review-navigation { bottom:calc(var(--phone-bottom-clearance) + 12px); }

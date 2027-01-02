@@ -565,10 +565,15 @@ impl AppState {
         let Some(sender) = sender else {
             return "The user".to_string();
         };
+        if self.is_project_coordinator(sender.entity_id, sender.agent_id) {
+            return self
+                .agent_name(sender.entity_id, sender.agent_id)
+                .unwrap_or_else(|| "The Project Builder".to_owned());
+        }
         let identity = self.agent_identity(sender.entity_id, sender.agent_id);
         match identity.owner {
             Some(owner) if owner.kind == crate::thread::AgentOwnerKind::Project => {
-                format!("The {} project's agent", owner.name)
+                format!("A project worker on {}", owner.name)
             }
             Some(owner) => format!("The {} agent", owner.name),
             None => format!("Agent {}", identity.id),

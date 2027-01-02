@@ -221,7 +221,7 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     /// What to CALL this agent: a short, meaningful name, set when it was
-    /// created or chosen by the agent itself over MCP (`set_name`).
+    /// created, chosen by the agent over MCP (`set_name`) or edited by the user.
     ///
     /// Not the topic. A topic is a subject line and moves with the work — an
     /// agent that finished one thing and started another sets a new one. A
@@ -231,6 +231,9 @@ pub struct Agent {
     /// fallback for exactly as long as that lasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Absent on legacy records and until the user explicitly chooses a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_override: Option<NameOverride>,
     /// The agent whose Build MCP call made this one (#216): an
     /// `add_workspace_agent`, or an `assign_task` to a new agent or a new
     /// workspace. `None` for an agent the user made, and for every agent made
@@ -269,6 +272,9 @@ pub struct Agent {
     /// unread records and the agent's work stand as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
+    /// The user's Inbox placement, independent of the notification level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     /// Creation-sequence floor of the current watch. Zero for conversations
     /// watched from creation and records saved before watch baselines existed.
     /// Kept separate from the user's read cursor so watching never marks read.
@@ -304,6 +310,14 @@ pub struct Agent {
     /// creation may ask for: this one decides prompts and tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_role: Option<crate::project_roster::ProjectRole>,
+}
+
+/// `Agent.name` stays the effective stored name for all existing readers.
+/// The presence of this record protects it, including when the user named
+/// an agent that previously had only its ordinal or derived project name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct NameOverride {
+    automatic: Option<String>,
 }
 
 /// Conversations are watched unless somebody says otherwise — see
@@ -355,6 +369,33 @@ pub fn same_agent_name(one: &str, other: &str) -> bool {
 }
 
 impl Agent {
+    pub(crate) fn has_user_name(&self) -> bool {
+        self.name_override.is_some()
+    }
+
+    pub(crate) fn automatic_name(&self) -> Option<&str> {
+        match &self.name_override {
+            Some(saved) => saved.automatic.as_deref(),
+            None => self.name.as_deref(),
+        }
+    }
+
+    pub(crate) fn set_automatic_name(&mut self, name: Option<String>) {
+        self.name_override = None;
+        self.name_asked = name.is_some();
+        self.name = name;
+    }
+
+    pub(crate) fn set_user_name(&mut self, name: String) {
+        if self.name_override.is_none() {
+            self.name_override = Some(NameOverride {
+                automatic: self.name.take(),
+            });
+        }
+        self.name = Some(name);
+        self.name_asked = true;
+    }
+
     /// This agent's record with its conversation's resident items left out:
     /// what an owner commit copies, since the items are written row by row
     /// from the live roster. Exhaustive so a new field cannot be dropped.
@@ -389,10 +430,12 @@ impl Agent {
             start_error,
             topic,
             name,
+            name_override,
             created_by,
             name_asked,
             watched,
             recorded_level,
+            inbox_pinned_at,
             snooze,
             watch_started_after,
             last_context_tokens,
@@ -423,10 +466,12 @@ impl Agent {
             start_error: start_error.clone(),
             topic: topic.clone(),
             name: name.clone(),
+            name_override: name_override.clone(),
             created_by: created_by.clone(),
             name_asked: *name_asked,
             watched: *watched,
             recorded_level: *recorded_level,
+            inbox_pinned_at: inbox_pinned_at.clone(),
             snooze: snooze.clone(),
             watch_started_after: *watch_started_after,
             last_context_tokens: *last_context_tokens,
@@ -468,10 +513,12 @@ impl Agent {
             start_error: None,
             topic: None,
             name: None,
+            name_override: None,
             name_asked: false,
             created_by: None,
             watched: true,
             recorded_level: RecordedLevel::default(),
+            inbox_pinned_at: None,
             snooze: None,
             watch_started_after: 0,
             project_role: None,
@@ -603,6 +650,15 @@ pub struct AgentRoster {
 }
 
 impl AgentRoster {
+    /// An empty checkout still has a row. Otherwise it takes a followed or
+    /// explicitly pinned agent for the owner to appear on the Inbox board.
+    pub(crate) fn belongs_in_inbox(&self) -> bool {
+        self.is_empty()
+            || self
+                .iter()
+                .any(|agent| agent.watched || agent.inbox_pinned_at.is_some())
+    }
+
     /// A roster with nobody on it — what a branch is created with.
     pub fn empty() -> AgentRoster {
         Self::holding(Vec::new())
@@ -1698,6 +1754,7 @@ mod item_free_copy_tests {
             2,
             "2026-12-13T12:00:00Z",
         );
+        agent.inbox_pinned_at = Some("2027-01-01T00:00:00.123456789Z".into());
         agent.topic = Some("measure the lock".to_string());
         agent.last_context_tokens = Some(42);
         agent

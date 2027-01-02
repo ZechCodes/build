@@ -27,7 +27,7 @@ import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
 import { projectText } from "./projectDevice.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
-import { createPickerOptions } from "./inboxCreatePicker.js";
+import { createPickerOptions } from "./createPicker.js";
 import { mountAgentForm, workspaceFieldHtml } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
 import { closeAgentCreate } from "./inboxAgentLedger.js";
@@ -56,7 +56,7 @@ const dialogHtml = (title) => modalDialogHtml(`
     <h2 id="${TITLE_ID}" class="inbox-create-heading">${esc(title)}</h2>
     <label class="inbox-create-field inbox-create-project">
       <span>Project</span>
-      <select class="inbox-create-picker" name="project" data-create-project></select>
+      <select class="create-picker" name="project" data-create-project></select>
     </label>
     <div class="error" role="alert" data-project-error hidden></div>
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
@@ -169,6 +169,7 @@ export function openInboxCreate(kind, options = {}) {
   const modal = openModal({
     dialogHtml: dialogHtml(spec.title),
     scrimId: "inbox-create-scrim",
+    fitKeyboard: true,
     initialFocus: "[data-create-project]",
     trap: true,
     onClose: teardown,

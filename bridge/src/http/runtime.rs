@@ -159,6 +159,9 @@ trait GrantVerifier: Send + Sync {
         source: Option<IpAddr>,
         opening_renewal: Option<OpeningRenewalPermit>,
     ) -> Result<VerifiedAuthority, AuthError>;
+    fn continue_opening(&self, _digest: [u8; 32]) -> Result<VerifiedAuthority, AuthError> {
+        Err(AuthError::Unavailable)
+    }
     fn remember_opening(&self, _identity: &HttpIdentity, _session: &SessionLease) {}
     fn close(&self) {}
 }
@@ -186,6 +189,10 @@ impl GrantVerifier for HttpAuthVerifier {
         self.verify_from(bearer, source, mode)
             .await
             .map(VerifiedAuthority::from_grant)
+    }
+
+    fn continue_opening(&self, digest: [u8; 32]) -> Result<VerifiedAuthority, AuthError> {
+        HttpAuthVerifier::continue_opening(self, digest).map(VerifiedAuthority::from_grant)
     }
 
     fn close(&self) {
@@ -243,6 +250,7 @@ struct VoiceMount {
 }
 
 struct MountedOpening {
+    credential: Arc<Mutex<renewal::OpeningCredential>>,
     trace: Arc<OpeningTrace>,
     session: SessionLease,
     generation: String,
@@ -279,8 +287,12 @@ impl HttpState {
     async fn verify_bearer(
         &self,
         bearer: &str,
+        session_id: &str,
         extensions: &Extensions,
     ) -> Result<VerifiedAuthority, AuthError> {
+        if let Some(authority) = renewal::continued_authority(self, session_id, bearer) {
+            return Ok(authority);
+        }
         self.verifier
             .verify(bearer, request_source(extensions))
             .await
@@ -533,8 +545,15 @@ async fn resource_response(
 ) -> HttpResult<Response> {
     let bearer = bearer(request.headers())
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+    // An authenticated request for an unmounted route still receives 404.
+    // Require the session header only once we know this is a resource.
+    let session_id = resource_session_id(request.headers());
     let authority = state
-        .verify_bearer(bearer, request.extensions())
+        .verify_bearer(
+            bearer,
+            session_id.as_deref().unwrap_or_default(),
+            request.extensions(),
+        )
         .await
         .map_err(|error| admission::unverified(state, error))?;
     authority
@@ -553,7 +572,7 @@ async fn resource_response(
         route.1.insert("include_dynamic".into(), json!(true));
     }
     authorize_resource(&authority, operation, request.headers())?;
-    let session_id = resource_session_id(request.headers())?;
+    let session_id = session_id?;
     let output = request
         .extensions()
         .get::<super::listener::OutputAuthority>()
@@ -980,7 +999,10 @@ async fn close_session(
         Some(bearer) => bearer,
         None => return refusal(StatusCode::UNAUTHORIZED, "invalid_credential"),
     };
-    let authority = match state.verify_bearer(bearer, request.extensions()).await {
+    let authority = match state
+        .verify_bearer(bearer, &session_id, request.extensions())
+        .await
+    {
         Ok(authority) => authority,
         Err(error) => return auth_refusal(error),
     };
@@ -1058,7 +1080,11 @@ async fn open_response(
         None => return refusal(StatusCode::UNAUTHORIZED, "invalid_credential"),
     };
     trace.verifying();
-    let authority = match state.verify_bearer(bearer, request.extensions()).await {
+    let authority = match state
+        .verifier
+        .revalidate(bearer, request_source(request.extensions()), None)
+        .await
+    {
         Ok(authority) => authority,
         Err(error) => return auth_refusal(error),
     };
@@ -1165,6 +1191,7 @@ async fn open_response(
             openings.insert(
                 session_id,
                 MountedOpening {
+                    credential: Arc::new(Mutex::new(renewal::OpeningCredential::new(&authority))),
                     trace: trace.clone(),
                     session: session.clone(),
                     generation,
@@ -1436,7 +1463,9 @@ fn auth_refusal(error: AuthError) -> Response {
         | AuthError::BindingMismatch => refusal(StatusCode::UNAUTHORIZED, "invalid_credential"),
         AuthError::ForbiddenScope => refusal(StatusCode::FORBIDDEN, "forbidden_scope"),
         AuthError::Overloaded => refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded"),
-        AuthError::Unavailable => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        AuthError::Unavailable | AuthError::IssuerOutage => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+        }
         AuthError::InvalidConfiguration => {
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "invalid_configuration")
         }

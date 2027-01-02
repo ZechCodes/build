@@ -49,8 +49,7 @@ impl Store {
     }
 
     pub fn save_idle_digests_sent(&self, sent: &IdleDigestsSent) -> Result<(), StoreError> {
-        let value = serde_json::to_string(sent).expect("digest days serialize");
-        self.save_meta_json(IDLE_DIGEST_SENT_KEY, &value)
+        put_idle_digests_sent(&self.connection(), sent)
     }
 
     pub(crate) fn load_task_stall_reports(
@@ -81,15 +80,19 @@ impl Store {
             })
         })?
     }
+}
 
-    fn save_meta_json(&self, key: &str, value: &str) -> Result<(), StoreError> {
-        self.connection().execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            rusqlite::params![key, value],
-        )?;
-        Ok(())
-    }
+pub(super) fn put_idle_digests_sent(
+    conn: &rusqlite::Connection,
+    sent: &IdleDigestsSent,
+) -> Result<(), StoreError> {
+    let value = serde_json::to_string(sent).expect("digest days serialize");
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![IDLE_DIGEST_SENT_KEY, value],
+    )?;
+    Ok(())
 }
 
 pub(super) fn put_task_stall_reports(

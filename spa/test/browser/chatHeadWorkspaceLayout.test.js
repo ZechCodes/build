@@ -103,12 +103,15 @@ it.each([320, 390].flatMap((width) => [
 
 // A workspace agent can have both terminal and removal controls beside the bell.
 it.each([320, 390])(
-  "fits the bell beside every other control at %i px", async (width) => {
+  "fits the Inbox pin and bell beside every other control at %i px", async (width) => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountChatMenu(page, basePath, "head-full", { theme: "light", bigCounts: false, levels: true, names, others,
         agentOver: { has_terminal: true } });
       page.setDefaultTimeout(5000);
       const head = page.locator(".rail-head");
+      await page.evaluate(() => window.__layoutModules.cache.writeCached(
+        { deviceId: "menu-device", entityId: "", kind: "device-method-support" }, { methods: ["inbox.pin"] }));
+      await head.locator("[data-inbox-pin]").waitFor();
       await head.locator("[data-level-bell]").waitFor();
       await captureLayout(page, `chat-head-full-${width}.png`);
       const seen = await head.evaluate((node) => {
@@ -127,8 +130,8 @@ it.each([320, 390])(
           sideways: document.documentElement.scrollWidth > innerWidth };
       });
       const said = JSON.stringify(seen);
-      expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual(["TUI",
-        expect.stringMatching(/^Remove /), "Notify me about: Messages & Alerts", "Conversation menu", "Close chat"]);
+      expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual([
+        expect.stringMatching(/^Remove /), "Pin to Inbox", "Notify me about: Messages & Alerts", "Conversation menu", "Close chat"]);
       for (const [index, control] of seen.controls.entries()) {
         expect(control.reached, `${control.name}: ${said}`).toBe(true);
         expect(control.right).toBeLessThanOrEqual(seen.right + 0.5);

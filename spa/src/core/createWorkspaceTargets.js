@@ -144,7 +144,7 @@ export async function createLegacyWorkspace(input) {
 // The project already landed. Repair its idempotent owner, never resubmit
 // the original project creation or mint a second project on a lost reply.
 export async function recoverProjectAgent(deviceId,project,choice) {
-  const call=deviceCall(deviceId,'create the project agent');
+  const call=deviceCall(deviceId,'create the Project Builder');
   const owner=await call('project.ensure_conversation',{project_id:project.project_id || project.id,...choice});
   const roster=await call('agent.list',{entity_id:owner.entity_id,include_project_workers:true});
   return {...owner,...roster};

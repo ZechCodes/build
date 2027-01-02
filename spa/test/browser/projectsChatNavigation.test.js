@@ -318,7 +318,7 @@ it("keeps project and task identity while hiding redundant controls as the layou
       // In split view a project agent's last tab stop is the menu in the bar.
       // A task's last stop is the last of its chips (#548).
       const open = kind === "agent" ? head.locator("a.chat-head-project")
-        : head.getByRole("button", { name: "Open in project" });
+        : head.getByRole("link", { name: "Open #13 in project" });
       const last = kind === "agent" ? head.getByRole("button", { name: "Conversation menu" })
         : head.locator("[data-task-chat-details] button:visible").last();
       await open.waitFor();
@@ -439,8 +439,8 @@ it.each([
       const host = page.locator(`#conversation-host[data-conversation="${kind}"]`);
       const head = host.locator(`${header}:visible`);
       const open = kind === "agent" ? head.locator("a.chat-head-project")
-        : head.getByRole("button", { name: "Open in project" });
-      const last = kind === "agent" ? head.getByRole("button", { name: "Conversation menu" }) : open;
+        : head.getByRole("link", { name: "Open #13 in project" });
+      const last = kind === "agent" ? head.getByRole("button", { name: "Conversation menu" }) : head.getByRole("button", { name: "More task actions" });
       await open.waitFor();
       const loadedTitle = kind === "agent" ? `Chat on ${fixture[0].name}` : `Task on ${fixture[0].name}`;
       await head.getByText(loadedTitle, { exact: true }).waitFor();
@@ -481,17 +481,17 @@ it.each([
         expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
       }
       const labels = measured.controls.map(({ label }) => label);
-      expect(labels.at(-1)).toBe(split ? (kind === "agent" ? "Conversation menu" : "Open in project") : endLabel);
+      expect(labels.at(-1)).toBe(split ? (kind === "agent" ? "Conversation menu" : "More task actions") : endLabel);
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
-        ...(split ? [] : [expect.stringMatching(backLabel)]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
+        ...(split ? [] : [expect.stringMatching(backLabel)]), expect.stringMatching(/^Go to project /), expect.stringContaining("Remove "),
         "Watching", "Conversation menu", ...(split ? [] : [endLabel]),
       ]);
       // The names stop short of the controls instead of running under them.
       if (kind === "agent") {
         const names = await head.locator(".chat-head-crumbs > *").evaluateAll((parts) => parts
           .filter((part) => part.getClientRects().length).map((part) => part.getBoundingClientRect().right));
-        expect(Math.max(...names)).toBeLessThanOrEqual(measured.controls.find(({ label }) => label === "TUI").left);
+        expect(Math.max(...names)).toBeLessThanOrEqual(measured.controls.find(({ label }) => label.startsWith("Remove ")).left);
       }
       for (const [index, control] of measured.controls.entries()) {
         expect(control.hit, control.label).toBe(true);
@@ -512,6 +512,8 @@ it.each([
         const firstMessage = kind === "agent" ? host.getByText(`Message from ${fixture[0].name}`, { exact: true })
           : host.locator(".task-chat-message").first();
         await firstMessage.waitFor();
+        // Task chats open at Unread. Measure the first row at the top of the transcript.
+        if (kind === "task") await host.locator("[data-task-chat-scroll]").evaluate((scroll) => { scroll.scrollTop = 0; });
         expect((await firstMessage.boundingBox()).y).toBeGreaterThanOrEqual(measured.header.bottom);
         if (kind === "task") {
           // Only the bar shares the native controls' row: the title starts
@@ -525,7 +527,9 @@ it.each([
         const project = head.getByRole("link", { name: "Go to project Build", exact: true });
         expect(await project.evaluate((node) => node === document.activeElement)).toBe(true);
         if (kind === "task") {
-          // This device has no bell, so More follows the project.
+          // This device has no bell, so More follows the task number.
+          await page.keyboard.press("Tab");
+          expect(await open.evaluate((node) => node === document.activeElement)).toBe(true);
           await page.keyboard.press("Tab");
           const more = head.getByRole("button", { name: "More task actions" });
           expect(await more.evaluate((node) => node === document.activeElement)).toBe(true);

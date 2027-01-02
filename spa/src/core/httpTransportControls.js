@@ -1,3 +1,4 @@
+import { loadDirectSetup } from "./appChunks.js";
 import {
   cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
@@ -10,17 +11,12 @@ import { contextFor, onDeviceStateChanged } from "./deviceContexts.js";
 import { refreshAccountUsage } from "./accountUsage.js";
 import { mountConnectionAllowances } from "./connectionAllowances.js";
 import { confirmAction } from "./confirm.js";
-import { terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
+import { automaticOption as automatic, terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
 import { httpNetworkPermission, requestHttpNetworkPermission } from "./httpNetworkPermission.js";
 import { retainMarkup } from "./retainedMarkup.js";
 import { connectionProblems, pinnedHttpsProblem, recoveryReason } from "./httpsRecovery.js";
 import { esc } from "./text.js";
 import "../styles/connectionOptions.css";
-
-const automatic = Object.freeze({
-  id: "automatic", label: "Automatic", state: "ready",
-  reader: "Tries the last working Direct HTTPS or WebRTC connection first. Only your app and device can read your work. Choose a tunnel to use one.",
-});
 
 const actionProblems = new Map([
   ["binding_mismatch", "This connection changed. Review the latest details and choose it again."],
@@ -61,9 +57,27 @@ const pickerHtml = `<h3>Connection options</h3>
   </div>
   <p class="connection-terminal-note" role="status" data-tunnel-status hidden></p>`;
 
+function encryptionLabel(option) {
+  if (option.endToEnd) return "End-to-end encrypted";
+  if (option.source === "direct") return "Not marked as end-to-end encrypted by the bridge owner";
+  return option.source === "hosted" ? "Not end-to-end encrypted" : "Not marked as end-to-end encrypted";
+}
+
+function encryptionSwitch(checked) {
+  return `<button type="button" class="connection-encryption" role="switch"
+    aria-checked="${checked}" aria-labelledby="connection-encryption-label" aria-describedby="connection-encryption-note">
+    <span>
+      <span id="connection-encryption-label">Only use end-to-end encrypted connections</span>
+      <span id="connection-encryption-note">Build can only confirm this for WebRTC so far. Direct HTTPS (including Tailscale) and tunnels won’t be used.</span>
+    </span>
+    <span class="menu-switch-track" aria-hidden="true"></span>
+  </button>`;
+}
+
 function optionDetailHtml(option) {
   return `${option.origin ? `<span class="connection-option-address" id="connection-origin-${esc(option.id)}">${esc(option.origin)}</span>` : ""}
-    ${option.source === "direct" ? "" : `<span>${esc(option.reader)}</span>`}
+    ${option.kind ? `<span class="connection-encryption-label">${encryptionLabel(option)}</span>` : ""}
+    <span>${esc(option.reader)}</span>
     ${option.reason ? `<span class="connection-option-reason">${esc(option.reason)}</span>` : ""}`;
 }
 
@@ -71,28 +85,22 @@ function addressLabel(option) {
   return option.optionId && option.origin ? " connection-origin-" + esc(option.id) : "";
 }
 
-function directGroup(option, firstDirect) {
-  if (!firstDirect) return "";
-  return `<li class="connection-option-detail" data-patch-key="direct-reader" id="direct-reader">
-    <strong>Direct HTTPS</strong><span>${esc(option.reader)}</span>
-  </li>`;
-}
-
-function optionHtml(option, { selected, review, working, firstDirect }) {
+function optionHtml(option, { selected, review, working, encryptedOnly }) {
   const id = esc(option.id);
   const unavailable = option.state !== "ready";
   const state = unavailable ? "Unavailable" : review || (selected ? "Selected" : "");
-  return `${directGroup(option, firstDirect)}<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
+  return `<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
     <button class="connection-option" type="button" data-connection-pick="${id}"
       aria-disabled="${working || unavailable || (selected && !review)}"
       aria-current="${selected}" aria-labelledby="connection-label-${id}${addressLabel(option)}"
-      aria-describedby="connection-detail-${id} connection-state-${id}${option.source === "direct" ? " direct-reader" : ""}">
+      aria-describedby="connection-detail-${id} connection-state-${id}">
       <span class="connection-option-head">
         <span class="connection-option-label" id="connection-label-${id}">${esc(option.label)}</span>
         <span class="connection-option-state" id="connection-state-${id}" ${state ? "" : "hidden"}>${esc(state)}</span>
       </span>
       <span class="connection-option-detail" id="connection-detail-${id}">${optionDetailHtml(option)}</span>
     </button>
+    ${option.id === automatic.id ? encryptionSwitch(encryptedOnly) : ""}
   </li>`;
 }
 
@@ -108,13 +116,12 @@ function consentReminder({ selectedOption, options, selection }, context) {
   const introduction = migrated
     ? `This device is set to use ${selectedOption.label}.`
     : `The saved ${selectedOption.label} details changed.`;
-  const disclosure = migrated ? selectedOption.reader : "Review who can read traffic at the current address.";
   const problem = canRetry ? connectionProblems.get(context.blocked) || "This device couldn’t connect." : "";
   return {
     title: "Review your saved connection",
     previous,
     reviewLabel: migrated ? "Keep this connection" : stillListed ? "Review connection" : "Review new address",
-    message: [introduction, disclosure, problem].filter(Boolean).join(" "),
+    message: [introduction, selectedOption.reader, problem].filter(Boolean).join(" "),
     canRetry,
   };
 }
@@ -133,6 +140,14 @@ function recoveryFor(model, context, deviceId) {
 
 function needsRecovery(option, context) {
   return option.state !== "ready" || connectionFailed(context) || (option.kind === "webrtc" && context?.accountSaysAway);
+}
+
+function actionFailure(error, model, deviceId) {
+  if (error.code === "busy" && model.selection.storageUnavailable) {
+    return "Couldn’t save this choice. Browser storage is unavailable.";
+  }
+  const explained = recoveryFor(model, contextFor(deviceId), deviceId) || automaticHint(model);
+  return actionProblems.get(error.code) || (explained ? "" : "Couldn’t connect using this option. Try again.");
 }
 
 function automaticHint({ selectedId, selection }) {
@@ -185,6 +200,7 @@ export function mountHttpTransportControls(host, deviceId) {
   let model;
   let action = null;
   let message = "";
+  let saveFailed = false;
   let review = null;
 
   const editor = mountDirectHttpsEditor(host.querySelector(".direct-controls"), deviceId, {
@@ -197,7 +213,7 @@ export function mountHttpTransportControls(host, deviceId) {
       && connectionOptionsFor(other.id).options.some(option => option.kind === "http"
         && option.state === "ready" && option.source !== "manual" && option.origin === origin)),
     activeOrigin: () => contextFor(deviceId)?.session?.transportOrigin,
-    setup: async (...args) => (await import("../directHttpsSetup.js")).directHttpsSetup(...args),
+    setup: async (...args) => (await loadDirectSetup()).directHttpsSetup(...args),
     refresh: () => readPresence().catch(() => {}),
   });
   const updateHint = host.querySelector("[data-direct-update]");
@@ -228,15 +244,17 @@ export function mountHttpTransportControls(host, deviceId) {
     model = connectionOptionsFor(deviceId);
     paintSetup();
     const context = contextFor(deviceId);
-    const firstDirect = model.options.find((option) => option.source === "direct");
     paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
-      firstDirect: option === firstDirect,
       selected: model.selectedId === option.id && (!model.needsConsent || option.origin === model.selectedOption?.origin),
       review: model.selectedId === option.id && model.needsConsent && option.state === "ready" ? "Review needed" : "",
       working: action?.name === option.id,
+      encryptedOnly: model.encryptedOnly === true,
     })).join(""));
     paintRecovery(context);
-    status.textContent = message || automaticHint(model);
+    // A failed dial may finish before a policy refresh rules the route out.
+    // Always explain the current block, even if an earlier attempt failed.
+    const hint = automaticHint(model);
+    status.textContent = saveFailed ? [message, hint].filter(Boolean).join(" ") : hint || message;
     terminal.textContent = terminalHints.get(cachedTerminalTransport(deviceId)) || "";
     terminal.hidden = !terminal.textContent;
     remove.hidden = !httpPreferenceFor(deviceId);
@@ -249,19 +267,19 @@ export function mountHttpTransportControls(host, deviceId) {
     if (!active || action?.name === name) return;
     const current = { name };
     action = current;
+    saveFailed = false;
     message = progress;
     paint();
-    let result = "";
+    let failure;
     try {
       await run();
     } catch (error) {
-      const explained = recoveryFor(model, contextFor(deviceId), deviceId) || automaticHint(model);
-      result = actionProblems.get(error?.code) || (explained ? ""
-        : "Couldn’t connect using this option. Try again.");
+      failure = error;
     }
     if (action !== current) return;
     action = null;
-    message = result;
+    saveFailed = failure?.code === "busy";
+    message = failure ? actionFailure(failure, model, deviceId) : "";
     paint();
   };
   const choose = (option) => act(option.id, "Connecting…", () => chooseDeviceTransport(deviceId, { option }));
@@ -278,7 +296,7 @@ export function mountHttpTransportControls(host, deviceId) {
     if (!button.closest("[hidden]")) button.focus({ preventScroll: true });
     if (confirmed) await choose(option);
   };
-  list.onclick = (event) => {
+  const pick = (event) => {
     const button = event.target.closest("[data-connection-pick]");
     if (!button || button.getAttribute("aria-disabled") === "true" || review) return;
     const id = button.dataset.connectionPick;
@@ -286,6 +304,13 @@ export function mountHttpTransportControls(host, deviceId) {
     if (!option) return;
     const changed = model.needsConsent && model.selectedId === option.id;
     return option.kind === "http" && (option.source !== "direct" || changed) ? confirmOption(option, button) : choose(option);
+  };
+  list.onclick = (event) => {
+    if (!event.target.closest(".connection-encryption")) return pick(event);
+    if (review) return;
+    // Switch from a pin in one save, without an unrestricted dial in between.
+    const option = { ...automatic, encryptedOnly: !model.encryptedOnly };
+    return act("encryption-" + option.encryptedOnly, "Saving…", () => chooseDeviceTransport(deviceId, { option }));
   };
   reviewButton.onclick = () => {
     if (!model.needsConsent || review) return;

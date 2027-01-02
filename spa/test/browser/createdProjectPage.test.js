@@ -76,9 +76,10 @@ it.each(views)("opens the silent coordinator and shows Tasks without a workspace
     await expect.poll(() => page.evaluate(() => location.hash), { timeout: 5000 })
       .toBe("#/device/flow-device/project/spring?agent=spring-pin");
 
-    const composer = page.locator("#agent-rail #railinput");
+    // The draft box also appears while the rail is still looking up the agent.
+    const composer = page.locator('#agent-rail #rail-panel[data-conversation="spring-owner:spring-pin:spring-thread"] #railinput');
     await composer.waitFor();
-    expect(await page.locator("#agent-rail .rail-who-name").textContent()).toBe("Spring release Bot");
+    expect(await page.locator("#agent-rail .rail-who-name").textContent()).toBe("Spring release Builder");
     expect(await composer.inputValue()).toBe("");
     expect(await composer.isEditable()).toBe(true);
     if (!phone) {
@@ -90,7 +91,7 @@ it.each(views)("opens the silent coordinator and shows Tasks without a workspace
     if (phone) await page.locator("#side-panel [data-chat-back]:visible").click();
     const row = page.locator('[data-inbox-group="idle"] [data-conversation-key]').filter({ hasText: "Spring release" });
     await row.waitFor();
-    expect(await row.textContent()).toContain("Spring release Bot");
+    expect(await row.textContent()).toContain("Spring release Builder");
     if (phone) await captureLayout(page, `new-project-inbox-${width}-${theme}.png`);
 
     await clearFlowPage(page);

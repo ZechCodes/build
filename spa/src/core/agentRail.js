@@ -12,11 +12,6 @@ import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
 // agent selector — there is no menu. Tapping a bubble expands the CONVERSATION
 // PANEL to its left; tapping another switches which conversation is in it.
 //
-// The panel is the whole of talking to an agent. Chat is the conversation and
-// the box you write in; TUI swaps the same panel onto that agent's PTY, sized
-// to the panel. There are no Conversation and Agent tabs any more: this is both
-// of them, beside the work instead of instead of it.
-//
 // One work item, one rail: `mountAgentRail` is given the route, resolves it
 // against this device's cached rows (core/railWorkItem.js), and every agent it
 // renders comes off that row's agents[]. A saved conversation is on the first
@@ -32,7 +27,7 @@ import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
 
 import { setAttr, setData } from "../dom.js";
 import { AGENT_CAPABILITIES, AGENT_ROLES, modelForRole } from "./agentRoles.js";
-import { wireReaderMotion } from "./paintKeepingPlace.js";
+import { whenReaderSettles, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
@@ -48,7 +43,6 @@ import {
   AGENT_STARTING,
   agentCanInterrupt,
   agentHeading,
-  agentHasTerminal,
   agentIsUp,
   agentIsWatched,
   agentSessionAnswered,
@@ -74,7 +68,7 @@ import { syncDeviceChip } from "./deviceChip.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
-import { NO_AGENT_CHOICE, activeModelLabel, chosenProviderId } from "./agentChoice.js";
+import { NO_AGENT_CHOICE, activeModelLabel, agentChoiceParams, chosenProviderId } from "./agentChoice.js";
 import { confirmAction, confirmActionAt } from "./confirm.js";
 import {
   insertRecord,
@@ -94,9 +88,9 @@ import { WALK, walkOlderPages } from "./olderPageWalk.js";
 import { historyStartOf } from "./historyStart.js";
 import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
 import { composerHtml, mountComposerModelMenu } from "./composer.js";
-import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
+import { catalogForProvider, creatableCatalog, effortLevels, effortSupported, matchCatalogModel } from "./modelPicker.js";
 import { markSeen } from "./inboxView.js";
-import { agentReadCursor, createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
+import { agentReadCursor, agentUnreadCursor, createChatReadReporter, hasReadProgress, unreadPageCursor } from "./chatReadReporter.js";
 import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
@@ -182,7 +176,8 @@ import {
   wireThreadArrivals,
 } from "./thread.js";
 import { createActivityRuns } from "./activityRuns.js";
-import { createUnreadMarker } from "./unreadAnchor.js";
+import { mountChatUnreadPill } from "./newMessagesPill.js";
+import { createUnreadMarker, isAgentMessage } from "./unreadAnchor.js";
 import { wireExpansionReveal } from "./revealExpanded.js";
 import { digestCovering, lastRunBoundary, runDigestToFetch } from "./activityDigest.js";
 import { timedPaint } from "./paintTiming.js";
@@ -214,7 +209,7 @@ import { surfaceSessionGeneration } from "./surfacesCache.js";
 import { groupedMenuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { mountAgentTab } from "./surfaceTabs.js";
 import { projectBadgeAt, projectBadgeSignature } from "./environmentIdentity.js";
-import { harnessIconHtml } from "./harnessIcon.js";
+import { agentIconHtml, harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
 import { createWatchToggle } from "./watchToggle.js";
 import {
@@ -224,12 +219,13 @@ import {
   createCompactionChoice,
 } from "./conversationCompaction.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
-import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
+import { creationChoice, providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
 import { wireAnswerJumps } from "./alertReplies.js";
 import { STARTING_LEVEL } from "./attentionLevel.js";
 import { followDeviceLevels } from "./deviceLevels.js";
+import { followInboxPin, syncInboxPinButton } from "./inboxPinControl.js";
 import { levelBellHtml, mountLevelBell } from "./levelBell.js";
 import { levelFieldHtml, levelParam, mountLevelField } from "./levelField.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
@@ -242,6 +238,8 @@ import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { ICON_AGENT, ICON_ELLIPSIS } from "./icons.js";
 import { newIcon } from "./newIcon.js";
+import { canRenameAgent, openAgentEditor } from "./editAgent.js";
+import { onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
@@ -286,6 +284,7 @@ const HEAD_MENUS_SELECTOR = "[data-chat-head-menus]";
 const SURFACE_MENU_LABEL = "⋯";
 /// The …'s conversation verbs, by the id their rows carry.
 const SECRETS_OPTION = "conversation:secrets";
+const RENAME_OPTION = "conversation:rename";
 const CLEAR_OPTION = "conversation:clear";
 const SURFACE_MENU_TITLE = "Conversation menu";
 const AGENT_NOT_YET_BORN = "ghost";
@@ -323,7 +322,8 @@ const clampStoredAgentChoice = (catalog, choice) => {
   const providerCatalog = catalogForProvider(offered, provider);
   const matchedModel = matchCatalogModel(providerCatalog.models || [], choice.model || "");
   if (matchedModel) return clampKnownModelChoice(provider, providerCatalog, choice, matchedModel);
-  return { provider, model: creationModelId(providerCatalog, choice.model || ""), effort: choice.effort || "" };
+  // A refresh can restore a missing offer while the form is open.
+  return { provider, model: choice.model || "", effort: choice.effort || "" };
 };
 
 const recoveryExcerpt = (recovery) => {
@@ -373,10 +373,19 @@ const chatRecoveryHtml = (controller) => controller.recoveries().map((recovery) 
 
 const harnessChoicesHtml = (providers, chosen) => providers.map((provider) =>
   `<button class="rail-harness-choice${provider.id === chosen ? " chosen" : ""}" type="button"
-    data-provider="${esc(provider.id)}" aria-pressed="${provider.id === chosen}">
+    data-provider="${esc(provider.id)}" aria-pressed="${provider.id === chosen}"${provider.unavailableReason ? " disabled" : ""}>
     ${harnessIconHtml(provider.id)}<span>${esc(provider.label)}</span>
   </button>`,
 ).join("");
+
+const harnessPickerHtml = (providers, chosen) => {
+  const reason = providers.map(provider => provider.unavailableReason).filter(Boolean).join(" ");
+  return `<div class="rail-harness-picker" role="group" aria-label="Agent harness">${harnessChoicesHtml(providers, chosen)}</div>
+    ${reason ? `<p class="dim">${esc(reason)}</p>` : ""}`;
+};
+
+const harnessPickerKey = (providers) =>
+  providers.map(({ id, label, unavailableReason }) => [id, label, unavailableReason]);
 
 const conversationIdOf = (agent) => agent?.conversation_id || agent?.id || "";
 const conversationResetParams = (reset, context, entity) => ({
@@ -612,15 +621,12 @@ const bubbleKey = (bubble) => faceKey(bubble.type, bubble.id);
 
 // What survives a remount. The rail is rebuilt whenever the view under it is
 // (a tab switch re-renders the surface), so the human's choices — which agent
-// is open, whether the panel is out, chat or TUI, and anything typed but not
+// is open, whether the panel is out, and anything typed but not
 // sent — are kept here rather than in the DOM that is about to be replaced.
 // What the next agent on a work item will be created as — the harness card the
 // human pressed and the model menu's selection, held until there is an agent to
 // write them to. Nothing goes to the bridge until then: there is no entity
 // choice worth writing for a checkout that may never be adopted.
-// Chat or TUI, per work item: the terminal is the basement, so walking into a
-// different branch or task starts you in the conversation whatever face of the
-// last one you were looking at.
 
 /** Forget what the rail remembers. For tests, and for a session teardown — the
  *  drafts and choices belong to the person who was signed in. */
@@ -658,9 +664,10 @@ const bubbleCountHtml = (bubble) => attentionHtml(bubble, {
  *  and the bubble that adds an agent wears the agent's icon with a plus. */
 const bubbleFaceHtml = (bubble) => {
   if (bubble.type === "add") return newIcon(ICON_AGENT);
+  const icon = bubble.icon ? agentIconHtml(bubble.icon, "empty") : "";
   const count = bubbleCountHtml(bubble);
-  if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
-  return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
+  if (bubble.pattern) return `${icon}<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
+  return `${icon}<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;
 };
 
 const bubbleClasses = (bubble) => {
@@ -796,15 +803,6 @@ function railRemoveButtonHtml(removalWho, removable) {
         aria-label="${esc(removeTitle)}">Done</button>`;
 }
 
-/** The TUI toggle, or nothing for an agent with no basement to show. */
-function railTuiButtonHtml(mode, hasTerminal) {
-  if (!hasTerminal) return "";
-  const showingTui = mode === "tui";
-  const tuiTitle = showingTui ? "Back to the conversation" : "Show the terminal";
-  return `<button type="button" class="rail-mode rail-tui${showingTui ? " on" : ""}"
-        aria-pressed="${showingTui}" title="${tuiTitle}">TUI</button>`;
-}
-
 /** The project a conversation belongs to, as the way to its page.
  *
  *  It rides the head of a project's conversation opened from a work item,
@@ -832,7 +830,6 @@ const HEAD_DEFAULTS = Object.freeze({
   isProjectAgent: false,
   projectBadge: null,
   removable: false,
-  hasTerminal: true,
   menuGroups: [],
   heading: null,
   pinned: true,
@@ -843,14 +840,13 @@ const HEAD_DEFAULTS = Object.freeze({
   place: null,
 });
 
-export function panelHeadHtml(who, mode, given = {}) {
+export function panelHeadHtml(who, _mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
   // The head's own markup is the conversation's (core/chatHeader.js); what the
   // rail adds to it are its controls, in the order they have always stood.
   // The bell stands beside the … as it does in a task's head (#575); the
   // agent's secrets are in the … (`conversationMenuGroup`).
   const controlsHtml = `
-    ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
     ${railProjectChipHtml(head.projectChip)}
     ${pinButtonHtml({ subject: PANEL_SUBJECT, pinned: head.pinned })}
@@ -860,6 +856,7 @@ export function panelHeadHtml(who, mode, given = {}) {
     ...head.place,
     name: who,
     heading: head.heading,
+    agentId: head.agentId,
     provider: head.provider,
     isProjectAgent: head.isProjectAgent,
     projectBadge: head.projectBadge,
@@ -1131,7 +1128,6 @@ function watchStateFor(agent) {
   return { watching: agentIsWatched(agent), watchers: agent.watchers || 0, pending: false };
 }
 
-const openingPanelMode = (agentId, railView) => agentId ? "chat" : railView.panelMode();
 const linkedGrantsAgent = context => context.agentView === "secrets" ? context.openAgentId : null;
 
 /**
@@ -1297,7 +1293,6 @@ function mountRailOnContext(host, context, swap) {
   restamp();
   namePageWorkspace();
   const panelOut = () => panelVisible;
-  let mode = openingPanelMode(grantsAgentId, railView);
   let disposed = false;
   // A rail stands until it is disposed, or until the machine it was mounted
   // over is retired under it: that retires the machine's chat repository
@@ -1351,6 +1346,10 @@ function mountRailOnContext(host, context, swap) {
   };
   const unwatchResetSupport = subscribeCache(resetSupportAddress, () => void readResetSupport());
   void readResetSupport();
+  const unwatchMethods = onDeviceMethodSupportChanged((deviceId) => {
+    if (deviceId === context.deviceId) paintSurfaceMenu();
+  });
+  void readDeviceMethodSupport(context.deviceId);
   let threadAgentId = null; // whose conversation the cache holds
   let loadingOlderItems = false; // a walk of older pages is in flight
   let openingVisit = { fillAsked: false }; // one stay in a conversation: whether it has read to fill a short timeline
@@ -1361,12 +1360,17 @@ function mountRailOnContext(host, context, swap) {
   const unreadMarkers = new Map();
   let unreadMarker = null;
   const chatLanding = createOpeningPosition((body) => reportAfterLanding(body), () => paintChat());
+  let cancelHistory;
+  let unreadPill;
+  let liveCursor = null;
   let previewVisit = 0;
   const leaveUnreadMarker = () => {
     previewVisit += 1;
+    cancelHistory?.();
     chatLanding.reset();
     unreadMarker?.leave();
     unreadFrom = null;
+    liveCursor = null;
   };
   let readReporter = createChatReadReporter();
   let paintedChat = null; // what the timeline in the panel was drawn from
@@ -1401,6 +1405,7 @@ function mountRailOnContext(host, context, swap) {
     if (!addressed) return null;
     return {
       ...addressed,
+      unreadAfter: unreadPageCursor(agentOf(selectedId)),
       surfaceSessionGeneration: surfaceSessionGeneration(agentOf(selectedId)?.surface_session_generation),
     };
   };
@@ -1647,12 +1652,13 @@ function mountRailOnContext(host, context, swap) {
     return watchState ? { ...agent, watched: watchState.watching } : agent;
   });
   const onDevice = followDeviceLevels(context.deviceId, () => paintLevelBell());
-  /** The conversation a level is picked for, on a device that keeps levels. */
-  const levelPlace = (agent) => (agent && entity.entityId && keepsAlerts(context.deviceId) ? {
+  /** The address shared by the Inbox pin and notification level. */
+  const agentPlace = (agent) => (agent && entity.entityId ? {
     deviceId: context.deviceId, entityId: entity.entityId, agentId: agent.id,
     workspaceId: context.kind === "project" ? null : entity.entityId,
     threadId: controllerForAgent(agent)?.identity.threadId,
   } : null);
+  const levelPlace = (agent) => keepsAlerts(context.deviceId) ? agentPlace(agent) : null;
   const atShownLevel = (agent) => {
     const level = shownLevel({ deviceId: context.deviceId, agentId: agent.id }, agent);
     return { ...agent, level, watched: level !== "muted" };
@@ -1765,16 +1771,15 @@ function mountRailOnContext(host, context, swap) {
 
   // ---- the agent that does not exist yet -------------------------------------
 
-  /** The agents this view offers, with the account's answer folded in: one
-   *  of them IS the account's default harness (`models.list`'s
-   *  `default_provider`), so the carrier question is never asked here. */
-  const creatable = () => {
-    const offered = creatableCatalog(catalog || {});
-    if (!resettingConversation) return offered;
-    const provider = resettingConversation.agent.provider;
-    if (offered.providers.some((entry) => entry.id === provider)) return offered;
-    const savedProvider = catalog?.providers?.find((entry) => entry.id === provider);
-    return { ...offered, providers: [...offered.providers, savedProvider || { id: provider, label: provider }] };
+  const creatable = () => creatableCatalog(catalog || {});
+
+  // Only a selected preference can name a native harness absent from this
+  // device. Show why that choice is unavailable until another is picked.
+  const pickerProviders = (chosen) => {
+    const offered = creatable();
+    const saved = catalogForProvider(offered, chosen);
+    if (saved.unavailableReason && !offered.providers.includes(saved)) return [...offered.providers, saved];
+    return offered.providers;
   };
 
   /** What the first send on this work item will create: whatever the human has
@@ -1828,25 +1833,23 @@ function mountRailOnContext(host, context, swap) {
 
   const seedNewAgentDefaults = () => {
     if (!catalog || provisionalController().choice().provider) return;
-    writeNewAgentChoice(clampStoredAgentChoice(catalog, newAgentDefaults(catalog)));
+    // A late catalog seeds the new-agent form, never an open conversation reset.
+    provisionalController().setProvisionalChoice(clampStoredAgentChoice(catalog, newAgentDefaults(catalog)));
   };
 
   /** That choice as `agent.add` params: empties omitted, so the harness's own
    *  default stands where nothing was said. */
   const newAgentParams = (choice = newAgentChoice()) => {
-    const provider = catalogForProvider(catalog || {}, choice.provider);
-    const model = creationModelId(provider, choice.model || choice.requestedModel);
-    const params = modelParams(provider.models || [], model, choice.effort, choice.provider);
+    const params = agentChoiceParams(catalog, choice);
     // Omitted when the reader typed nothing, so the bridge's own rule stands:
     // an unnamed agent is asked to name itself the first time it is written to.
     const name = newAgentName();
-    const work = newAgentWork();
     return {
       ...params,
       ...(name ? { name } : {}),
       // Omitted when the reader chose no role, so the device default stands
       // rather than being spelled out here.
-      ...(work.role ? { role: work.role } : {}),
+      ...(choice.role ? { role: choice.role } : {}),
       ...levelParam(context.deviceId, choice.level),
     };
   };
@@ -1859,11 +1862,21 @@ function mountRailOnContext(host, context, swap) {
     pendingWork = { ...pendingWork, [field]: String(value || "") };
   };
 
-  /** What the machine says its models are for, for the picker's preview. It
+  /** What the machine says its models are for, for creation and the preview. It
    *  rides the catalog (`models.list`), which this rail already reads, so the
    *  preview costs no call of its own — and a rail opening a cached
    *  conversation still asks the bridge for nothing but that. */
   const roleModelsOf = (offered) => (Array.isArray(offered?.role_models) ? offered.role_models : []);
+
+  const selectAgentRole = (role) => {
+    writeNewAgentWork("role", role);
+    const row = role && modelForRole(roleModelsOf(catalog), role);
+    const choice = row
+      ? creationChoice({ provider: row.provider || catalog.default_provider, model: row.model, effort: row.effort || "" })
+      : newAgentDefaults(catalog);
+    writeNewAgentChoice(clampStoredAgentChoice(catalog, choice));
+    paintChat();
+  };
 
   /** What the reader typed into the new-agent name field, if anything. Kept on
    *  the rail rather than in the choice, because it belongs to the one agent
@@ -2347,20 +2360,31 @@ function mountRailOnContext(host, context, swap) {
     return { ...bubble, ...alertsAtPlaces(places) };
   };
 
+  const stripIcon = (bubble, agents, owner) => {
+    if (bubble.type !== "agent" && bubble.type !== "project") return null;
+    const agent = bubble.type === "project" ? projectPin(owner.agents, owner.pinnedAgentId)
+      : agents.find(row => row.id === bubble.id);
+    return { deviceId: context.deviceId, projectId: entity.projectId || context.projectId,
+      projectBadge: standingProjectBadge(), agentId: agent?.id, provider: agent?.provider,
+      isProjectAgent: bubble.type === "project" || isProjectPin(agent) };
+  };
+
   const stripBubbles = () => {
     const below = belowTheLine();
+    const agents = withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents());
+    const owner = projectAgentEntry();
     const bubbles = railBubbles({
       // Below the line are the work item's agents, whichever side of the swap
       // this rail is standing on.
-      agents: withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents()),
+      agents,
       selectedId, selectedKind, kind: below.kind,
       chatCapable: below.chatCapable !== false && pageTakesNewAgent(),
       canAdd: anotherAgentOffered(below),
       pinnedAgentId: below.pinnedAgentId,
-      projectAgent: projectAgentEntry(),
+      projectAgent: owner,
       projectName,
     });
-    const opened = (bubble) => ({ ...bubble, expanded: panelVisible && Boolean(bubble.active) });
+    const opened = (bubble) => ({ ...bubble, icon: stripIcon(bubble, agents, owner), expanded: panelVisible && Boolean(bubble.active) });
     return bubbles.map(withAlerts).map(opened);
   };
 
@@ -2499,7 +2523,8 @@ function mountRailOnContext(host, context, swap) {
     dismissPopover({ recordDismissal: true });
   };
 
-  const shownPanelMode = () => (!agentInFocus() || !agentHasTerminal(agentInFocus()) ? "chat" : mode);
+  // Existing agents keep their carrier. Ignore any remembered terminal view.
+  const shownPanelMode = () => "chat";
 
   const rememberedConversationIsLoading = () =>
     selectedKind === "agent" && !!selectedId && !isProvisionalKey(selectedId) && !agentInFocus();
@@ -2686,13 +2711,6 @@ function mountRailOnContext(host, context, swap) {
       kind: entity.kind,
       pinnedAgentId: entity.pinnedAgentId,
     });
-    const hasTerminal = !!agent && agentHasTerminal(agent);
-    // Which face this agent can actually wear. `mode` is remembered per work
-    // item, so opening a terminal-less agent's bubble — or one whose digest
-    // stopped offering a terminal under an open panel — arrives holding "tui"
-    // for a screen that does not exist. The remembered choice is kept rather
-    // than rewritten, so the agent beside it that does have a terminal is still
-    // where the human left it.
     const shownMode = shownPanelMode();
     if (shownMode !== "chat" || addingAgent() || rememberedConversationIsLoading()) leaveUnreadMarker();
     // Structural changes replace the controls. Names and topics update inside
@@ -2705,7 +2723,7 @@ function mountRailOnContext(host, context, swap) {
     // A project agent opened from a workspace already has this link in a hosted bar.
     const chip = place.hosted && place.project ? null : projectChip();
     const headerPlace = { ...place, layout };
-    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, isProjectAgent, projectBadge, removable, hasTerminal, chipMark(chip), place]);
+    const wantedHead = JSON.stringify([agent ? agent.id : "", provider, isProjectAgent, projectBadge, removable, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);
     // The body is rebuilt only when what it is showing changed — which face of
     // the agent, and which agent. Same reason as the panel itself.
@@ -2716,7 +2734,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, isProjectAgent, projectBadge, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { agentId: agent?.id, provider, isProjectAgent, projectBadge, removable, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${offersComposer() ? composerRowHtml() : ""}`
@@ -2741,11 +2759,10 @@ function mountRailOnContext(host, context, swap) {
       // this one went away. Rewriting on every poll would eat a press that
       // landed mid-repaint.
       rebuildHead(panel, agent, panelHeadHtml(who, shownMode, {
-        provider,
+        agentId: agent?.id, provider,
         isProjectAgent,
         projectBadge,
         removable,
-        hasTerminal,
         menuGroups: surfaceMenuGroupsInFocus(),
         heading,
         pinned,
@@ -2816,7 +2833,7 @@ function mountRailOnContext(host, context, swap) {
     if (notice) return;
     const message = document.createElement("p");
     message.className = "sub rail-project-agents-update";
-    message.textContent = "Update this device to use project agents.";
+    message.textContent = "Update this device to use project workers.";
     panel.querySelector(".rail-head")?.after(message);
   };
 
@@ -2877,14 +2894,6 @@ function mountRailOnContext(host, context, swap) {
   const wireHead = (panel) => {
     syncHostedHead();
     syncDeviceLabel();
-    const tuiToggle = panel.querySelector(".rail-tui");
-    if (tuiToggle) {
-      tuiToggle.onclick = () => {
-        mode = mode === "tui" ? "chat" : "tui";
-        railView.setPanelMode(mode);
-        paintPanel();
-      };
-    }
     const remove = panel.querySelector(".rail-remove");
     if (remove) remove.onclick = () => removeAgent(remove);
     const chip = panel.querySelector(".rail-project-chip");
@@ -3302,17 +3311,16 @@ function mountRailOnContext(host, context, swap) {
   /// a poll that replaced these buttons would swallow the press landing on one.
   const paintNewAgent = (body) => {
     const chosen = newAgentChoice().provider;
-    const providers = creatable().providers;
+    const providers = pickerProviders(chosen);
     const notice = workerCreationNotice();
     // The notice is part of what was offered: a form opened by its link paints
     // before the roster says the project already has its coordinator.
-    const offered = JSON.stringify([providers.map(({ id, label }) => [id, label]), Boolean(notice)]);
+    const offered = JSON.stringify([harnessPickerKey(providers), Boolean(notice), newAgentWork().role]);
     if (body.dataset.newAgent === chosen && body.dataset.newAgentProviders === offered) return;
-    const choices = harnessChoicesHtml(providers, chosen);
     body.innerHTML = `<div class="rail-newagent">
       <p>Start a new conversation</p>
       ${notice}
-      <div class="rail-harness-picker" role="group" aria-label="Agent harness">${choices}</div>
+      ${harnessPickerHtml(providers, chosen)}
       <div class="rail-newagent-name">
         <label for="${NEW_AGENT_NAME_ID}">Agent name <em>optional</em></label>
         <input type="text" data-new-agent-name ${fieldTraits("line")}
@@ -3356,10 +3364,7 @@ function mountRailOnContext(host, context, swap) {
       const direction = AGENT_CAPABILITIES.find((entry) => entry.id === chosen.capability);
       previewHost.textContent = `Starts ${chosen.model} — ${direction?.direction || chosen.capability}`;
     };
-    body.querySelector("[data-new-agent-role]").onchange = (event) => {
-      writeNewAgentWork("role", event.target.value);
-      preview();
-    };
+    body.querySelector("[data-new-agent-role]").onchange = (event) => selectAgentRole(event.target.value);
     mountLevelField(body, (level) => writeNewAgentWork("level", level));
     preview();
     wireHarnessChooser(body);
@@ -3368,7 +3373,7 @@ function mountRailOnContext(host, context, swap) {
   const wireHarnessChooser = (body) => {
     body.querySelector(".rail-harness-picker").onclick = (event) => {
       const card = event.target.closest(".rail-harness-choice");
-      if (!card) return;
+      if (!card || card.disabled) return;
       if (card.dataset.provider === newAgentChoice().provider) {
         card.focus();
         return;
@@ -3376,6 +3381,7 @@ function mountRailOnContext(host, context, swap) {
       // A model belongs to its harness, so moving the highlight drops one
       // chosen under the harness beside it and brings the pressed harness's
       // own saved model and effort instead.
+      if (!resettingConversation) writeNewAgentWork("role", "");
       writeNewAgentChoice(clampStoredAgentChoice(catalog, newAgentDefaultsFor(card.dataset.provider)));
       paintChat();
       body.querySelector(".rail-harness-choice.chosen")?.focus();
@@ -3432,14 +3438,41 @@ function mountRailOnContext(host, context, swap) {
   // covers the cursor, whether the opening still holds or the reader took over.
   const unreadLineFor = (thread, readThrough = 0) => {
     if (openingNeedsHistory(thread)) return null;
-    const agent = agentInFocus();
-    return unreadMarker?.update({
-      cursor: agentReadCursor(agent) ?? undefined,
-      unreadCount: agent?.unread_count || 0,
-      items: threadItems(thread),
-      readThrough,
-    }) ?? null;
+    const items = threadItems(thread);
+    return unreadMarker?.update({ ...replyBoundary(agentInFocus(), items), items, readThrough },
+      { restartAfterRead: !chatLanding.holding() }) ?? null;
   };
+
+  // Push bodies can precede the roster count. Only rows added since
+  // this visit's first paint are evidence of a new reply in that case.
+  function replyBoundary(agent, items) {
+    if (liveCursor === null) liveCursor = newestRowSequence(items) ?? null;
+    const read = agentUnreadCursor(agent);
+    if (agent?.unread_count) return { cursor: read, unreadCount: agent.unread_count };
+    if (read === null && !agent?.watched) return { cursor: null, unreadCount: 0 };
+    const cursor = Math.max(read ?? 0, liveCursor);
+    const arrived = items.some(item => isAgentMessage(item) && item.data.sequence > cursor);
+    return { cursor, unreadCount: Number(arrived) };
+  }
+
+  function syncUnreadPill(body) {
+    if (unreadPill?.scroller !== body) {
+      unreadPill?.dispose();
+      unreadPill = mountChatUnreadPill(body, {
+        content: () => body.querySelector(".review-thread"),
+        count: () => agentInFocus()?.unread_count || pendingReplyCount(),
+        jump: line => chatLanding.jumpToUnread(line),
+      });
+    }
+    unreadPill.sync();
+  }
+
+  function pendingReplyCount() {
+    if (unreadFrom === null) return 0;
+    const cursor = agentUnreadCursor(agentInFocus()) ?? 0;
+    return paintedThreadItems.filter(item => isAgentMessage(item)
+      && item.data.sequence >= unreadFrom && item.data.sequence > cursor).length;
+  }
 
   /// What the daemon last said each run over this window totals: the digests
   /// the timeline on screen was drawn with.
@@ -3479,7 +3512,7 @@ function mountRailOnContext(host, context, swap) {
     deviceId: context.deviceId ?? null,
     projectId: entity.projectId || context.projectId,
     // What this project is called, for the one row that names Build's own
-    // agent for it: "Build Bot" rather than four characters of an id (#40).
+    // agent for it: "Build Builder" rather than four characters of an id (#40).
     projectName: projectName || knownProjectName(context),
     projectBadge: standingProjectBadge(),
   });
@@ -3493,12 +3526,13 @@ function mountRailOnContext(host, context, swap) {
     return agentLabelsOf(assignableAgents(feedView, deviceKey(place.deviceId, place.projectId)));
   };
 
-  /** Current cached models for message attribution. The fingerprint below
-   *  includes only their rendered badges, independent of roster activity. */
+  /** Current cached names and models for message attribution. */
   const conversationAgentModels = () => {
     const place = conversationPlace();
     return agentModelsFromFeed(feedView, deviceKey(place.deviceId, place.projectId));
   };
+
+  const speakerName = (agent) => agent?.name || isProjectPin(agent) ? headWho(agent) : providerShortName(agent?.provider);
 
   const agentLabelsSignature = () =>
     Object.entries(conversationAgentLabels())
@@ -3517,7 +3551,7 @@ function mountRailOnContext(host, context, swap) {
       openRunKeys: openRuns,
       fetchedRunKeys: conversationRuns().readyStarts(),
       selectedAgentId: selectedId,
-      agentLabel,
+      agentLabel: JSON.stringify([agentLabel, speakerName(agentOf(selectedId))]),
       unreadFrom,
       detail: conversationDetail(),
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}:${projectBadgeSignature(standingProjectBadge())}`,
@@ -3533,18 +3567,19 @@ function mountRailOnContext(host, context, swap) {
   /// — is about the agent rather than about what it said, so a skipped timeline
   /// never skips those.
   const prepareChatLanding = (body, thread) => {
-    // Until a page covers the read cursor the opening lands at the end with
-    // no line, and moves to the line when coverage arrives unless the reader
-    // has taken over (#1211).
-    const waitingForHistory = openingNeedsHistory(thread);
-    // Recompute on the paint that completes coverage too.
+    // A previously saved tail may predate forward paging. Until history
+    // reaches the real boundary, keep its first cached row in view.
     if (chatLanding.active()) unreadMarker?.leave();
     unreadFrom = unreadLineFor(thread);
-    return chatLanding.prepare(body, {
+    const missing = chatLanding.active() && !!agentInFocus()?.unread_count && unreadFrom === null;
+    const waitingForHistory = openingNeedsHistory(thread) || missing;
+    const landing = chatLanding.prepare(body, {
       hasItems: threadItems(thread).length > 0,
       target: unreadFrom,
       waitingForHistory,
+      followUnread: true,
     });
+    return { ...landing, fallbackToStart: waitingForHistory };
   };
 
   const newestRowSequence = (items) => items.at(-1)?.data?.sequence;
@@ -3594,7 +3629,7 @@ function mountRailOnContext(host, context, swap) {
       canDismissFailed: controller.canDismissFailed(),
       canReply: controller.canReply(),
       unreadFrom,
-      speakers: { agent: { name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
+      speakers: { agent: { agentId: selectedId, name: speakerName(agentOf(selectedId)), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
       place: { ...conversationPlace(), agentId: selectedId, entityId: controller.identity.entityId },
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),
@@ -3632,7 +3667,11 @@ function mountRailOnContext(host, context, swap) {
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
       messageArrival.keep(body);
-      outgoingSends.land(controller, (operationId) => operationRowElement(body, built, operationId));
+      outgoingSends.land(controller, (operationId) => {
+        const row = operationRowElement(body, built, operationId);
+        if (row) chatLanding.toEnd();
+        return row;
+      });
     });
     paintedPreview = { digests: built.previewDigests, newest };
     loadPaintedPreview(runs);
@@ -3640,7 +3679,7 @@ function mountRailOnContext(host, context, swap) {
 
   const chatIsVisible = () => standing() && hostShown() && panelVisible && !document.hidden && shownPanelMode() === "chat";
   const unregisterSyncThread = registerSyncThread(
-    () => ({ ...controllerInFocus().identity, deviceId: context.deviceId }),
+    () => ({ ...controllerInFocus().identity, deviceId: context.deviceId, unreadAfter: unreadPageCursor(agentInFocus()) }),
     () => selectedKind === "agent" && !resettingConversation && !conversationIsUnselected()
       && !grantsAreShown() && chatIsVisible() && syncPaneShown(host),
     () => conversationOpening,
@@ -3693,7 +3732,10 @@ function mountRailOnContext(host, context, swap) {
     wireReaderMotion(body);
     body.onscroll = () => {
       if (!panelVisible) return;
-      if (body.scrollTop <= OLDER_ITEMS_TRIGGER_PX) showEarlierEntries();
+      cancelHistory?.();
+      if (body.scrollTop <= OLDER_ITEMS_TRIGGER_PX && !(chatLanding.active() && agentInFocus()?.unread_count)) {
+        cancelHistory = whenReaderSettles(body, showEarlierEntries);
+      }
       scheduleUserMessageTickSync(body);
       reportAfterLanding(body);
     };
@@ -3701,6 +3743,7 @@ function mountRailOnContext(host, context, swap) {
     openEnvironmentSecretIntent();
     syncSurfaces();
     syncUserMessageTicks(body);
+    syncUnreadPill(body);
     reportAfterLanding(body);
     loadOpeningHistory();
     loadUserMarks();
@@ -3741,7 +3784,9 @@ function mountRailOnContext(host, context, swap) {
   // These questions use the held record, never transport/connection state.
   const openingNeedsOlderPage = () => {
     const agent = agentInFocus();
-    const cursor = agentReadCursor(agent);
+    const cursor = agentUnreadCursor(agent);
+    const covered = threadCache.readWindow()?.forwardFrom;
+    if (Number.isFinite(covered) && cursor >= covered) return false;
     return !!agent?.unread_count && Number.isFinite(cursor) && threadCache.hasOlderItems()
       && threadCache.windowFloorSequence() > cursor + 1;
   };
@@ -3870,11 +3915,18 @@ function mountRailOnContext(host, context, swap) {
     replyComposer?.sync(composerController.readDraft().reply);
   };
 
+  const newAgentRefusal = () => agentInFocus() ? "" : catalogForProvider(creatable(), newAgentChoice().provider).unavailableReason;
+
+  const syncComposerBlock = () => {
+    const reason = newAgentRefusal();
+    composerControl.setBlocked(reason || composerController?.choice().pending, reason ? "" : "Applying model…");
+  };
+
   const syncComposer = () => {
     syncComposerDraft();
     if (composerControl) {
       composerControl.setCanInterrupt(agentCanInterrupt(agentInFocus()));
-      composerControl.setBlocked(composerController?.choice().pending, "Applying model…");
+      syncComposerBlock();
       composerControl.setSecretAttachable(canAttachSecret(composerController));
     }
     syncChatStartError();
@@ -3951,6 +4003,7 @@ function mountRailOnContext(host, context, swap) {
   const chooseModel = async (next) => {
     const agent = settledAgentInFocus();
     if (!agent) {
+      if (!resettingConversation) writeNewAgentWork("role", "");
       writeNewAgentChoice(next);
       return;
     }
@@ -3970,8 +4023,7 @@ function mountRailOnContext(host, context, swap) {
     if (message.from_build) return "Build";
     const sender = message.from_agent;
     if (sender) return conversationAgentLabels()[sender.id] || sender.name || "Agent";
-    const agent = agentOf(selectedId);
-    return message.role === "user" ? "You" : agent?.name || providerShortName(agent?.provider);
+    return message.role === "user" ? "You" : speakerName(agentOf(selectedId));
   }
 
   function pressedReply(target) {
@@ -4277,8 +4329,24 @@ function mountRailOnContext(host, context, swap) {
   /** The conversation's own verbs, in the order they are reached for: what the
    *  agent may use, and starting over. */
   const conversationMenuGroup = () => {
-    const options = [secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
+    const options = [renameAgentMenuOption(), secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
     return options.length ? { id: "conversation", label: "Conversation", options } : null;
+  };
+
+  const renameAgentMenuOption = () => settledAgentInFocus() && entity.entityId && canRenameAgent(context.deviceId) && ({
+    id: RENAME_OPTION, label: "Edit agent", description: "",
+  });
+
+  const editAgentInFocus = () => {
+    const agent = settledAgentInFocus();
+    if (!agent || !entity.entityId) return;
+    openAgentEditor({ ...rosterOwner(), agentId: agent.id, name: headWho(agent), provider: agent.provider,
+      projectId: entity.projectId || context.projectId, projectBadge: standingProjectBadge(),
+      project: projectName, isProjectAgent: isProjectPin(agent) }, {
+      capture: records.rowWrite,
+      call: (method, params) => chatRepository.currentCall()(method, params),
+      restoreFocus: () => host.querySelector(`${SURFACE_MENU_SELECTOR} .caret`),
+    });
   };
 
   const secretsMenuOption = () => grantsCanOpen() && ({
@@ -4292,6 +4360,7 @@ function mountRailOnContext(host, context, swap) {
 
   /** The menu's fixed verbs, by the id their row carries. */
   const conversationVerbs = {
+    [RENAME_OPTION]: editAgentInFocus,
     [SECRETS_OPTION]: () => openGrants(),
     [CLEAR_OPTION]: () => void beginConversationReset(),
   };
@@ -4310,9 +4379,9 @@ function mountRailOnContext(host, context, swap) {
     if (!confirmed || !standing() || selectedId !== agent.id) return;
     const threadId = identity.threadId || await cachedConversationThreadId(bindConversationCache().address());
     resettingConversation = { agent, identity, threadId, detail: conversationDetail(),
-      maxContextTokens: agent.max_context_tokens ?? null, choice: {
+      maxContextTokens: agent.max_context_tokens ?? null, choice: creationChoice({
         provider: agent.provider, model: controller.choice().requestedModel || "", effort: controller.choice().effort || "",
-      } };
+      }) };
     selectKind("add");
     paintPanel();
   };
@@ -4329,7 +4398,7 @@ function mountRailOnContext(host, context, swap) {
 
   const completeConversationReset = async (button) => {
     const reset = resettingConversation;
-    if (!reset || button.disabled) return;
+    if (!reset || button.disabled || newAgentRefusal()) return;
     button.disabled = true;
     try {
       const answer = await chatRepository.clearConversation(reset.identity, reset.threadId,
@@ -4350,10 +4419,12 @@ function mountRailOnContext(host, context, swap) {
   const paintResetChooser = (body) => {
     const reset = resettingConversation;
     const chosen = newAgentChoice().provider;
-    if (body.dataset.resetProvider === chosen) return;
+    const providers = pickerProviders(chosen);
+    const offer = JSON.stringify([chosen, harnessPickerKey(providers)]);
+    if (body.dataset.resetProvider === offer) return;
     body.innerHTML = `<div class="rail-newagent rail-reset-choice">
       <p>Choose the fresh conversation</p>
-      <div class="rail-harness-picker" role="group" aria-label="Agent harness">${harnessChoicesHtml(creatable().providers, chosen)}</div>
+      ${harnessPickerHtml(providers, chosen)}
       <label>Detail <select data-clear-detail aria-label="Fresh conversation detail">
         ${freshDetailOptions.map(({ value, label, detail }) => {
           const selected = detail.activity === reset.detail.activity && detail.otherAgents === reset.detail.otherAgents;
@@ -4367,7 +4438,8 @@ function mountRailOnContext(host, context, swap) {
       <div class="row"><button class="btn" data-clear-cancel>Cancel</button>
         <button class="btn primary danger" data-clear-start>Clear and start fresh</button></div>
     </div>`;
-    body.dataset.resetProvider = chosen;
+    body.dataset.resetProvider = offer;
+    body.querySelector("[data-clear-start]").disabled = Boolean(newAgentRefusal());
     body.querySelector("[data-clear-detail]").onchange = (event) => {
       reset.detail = freshDetailOptions[event.target.selectedIndex].detail;
     };
@@ -4521,7 +4593,15 @@ function mountRailOnContext(host, context, swap) {
     levelBell.update(levelInFocus(), watchInFocus());
   };
 
+  const paintInboxPin = () => {
+    const region = standing() && host.querySelector(HEAD_MENUS_SELECTOR);
+    if (!region) return;
+    const agent = settledAgentInFocus();
+    syncInboxPinButton(region, agentPlace(agent), agent);
+  };
+
   const paintHeadMenus = () => {
+    paintInboxPin();
     paintLevelBell();
     paintSurfaceMenu();
   };
@@ -4732,7 +4812,7 @@ function mountRailOnContext(host, context, swap) {
   const projectWorkerCreationParams = (workerCreation) => {
     if (!workerCreation) return {};
     if (!bridgeCapabilities(context.deviceId).agents?.projectWorkers) {
-      throw new Error("Update this device to use project agents.");
+      throw new Error("Update this device to use project workers.");
     }
     return { project_role: "worker" };
   };
@@ -4752,7 +4832,7 @@ function mountRailOnContext(host, context, swap) {
     const provisionalMessageKey = provisionalKey("message");
     const selectedBeforeCreate = selectedId;
     const kindBeforeCreate = selectedKind;
-    const choice = submission.creationChoice;
+    const choice = creationChoice(submission.creationChoice);
     const provisionalAgent = {
       id: provisionalAgentId,
       ordinal: visibleAgents().length + 1,
@@ -4978,14 +5058,16 @@ function mountRailOnContext(host, context, swap) {
     const sent = captureOutgoingMessage(host.querySelector("#rail-composer .composer"));
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
+      const refusal = newAgentRefusal();
+      if (refusal) throw new Error(refusal);
       assertNewAgentName();
       const submission = controller.captureProvisionalSubmission(
         message,
-        { ...newAgentChoice(), level: newAgentWork().level, projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
+        { ...newAgentChoice(), ...newAgentWork(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
         { ...sharing(), standalone },
       );
       outgoingSends.hold(submission.operationId, controller, sent);
-      writeNewAgentWork("level", STARTING_LEVEL); // the next agent starts there again
+      pendingWork = { role: "", level: STARTING_LEVEL };
       void postProvisional(controller, submission);
       return undefined;
     }
@@ -5296,6 +5378,7 @@ function mountRailOnContext(host, context, swap) {
     if (!firstPaintDone) return;
     paint();
   };
+  const stopFollowingPins = followInboxPin(context.deviceId, paintInboxPin);
   const stopFollowingLevels = onLevelPicked((place) => {
     if (place.deviceId !== context.deviceId || place.agentId !== selectedId || !firstPaintDone) return;
     repaintStrip();
@@ -5414,6 +5497,8 @@ function mountRailOnContext(host, context, swap) {
     awaitedAgent.stop();
     bubbleTooltip.dispose();
     unregisterSyncThread();
+    unreadPill?.dispose();
+    cancelHistory?.();
     chatLanding.dispose();
     messageArrival.clear();
     activityRuns?.dispose();
@@ -5432,6 +5517,7 @@ function mountRailOnContext(host, context, swap) {
     unsubscribeFeed();
     stopFollowingAlerts();
     stopAnswerJumps();
+    stopFollowingPins();
     stopFollowingLevels();
     unsubscribeReferenceIndex();
     stopFollowingDevices();
@@ -5456,7 +5542,6 @@ function mountRailOnContext(host, context, swap) {
     swap = nextSwap;
     Object.assign(context, { projectAgent: null, alongside: null, fromWorkspace: null }, next);
     grantsAgentId = linkedGrantsAgent(next);
-    if (grantsAgentId) mode = "chat";
     ({ projectAgent, standing: onProjectAgentRail } = projectAgentState(context));
     fromWorkspace = context.fromWorkspace;
     restamp();
@@ -5479,7 +5564,6 @@ function mountRailOnContext(host, context, swap) {
       closePanel();
       return;
     }
-    if (grantsAgentId) mode = "chat";
     if (selected) showPanel();
     if (hadGrants || grantsAgentId) paint();
     else if (panelOut() && host.querySelector("#rail-panel")) syncChatSecretGrants();
@@ -5545,6 +5629,7 @@ function mountRailOnContext(host, context, swap) {
       window.removeEventListener("hashchange", dismissOnNavigation);
       window.removeEventListener("resize", cancelPanelMotion);
       unwatchResetSupport();
+      unwatchMethods();
       chatOwnership.dispose();
       if (ownsChatRepository) chatRepository.dispose();
       host.classList.remove(POPOVER_CLASS, COLLAPSED_CLASS, "rail-unpinned");

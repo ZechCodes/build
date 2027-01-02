@@ -11,6 +11,7 @@ export const INPUT_SOURCES = {
   "commentPop.js": "comment popover",
   "core/agentMenuView.js": "toolbar agents",
   "core/agentRail.js": "new conversation",
+  "core/editAgent.js": "Edit agent name (covered by editAgentLayout)",
   "core/agentRolesPanel.js": "device settings",
   "core/alertCard.js": "alert answer (covered by alertPanelLayout browser test)",
   "core/captureDecision.js": "task controls",
@@ -18,6 +19,7 @@ export const INPUT_SOURCES = {
   "core/compose.js": "compose",
   "core/composeView.js": "compose",
   "core/composer.js": "new conversation / task comment",
+  "core/createProjectForm.js": "createProject.test.js / project name and environment",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceFolders.js": "new environment / workspace advanced folders",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
@@ -26,6 +28,7 @@ export const INPUT_SOURCES = {
   "core/dynamicModelPicker.js": "dynamic model picker",
   "core/fileEditor.js": "file editor",
   "core/globalSearchView.js": "global search",
+  "core/iconEmoji.js": "emoji search",
   "core/filesUploadActions.js": "New folder",
   "core/filterMenuControl.js": "filter menu / task composer",
   "core/inbox.js": "reroute",
@@ -84,18 +87,21 @@ export const INPUT_TOGGLE_SOURCES = {
   "core/markdownBlocks.js": "markdown task checkboxes",
   "core/taskReviewMerge.js": "optional external Push checkbox",
   "core/watchSetting.js": "watch tasks checkbox",
-  "core/workspaceLifecycleSetting.js": "prune build output checkbox",
+  "core/workspaceLifecycleSetting.js": "automatic suspension and build output pruning checkboxes",
   "core/workspaceReviewForm.js": "excluded Git directory checkboxes",
+  "core/workspaceSuspension.js": "per-workspace automatic suspension checkbox",
   "sheets/browser.js": "Show hidden checkbox",
   "sheets/sourceSyncControls.js": "sync base checkbox",
   "views/appSettings/voice.js": "experimental voice and cross-device context checkboxes",
   "views/appSettings/voiceDebug.js": "private voice logs checkbox",
 };
 export const INPUT_RANGE_SOURCES = {
+  "core/iconUpload.js": "icon crop zoom slider",
   "core/menuSlider.js": "native range slider; task #366 owns its styling",
   "core/videoPlayer.js": "video seek and volume sliders (covered by videoPlayer)",
 };
 export const INPUT_FILE_SOURCES = {
+  "core/iconUpload.js": "hidden project and agent icon file picker",
   "core/filesUploadActions.js": "hidden directory upload picker",
   "core/composer.js": "hidden attachment picker",
   "core/taskComposer.js": "hidden task attachment picker",
@@ -136,6 +142,7 @@ export const INPUT_SURFACES = [
   { name: "device label", selectors: ["#device-label"] },
   { name: "filter menu", selectors: [".fmenu-search"] },
   { name: "workspace refs", selectors: [".workspace-refsearch"] },
+  { name: "emoji search", selectors: [".icon-emoji-search input[type=search]"] },
   { name: "global search", selectors: [".global-search-input"] },
   { name: "toolbar agents", selectors: ['.tb-filter[aria-label^="Search agents and workspaces in "]'] },
   { name: "reroute", selectors: ["[data-reroute-branch]"] },
@@ -158,7 +165,7 @@ const modules = {
   feed: "src/core/taskFeed.js", inbox: "src/core/inbox.js", taskComposer: "src/core/taskComposer.js",
   taskBodyEditor: "src/core/taskBodyEditor.js",
   task: "src/core/trackerTaskRender.js", assignee: "src/core/trackerAssigneePicker.js", pop: "src/commentPop.js",
-  fileUploads: "src/core/filesUploadActions.js",
+  fileUploads: "src/core/filesUploadActions.js", emoji: "src/core/iconEmoji.js",
   changes: "src/core/changesComposer.js", editor: "src/core/fileEditor.js", reviewFeedback: "src/core/taskReviewFeedback.js", reviewConfirm: "src/core/taskReviewVerdictConfirm.js",
   sourceDrafts: "src/core/projectChangesDrafts.js", uiStore: "src/core/localUiStore.js", directoryScope: "src/core/directoryScope.js",
   thread: "src/core/thread.js",
@@ -236,6 +243,7 @@ async function seedInputSurface({ name, theme }) {
       await m.cache.writeCached(address, refs);
       dispose(m.refs.mountWorkspaceRefPicker(root, { scope: { entity_id: "input-refs" }, callRpc, cacheScope: { deviceId: device.id, address: () => address } }));
     },
+    "emoji search": () => dispose(m.emoji.mountIconEmoji(root, { changed() {}, failed(error) { throw error; } })),
     "global search": async () => {
       m.app.App.route = { name: "project", projectId: project.id, deviceId: device.id };
       await m.feed.startFeed();

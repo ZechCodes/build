@@ -1,3 +1,4 @@
+import { automaticTunnelNotice } from "./deviceTransportSelection.js";
 import { isTailscaleHostname } from "./httpEndpoint.js";
 
 export const connectionProblems = new Map([
@@ -30,7 +31,11 @@ function describeFailure(origin, reason, name) {
 
 // The selection only carries a canonical origin after validating the listing
 // and the saved choice. A failed Automatic candidate is never a pin.
-export function pinnedHttpsProblem({ selectedOption, selection, needsConsent }, reason, name = "this device") {
+export function pinnedHttpsProblem({ selectedOption, selection, needsConsent, options = [] }, reason, name = "this device") {
   if (!selectedOption || needsConsent || selection.kind !== "http" || !reason?.startsWith("http-")) return null;
-  return describeFailure(selection.origin, reason, name);
+  const problem = describeFailure(selection.origin, reason, name);
+  if (options.some(option => option.source === "hosted" && option.state === "ready")) {
+    problem.message += " " + automaticTunnelNotice;
+  }
+  return problem;
 }

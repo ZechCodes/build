@@ -1,6 +1,6 @@
 import { confirmAction } from "./confirm.js";
 import { esc } from "./text.js";
-import { humanBytes } from "./workspaceLifecycle.js";
+import { diskSpaceText, humanBytes } from "./workspaceLifecycle.js";
 import { workspaceSuspending } from "./workspaceModel.js";
 
 export function suspensionButtonHtml(workspace, support, pending) {
@@ -12,10 +12,23 @@ export function suspensionButtonHtml(workspace, support, pending) {
   return `<button class="btn mini" type="button" data-workspace-suspension${unavailable ? " disabled" : ""}>${esc(pending || label)}</button>`;
 }
 
+export function autoSuspendWorkspaceHtml(workspace, supported, pending) {
+  if (!supported || typeof workspace.auto_suspend !== "boolean") return "";
+  const canChange = workspace.status === "ready" || workspace.status === "suspended";
+  return `<label style="display:flex;gap:8px;align-items:center;margin-top:8px">
+    <input type="checkbox" style="width:auto;margin:0" data-workspace-auto-suspend${workspace.auto_suspend ? " checked" : ""}${pending || !canChange ? " disabled" : ""} />
+    <span>Suspend automatically when quiet</span>
+  </label>`;
+}
+
+export function setWorkspaceAutoSuspension(call, workspace, enabled) {
+  return call("workspace.set_auto_suspend", { workspace_id: workspace.workspaceId || workspace.id, enabled });
+}
+
 export function suspensionSpaceHtml(workspace) {
   if (workspace.status !== "suspended" || !workspace.suspensionSize) return "";
-  const { freed_bytes: freed, retained_bytes: retained } = workspace.suspensionSize;
-  return `<div class="inbox-facts workspace-suspension-space">${humanBytes(freed)} freed · ${humanBytes(retained)} kept</div>`;
+  const { freed_bytes: freed, retained_bytes: retained, upper_limit: upperLimit } = workspace.suspensionSize;
+  return `<div class="inbox-facts workspace-suspension-space">${diskSpaceText(freed, upperLimit !== false)} freed · ${humanBytes(retained)} kept</div>`;
 }
 
 export function suspensionErrorHtml(error) {
@@ -36,9 +49,12 @@ export async function changeWorkspaceSuspension(call, workspace, showProgress, s
   }
   showProgress("Checking…");
   const preview = await call("workspace.suspend", { ...params, preview: true });
+  const freed = preview.upper_limit === undefined && !preview.freed_bytes
+    ? Math.max(0, preview.before_bytes - preview.retained_bytes)
+    : preview.freed_bytes;
   const confirmed = await confirmAction({
     title: "Suspend workspace",
-    intro: `${workspace.name ? `“${workspace.name}”` : "This workspace"} uses ${humanBytes(preview.before_bytes)} on disk. Build will keep ${humanBytes(preview.retained_bytes)}.`,
+    intro: `${workspace.name ? `“${workspace.name}”` : "This workspace"} can free ${diskSpaceText(freed, preview.upper_limit !== false)}. Build will keep ${humanBytes(preview.retained_bytes)}.`,
     actions: [
       "Stop this workspace’s agents and terminals.",
       "Remove recoverable checkouts and build output. Keep local files, settings and conversations.",

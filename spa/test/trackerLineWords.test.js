@@ -87,9 +87,9 @@ describe("who did it", () => {
   // The reported defect. A project agent is not an agent of any workspace, so
   // the feed has no label for it and it fell through to four characters of id.
   it("names the project's own agent after the project", () => {
-    expect(actorName("project-01M2SCB", { projectName: "Build" })).toBe("Build Bot");
-    expect(actorName({ kind: "project_agent" }, { projectName: "Build" })).toBe("Build Bot");
-    expect(actorName("project-01M2SCB", { projectName: "wire-facade" })).toBe("wire-facade Bot");
+    expect(actorName("project-01M2SCB", { projectName: "Build" })).toBe("Build Builder");
+    expect(actorName({ kind: "project_agent" }, { projectName: "Build" })).toBe("Build Builder");
+    expect(actorName("project-01M2SCB", { projectName: "wire-facade" })).toBe("wire-facade Builder");
   });
 
   // What the bridge records on its own (#135) is Build's doing, not the user's.
@@ -98,8 +98,8 @@ describe("who did it", () => {
   });
 
   it("falls back to a name rather than an id when the project has none", () => {
-    expect(actorName("project-01M2SCB")).toBe("Project agent");
-    expect(actorName("project-01M2SCB", { projectName: "" })).toBe("Project agent");
+    expect(actorName("project-01M2SCB")).toBe("Project Builder");
+    expect(actorName("project-01M2SCB", { projectName: "" })).toBe("Project Builder");
   });
 
   it("says You for the reader", () => {
@@ -130,4 +130,18 @@ it("uses a captured coordinator name for an assignment that carries only the rol
     "project-worker": { project_role: "worker", name: "Dev" },
     "project-pin": { project_role: "coordinator", name: "Scout" },
   } })).toBe("Scout");
+});
+
+it("uses the current roster for assigned and commenting agents while retaining missing actors", () => {
+  const reading = {
+    agentLabels: { "agent-1": "Editor · Agent 2", "project-worker": "Scout" },
+    identities: {
+      "agent-1": { workspace_name: "Editor", name: "Old" },
+      "project-worker": { name: "Old", project_role: "worker" },
+      "agent-gone": { name: "Archived", available: false },
+    },
+  };
+  expect(actorName({ kind: "agent", agent_id: "agent-1" }, reading)).toBe("Editor · Agent 2");
+  expect(actorName({ kind: "agent", agent_id: "project-worker", identity: { name: "Old" } }, reading)).toBe("Scout");
+  expect(actorName("agent-gone", reading)).toBe("Archived");
 });

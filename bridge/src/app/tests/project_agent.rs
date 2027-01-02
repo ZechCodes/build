@@ -617,7 +617,7 @@ fn a_project_agents_cold_prompt_is_its_own_and_not_a_coding_agents() {
     );
     let prompt = state.cold_prompt_with_catch_up(&owner, &agent_id, &cold);
     assert!(
-        prompt.contains(&format!("agent for the project {name}")),
+        prompt.contains(&format!("Project Builder for {name}")),
         "{prompt}"
     );
     assert!(prompt.contains("list_workspaces"), "{prompt}");
@@ -636,7 +636,7 @@ fn a_project_agents_cold_prompt_is_its_own_and_not_a_coding_agents() {
     let coding = state.cold_prompt_with_catch_up(&workspace_owner, &coding_agent, &cold);
     assert!(coding.contains("Build conversation protocol"), "{coding}");
     assert!(
-        !coding.contains("agent for the project"),
+        !coding.contains("You are the Project Builder"),
         "the project agent's own prompt is not a coding agent's: {coding}"
     );
 }
@@ -2115,7 +2115,7 @@ fn a_message_from_an_agent_names_the_conversation_it_came_from() {
         inbound["data"]["from_agent"],
         json!({
             "id": handed.agent_id,
-            "name": format!("{name} Bot"),
+            "name": format!("{name} Builder"),
             "owner": { "kind": "project", "id": project_id, "name": name },
             "topic": "Staffing the rail",
         }),

@@ -168,8 +168,6 @@ checks which account is listening.
 | Any other program under the bridge's account, including coding agents | Can use, block or pose as the model. | **Still can.** |
 | An administrator | Can. | **Still can.** |
 
-The first three rows also depend on the service's private network. systemd can skip that without
-failing, so the [guide's service](../../docs/voice-agent.md#keep-other-accounts-out) won't start the
-model without one. It was tried with a stand-in server, **not the real model**.
-Checking it with the real model must include a reboot, which is **untested**: the service can't set up
-the NVIDIA devices itself, so the model may not find the GPU.
+The voice kit in the [setup guide](../../docs/how-to/voice-agent.md) uses a private socket by default. The
+parts that hear and speak run in a sandbox without a network. The chat server is started separately, and
+other accounts can reach it if it listens on a port instead of a private socket.

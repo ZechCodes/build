@@ -11,9 +11,9 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 const widths = [320, 390, 760, 768, 1024, 1440, 1920, 2560];
 const viewport = width => ({ width, height: width === 1920 ? 1080 : width <= 760 ? 844 : 900 });
 
-async function open(width, mode = "motion") {
+async function open(width, mode = "motion", colorScheme = "light") {
   const page = await browser.newPage({
-    viewport: viewport(width),
+    viewport: viewport(width), colorScheme,
     javaScriptEnabled: mode !== "static",
     reducedMotion: mode === "still" ? "reduce" : "no-preference",
   });
@@ -25,7 +25,7 @@ async function open(width, mode = "motion") {
     if (message.type() === "error") errors.push(message.text());
   });
   page.on("request", request => {
-    const asset = request.url().match(/\/(day(?:-phone)?)\.[\w-]{8}\.(mp4|webp)$/);
+    const asset = request.url().match(/\/((?:day|evening)(?:-phone)?)\.[\w-]{8}\.(mp4|webp)$/);
     if (asset) media.push(asset[1] + "." + asset[2]);
   });
   if (mode === "save") {
@@ -76,8 +76,8 @@ async function checkLayout(page, width) {
   assert.deepEqual(await page.locator(".frames img").boundingBox(), frame, "poster fills the frame");
   assert.deepEqual(await page.locator(".frames video").boundingBox(), frame, "film fills the same frame");
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
-  for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
-    const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
+  for (const pane of ["dashboard", "feedback", "why", "editor", "terminal", "review", "commented", "merged"]) {
+    const src = await page.locator(`.stage .${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
   }
   for (const capture of await page.locator(".capture:visible").all()) {
@@ -175,7 +175,7 @@ async function checkOutputStability(page) {
     const entries = [];
     const observer = new PerformanceObserver(list => entries.push(...list.getEntries()));
     observer.observe({ type: "layout-shift" });
-    for (const [start, end] of [[5.99, 6.58], [8.25, 9.32]]) {
+    for (const [start, end] of [[5.49, 6.08], [7.75, 8.82]]) {
       for (let p = start; p < end; p += .025) {
         scrollTo(0, top + (2.1 + p) * height);
         await new Promise(requestAnimationFrame);
@@ -193,25 +193,29 @@ async function checkJourney(page, width) {
   if (width === 390 || width === 1440) await checkOutputStability(page);
   const height = viewport(width).height;
   for (const [at, name] of [
-    [0, "dashboard"], [1.3, "alerts"], [2.15, "selected"], [2.67, "answered"],
-    [4.4, "voice"], [5.6, "editor"], [6.6, "terminal"], [7.16, "devices"],
-    [9.4, "review"], [10, "commented"], [10.8, "merged"], [2.15, "selected"],
+    [0, "dashboard"], [.64, "feedback"], [2.3, "alerts"], [3.15, "selected"], [3.54, "answered"],
+    [3.94, "resumed"], [5.1, "editor"], [6.1, "terminal"], [6.66, "why"],
+    [8.9, "review"], [9.5, "commented"], [10.3, "merged"],
+    [5.1, "editor"], [3.94, "resumed"], [3.15, "selected"],
   ]) {
     await visit(page, at);
-    const link = page.locator(".capture." + name);
+    const link = page.locator(".stage .capture." + name);
     assert.ok(await link.isVisible(), name);
     const box = await link.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
       name + " fits the reading position at " + width);
+    if (name === "dashboard") {
+      const heading = await page.locator(".overview h2").boundingBox();
+      const controls = await page.locator(".tasks .steps").boundingBox();
+      assert.ok(heading.y + heading.height <= controls.y, "task controls clear the heading");
+      assert.ok(heading.y > 0 && box.y + box.height + 9 <= height, "the longer introduction and task frame fit");
+    }
     if (name === "dashboard" && width === 1440) {
-      for (const image of await page.locator(".tasks img").all()) {
-        const bounds = await image.boundingBox();
-        // The source has 12px titles at 1290px. Keep them at least 15px
-        // while retaining the #208 review row through source y=536.
-        const scale = bounds.width / 1290;
-        assert.ok(12 * scale >= 15, "readable task titles on desktop");
-        assert.ok(bounds.y + 536 * scale <= box.y + box.height + 1);
-      }
+      const bounds = await page.locator(".stage .dashboard img").boundingBox();
+      // Keep 12px task titles legible and retain all four working rows.
+      const scale = bounds.width / 1290;
+      assert.ok(12 * scale >= 15, "readable task titles on desktop");
+      assert.ok(bounds.y + 495 * scale <= box.y + box.height + 1);
     }
     if (name === "editor" && width > 760) {
       const copy = await page.locator(".work-intro").boundingBox();
@@ -227,8 +231,25 @@ async function checkJourney(page, width) {
   }
   assert.equal(await page.locator("[data-current]").count(), 1, "no previous chapter behind the question");
   await page.locator(".answer input:checked").press("ArrowLeft");
-  await visit(page, 2.65);
+  await visit(page, 3.94);
   assert.ok(await page.locator(".answer input").first().isChecked(), "keep a manual selection");
+}
+
+async function checkVoice(page, width) {
+  const demo = page.locator(".experimental .voice-demo");
+  assert.equal(await page.locator(".dispatch .conversation").count(), 0);
+  await page.locator('a[href="#voice-example"]').click();
+  await page.waitForURL("**/#voice-example");
+  await showExample(demo);
+  const voice = demo.locator(".voice");
+  const box = await voice.boundingBox();
+  assert.ok(box.y > 0 && box.y + box.height < viewport(width).height);
+  assert.equal(await demo.locator(".exchange dd").count(), 4);
+  assert.equal(await demo.locator(".exchange dd[data-speaking]").count(), 1);
+  assert.ok(await demo.locator(".wave").isVisible());
+  if ([390, 1440].includes(width)) {
+    await page.screenshot({ path: path.join(output, `voice-${width}.png`) });
+  }
 }
 
 async function checkStory(page) {
@@ -272,10 +293,8 @@ async function checkFilm(width) {
     await page.screenshot({ path: path.join(output, `build-${width}.png`), fullPage: width !== 1920 });
   }
   if ([390, 1440].includes(width)) {
-    for (const [at, name] of [[4.5, "voice"], [10, "review"]]) {
-      await visit(page, at);
-      await page.screenshot({ path: path.join(output, `${name}-${width}.png`) });
-    }
+    await visit(page, 9.5);
+    await page.screenshot({ path: path.join(output, `review-${width}.png`) });
   }
   assert.ok(await video.evaluate(v => v.paused));
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -283,6 +302,7 @@ async function checkFilm(width) {
   await toggle.press("Enter");
   await page.getByRole("button", { name: "Pause film" }).waitFor();
   await checkJourney(page, width);
+  await checkVoice(page, width);
   await checkStory(page);
   await page.waitForFunction(() => document.querySelector("video").paused);
   assert.deepEqual(errors, []);
@@ -291,6 +311,8 @@ async function checkFilm(width) {
 
 async function checkPoster(mode) {
   const { page, errors, media } = await open(390, mode);
+  assert.ok(await page.locator(".experimental .voice").isVisible());
+  assert.equal(await page.locator(".voice-demo[data-motion]").count(), 0);
   if (mode !== "static") {
     await page.clock.install();
     await showExample(page.locator(".answer"));
@@ -298,7 +320,9 @@ async function checkPoster(mode) {
     assert.ok(await page.locator(".answer input").first().isChecked(), mode);
     await checkStory(page);
   }
-  await page.locator("#privacy-summary summary").press("Enter");
+  await page.locator('a[href="#privacy-summary"]').click();
+  await page.waitForURL("**/#privacy-summary");
+  if (mode === "static") await page.locator("#privacy-summary summary").press("Enter");
   assert.ok(await page.locator("#privacy-summary p").first().isVisible());
   await page.locator(".morning-control").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".dispatch[data-playing]").count(), 0);
@@ -321,6 +345,15 @@ async function checkPoster(mode) {
   await page.close();
 }
 
+async function checkShortWindow() {
+  const { page, errors } = await open(1280);
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.locator(".dispatch[data-motion]").waitFor({ state: "detached" });
+  await checkStory(page);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function checkPreferences() {
   const { page, errors } = await open(1440);
   const toggle = page.locator(".day button");
@@ -337,6 +370,93 @@ async function checkPreferences() {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Pause film" }).waitFor();
   assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function checkTheme(width, mode) {
+  const { page, errors, media } = await open(width, mode, "dark");
+  const phone = width <= 760;
+  const suffix = phone ? "-phone" : "";
+  const film = page.locator("video");
+  async function expectTheme(dark) {
+    const file = (dark ? "evening" : "day") + suffix;
+    const root = dark ? "rgb(20, 25, 31)" : "rgb(255, 255, 255)";
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), root);
+    await page.waitForFunction(({ dark, file }) => [...document.images].every(img => {
+      if (img.closest(".day")) return img.currentSrc.includes("/" + file + ".");
+      if (!img.closest(".capture, .sky")) return true;
+      const link = img.closest(".capture");
+      return img.complete && img.naturalWidth && img.currentSrc.includes("/app/dark/") === dark
+        && (!link || link.href === img.currentSrc);
+    }), { dark, file });
+    if (mode === "motion") {
+      await page.waitForFunction(file => {
+        const video = document.querySelector("video");
+        return !video.hidden && !video.paused && video.currentSrc.includes("/" + file + ".");
+      }, file);
+    } else {
+      assert.ok(await film.evaluate(v => v.hidden && !v.hasAttribute("src")));
+    }
+  }
+  await expectTheme(true);
+  assert.ok(media.length > 0 && media.every(f => f.startsWith("evening" + suffix + ".")));
+  await page.emulateMedia({ colorScheme: "light" });
+  await expectTheme(false);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expectTheme(true);
+  if (mode === "motion") {
+    await page.getByRole("button", { name: "Pause film" }).click();
+    await checkJourney(page, width);
+    await checkVoice(page, width);
+    await checkStory(page);
+  } else assert.ok(media.every(file => file.endsWith(".webp")));
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+// Compare the painted arrow with the lowercase “o”. Text boxes include
+// ascenders and descenders, so their centres miss a low glyph.
+async function checkWaitlistArrow(width, colorScheme) {
+  const page = await browser.newPage({
+    viewport: viewport(width), colorScheme, deviceScaleFactor: 4, reducedMotion: "reduce",
+  });
+  await page.goto(base);
+  await page.evaluate(() => document.fonts.ready);
+  const link = page.locator(".hero .cta");
+  const png = await link.screenshot();
+  const offset = await link.evaluate(async (button, data) => {
+    const label = button.firstChild;
+    const start = label.textContent.indexOf("o");
+    const letter = document.createRange();
+    letter.setStart(label, start);
+    letter.setEnd(label, start + 1);
+
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const left = Math.floor(button.getBoundingClientRect().left);
+    function center(rect) {
+      const x = Math.round((rect.left - left) * devicePixelRatio);
+      const w = Math.round(rect.width * devicePixelRatio);
+      // Stay inside the pill and sample its solid background above the ink.
+      const pixels = ctx.getImageData(x, image.height / 4, w, image.height / 2).data;
+      const ink = [];
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (Math.abs(pixels[i] - pixels[0]) > 128) ink.push(Math.floor(i / (4 * w)));
+      }
+      return (ink[0] + ink.at(-1)) / (2 * devicePixelRatio);
+    }
+    const arrow = button.querySelector("[aria-hidden]").getBoundingClientRect();
+    return center(arrow) - center(letter.getBoundingClientRect());
+  }, png.toString("base64"));
+  console.log(`Waitlist arrow at ${width}px (${colorScheme}): ${offset}px from lowercase centre`);
+  assert.ok(Math.abs(offset) <= 0.5, "Waitlist arrow should line up with the lowercase letters");
+  assert.equal(await link.locator('svg[aria-hidden="true"]').getAttribute("stroke"), "currentColor");
   await page.close();
 }
 
@@ -367,6 +487,9 @@ async function checkSignup() {
 
 try {
   await mkdir(output, { recursive: true });
+  for (const width of [390, 1440]) {
+    for (const theme of ["light", "dark"]) await checkWaitlistArrow(width, theme);
+  }
   await checkFirstScreen();
   await checkDispatch();
 
@@ -378,6 +501,14 @@ try {
     console.log(`Checking ${mode} mode`);
     await checkPoster(mode);
   }
+  for (const width of [390, 1440]) {
+    for (const mode of ["motion", "still", "save"]) await checkTheme(width, mode);
+    const { page, media } = await open(width, "static", "dark");
+    assert.equal(media[0], width === 390 ? "evening-phone.webp" : "evening.webp");
+    assert.ok(await page.locator(".capture img").evaluateAll(images => images.every(img => img.currentSrc.includes("/app/dark/"))));
+    await page.close();
+  }
+  await checkShortWindow();
   await checkPreferences();
   await checkSignup();
   console.log(`Landing checks passed at ${widths.join(", ")} px. Captures in ${output}`);

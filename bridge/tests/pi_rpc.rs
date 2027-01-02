@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use build_bridge::harness::pi_rpc::{Catalog, Error, PiBinary};
 use serde_json::json;

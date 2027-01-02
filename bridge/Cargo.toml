@@ -1,6 +1,6 @@
 [package]
 name = "build-bridge"
-version = "0.2.17"
+version = "0.2.18"
 edition = "2021"
 description = "Build device daemon: worktrees, full-PTY harnesses, scoped conversation MCP tools, git-diff watcher, task lifecycle."
 license = "AGPL-3.0-only"
@@ -41,6 +41,8 @@ tokio-tungstenite = { version = "0.24", default-features = false, features = ["c
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 dryoc = "0.7"
 base64 = "0.22"
+# Browser icon uploads use a single raster format. See planning/v2/Icon PNG Dependency Review.md.
+png = "=0.18.1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 httpdate = "1"

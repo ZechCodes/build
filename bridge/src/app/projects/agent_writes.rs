@@ -52,7 +52,10 @@ impl AgentChoiceArgs<'_> {
     fn params(&self) -> Value {
         let mut params = json!({});
         for (key, value) in [
-            ("provider", self.harness),
+            (
+                "provider",
+                self.harness.map(crate::models::AgentProvider::creation_id),
+            ),
             ("model", self.model),
             ("effort", self.effort),
             ("role", self.role),
@@ -164,6 +167,17 @@ impl AppState {
         let workspace = self.project_agent_workspace(owner_id, workspace_id)?;
         self.refuse_removing_the_agents_own_ground(owner_id, &workspace)?;
         self.workspace_suspension(workspace_id, action)
+    }
+
+    pub(in crate::app) fn project_agent_set_auto_suspend(
+        &mut self,
+        owner_id: &str,
+        workspace_id: &str,
+        enabled: bool,
+    ) -> Result<VerbReply, String> {
+        self.project_agent_workspace(owner_id, workspace_id)?;
+        self.workspace_set_auto_suspend(workspace_id, enabled)
+            .map(Into::into)
     }
 
     /// `reclaim_workspace` — remove one of this project's workspaces through
@@ -290,7 +304,7 @@ impl AppState {
             match self.workspace_conversation_owner(&workspace) {
                 Some(owner) => self.mint_model_choice(&owner),
                 None => Ok(ModelChoice {
-                    provider: self.default_harness,
+                    provider: self.default_harness.for_new_agent(),
                     ..ModelChoice::default()
                 }),
             }

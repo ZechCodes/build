@@ -46,6 +46,7 @@ export { default as ICON_INBOX } from "lucide-static/icons/inbox.svg?raw";
 
 // ---- Everything else: verbs, states and file kinds, named for the glyph.
 export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";
+export { default as ICON_SMILE } from "lucide-static/icons/smile.svg?raw";
 export { default as ICON_ELLIPSIS } from "lucide-static/icons/ellipsis.svg?raw";
 export { default as ICON_PAPERCLIP } from "lucide-static/icons/paperclip.svg?raw";
 export { default as ICON_PENCIL } from "lucide-static/icons/pencil.svg?raw";
@@ -66,8 +67,13 @@ export { default as ICON_SQUARE_SLASH } from "lucide-static/icons/square-slash.s
 export { default as ICON_PLUS } from "lucide-static/icons/plus.svg?raw";
 export { default as ICON_TRIANGLE_ALERT } from "lucide-static/icons/triangle-alert.svg?raw";
 export { default as ICON_CLOCK } from "lucide-static/icons/clock.svg?raw";
+// An angled tack marks a conversation. The upright pin docks a panel.
+export { default as ICON_INBOX_PIN } from "../assets/inbox-pin.svg?raw";
 export { default as ICON_PIN } from "lucide-static/icons/pin.svg?raw";
 export { default as ICON_CHEVRON_DOWN } from "lucide-static/icons/chevron-down.svg?raw";
+export { default as ICON_CPU } from "lucide-static/icons/cpu.svg?raw";
+export { default as ICON_MEMORY } from "lucide-static/icons/memory-stick.svg?raw";
+export { default as ICON_DRIVE } from "lucide-static/icons/hard-drive.svg?raw";
 export { default as ICON_SETTINGS } from "lucide-static/icons/settings.svg?raw";
 export { default as ICON_MANAGE_WORKSPACES } from "lucide-static/icons/monitor-cog.svg?raw";
 export { default as ICON_WIFI_OFF } from "lucide-static/icons/wifi-off.svg?raw";

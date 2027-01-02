@@ -274,6 +274,19 @@ describe("Dashboard cache projection", () => {
     expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].activity).toBe("");
   });
 
+  it("updates an idle holder from the roster after a rename or clear", () => {
+    const work = task("work", { assignee: { kind: "agent", agent_id: "one" },
+      identities: { one: { workspace_name: "Editor", name: "Old", ordinal: 2 } } });
+    const feed = {
+      workspaces: [{ projectKey: PROJECT, entity_id: "run", name: "Editor" }],
+      items: [{ projectKey: PROJECT, entity_id: "run", agents: [{ id: "one", ordinal: 2, name: "Scout" }] }],
+    };
+    const holder = () => dashboardSections([work], { feed, projectKey: PROJECT }).active[0].holder;
+    expect(holder()).toBe("Scout");
+    delete feed.items[0].agents[0].name;
+    expect(holder()).toBe("Agent 2");
+  });
+
   it("qualifies only distinct visible namesakes, including a child and an offline assignee", () => {
     const agent = (agent_id) => ({ kind: "agent", agent_id });
     const name = "Review · Docs";
@@ -373,7 +386,7 @@ describe("Dashboard cache projection", () => {
       items: [{ projectKey: PROJECT, entity_id: "project-run", agents: [{ id: "project-agent", working: true }] }],
     };
     expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].holder)
-      .toBe("Build Bot");
+      .toBe("Build Builder");
   });
 
   it("includes only cached moves into Done in the last 24 hours, with the latest linked SHA", () => {
@@ -627,7 +640,7 @@ describe("Backlog", () => {
     const feed = { projects: [{ projectKey: PROJECT, name: "Build" }] };
     const sections = backlogOf(tasks, { feed, projectKey: PROJECT });
     expect(sections.activeGroups.map((group) => [group.title, group.entries.map((entry) => [entry.task.id, entry.holder, entry.columnName])])).toEqual([
-      ["Assigned", [["agent", "Still review", "Backlog"], ["project", "Build Bot", "Backlog"]]],
+      ["Assigned", [["agent", "Still review", "Backlog"], ["project", "Build Builder", "Backlog"]]],
     ]);
     expect(rows(sections.backlog)).toEqual([["loose", "Ready"], ["filed", "Backlog"]]);
     expect(sections.needsYou.map((entry) => entry.task.id)).toEqual(["mine"]);

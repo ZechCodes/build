@@ -416,14 +416,23 @@ fn open_connecting(
         .as_mut()
         .ok_or(Error::ErrDataChannelNotExisted)?;
 
-    ctx.read_outs.push_back(TaggedRTCMessageInternal {
-        now: Instant::now(),
-        transport: TransportContext::default(),
-        message: RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {
-            data_channel_id: handle,
-            data_channel_event: DataChannelEvent::Open,
-        })),
-    });
+    if data_channel_internal.negotiated {
+        // SCTPHandshakeComplete runs in poll_event. Only handle_read drains
+        // read_outs, and a negotiated channel has no DCEP exchange to wake it.
+        ctx.event_outs
+            .push_back(RTCEventInternal::RTCPeerConnectionEvent(
+                RTCPeerConnectionEvent::OnDataChannel(RTCDataChannelEvent::OnOpen(handle)),
+            ));
+    } else {
+        ctx.read_outs.push_back(TaggedRTCMessageInternal {
+            now: Instant::now(),
+            transport: TransportContext::default(),
+            message: RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {
+                data_channel_id: handle,
+                data_channel_event: DataChannelEvent::Open,
+            })),
+        });
+    }
 
     // Track data channel opened (initiator side)
     stats.peer_connection.on_data_channel_opened();

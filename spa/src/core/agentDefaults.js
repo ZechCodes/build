@@ -8,16 +8,14 @@
 // say "no preference", or the client would pin a model the daemon has since
 // dropped.
 //
-// A preference belongs to a harness FAMILY (Claude Code, Codex): both carriers
-// of a family run the same CLI over the same catalog, so a model chosen for
-// Claude Code is the model for Claude Code whichever carrier the device's agent
-// modes pick today. A harness outside every family is keyed by its own name.
+// A preference belongs to a harness family. Older choices use a carrier
+// name, so we resolve them for creation without rewriting browser storage.
 //
 // Browser-scoped (localStorage), like every other preference this client keeps:
 // the device picker, read state, the collapsed rail.
 
 import { chosenProviderId } from "./agentChoice.js";
-import { creatableCatalog, providerFamilyKey } from "./providerCatalog.js";
+import { creatableCatalog, creationChoice, providerFamilyKey } from "./providerCatalog.js";
 
 export const AGENT_DEFAULTS_KEY = "build.agentDefaults";
 
@@ -77,13 +75,14 @@ export function layerHarnessDefaults(under, over) {
 
 /** The model and effort stored for `providerId`'s harness, or no preference. */
 export function harnessDefaultsFor(defaults, providerId) {
-  return defaults.harnesses[providerFamilyKey(providerId)] || { ...NO_PREFERENCE };
+  const legacy = providerId === "pi_rpc" ? defaults.harnesses.pi : null;
+  return defaults.harnesses[providerFamilyKey(providerId)] || legacy || { ...NO_PREFERENCE };
 }
 
 /** The choice a start on `providerId` leads with: that harness, and its own
  *  stored model and effort. */
 export function agentDefaultsFor(providerId, storage = localStorage) {
-  return { provider: clean(providerId), ...harnessDefaultsFor(loadHarnessDefaults(storage), providerId) };
+  return creationChoice({ provider: clean(providerId), ...harnessDefaultsFor(loadHarnessDefaults(storage), providerId) });
 }
 
 /** The stored defaults as one choice: the default harness with its own model
@@ -92,7 +91,7 @@ export function agentDefaultsFor(providerId, storage = localStorage) {
  *  `agentDefaultsIn` instead and gets the catalog's default harness resolved. */
 export function loadAgentDefaults(storage = localStorage) {
   const defaults = loadHarnessDefaults(storage);
-  return { provider: defaults.provider, ...harnessDefaultsFor(defaults, defaults.provider) };
+  return creationChoice({ provider: defaults.provider, ...harnessDefaultsFor(defaults, defaults.provider) });
 }
 
 /** The choice a surface over `catalog` starts with: the stored harness, clamped

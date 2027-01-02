@@ -56,6 +56,7 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            quiet_state: None,
             suspension: None,
         })
     }

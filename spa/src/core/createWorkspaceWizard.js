@@ -3,9 +3,9 @@ import { initialEnvironmentDraft, draftEnvironmentTarget, environmentDraftError,
 import { creationSupportForMethod, creationMethodForTarget } from './writeOperationProgress.js';
 import { environmentWizardSupported } from './environmentSupport.js';
 import { createdProjectRoute } from './createdProjectConversation.js';
-import { mountProjectAgentPicker, projectAgentParams } from './projectAgentPicker.js';
-import { projectAgentChoiceOf } from './projectAgentSetting.js';
-import { deviceCatalog } from './inboxDevices.js';
+import { mountProjectAgentPicker, projectAgentParams, newProjectAgent } from './projectAgentPicker.js';
+import { projectAgentChoiceOf, loadProjectAgentSetting } from './projectAgentSetting.js';
+import { deviceCatalog, deviceCall } from './inboxDevices.js';
 import { go } from '../app.js';
 import { messageOf } from './text.js';
 import { openModal } from './modal.js';
@@ -42,8 +42,14 @@ function pickerKey(event,body) {
   if(!rows.length) return;
   event.preventDefault();const at=rows.indexOf(document.activeElement);rows[(at+direction+rows.length)%rows.length].focus();
 }
+function wizardMenuOpen(body) {
+  if(body.querySelector('[data-project-agent-picker] [aria-expanded="true"]'))return true;
+  // Chromium dispatches Escape to the document before dismissing a base-select.
+  return globalThis.CSS?.supports?.('selector(select:open)') && body.querySelector('.create-project-form select:open');
+}
 function initialFocusSelector(state,name=false) {
   if(state.page===2)return '#create-environment-device, [data-folder-add]';
+  if(state.projectOnly && !name)return '#create-project-environment';
   return state.presetTarget || name ? '#create-work-input':'#create-workspace-search';
 }
 function deviceSupportsWizard(snapshot,deviceId) {
@@ -107,6 +113,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     environmentDraft:initialEnvironmentDraft(options,initial),addedSources:[],advancedExpanded:options.advancedExpanded === true,folderReferences:snapshot};
   state.presetTarget=Boolean(initial.target);
   if(savedDraft)Object.assign(state,savedDraft);
+  state.target ||= initial.target;
   if(state.page===3)state.page=1;
   updateAdvanced();
   const opener=options.opener || document.activeElement;
@@ -115,8 +122,8 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   let legacyScreen=null;
   let detached=false,submitting=false,readGeneration=0;
   let draft,stop=()=>{},askedCatalogDevice;
-  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',
-    isCovered:()=>!!modal.body.querySelector('[data-project-agent-picker] [aria-expanded="true"]'),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
+  const modal=openModal({dialogHtml:createWorkspaceWizardHtml(state),scrimId:'create-scrim',fitKeyboard:true,
+    isCovered:()=>wizardMenuOpen(modal.body),canDismiss:()=>!state.busy,onClose:cancelled,initialFocus:initialFocusSelector(state)});
   modal.body.setAttribute('aria-labelledby','create-workspace-title');
   modal.body.dataset.createPage=String(state.page);
   draft=watchUiState(address,restoreDraft,{active:()=>!detached});
@@ -184,7 +191,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   function updateModel() {
     const model=createWorkspaceWizardModel({...snapshot,...options,fixedProject,query:state.query});
     state.sections=model.sections;state.emptyText=model.emptyText;state.legacyNote=model.legacyNote;state.newEnvironmentDevices=model.newEnvironmentDevices;state.folderReferences=snapshot;
-    if(!state.target && model.target){state.target=model.target;state.page=1;}
+    if(!state.target && model.target){state.target=model.target;if(!state.projectOnly)state.page=1;}
     if(state.target) refreshTarget(model);
     updateAdvanced();
   }
@@ -201,12 +208,20 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(state.operationId || state.busy)return;
     const target=state.target;
     state.createProjectAgent=!!canChooseProjectAgent(snapshot,target);
+    state.agentOffline=state.projectOnly && snapshot.devices?.some(device=>device.id===target?.deviceId && device.status==='offline');
     state.withoutWorkspace=state.projectOnly && (!target || state.createProjectAgent);
     if(state.agentSelection?.deviceId !== target?.deviceId)state.agentSelection=null;
+  }
+  function missingEnvironment() {
+    const target=state.target;
+    return state.projectOnly && target?.kind==='environment' && !state.operationId && !state.busy
+      && !state.sections.some(section=>section.targets.some(row=>row.key===target.key));
   }
   function updateAdvanced() {
     syncEnvironmentTarget();
     updateCreationMode();
+    state.missingEnvironment=missingEnvironment();
+    state.agentIssue=state.projectOnly && state.createProjectAgent ? agentPickerOptions().issue : "";
     state.showAdvanced=state.target?.kind !== 'project' && snapshot.features?.[state.target?.deviceId]?.addedSources === true;
   }
   function refreshTarget(model) {
@@ -265,7 +280,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const deviceId=state.target.deviceId;
     const {catalog,settings}=snapshot.agentOptions?.[deviceId] || {};
     const defaultChoice=projectAgentChoiceOf(settings);
-    return {deviceId,catalog,defaultChoice,choice:state.agentSelection?.choice || defaultChoice};
+    const choice=state.agentSelection?.choice || defaultChoice;
+    if(!state.projectOnly)return {deviceId,catalog,defaultChoice,choice};
+    return {deviceId,catalog,defaultChoice,projectOnly:true,...newProjectAgent(catalog,choice,defaultChoice)};
   }
   function wireProjectAgent() {
     const host=modal.body.querySelector('[data-project-agent-picker]');
@@ -274,15 +291,20 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(options.deviceId !== askedCatalogDevice){
       askedCatalogDevice=options.deviceId;
       void deviceCatalog(options.deviceId).catch(()=>{});
+      if(!state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
+        void loadProjectAgentSetting(options.deviceId,deviceCall(options.deviceId),modal.body).catch(()=>{});
+      }
     }
     mountProjectAgentPicker(host,{...options,disabled:state.busy || !!state.operationId,onChange:choice=>{
       state.agentSelection={deviceId:options.deviceId,choice};
+      if(state.projectOnly){state.error='';updateAdvanced();paint();}
       save();
     }});
   }
   function selectedProjectAgent() {
     if(!state.createProjectAgent)return undefined;
-    const {catalog,choice,defaultChoice}=agentPickerOptions();
+    const {catalog,choice,defaultChoice,params}=agentPickerOptions();
+    if(state.projectOnly)return params;
     return projectAgentParams(catalog,choice,defaultChoice);
   }
   function wireActions() {
@@ -296,10 +318,10 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const fail=error=>{state.error=error;paint();};
     if(state.page===2) {wireEnvironmentDraft(modal.body,state,{save,paint,fail});return;}
     const advanced=modal.body.querySelector('[data-create-advanced]');
-    if(!advanced)return closeFolderBrowser(modal.body);
+    if(!advanced && !state.projectOnly)return closeFolderBrowser(modal.body);
     wireWizardAdvanced(modal.body,expanded=>{state.advancedExpanded=expanded;save();},state.busy);
     if(!state.target || !state.showAdvanced)return closeFolderBrowser(modal.body);
-    wireFolderDrafts(modal.body,{sources:state.addedSources,deviceId:state.target.deviceId,changed:()=>{save();modal.body.querySelector('.create-sources').innerHTML=workspaceSourcesHtml(state);},repaint:paint,fail});
+    wireFolderDrafts(modal.body,{sources:state.addedSources,deviceId:state.target.deviceId,changed:()=>{save();if(!state.projectOnly)modal.body.querySelector('.create-sources').innerHTML=workspaceSourcesHtml(state);},repaint:paint,fail});
   }
   function nextPage() {
     if(!validEnvironmentDraft())return;
@@ -309,8 +331,17 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     const targets=wizardTargets(state).flatMap(section=>section.targets);
     modal.body.querySelectorAll('[data-create-target]').forEach(button=>{button.onclick=()=>selectTarget(targets[Number(button.dataset.createTarget)]);});
     const fresh=modal.body.querySelector('[data-create-new-environment]');
-    if(fresh)fresh.onclick=()=>{state.page=2;state.error='';save();paint();focusPage();};
-    const edit=modal.body.querySelector('[data-create-edit]');if(edit)edit.onclick=()=>fresh?.click();
+    const openEnvironment=()=>{state.page=2;state.error='';save();paint();focusPage();};
+    if(fresh)fresh.onclick=openEnvironment;
+    const edit=modal.body.querySelector('[data-create-edit]');if(edit)edit.onclick=openEnvironment;
+    const menu=modal.body.querySelector('#create-project-environment');
+    if(menu){
+      menu.value=state.target?.key || '';
+      menu.onchange=()=>{
+        if(menu.value==='new')return openEnvironment();
+        selectTarget(targets.find(row=>row.key===menu.value));
+      };
+    }
     const search=modal.body.querySelector('#create-workspace-search');
     if(search)search.oninput=()=>{state.query=search.value;updateModel();paint();};
   }
@@ -332,20 +363,24 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   function validSubmission() {
     syncEnvironmentTarget();
     if(state.target.kind==='new-environment' && !validEnvironmentDraft())return false;
+    if(state.agentIssue){
+      modal.body.querySelector('.project-agent-picker-trigger')?.focus();
+      return false;
+    }
     const error=state.showAdvanced ? folderDraftError(state.addedSources):'';
     if(!error)return true;
     state.error=error;state.advancedExpanded=true;paint();return false;
   }
   async function submit() {
     if(submitting || state.operationId) return;
-    if(!state.target){
+    if(!state.target || state.missingEnvironment){
       state.error=state.projectOnly ? 'Choose an environment.' : 'Choose a project or environment.';
-      paint();modal.body.querySelector('#create-workspace-search')?.focus();return;
+      paint();focusPage();return;
     }
     if(!validSubmission())return;
-    state.projectAgent=selectedProjectAgent();
     submitting=true;state.busy=true;state.error='';paint();
     try {
+      state.projectAgent=selectedProjectAgent();
       await draft.write(draftOf(state));
       if(!targetSupportsDurableCreation(snapshot,state.target)) await submitLegacy();
       else await submitDurable();
@@ -358,7 +393,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await deleteDraft(address);dispose();await modal.close();(options.navigate || go)(route);
   }
   async function submitDurable(continues=state.continues) {
-    const attempt=submitCreateWorkspace({...draftOf(state),projectName:optionalProjectName(state,snapshot),continues,draft:draftOf(state)});
+    const submitted=draftOf(state);
+    if(state.projectOnly && !state.showAdvanced)submitted.addedSources=[];
+    const attempt=submitCreateWorkspace({...submitted,projectName:optionalProjectName(state,snapshot),continues,draft:submitted});
     await attempt.ready;
     state.operationId=attempt.operationId;state.busy=false;
     await draft.write(draftOf(state));

@@ -15,6 +15,8 @@ pub(crate) enum Effect {
 }
 
 pub const SQL_READ_METHODS: &[&str] = &[
+    "icon.list",
+    "icon.read",
     "secrets.list",
     "secrets.audit",
     "secrets.inventory",
@@ -131,6 +133,7 @@ const LEGACY_READ_METHODS: &[&str] = &["archived.list", super::v1::voice_service
 
 const WRITE_METHODS: &[&str] = &[
     "environment.delete",
+    "icon.set",
     "project.rename",
     "environment.rename",
     "environment.add_source",
@@ -154,6 +157,7 @@ const WRITE_METHODS: &[&str] = &[
     "agent.choose",
     "agent.interrupt",
     "agent.remove",
+    "agent.rename",
     "agent.start",
     "alerts.answer",
     "alerts.clear",
@@ -183,6 +187,7 @@ const WRITE_METHODS: &[&str] = &[
     "connections.setup",
     "conversation.complete",
     "conversation.reset",
+    "conversation.set_inbox_pin",
     "conversation.set_level",
     "conversation.settings",
     "conversation.snooze",
@@ -253,6 +258,7 @@ const WRITE_METHODS: &[&str] = &[
     "tasks.review.retryDelivery",
     "tasks.review.snapshot",
     "tasks.review.update",
+    "tasks.set_inbox_pin",
     "tasks.set_level",
     "tasks.snooze",
     "tasks.unsnooze",
@@ -287,6 +293,7 @@ const WRITE_METHODS: &[&str] = &[
     "workspace.retry",
     "workspace.set_compaction",
     "workspace.set_locked",
+    "workspace.set_auto_suspend",
 ];
 
 pub(crate) fn effect(method: &str) -> Option<Effect> {

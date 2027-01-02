@@ -34,9 +34,8 @@ pub use crate::alert::words::{
 pub const REQUEST_ASK: &str = "Put every task request for the user in a comment_task comment addressed to them with an ask alert.";
 /// A reply to the user builds on what they wrote.
 pub const BUILD_ON: &str = "When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back.";
-/// A report is not a request to follow.
-pub const REPORTED: &str =
-    "A task filed from something the user reported is not one they asked to follow.";
+/// A task's default level and the condition for opting in to notifications.
+pub const TASK_NOTIFICATION_OPT_IN: &str = "The task starts muted. Pass level only when the user has explicitly asked to be notified about this task. Asking for the work, reporting the problem or calling it urgent is not asking for notifications.";
 /// Assigning is the one way a level moves without the user (#533).
 pub const ASSIGNING_FOLLOWS: &str =
     "Assigning a task or review to the user switches it to messages, unless they picked its level.";

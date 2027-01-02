@@ -182,6 +182,30 @@ describe("a conversation that changed under the cursor while the device was away
   const saved = async () => (await cache.readCached(address)).value;
   const statusOf = (window, sequence) => window.items.find((item) => item.data.sequence === sequence).data.delivery_status;
 
+  it.each([
+    { unreadAfter: 5000, newest: 5200, requests: [5000, 5100], first: 5001 },
+    { unreadAfter: null, newest: 5200, requests: [100], first: 5101 },
+    { unreadAfter: 110, newest: 120, requests: [100], first: 99 },
+    { unreadAfter: null, newest: 120, requests: [100], first: 99 },
+  ])("bounds catch-up from 100 to $newest with unread after $unreadAfter", async ({ unreadAfter, newest, requests, first }) => {
+    const { provisionalThreadItem } = await import("../src/core/thread.js");
+    const pending = provisionalThreadItem({ operationId: "pending", message: { body: "sending" } });
+    const fences = { historyStartSequence: 50, userMarks: { through: 98, messages: [{ sequence: 80 }] },
+      thread_id: "chat", thread_generation_revision: 2, retired_thread_ids: ["old"] };
+    const held = windowAt(message(99, "earlier"), message(100, "old end"));
+    await cache.writeCached(address, { ...held, ...fences, items: [...held.items, pending], olderItemsRemain: true });
+    const bridge = conversation(Array.from({ length: newest }, (_, i) => message(i + 1, "reply")));
+    const call = async (...args) => ({ ...await bridge.call(...args), thread_id: "chat", thread_generation_revision: 2 });
+    await syncThreadWindow({ ...address, conversationId: address.sub, unreadAfter, call });
+    expect(bridge.asked.map(p => p.after_sequence)).toEqual(requests);
+    if (unreadAfter !== null) expect(bridge.asked.every(p => !p.newest)).toBe(true);
+    const result = await saved();
+    expect(result).toMatchObject({ ...fences, deliveredSequence: newest, olderItemsRemain: true });
+    expect(result.items.at(-1)).toEqual(pending);
+    expect(result.items.slice(0, -1).map(item => item.data.sequence)).toEqual(
+      Array.from({ length: newest - first + 1 }, (_, i) => first + i));
+  });
+
   it("re-reads the recent items it holds and takes the changed one", async () => {
     await cache.writeCached(address, windowAt(user(1, "sent"), user(2, "sent"), user(3, "queued")));
     // While away: message 3 was delivered (counter 4), then message 5 posted.
@@ -194,7 +218,7 @@ describe("a conversation that changed under the cursor while the device was away
     expect(window.items.map((item) => item.data.sequence)).toEqual([1, 2, 3, 5]);
     expect(window.deliveredSequence).toBe(5);
     expect(bridge.asked).toEqual([
-      expect.objectContaining({ after_sequence: 3, newest: true }),
+      expect.objectContaining({ after_sequence: 3, limit: 100 }),
       expect.objectContaining({ after_sequence: 0 }),
     ]);
     expect(bridge.asked[1].newest).toBeUndefined();
@@ -228,7 +252,7 @@ describe("a conversation that changed under the cursor while the device was away
     // Between the two reads the bridge answers, a message the forward read
     // never saw is posted: the repair must not carry the cursor past it.
     const later = [user(3, "sent"), user(4, "sent"), user(5, "sent", 7), user(6, "sent"), user(8, "queued")];
-    const call = async (method, params) => (params.newest ? bridge.call(method, params) : conversation(later).call(method, params));
+    const call = async (method, params) => (params.limit === 100 ? bridge.call(method, params) : conversation(later).call(method, params));
 
     await sync(call);
 
@@ -248,7 +272,7 @@ describe("a conversation that changed under the cursor while the device was away
     const bridge = conversation(awayWhileThreeWasDelivered);
     let dropped = false;
     const call = async (method, params) => {
-      if (!params.newest && !dropped) {
+      if (params.limit === 50 && !dropped) {
         dropped = true;
         throw new Error("the connection dropped during the repair");
       }
@@ -270,7 +294,7 @@ describe("a conversation that changed under the cursor while the device was away
     let active = true;
     let stoodDown = false;
     const call = async (method, params) => {
-      if (!params.newest && !stoodDown) {
+      if (params.limit === 50 && !stoodDown) {
         stoodDown = true;
         active = false;
       }
@@ -289,7 +313,7 @@ describe("a conversation that changed under the cursor while the device was away
     await cache.writeCached(address, windowAt(user(1, "sent"), user(2, "sent"), user(3, "queued")));
     const bridge = conversation(awayWhileThreeWasDelivered);
     const failing = async (method, params) => {
-      if (!params.newest) throw new Error("the tab closed during the repair");
+      if (params.limit === 50) throw new Error("the tab closed during the repair");
       return bridge.call(method, params);
     };
     await sync(failing);
@@ -360,7 +384,7 @@ describe("forward coverage and repair cursors", () => {
 
   it("never borrows the repair response watermark to cover a message not read forward", async () => {
     await cache.writeCached(address, windowAt(message(1, "old")));
-    const call = vi.fn(async (_method, params) => params.newest
+    const call = vi.fn(async (_method, params) => params.limit === 100
       ? { items: [], has_more: false, thread_last_sequence: 3 }
       : { items: [message(1, "old"), message(4, "not forward")], has_more: false, thread_last_sequence: 4 });
     await sync(call);
@@ -407,8 +431,8 @@ describe("lean forward coverage", () => {
     expect(held.repairThrough).toBeUndefined();
   });
 
-  it("represents a real newest-page gap as older history rather than a falsely joined window", async () => {
-    await cache.writeCached(address, { ...windowAt(message(1, "old context")), thread_id: "thread-1", thread_generation_revision: 3, retired_thread_ids: ["old-thread"] });
+  it("keeps the newest cold page as a backwards window when the reader has no unread cursor", async () => {
+    await cache.writeCached(address, { ...windowAt(), thread_id: "thread-1", thread_generation_revision: 3, retired_thread_ids: ["old-thread"] });
     const call = vi.fn(async () => ({ items: [message(10, "new context")], thread_id: "thread-1", has_more: true, thread_last_sequence: 12 }));
     await syncThreadWindow({ ...address, conversationId: address.sub, call });
     const held = (await cache.readCached(address)).value;
@@ -521,7 +545,7 @@ describe("overlapping thread pages", () => {
 
   it("joins overlapping ranges while preserving a push edit and a pending send", async () => {
     const pending = { type: "message", data: { provisional: true, operation_id: "pending", role: "user", body: "draft" } };
-    await cache.writeCached(address, { ...windowAt(message(1, "opening")), items: [message(1, "opening"), pending] });
+    await cache.writeCached(address, { ...windowAt(), items: [pending] });
     const late = Promise.withResolvers();
     const sent = Promise.withResolvers();
     const request = { ...address, conversationId: address.sub };
@@ -546,7 +570,6 @@ describe("overlapping thread pages", () => {
   });
 
   it.each([false, true])("keeps Earlier above the missing middle page (reverse=%s)", async (reverse) => {
-    await cache.writeCached(address, windowAt(message(1, "opening")));
     const replies = [Promise.withResolvers(), Promise.withResolvers()];
     const sent = [Promise.withResolvers(), Promise.withResolvers()];
     const reads = replies.map((reply, index) => syncThreadWindow({
@@ -556,7 +579,7 @@ describe("overlapping thread pages", () => {
         return reply.promise;
       },
     }));
-    expect(await Promise.all(sent.map(({ promise }) => promise))).toEqual([1, 1]);
+    expect(await Promise.all(sent.map(({ promise }) => promise))).toEqual([undefined, undefined]);
     const pages = [page(101, 200), page(301, 400)];
     for (const index of reverse ? [1, 0] : [0, 1]) {
       replies[index].resolve(pages[index]);
@@ -595,4 +618,92 @@ describe("the list of the user's own messages", () => {
     expect(value.items.map((item) => item.data.sequence)).toEqual([91]);
     expect(value.userMarks).toBeUndefined();
   });
+});
+
+describe("oldest unread first", () => {
+  const saved = async () => (await cache.readCached(address)).value;
+  const request = { ...address, conversationId: address.sub };
+  const messages = (from, through) => Array.from({ length: through - from + 1 }, (_, index) => message(from + index));
+
+  it.each([false, true])("publishes contiguous pages from a cold read cursor before the next request (lean=%s)", async (lean) => {
+    const { greetBridge } = await import("../src/core/changeEvents.js");
+    await greetBridge(async () => ({ api_version: "3.52.0", capabilities: lean ? ["threads.leanActivity"] : [] }), { deviceId: address.deviceId });
+    const progress = [];
+    const call = vi.fn(async (_method, params) => {
+      const start = params.after_sequence ?? 0;
+      if (start > 12) progress.push(await saved());
+      const end = Math.min(start + params.limit, 226);
+      return { items: messages(start + 1, end), has_more: end < 226, thread_last_sequence: 226 };
+    });
+    await syncThreadWindow({ ...request, call, unreadAfter: 12 });
+    const first = lean ? 35 : 112;
+    expect(call.mock.calls.map(([, params]) => params.after_sequence)).toEqual([12, first, first + 100]);
+    expect(call.mock.calls.every(([, params]) => !params.newest)).toBe(true);
+    expect(progress.map((held) => held.deliveredSequence)).toEqual([first, first + 100]);
+    expect(progress[0]).toMatchObject({ items: messages(13, first), olderItemsRemain: true, forwardFrom: 12, catchingUpThrough: 226 });
+    const complete = await saved();
+    expect(complete).toMatchObject({ items: messages(13, 226), deliveredSequence: 226, olderItemsRemain: true, forwardFrom: 12 });
+    expect(complete.catchingUpThrough).toBeUndefined();
+  });
+
+  it("resumes a dropped forward walk from its last creation, even after an edit and later dismissal", async () => {
+    const items = messages(1, 3);
+    items[0].data.updated_sequence = 10;
+    const dismissed = { type: "message", data: { sequence: 8, role: "user", delivery_status: "dismissed", updated_sequence: 11 } };
+    const call = vi.fn()
+      .mockResolvedValueOnce({ items, has_more: true, thread_last_sequence: 11, dismissed_items: [dismissed] })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ items: [...messages(4, 7), message(9)], has_more: false, thread_last_sequence: 11, dismissed_items: [dismissed] });
+    await expect(syncThreadWindow({ ...request, call, unreadAfter: 0 })).resolves.toBe(false);
+    expect(await saved()).toMatchObject({ items, deliveredSequence: 3, catchingUpThrough: 11, olderItemsRemain: false });
+    await syncThreadWindow({ ...request, call });
+    expect(call.mock.calls.slice(0, 3).map(([, params]) => params.after_sequence)).toEqual([0, 3, 3]);
+    expect(await saved()).toMatchObject({ items: [...items, ...messages(4, 7), dismissed, message(9)], deliveredSequence: 11 });
+  });
+
+  it("does not let an old walk replace the unread window opened from another device's cursor", async () => {
+    await cache.writeCached(address, windowAt(message(100)));
+    const sent = Promise.withResolvers(), delayed = Promise.withResolvers();
+    const old = syncThreadWindow({ ...request, call: vi.fn().mockImplementationOnce(() => {
+      sent.resolve();
+      return delayed.promise;
+    }) });
+    await sent.promise;
+    const call = vi.fn().mockResolvedValue({ items: messages(5001, 5010), thread_last_sequence: 5010 });
+    await syncThreadWindow({ ...request, call, unreadAfter: 5000 });
+    delayed.resolve({ items: messages(101, 200), thread_last_sequence: 5010, has_more: true });
+    await old;
+    expect(await saved()).toMatchObject({ items: messages(5001, 5010), deliveredSequence: 5010 });
+  });
+
+  it("does not let a delayed latest-only seed overwrite a partial forward page", async () => {
+    const released = Promise.withResolvers(), sent = Promise.withResolvers();
+    const late = syncThreadWindow({ ...request, call: async () => { sent.resolve(); return released.promise; } });
+    await sent.promise;
+    const call = vi.fn().mockResolvedValueOnce({ items: messages(3, 5), has_more: true, thread_last_sequence: 15 });
+    await syncThreadWindow({ ...request, call, unreadAfter: 2 });
+    released.resolve({ items: messages(12, 15), has_more: true, thread_last_sequence: 15 });
+    await late;
+    expect(await saved()).toMatchObject({ items: messages(3, 5), deliveredSequence: 5, catchingUpThrough: 15 });
+  });
+
+  it("stops on a stalled page instead of declaring later rows delivered", async () => {
+    await cache.writeCached(address, windowAt(message(1)));
+    const call = vi.fn().mockResolvedValue({ items: [], has_more: true, thread_last_sequence: 10 });
+    await expect(syncThreadWindow({ ...request, call })).resolves.toBe(false);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect((await saved()).deliveredSequence).toBe(1);
+  });
+});
+
+it("keeps walking after a large truncated dismissal delta instead of jumping to the latest page", async () => {
+  const existing = message(1, "cached");
+  await cache.writeCached(address, windowAt(existing));
+  const call = vi.fn()
+    .mockResolvedValueOnce({ items: [message(2)], has_more: true, thread_last_sequence: 5000, dismissals_truncated: true })
+    .mockResolvedValueOnce({ items: [message(3)], has_more: true, thread_last_sequence: 5000, dismissals_truncated: true });
+  await syncThreadWindow({ ...address, conversationId: address.sub, call });
+  expect(call.mock.calls.map(([, params]) => params.after_sequence)).toEqual([1, 2, 3]);
+  expect((await cache.readCached(address)).value).toMatchObject({ deliveredSequence: 3, catchingUpThrough: 5000,
+    items: [message(2), message(3)], olderItemsRemain: true });
 });

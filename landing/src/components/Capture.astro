@@ -3,9 +3,11 @@
 const sizes = {
   project: [780, 1020],
   dashboard: [2580, 1560, 780, 1300],
-  "dashboard-review": [2580, 1560, 780, 1300],
+  why: [1320, 800, 780, 1004],
+  feedback: [1320, 800, 780, 1004],
   alerts: [780, 1004],
   selected: [780, 1004],
+  resumed: [780, 1004],
   answered: [780, 1004],
   voice: [780, 330],
   devices: [636, 446],
@@ -15,14 +17,17 @@ const sizes = {
   commented: [1920, 920, 780, 1140],
   merged: [1920, 920, 780, 1140],
 };
-interface Props { name: keyof typeof sizes; alt: string; }
-const { name, alt } = Astro.props;
+interface Props { name: keyof typeof sizes; alt: string; desktopOnly?: boolean; }
+const { name, alt, desktopOnly } = Astro.props;
 const [width, height, phoneWidth, phoneHeight] = sizes[name];
 const base = `/landing/generated/app/${name}`;
+const dark = `/landing/generated/app/dark/${name}`;
 ---
 <a class:list={["capture", name]} href={`${base}.webp`} aria-label={`Enlarge — ${alt}`}>
   <picture>
-    {phoneWidth && <source media="(max-width: 760px)" srcset={`${base}-phone.webp`} width={phoneWidth} height={phoneHeight} />}
+    {!desktopOnly && phoneWidth && <source media="(prefers-color-scheme: dark) and (max-width: 760px)" srcset={`${dark}-phone.webp`} width={phoneWidth} height={phoneHeight} />}
+    <source media="(prefers-color-scheme: dark)" srcset={`${dark}.webp`} width={width} height={height} />
+    {!desktopOnly && phoneWidth && <source media="(max-width: 760px)" srcset={`${base}-phone.webp`} width={phoneWidth} height={phoneHeight} />}
     <img src={`${base}.webp`} width={width} height={height} alt={alt} loading="lazy" decoding="async" />
   </picture>
 </a>

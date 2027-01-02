@@ -89,7 +89,7 @@ it.each(layouts)(
       await openSettings(page, basePath, theme);
       const capture = captureEditor(page, width, theme);
       await page.getByText(addresses[1].origin, { exact: true }).waitFor();
-      expect(await page.getByText(/HTTPS ends on the bridge/).count()).toBe(1);
+      expect(await page.getByText(/Build can’t check who else can read/).count()).toBe(2);
       await capture("picker");
       await page.getByRole("button", { name: "Add Direct HTTPS" }).click();
       const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });
@@ -171,6 +171,8 @@ it("only offers setup when the cached greeting advertises it and closes the draf
     await update.waitFor();
     expect(await manage.isVisible()).toBe(false);
     await remember(["connections.setup"]);
+    // The greeting commit starts an asynchronous cache read before repaint.
+    await add.waitFor();
     expect(await update.isVisible()).toBe(false);
     await add.click();
     const editor = page.getByRole("dialog", { name: "Add Direct HTTPS" });

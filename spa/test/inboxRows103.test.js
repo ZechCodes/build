@@ -118,7 +118,7 @@ describe("the project agent's row", () => {
       kind: PROJECT_AGENT,
       key: `project-agent:${DEVICE}/project-1`,
       name: "Payments",
-      title: "Payments Bot",
+      title: "Payments Builder",
       entityId: "run-p",
       route: { name: "project", projectId: "project-1", deviceId: DEVICE },
     });

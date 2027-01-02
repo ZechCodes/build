@@ -22,22 +22,87 @@
   width: 100%;
   min-height: 44px;
   padding: .7rem .85rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
   color: var(--text);
   font: inherit;
   text-align: start;
   cursor: pointer;
 }
 
-.connection-options [data-selected] > .connection-option {
+.connection-option:only-child,
+[data-connection-choice="automatic"] {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+[data-selected] > .connection-option:only-child,
+[data-connection-choice="automatic"][data-selected] {
   border-color: var(--selected-border);
   background: var(--selected);
 }
 
-.connection-option:hover:not([aria-disabled="true"]) {
+/* The card paints both rows. Keep focus and press feedback on each button. */
+[data-connection-choice="automatic"] > button {
+  border: 0;
+  background: transparent;
+}
+
+[data-connection-choice="automatic"] > button:hover:not(:active) {
+  box-shadow: none;
+}
+
+[data-connection-choice="automatic"] > .connection-option {
+  border-radius: 8px 8px 0 0;
+}
+
+.connection-encryption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  min-height: 44px;
+  padding: .55rem .85rem;
+  border-radius: 0 0 8px 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+  text-align: start;
+}
+
+[data-connection-choice="automatic"] > .connection-encryption {
+  border-top: 1px solid var(--line);
+}
+
+[data-selected] > .connection-encryption {
+  border-top-color: var(--selected-border);
+}
+
+#connection-encryption-note {
+  display: block;
+  margin-top: .25rem;
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.connection-encryption-label {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.connection-option:only-child:hover:not([aria-disabled="true"]) {
   border-color: var(--accent);
+}
+
+@media (hover: hover) {
+  [data-connection-choice="automatic"]:hover {
+    border-color: var(--accent);
+  }
+
+  [data-connection-choice="automatic"]:hover:not([data-selected]) {
+    background: var(--hover);
+  }
 }
 
 .connection-picker .connection-option[aria-disabled="true"] {

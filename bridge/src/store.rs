@@ -80,7 +80,9 @@ pub(crate) use delivery_intents::DeliveryClaim;
 pub use delivery_intents::{DeliveryIntent, DeliveryNotice};
 pub(crate) use waiting_on::ReleaseStanding;
 mod entities;
+mod icons;
 pub(crate) use entities::RunNotice;
+pub(crate) use icons::IconDescriptor;
 mod legacy;
 mod maintenance;
 mod timing;
@@ -807,6 +809,14 @@ impl Store {
     ) -> Result<T, StoreError> {
         self.writer.transaction(work)
     }
+}
+
+/// Pin order is shared across task and agent rows. Keep the fractional part
+/// fixed-width so clients can compare even same-millisecond pins as strings.
+pub(crate) fn inbox_pin_time() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Iso8601::DEFAULT)
+        .expect("UTC pin time formats as RFC 3339")
 }
 
 /// The current time as an RFC 3339 UTC string (the store's timestamp format).

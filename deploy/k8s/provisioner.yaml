@@ -54,6 +54,8 @@ spec:
                 secretKeyRef:
                   name: build-app
                   key: DATABASE_URL
+            - name: BUILD_TUNNEL_LIMITS
+              value: "1"
             - name: HOSTED_TUNNEL_API_BASE_URL
               value: https://api.cloudflare.com/client/v4
             - name: HOSTED_TUNNEL_ACCOUNT_ID

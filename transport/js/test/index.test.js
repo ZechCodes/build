@@ -13,7 +13,9 @@ import {
   generateSessionKey,
   importPinnedIdentityKey,
   openSessionAccept,
+  openSessionBytes,
   ready,
+  sealSessionBytes,
   verifySignedTransportKey
 } from "../src/index.js";
 
@@ -115,6 +117,28 @@ test("cross-language bootstrap and messaging interop", async () => {
     envelope: pythonReply
   });
   assert.deepEqual(decryptedByJs.payload, { hello: "js" });
+});
+
+test("raw asset packets use the Python session nonce followed by ciphertext", async () => {
+  const sessionKeyB64 = await generateSessionKey();
+  const envelope = python({
+    action: "encrypt_frame", session_key_b64: sessionKeyB64,
+    outer_fields: { session_id: "asset", route_to: "client" },
+    frame_fields: { frame_type: "data", sender: "device", payload: { asset: true } }
+  });
+  const nonce = Buffer.from(envelope.nonce, "base64");
+  const packet = Buffer.concat([nonce, Buffer.from(envelope.ciphertext, "base64")]);
+  const bytes = await openSessionBytes({ sessionKeyB64, bytes: packet });
+  const expected = await decryptEnvelope({ sessionKeyB64, envelope });
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), expected);
+
+  const sealed = Buffer.from(await sealSessionBytes({ sessionKeyB64, bytes }));
+  const encode = data => data.toString("base64").replace(/=+$/, "");
+  assert.deepEqual(python({
+    action: "decrypt_envelope", session_key_b64: sessionKeyB64,
+    envelope: { ...envelope, nonce: encode(sealed.subarray(0, nonce.length)),
+      ciphertext: encode(sealed.subarray(nonce.length)) }
+  }), expected);
 });
 
 test("only a sealed boolean advertises TURN renewal", async () => {

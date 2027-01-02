@@ -65,6 +65,9 @@ describe("the v1 adapter against fixtures/api/v1", () => {
     const greeting = readJson(fixtureDirectory + "session.hello.json").result;
     const verbs = ["workspace.suspend", "workspace.resume"];
     expect(v1.capabilitiesOf(greeting).workspaces.suspends).toBe(true);
+    expect(v1.capabilitiesOf(greeting).workspaces.setAutoSuspend).toBe(true);
+    const previousCapabilities = greeting.capabilities.filter(verb => verb !== "workspace.set_auto_suspend");
+    expect(v1.capabilitiesOf({ ...greeting, capabilities: previousCapabilities }).workspaces.setAutoSuspend).toBe(false);
     for (const omitted of verbs) {
       const capabilities = greeting.capabilities.filter((verb) => verb !== omitted);
       expect(v1.capabilitiesOf({ ...greeting, capabilities }).workspaces.suspends).toBe(false);
@@ -76,7 +79,7 @@ describe("the v1 adapter against fixtures/api/v1", () => {
   });
 
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.95.0");
+    expect(versions.current).toBe("3.96.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -670,10 +673,33 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(processor.api_version).toBe("3.89.0");
     expect(processor.capabilities).toEqual(approvals.capabilities);
     expect(processor.verbs).toEqual(approvals.verbs);
-    expect(manifest.api_version).toBe("3.90.0");
-    expect(manifest.capabilities).toEqual([...processor.capabilities, "connections.setup"].sort());
-    expect(manifest.verbs).toEqual([...processor.verbs, "connections.setup"].sort());
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "workspace.resume", "workspace.suspend"].sort());
+    const setup = readJson(`${apiDirectory}history/verbs-3.90.json`);
+    expect(setup.api_version).toBe("3.90.0");
+    expect(setup.capabilities).toEqual([...processor.capabilities, "connections.setup"].sort());
+    expect(setup.verbs).toEqual([...processor.verbs, "connections.setup"].sort());
+    const suspension = readJson(`${apiDirectory}history/verbs-3.91.json`);
+    expect(suspension.api_version).toBe("3.91.0");
+    expect(suspension.capabilities).toEqual([...setup.capabilities, "workspace.resume", "workspace.suspend"].sort());
+    expect(suspension.verbs).toEqual([...setup.verbs, "workspace.resume", "workspace.suspend"].sort());
+    const pinned = readJson(`${apiDirectory}history/verbs-3.92.json`);
+    expect(pinned.api_version).toBe("3.92.0");
+    expect(pinned.capabilities).toEqual([...suspension.capabilities, "inbox.pin", "tasks.set_inbox_pin", "conversation.set_inbox_pin"].sort());
+    expect(pinned.verbs).toEqual([...suspension.verbs, "tasks.set_inbox_pin", "conversation.set_inbox_pin"].sort());
+    const preferences = readJson(`${apiDirectory}history/verbs-3.93.json`);
+    expect(preferences.api_version).toBe("3.93.0");
+    expect(preferences.capabilities).toEqual([...pinned.capabilities, "workspace.set_auto_suspend"].sort());
+    expect(preferences.verbs).toEqual([...pinned.verbs, "workspace.set_auto_suspend"].sort());
+    const rename = readJson(`${apiDirectory}history/verbs-3.94.json`);
+    expect(rename.api_version).toBe("3.94.0");
+    expect(rename.capabilities).toEqual([...preferences.capabilities, "agent.rename"].sort());
+    expect(rename.verbs).toEqual([...preferences.verbs, "agent.rename"].sort());
+    expect(manifest.api_version).toBe("3.95.0");
+    expect(manifest.capabilities).toEqual([...rename.capabilities, "icon.list", "icon.read", "icon.set", "icons.v1"].sort());
+    expect(manifest.verbs).toEqual([...rename.verbs, "icon.list", "icon.read", "icon.set"].sort());
+    expect(hello.result.capabilities).toEqual(manifest.capabilities);
+    expect(v1.capabilitiesOf(hello.result).icons.v1).toBe(true);
+    expect(v1.capabilitiesOf(hello.result).agents.rename).toBe(true);
+    expect(v1.capabilitiesOf(hello.result).inbox.pin).toBe(true);
     expect(v1.capabilitiesOf(hello.result).agents.projectWorkerSurfaces).toBe(true);
     expect(v1.capabilitiesOf(hello.result).fs.largeUploads).toBe(true);
     expect(v1.capabilitiesOf(snooze).fs.largeUploads).toBe(false);
@@ -789,7 +815,8 @@ it("advertises environment scope with the settings and composer consumer", () =>
 it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
-  expect(greeting.api_version).toBe("3.95.0");
+  expect(greeting.api_version).toBe("3.96.0");
+  expect(greeting.capabilities).toEqual(expect.arrayContaining(["inbox.pin", "tasks.set_inbox_pin", "conversation.set_inbox_pin"]));
   expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
   const comment = result("tasks.get").timeline.find(row => row.type === "comment");
   const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);

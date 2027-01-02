@@ -32,13 +32,12 @@ import { conversationIsWatched, conversationUnreadCount, rosterUnreadCount } fro
 // the same harness.
 export { projectPin, providerLabel };
 
-/** Only the cached badge values, and which agent is the project's own, can
- *  change how the timeline draws a sender.
+/** Only a name, badge or role change affects how the timeline draws a sender.
  *  Roster activity and ordering must not make it rebuild Markdown. */
 export const agentModelsSignature = (models) => JSON.stringify(
   Object.entries(models)
     .sort(([left], [right]) => (left < right ? -1 : 1))
-    .map(([id, agent]) => [id, agentModelBadge(agent), agent?.project_role === "coordinator"]),
+    .map(([id, agent]) => [id, agentName(agent), agentModelBadge(agent), agent?.project_role === "coordinator"]),
 );
 
 /** What the header over the conversation says: the topic the agent named its
@@ -205,7 +204,7 @@ const agentBubbleTooltip = (agent, purpose = "", projectName = "") => {
   const details = agent || {};
   const badge = agentModelBadge(agent);
   return {
-    name: railHeaderName(agent, purpose === "Project agent", projectName),
+    name: railHeaderName(agent, purpose === "Project Builder", projectName),
     work: String(details.topic || details.title || "").trim(),
     purpose,
     provider: providerLabel(details.provider),
@@ -249,8 +248,8 @@ export const RAIL_SEPARATOR_ENTRY = Object.freeze({
 export const projectInitial = (name) => (String(name || "").trim().slice(0, 1) || "?").toUpperCase();
 
 const projectBubbleTooltip = (pin, unwatched, name) => {
-  const facts = pin ? agentBubbleTooltip(pin, "Project agent", name) : {
-    name: projectAgentName(name), work: "", purpose: "Project agent", provider: "", model: "", status: "idle",
+  const facts = pin ? agentBubbleTooltip(pin, "Project Builder", name) : {
+    name: projectAgentName(name), work: "", purpose: "Project Builder", provider: "", model: "", status: "idle",
     workingTime: null, news: "",
   };
   return { ...facts, watch: unwatched ? quietWord(pin) : "" };
@@ -400,7 +399,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
         id: "",
         ...face(agentPattern(1)),
         title: description,
-        tooltip: { name: onProjectPage ? description : "New agent", work: "", purpose: onProjectPage ? "Project agent" : "",
+        tooltip: { name: onProjectPage ? description : "New agent", work: "", purpose: onProjectPage ? "Project Builder" : "",
           description, provider: "", model: "", status: "idle", workingTime: null, news: "" },
         active: selectedKind === "agent",
         unread: 0,
@@ -416,7 +415,7 @@ function ownBubbles({ agents, selectedId, selectedKind, kind, chatCapable, canAd
     // pattern, which says as much as a letter cut from an ordinal would.
     initials: agentInitials(agent),
     title: onProjectPage ? railHeaderName(agent, agent.id === projectPinId, projectName) : agentIsWatched(agent) ? bubbleTip(agent) : `${bubbleTip(agent)} · ${quietWord(agent)}`,
-    tooltip: agentBubbleTooltip(agent, onProjectPage && agent.id === projectPinId ? "Project agent" : "", projectName),
+    tooltip: agentBubbleTooltip(agent, onProjectPage && agent.id === projectPinId ? "Project Builder" : "", projectName),
     unwatched: !agentIsWatched(agent),
     active: selectedKind === "agent" && agent.id === selectedId,
     unread: conversationUnreadCount(agent),

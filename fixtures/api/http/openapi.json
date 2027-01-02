@@ -782,6 +782,139 @@
         }
       }
     },
+    "/v1/entities/{entity_id}/agents/{agent_id}/name": {
+      "put": {
+        "operationId": "agent_rename",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to agent.rename. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "agent.rename",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/thread.rs",
+          "params": "AgentRenameParams",
+          "result": "AgentRenamed",
+          "fixture": "fixtures/api/v1/agent.rename.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "name": "Design review"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "agent_id": "agent-2",
+                        "name": "Design review"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/agent-starts": {
       "post": {
         "operationId": "agent_start",
@@ -4595,6 +4728,130 @@
                           "thread_generation_revision": 1
                         },
                         "thread_generation_revision": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/entities/{entity_id}/conversation-inbox-pin": {
+      "put": {
+        "operationId": "conversation_set_inbox_pin",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to conversation.set_inbox_pin. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "conversation.set_inbox_pin",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/thread.rs",
+          "params": "ConversationSetInboxPinParams",
+          "result": "ConversationInboxPin",
+          "fixture": "fixtures/api/v1/conversation.set_inbox_pin.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "agent_id": "agent-2",
+                "pinned": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "agent_id": "agent-2",
+                        "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
                       }
                     }
                   }
@@ -12176,6 +12433,347 @@
         }
       }
     },
+    "/v1/icons": {
+      "get": {
+        "operationId": "icon_list",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to icon.list. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "icon.list",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/icons.rs",
+          "params": "NoParams",
+          "result": "IconList",
+          "fixture": "fixtures/api/v1/icon.list.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "icons": [
+                          {
+                            "project_id": "proj-1",
+                            "kind": "emoji",
+                            "emoji": "🌱",
+                            "revision": "r1"
+                          },
+                          {
+                            "project_id": "proj-1",
+                            "agent_id": "agent-2",
+                            "kind": "image",
+                            "revision": "r2"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      },
+      "put": {
+        "operationId": "icon_set",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to icon.set. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "icon.set",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/icons.rs",
+          "params": "IconSetParams",
+          "result": "SavedIcon",
+          "fixture": "fixtures/api/v1/icon.set.json"
+        },
+        "x-build-request-max-bytes": 196608,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "project_id": "proj-1",
+                "kind": "emoji",
+                "emoji": "🌱"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "icon": {
+                          "project_id": "proj-1",
+                          "kind": "emoji",
+                          "emoji": "🌱",
+                          "revision": "r1"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/icon-queries": {
+      "post": {
+        "operationId": "icon_read",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to icon.read. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "icon.read",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/icons.rs",
+          "params": "IconReadParams",
+          "result": "IconImage",
+          "fixture": "fixtures/api/v1/icon.read.json"
+        },
+        "x-build-request-max-bytes": 8192,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "project_id": "proj-1",
+                "agent_id": "agent-2",
+                "revision": "r2"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAABT0lEQVR42u3SIQEAIADAMKB/XQwGYiC+Jbj43PfcQdb6HcBfBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8QZIM4AcQaIM0CcAeIMEGeAOAPEGSDOAHEGiDNAnAHiDBBngDgDxBkgzgBxBogzQJwB4gwQZ4A4A8Q9b7ME7bWWC7MAAAAASUVORK5CYII="
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/models": {
       "get": {
         "operationId": "models_list",
@@ -19496,7 +20094,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.95.0",
+                        "api_version": "3.96.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -19509,6 +20107,7 @@
                           "agent.interrupt",
                           "agent.list",
                           "agent.remove",
+                          "agent.rename",
                           "agent.start",
                           "agents.createdBy",
                           "agents.names",
@@ -19553,6 +20152,7 @@
                           "connections.setup",
                           "conversation.complete",
                           "conversation.reset",
+                          "conversation.set_inbox_pin",
                           "conversation.set_level",
                           "conversation.settings",
                           "conversation.snooze",
@@ -19620,8 +20220,13 @@
                           "github.repos",
                           "harnesses.list",
                           "harnesses.refresh",
+                          "icon.list",
+                          "icon.read",
+                          "icon.set",
+                          "icons.v1",
                           "inbox.completeChat",
                           "inbox.messageFacts",
+                          "inbox.pin",
                           "inbox.snooze",
                           "messages.context",
                           "messages.fromAgent",
@@ -19776,6 +20381,7 @@
                           "tasks.reviewComments",
                           "tasks.secretAttachments",
                           "tasks.secretDetail",
+                          "tasks.set_inbox_pin",
                           "tasks.set_level",
                           "tasks.snooze",
                           "tasks.stalled",
@@ -19856,6 +20462,7 @@
                           "workspace.rename",
                           "workspace.resume",
                           "workspace.retry",
+                          "workspace.set_auto_suspend",
                           "workspace.set_compaction",
                           "workspace.set_locked",
                           "workspace.suspend",
@@ -19873,6 +20480,7 @@
                           "changes",
                           "compaction.changed",
                           "harnesses.changed",
+                          "icons.changed",
                           "models.changed",
                           "rtc.diagnostics",
                           "secrets.changed",
@@ -28484,6 +29092,175 @@
         }
       }
     },
+    "/v1/tasks/{task_id}/inbox-pin": {
+      "put": {
+        "operationId": "tasks_set_inbox_pin",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to tasks.set_inbox_pin. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "tasks.set_inbox_pin",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/tasks.rs",
+          "params": "TasksSetInboxPinParams",
+          "result": "TaskAnswer",
+          "fixture": "fixtures/api/v1/tasks.set_inbox_pin.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "pinned": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "task": {
+                          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                          "project_id": "proj-1",
+                          "number": 12,
+                          "title": "Kanban drag does not persist",
+                          "body": "Dragging a card to In review puts it back on the next paint.",
+                          "state": "open",
+                          "status": "in_progress",
+                          "labels": [
+                            "bug",
+                            "ui"
+                          ],
+                          "priority": "high",
+                          "assignee": {
+                            "kind": "agent",
+                            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          },
+                          "links": {
+                            "workspace_ids": [
+                              "ws-3f2a91c4"
+                            ],
+                            "branches": [
+                              "build/tasks-board"
+                            ],
+                            "commits": [
+                              "c8381faa9b1d4e6f2a0c7b5e3d8f1a2c4b6d8e0f"
+                            ],
+                            "conversation_ids": [
+                              "run-5d90b1e7"
+                            ],
+                            "parent_task_id": null
+                          },
+                          "trackers": [
+                            "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          ],
+                          "identities": {},
+                          "attachments": [],
+                          "created_by": {
+                            "kind": "user"
+                          },
+                          "created_at": "2026-09-19T09:00:00Z",
+                          "updated_at": "2026-09-19T10:12:00Z",
+                          "closed_at": null,
+                          "watched": true,
+                          "read_through": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C50",
+                          "watch_started_after": "te-01K5ZQ8M4T0J7WQ2R6X3YB9C51",
+                          "inbox_pinned_at": "2026-09-20T09:14:00.123456789Z"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/tasks/{task_id}/level": {
       "put": {
         "operationId": "tasks_set_level",
@@ -36497,7 +37274,8 @@
                         "status": "ready",
                         "before_bytes": 0,
                         "retained_bytes": 0,
-                        "freed_bytes": 0
+                        "freed_bytes": 0,
+                        "upper_limit": false
                       }
                     }
                   }
@@ -36705,6 +37483,216 @@
                             }
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{workspace_id}/auto-suspension": {
+      "put": {
+        "operationId": "workspace_set_auto_suspend",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to workspace.set_auto_suspend. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "workspace.set_auto_suspend",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/workspace.rs",
+          "params": "WorkspaceSetAutoSuspendParams",
+          "result": "WorkspaceRow",
+          "fixture": "fixtures/api/v1/workspace.set_auto_suspend.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "enabled": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "id": "ws-3f2a91c4",
+                        "workspace_id": "ws-3f2a91c4",
+                        "project_id": "proj-1",
+                        "name": "wire-facade",
+                        "root": "/home/ada/.build/workspaces/proj-1/wire-facade",
+                        "status": "ready",
+                        "created_by_agent": false,
+                        "locked": false,
+                        "directories": [
+                          {
+                            "id": "ws-3f2a91c4:source-1",
+                            "source_id": "source-1",
+                            "name": "bridge",
+                            "path": "/home/ada/.build/workspaces/proj-1/wire-facade/bridge",
+                            "is_git": true,
+                            "branch": "build/wire-facade",
+                            "isolation": "worktree",
+                            "status": "ready",
+                            "error": null
+                          }
+                        ],
+                        "compaction_thresholds": {},
+                        "compaction": {
+                          "inherited": {
+                            "claude": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "claude_adk": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex_app_server": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "pi": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            }
+                          },
+                          "effective": {
+                            "claude": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "claude_adk": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex_app_server": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "pi": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            }
+                          }
+                        },
+                        "auto_suspend": false
                       }
                     }
                   }
@@ -37257,7 +38245,8 @@
                         "status": "suspended",
                         "before_bytes": 582000000,
                         "retained_bytes": 12000000,
-                        "freed_bytes": 570000000
+                        "freed_bytes": 570000000,
+                        "upper_limit": false
                       }
                     }
                   }

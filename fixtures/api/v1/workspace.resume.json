@@ -9,7 +9,8 @@
     "status": "ready",
     "before_bytes": 0,
     "retained_bytes": 0,
-    "freed_bytes": 0
+    "freed_bytes": 0,
+    "upper_limit": false
   },
   "errors": [
     "not_found",

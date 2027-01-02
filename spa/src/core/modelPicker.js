@@ -22,10 +22,12 @@ export {
 
 export function providerOptionsHtml(providers, selectedId, { keepSaved = false } = {}) {
   const options = providers
-    .map((provider) => `<option value="${esc(provider.id)}"${provider.id === selectedId ? " selected" : ""}>${esc(provider.label)}</option>`)
+    .map((provider) => `<option value="${esc(provider.id)}"${provider.id === selectedId ? " selected" : ""}${provider.unavailableReason ? " disabled" : ""}>${esc(provider.unavailableReason || provider.label)}</option>`)
     .join("");
   if (keepSaved && isDynamicHarness(selectedId) && !providers.some(({ id }) => id === selectedId)) {
-    return options + `<option value="${esc(selectedId)}" selected disabled>${esc(dynamicHarnessLabel(selectedId))} (unavailable)</option>`;
+    const reason = catalogForProvider({ providers }, selectedId).unavailableReason;
+    const label = reason || `${dynamicHarnessLabel(selectedId)} (unavailable)`;
+    return options + `<option value="${esc(selectedId)}" selected disabled>${esc(label)}</option>`;
   }
   return options;
 }
@@ -62,9 +64,8 @@ export function matchCatalogModel(models, modelId) {
   return undated === modelId ? null : modelInCatalog(models, undated);
 }
 
-/** Pi's empty catalog leaves model selection to its own config. Other
- *  harnesses still accept custom or unavailable model preferences. */
-export const creationModelSupported = (provider) => provider.id !== "pi" || !!provider.models?.length;
+/** A disabled provider cannot accept a new model choice. */
+export const creationModelSupported = (provider) => !provider.unavailableReason;
 
 export const creationModelId = (provider, modelId) => creationModelSupported(provider) ? modelId : "";
 
@@ -103,13 +104,14 @@ function unavailableOf(provider) {
  *  predates saying so (#203). */
 export function modelUpdateNote(provider) {
   const missing = unavailableOf(provider);
+  if (provider?.unavailableReason) return provider.unavailableReason;
   if (!missing.length) return "";
   const version = missing.map((model) => model.requires_cli).reduce(newerVersion);
   return `Update ${provider.cli_name} to ${version}+ for ${sentenceList(missing.map((model) => model.label))}.`;
 }
 
 export function modelNoteHtml(provider) {
-  const note = isDynamicHarness(provider?.id) && !provider.dynamic ? DYNAMIC_MODEL_UPDATE : modelUpdateNote(provider);
+  const note = provider?.unavailableReason || (isDynamicHarness(provider?.id) && !provider.dynamic ? DYNAMIC_MODEL_UPDATE : modelUpdateNote(provider));
   return note ? `<div class="model-update-note">${esc(note)}</div>` : "";
 }
 
@@ -132,6 +134,7 @@ function sentenceList(words) {
  *  through (the bridge validates); only catalog models that declare no effort
  *  support disable it. */
 export function effortSupported(models, selectedId, provider) {
+  if (provider?.unavailableReason) return false;
   if (isDynamicHarness(provider?.id)) return modelInCatalog(models, selectedId)?.supports_effort === true;
   if (!selectedId) return true;
   const entry = models.find((m) => m.id === selectedId);

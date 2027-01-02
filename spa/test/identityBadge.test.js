@@ -42,7 +42,7 @@ describe("identityBadgeHtml", () => {
 
   it("uses a legacy project id when no environment exists", () => {
     expect(rowIdentityBadgeHtml({ deviceId: "laptop", project_id: "proj-1", name: "Legacy" }, "project"))
-      .toBe(identityBadgeHtml({ key: "laptop/proj-1", name: "Legacy" }));
+      .toBe(identityBadgeHtml({ key: "laptop/proj-1", name: "Legacy", deviceId: "laptop", projectId: "proj-1" }));
   });
 
   it.each([["alpha beta", "AL"], [" a ", "A"], ["123", "?"], ["🛠", "?"], ["", "?"], ["123 café", "CA"], ["文档", "文档"], ["ßa", "ßA"], ["ß", "ß"]])("selects two source letters before uppercasing each without expansion: %j", (name, expected) => {
@@ -67,7 +67,7 @@ describe("the badge a project wears everywhere", () => {
   const project = { deviceId: "laptop", id: "proj-1", projectKey: "laptop/proj-1", environment_id: "env-1", name: "Build" };
 
   it("takes its colour from the environment and its letters from the project", () => {
-    expect(projectBadgeIdentity(project)).toEqual({ key: "laptop/env-1", name: "Build" });
+    expect(projectBadgeIdentity(project)).toEqual({ key: "laptop/env-1", name: "Build", deviceId: "laptop", projectId: "proj-1" });
     expect(identityBadgeHtml(projectBadgeIdentity(project))).toBe(rowIdentityBadgeHtml(project, "project"));
   });
 
@@ -82,7 +82,7 @@ describe("the badge a project wears everywhere", () => {
   it("tells projects of one name on two devices apart", () => {
     const other = { ...project, deviceId: "desktop", projectKey: "desktop/proj-1" };
     const feed = { projects: [project, other] };
-    expect(projectBadgeAt(feed, "desktop/proj-1")).toEqual({ key: "desktop/env-1", name: "Build" });
+    expect(projectBadgeAt(feed, "desktop/proj-1")).toEqual({ key: "desktop/env-1", name: "Build", deviceId: "desktop", projectId: "proj-1" });
     expect(projectBadgeAt(feed, "gone/proj-1")).toBeNull();
     expect(projectBadgeAt(null, "laptop/proj-1")).toBeNull();
   });

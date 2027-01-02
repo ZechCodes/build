@@ -11,6 +11,7 @@
 //! that would reconcile device-wide state: settlement dropping the record of a
 //! removed workspace, or a digest forgetting the day of a removed project.
 
+use super::automatic::AutomaticOutcomes;
 use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet, ScopeSetBuilder};
 use crate::app::{AppGuard, AppMutex, AppState};
 use crate::reclaim::{LifecycleRecord, LinkedTask, ReclaimPolicy, Subject};
@@ -54,9 +55,10 @@ impl AppState {
         &self,
         now_ms: i64,
         policy: &ReclaimPolicy,
+        outcomes: &AutomaticOutcomes,
     ) -> Option<ScopeSet> {
         let mut claims = device_read();
-        let Some((_, owed)) = self.owed_idle_digests(now_ms, policy) else {
+        let Some((_, owed)) = self.owed_idle_digests(now_ms, policy, outcomes) else {
             return Some(claims.build());
         };
         if self.remembers_removed_project_digests() {

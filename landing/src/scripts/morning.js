@@ -1,4 +1,4 @@
-import { journey } from "./journey.js";
+import { journey, voiceDemo } from "./journey.js";
 
 // The still capture is the source of truth. Only decorate a visible example,
 // and leave the full conversation in place on fast scrolls or preference changes.
@@ -165,7 +165,8 @@ function camera() {
     if (count.textContent !== String(active)) count.textContent = String(active);
     const pulse = Math.sin((first + second) * Math.PI) ** 2;
     count.style.transform = `scale(${1 + pulse * .55})`;
-    count.style.backgroundColor = pulse > .1 ? "#5cffce" : "#f4f4f4";
+    count.style.color = pulse > .1 ? "var(--pulse-ink, #666)" : "";
+    count.style.backgroundColor = pulse > .1 ? "#5cffce" : "";
     scene.toggleAttribute("data-docked", p >= .96);
   }
   function jump(position) {
@@ -183,6 +184,7 @@ function mount() {
   const events = new AbortController();
   const { signal } = events;
   const chat = conversation();
+  voiceDemo(document.querySelector(".voice-demo"), signal);
   scene.dataset.motion = "";
   const route = camera();
   const story = journey(scene, signal, position => route.jump(1 + position / 2.1));

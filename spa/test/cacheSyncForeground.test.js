@@ -575,7 +575,7 @@ describe("bounded background streams", () => {
     const repair = gate(), pushed = gate(), queued = gate();
     const repairPage = { items: [thought], has_more: false, thread_last_sequence: 4,
       activity_digests: [{ from_sequence: 2, through_sequence: 3, rows: 2, tool_calls: 1 }] };
-    script["thread.page"] = (params) => params.agent_id !== "ag-1-a" ? answers["thread.page"]() : params.newest
+    script["thread.page"] = (params) => params.agent_id !== "ag-1-a" ? answers["thread.page"]() : params.limit === 100
       ? { items: [], has_more: false, thread_last_sequence: 4 } : repair.promise;
     script["thread.activity"] = () => ({ items: [{ ...item, data: { ...item.data, updated_sequence: 4, outcome: "ok" } }] });
     script["fs.tree"] = (params) => ["run-2", "run-3"].includes(params.run_id) ? pushed.promise : answers["fs.tree"](params);

@@ -59,7 +59,7 @@ describe("automated task notices in chat", () => {
 
   it.each([
     [undefined, "#1693 assigned"],
-    [sender, "Build Bot assigned #1693"],
+    [sender, "Build Builder assigned #1693"],
     [{ ...sender, name: "Release lead" }, "Release lead assigned #1693"],
   ])("distinguishes the generated assignment from the same delivery with a personal note (%j)", (from_agent, words) => {
     const generated = message({

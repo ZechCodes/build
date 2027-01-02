@@ -811,30 +811,14 @@ impl AgentWrite<'_> {
         agent_id: &str,
         name: &str,
     ) -> Result<serde_json::Value, String> {
-        let taken = self.entity_agents(owner)?.iter().any(|agent| {
-            agent.id != agent_id
-                && agent
-                    .name
-                    .as_deref()
-                    .is_some_and(|theirs| crate::agent::same_agent_name(theirs, name))
-        });
-        if taken {
-            return Err(format!(
-                "Another agent on this conversation is already called \"{name}\". Pick a different name."
-            ));
+        let agents = self.entity_agents(owner)?;
+        if agents.resolve(Some(agent_id))?.has_user_name() {
+            return Err("The user chose your name. Only the user can change or clear it.".into());
         }
-        let mut found = false;
+        self.check_agent_name(agents, Some(agent_id), name)?;
         self.edit_agent_record_checked(owner, agent_id, |agent| {
-            found = true;
-            agent.name = Some(name.to_string());
-            // Named is named: the ask has nothing left to ask for, and a
-            // record that still wanted it would ask an agent to name what it
-            // just called itself.
-            agent.name_asked = true;
+            agent.set_automatic_name(Some(name.to_string()));
         })?;
-        if !found {
-            return Err(format!("agent {agent_id} is not on {owner}"));
-        }
         Ok(serde_json::json!({ "name": name }))
     }
 
@@ -870,6 +854,71 @@ impl AgentWrite<'_> {
 }
 
 impl AppState {
+    pub(super) fn check_agent_name(
+        &self,
+        agents: &crate::agent::AgentRoster,
+        except: Option<&str>,
+        name: &str,
+    ) -> Result<(), String> {
+        let taken = agents.iter().any(|agent| {
+            Some(agent.id.as_str()) != except
+                && self
+                    .displayed_agent_name(agent)
+                    .is_some_and(|theirs| crate::agent::same_agent_name(&theirs, name))
+        });
+        if taken {
+            return Err(format!(
+                "Another agent on this conversation is already called \"{name}\". Pick a different name."
+            ));
+        }
+        Ok(())
+    }
+
+    /// The durable agent outlives its current thread. A reset in progress
+    /// still owns the roster until it has installed the new generation.
+    pub(crate) fn rename_agent(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        name: Option<String>,
+    ) -> Result<Option<String>, crate::api::ApiError> {
+        use crate::api::ApiError;
+        let address = self
+            .resolve_conversation_address(owner, Some(agent_id))
+            .map_err(ApiError::classify)?;
+        self.guard_conversation_reservation(&address)
+            .map_err(ApiError::classify)?;
+        let agents = self.entity_agents(owner).map_err(ApiError::classify)?;
+        let available = |name: &str| self.check_agent_name(agents, Some(agent_id), name);
+        if let Some(name) = name {
+            available(&name).map_err(|message| ApiError::conflict(message, None))?;
+            self.edit_agent_record_checked(owner, agent_id, |agent| agent.set_user_name(name))
+                .map_err(ApiError::classify)?;
+        } else {
+            let agent = agents.resolve(Some(agent_id)).map_err(ApiError::classify)?;
+            if !agent.has_user_name() {
+                return Ok(self.displayed_agent_name(agent));
+            }
+            // A sibling may own the old automatic name now. In that case
+            // return to the ordinary unnamed state and allow a new prompt.
+            let restored = agent
+                .automatic_name()
+                .filter(|old| available(old).is_ok())
+                .map(str::to_string);
+            if let Some(default) = self
+                .coordinator_default(owner, agent_id)
+                .filter(|_| restored.is_none())
+            {
+                available(&default).map_err(|message| ApiError::conflict(message, None))?;
+            }
+            self.edit_agent_record_checked(owner, agent_id, |agent| {
+                agent.set_automatic_name(restored);
+            })
+            .map_err(ApiError::classify)?;
+        }
+        Ok(self.agent_name(owner, agent_id))
+    }
+
     /// `conversation.watch` / `conversation.unwatch` — whether this
     /// conversation is in the user's inbox.
     ///
@@ -905,6 +954,28 @@ impl AppState {
             return Err(format!("agent {agent_id} is not on {owner}"));
         }
         Ok(())
+    }
+
+    /// Pin this roster entry, including when its thread belongs to another owner.
+    pub(crate) fn set_conversation_inbox_pin(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        pinned: bool,
+    ) -> Result<serde_json::Value, String> {
+        let agent = self.entity_agents(owner)?.resolve(Some(agent_id))?;
+        let mut at = agent.inbox_pinned_at.clone();
+        if at.is_some() != pinned {
+            at = pinned.then(crate::store::inbox_pin_time);
+            self.edit_agent_record_checked(owner, agent_id, |agent| {
+                agent.inbox_pinned_at.clone_from(&at);
+            })?;
+        }
+        let mut answer = serde_json::json!({ "agent_id": agent_id });
+        if let Some(at) = at {
+            answer["inbox_pinned_at"] = serde_json::Value::String(at);
+        }
+        Ok(answer)
     }
 
     /// `conversation.snooze` / `conversation.unsnooze`. It sits on the record

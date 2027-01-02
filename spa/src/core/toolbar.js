@@ -24,6 +24,8 @@
 // verb like Done carries its own in-flight/open-menu state that must survive
 // a tick it has nothing new to say.
 
+import { loadInboxCreate } from "./appChunks.js";
+import { ChunkUnavailable } from "./loadChunk.js";
 import { $ } from "../dom.js";
 import { App, go } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
@@ -674,7 +676,7 @@ async function openNewAgentForm() {
   closeMenu({ restoreFocus: true });
   const anchor = document.activeElement;
   try {
-    const { openInboxCreate } = await import("./inboxCreate.js");
+    const { openInboxCreate } = await loadInboxCreate();
     if (!mounted || run !== toolbarRun || open || search?.isOpen()) return;
     const { projects, workspaces, items, runs } = feed;
     openInboxCreate("agent", {
@@ -683,7 +685,7 @@ async function openNewAgentForm() {
       navigate: (route) => openConversationPage(route, go),
     });
   } catch (error) {
-    notifyError("Could not open the new agent form", messageOf(error));
+    if (!(error instanceof ChunkUnavailable)) notifyError("Could not open the new agent form", messageOf(error));
   }
 }
 

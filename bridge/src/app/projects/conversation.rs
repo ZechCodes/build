@@ -15,6 +15,8 @@
 use super::{safe_mount_name, Project};
 use crate::agent::AgentOwner;
 use crate::app::{has_agent_choice, model_choice_from, require_str, sha256_hex, AppState};
+use crate::harness::dynamic_catalog::SelectionError::{DiscoveryUnavailable, IncompleteCatalog};
+use crate::harness::installed::held_refusal;
 use crate::models::{AgentProvider, ModelChoice};
 use crate::orchestrator::ActiveRun;
 use serde_json::{json, Value};
@@ -103,10 +105,11 @@ fn scratch_key(identity: &Path) -> String {
 
 /// Build the detached owner and its first coordinator. The caller prepares
 /// the scratch and publishes the owner only after its durable save succeeds.
-pub(in crate::app) fn new_project_conversation(
+fn new_project_conversation(
     name: String,
     scratch: PathBuf,
     choice: ModelChoice,
+    creation_id: Option<&str>,
 ) -> ActiveRun {
     let run_id = format!("run-{}", uuid::Uuid::new_v4());
     let mut active = ActiveRun::workspace_conversation(
@@ -116,6 +119,11 @@ pub(in crate::app) fn new_project_conversation(
         choice.clone(),
     );
     super::coordinator::pin_new_owner(&run_id, &mut active, choice);
+    if let Some(id) = creation_id {
+        let pin = active.agents.primary_mut().expect("new project has a pin");
+        pin.creation_id = Some(id.to_owned());
+        pin.creation_choice = Some(pin.choice.clone());
+    }
     active
 }
 
@@ -175,14 +183,14 @@ impl AppState {
             return Ok(conversation(&project_id, &run_id));
         }
 
+        // A second client may open the project between its publication and
+        // its first pin. Whoever mints the owner spends the creation request.
+        let (creation_id, params) = self
+            .pending_project_agent(&project.project_key)
+            .map_or((creation_id, params), |(id, choice)| (Some(id), choice));
         let model_choice = self.asked_project_agent_choice(params)?;
         recut_project_scratch(&scratch)?;
-        let mut active = new_project_conversation(project_name, scratch, model_choice);
-        if let Some(id) = creation_id {
-            let pin = active.agents.primary_mut().expect("new project has a pin");
-            pin.creation_id = Some(id.to_owned());
-            pin.creation_choice = Some(pin.choice.clone());
-        }
+        let active = new_project_conversation(project_name, scratch, model_choice, creation_id);
         let run_id = active.run.id.0.clone();
         self.projects
             .bind_entity(run_id.clone(), project_id.clone());
@@ -198,22 +206,49 @@ impl AppState {
     /// spend: the setting, with the default harness standing where it names no
     /// harness of its own.
     pub(in crate::app) fn project_agent_choice(&self) -> ModelChoice {
-        self.runnable_default(self.project_agent.resolved(self.default_harness))
+        self.runnable_default(
+            self.project_agent
+                .resolved(self.default_harness)
+                .for_new_agent(),
+        )
     }
 
     /// Reading the runnable catalog can inspect the installed CLI. Capture
     /// the settings under admission so a detached provision can do that off-lock.
-    pub(in crate::app) fn project_agent_choice_job(
+    pub(in crate::app) fn project_conversation_job(
         &self,
-    ) -> impl FnOnce() -> ModelChoice + 'static {
-        let choice = self.project_agent.resolved(self.default_harness);
+        project: &Project,
+    ) -> Result<impl FnOnce(PathBuf) -> ActiveRun + 'static, String> {
+        let name = project.name.clone();
+        let pending = self.pending_project_agent(&project.project_key);
+        let creation_id = pending.map(|(id, _)| id.to_owned());
+        let requested = pending
+            .filter(|(_, params)| has_agent_choice(params))
+            .map(|(_, params)| self.asked_project_agent_choice(params))
+            .transpose()?;
+        let default = self
+            .project_agent
+            .resolved(self.default_harness)
+            .for_new_agent();
+        if requested.is_none() {
+            self.cli_readings.admit_choice(&default)?;
+            default.validate()?;
+        }
         let readings = self.cli_readings.clone();
-        move || crate::app::model_catalog::runnable_default_from(&readings, choice)
+        Ok(move |scratch| {
+            let choice = requested.unwrap_or_else(|| {
+                crate::app::model_catalog::runnable_default_from(&readings, default)
+            });
+            new_project_conversation(name, scratch, choice, creation_id.as_deref())
+        })
     }
 
     /// The harness a project agent falls back to when the caller names none.
     fn project_agent_harness(&self) -> AgentProvider {
-        self.project_agent.provider.unwrap_or(self.default_harness)
+        self.project_agent
+            .provider
+            .unwrap_or(self.default_harness)
+            .for_new_agent()
     }
 
     /// What `project.ensure_conversation` mints on: the device's answer, and
@@ -224,12 +259,31 @@ impl AppState {
     /// Saying nothing is no longer "the default harness": it is this device's
     /// project-agent choice, which is where the question belongs now.
     fn asked_project_agent_choice(&self, params: &Value) -> Result<ModelChoice, String> {
-        let choice = if has_agent_choice(params) {
-            model_choice_from(params, self.project_agent_harness())?
-        } else {
-            self.project_agent_choice()
-        };
-        self.cli_readings.admit_choice(&choice)?;
+        if !has_agent_choice(params) {
+            let choice = self.project_agent_choice();
+            self.cli_readings.admit_choice(&choice)?;
+            choice.validate()?;
+            return Ok(choice);
+        }
+        let choice = self.explicit_project_agent_choice(params)?;
+        // A saved request may be recovering while discovery warms up. Keep
+        // its exact ID unless the device can confirm that it cannot run it.
+        let harness = self.cli_readings.session_harness(choice.provider);
+        if let (Some(id), Some(model)) = (harness.dynamic_catalog_id(), choice.model.as_deref()) {
+            let catalog = self.cli_readings.dynamic_catalog_snapshot();
+            match catalog.validate_selection(id, model, choice.effort.as_deref()) {
+                Ok(_) | Err(DiscoveryUnavailable | IncompleteCatalog) => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Ok(choice)
+    }
+
+    fn explicit_project_agent_choice(&self, params: &Value) -> Result<ModelChoice, String> {
+        let choice = model_choice_from(params, self.project_agent_harness())?;
+        if let Some(reason) = held_refusal(&self.cli_readings, &choice) {
+            return Err(reason);
+        }
         Ok(choice)
     }
 
@@ -237,8 +291,9 @@ impl AppState {
         &self,
         params: &Value,
     ) -> Result<(), String> {
-        let choice = model_choice_from(params, self.project_agent_harness())?;
-        self.cli_readings.admit_choice(&choice)
+        // New requests must pass discovery before either resource is published.
+        let choice = self.explicit_project_agent_choice(params)?;
+        self.cli_readings.validate_catalog_choice(&choice)
     }
 
     /// The choice a NEW agent on `entity_id` is minted on.
@@ -253,6 +308,7 @@ impl AppState {
             return Ok(self.project_agent_choice());
         }
         self.entity_model_choice(entity_id)
+            .map(ModelChoice::for_new_agent)
     }
 
     /// Which kind of agent an owner mints, read off the owner itself: a

@@ -101,7 +101,7 @@ fn retired_legacy_writes_keep_http_routes_for_structured_refusals() {
             "missing compatibility route {method}"
         );
     }
-    assert_eq!(manifest["operations"].as_array().unwrap().len(), 225);
+    assert_eq!(manifest["operations"].as_array().unwrap().len(), 232);
 }
 
 #[test]
@@ -231,14 +231,21 @@ fn secret_management_resources_are_post_with_distinct_caps() {
 #[test]
 fn workspace_suspension_has_explicit_http_resources() {
     let manifest = json(root().join("fixtures/api/http/resource-manifest.json"));
-    for (method, path) in [
+    for (method, path, verb) in [
         (
             "workspace.suspend",
             "/v1/workspaces/{workspace_id}/suspensions",
+            "POST",
         ),
         (
             "workspace.resume",
             "/v1/workspaces/{workspace_id}/resumptions",
+            "POST",
+        ),
+        (
+            "workspace.set_auto_suspend",
+            "/v1/workspaces/{workspace_id}/auto-suspension",
+            "PUT",
         ),
     ] {
         let row = manifest["operations"]
@@ -247,8 +254,35 @@ fn workspace_suspension_has_explicit_http_resources() {
             .iter()
             .find(|row| row["method"] == method)
             .unwrap_or_else(|| panic!("missing {method}"));
-        assert_eq!(row["verb"], "POST");
+        assert_eq!(row["verb"], verb);
         assert_eq!(row["path"], path);
         assert_eq!(row["requires_events"], false);
+    }
+}
+
+#[test]
+fn icons_use_optional_routes_with_bounded_uploads() {
+    let manifest = json(root().join("fixtures/api/http/resource-manifest.json"));
+    let optional = json(root().join("fixtures/api/http/optional-operations.json"));
+    for (method, verb, path) in [
+        ("icon.list", "GET", "/v1/icons"),
+        ("icon.read", "POST", "/v1/icon-queries"),
+        ("icon.set", "PUT", "/v1/icons"),
+    ] {
+        let route = manifest["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|route| route["method"] == method)
+            .unwrap();
+        assert_eq!(route["verb"], verb);
+        assert_eq!(route["path"], path);
+        assert!(optional["legacy_client_optional"]
+            .as_array()
+            .unwrap()
+            .contains(&route["operationId"]));
+        if method == "icon.set" {
+            assert_eq!(route["requestMaxBytes"], 196608);
+        }
     }
 }

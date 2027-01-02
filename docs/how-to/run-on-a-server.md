@@ -29,6 +29,7 @@ bridge. The service saves the installing shell’s `PATH`.
 
 - **Claude Code**. Follow the [Claude Code quickstart](https://code.claude.com/docs/en/quickstart). Run `claude auth login` and open the sign-in URL from the terminal on your phone or laptop. If the browser gives you a code, paste it back into the SSH prompt. [Claude Code sign-in instructions](https://code.claude.com/docs/en/authentication#log-in-to-claude-code)
 - **Codex**. Follow the [Codex CLI installation instructions](https://github.com/openai/codex#quickstart). Enable device code login in your ChatGPT security settings or ask your workspace admin to enable it. Over SSH, run `codex login --device-auth`, then open the printed link in your browser and enter the one-time code. If device code login is unavailable, see [Codex sign-in on headless devices](https://learn.chatgpt.com/docs/auth#login-on-headless-devices).
+- **Pi** and **OpenCode** also work on Linux. Follow the [Pi and OpenCode setup guide](https://github.com/ZechCodes/build/blob/main/docs/using.md#pi-and-opencode-on-linux-and-macos).
 
 Clone your repository on the server. For a private remote, set up Git
 credentials available to the server user even after SSH closes, such as a
@@ -66,7 +67,7 @@ loginctl show-user "$USER" -p Linger
 
 Expect `enabled`, `active` and `Linger=yes`. With **bridge 0.2.17 and
 earlier**, use the manual command below if the setting is off. Starting
-with the next release, the installer checks the setting after the service
+with **bridge 0.2.18**, the installer checks the setting after the service
 starts and turns it on if needed. It prints **Keep running after logout:
 turned on.** or **Keep running after logout: already on.**
 

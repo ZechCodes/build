@@ -50,7 +50,7 @@ function projectCrumbHtml(project, { environmentIdentity, projectBadge, deviceNa
     ? `<span class="tb-environment dim">${esc(identity.environmentName)}</span><span class="tb-environment-sep dim"> › </span>` : "";
   return `<a class="tb-project${environmentIdentity ? " tb-environment-project" : ""}" href="${esc(project.hash || "#/inbox")}" data-project-return
     aria-label="${esc(`Open project ${label}`)}" title="${esc(label)}"${project.current ? ' aria-current="page"' : ""}>
-    ${identityBadgeHtml(projectBadge || { key: identity.key, name: identity.projectName })}${environment}<span class="tb-name">${esc(project.label)}</span></a>`;
+    ${identityBadgeHtml(projectBadge || { deviceId, projectId, key: identity.key, name: identity.projectName })}${environment}<span class="tb-name">${esc(project.label)}</span></a>`;
 }
 
 /** Keep the existing link, badge, and chip mounted while cached labels change. */

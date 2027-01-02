@@ -147,9 +147,10 @@ fn user_looking_at_task() -> ThreadMessage {
 
 /// Another agent handing over a task.
 fn agent_assignment() -> ThreadMessage {
+    let name = crate::project_roster::coordinator_name("Build");
     message(serde_json::json!({
-        "body": "The project agent assigned you Build task #42 — Fix the parser",
-        "from_agent": {"id": "project-1", "name": "Coordinator"},
+        "body": format!("{name} assigned you Build task #42 — Fix the parser"),
+        "from_agent": {"id": "project-1", "name": name},
         "from_task": task_envelope(),
     }))
 }
@@ -175,7 +176,7 @@ fn comment_notice(actor: serde_json::Value, who: &str) -> ThreadMessage {
 /// Build telling a tracker a task moved.
 fn moved_notice() -> ThreadMessage {
     message(serde_json::json!({
-        "body": "#42 moved to In review by the Build project's agent.",
+        "body": format!("#42 moved to In review by {}.", crate::project_roster::coordinator_name("Build")),
         "from_build": true,
         "from_task": task_envelope(),
         "task_notice": {

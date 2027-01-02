@@ -28,6 +28,7 @@ const SETTINGS_KEYS: &[&str] = &[
     "compaction_thresholds",
     "workspace_idle_secs",
     "workspace_prune",
+    "workspace_auto_suspend",
     "workspace_idle_digest_at",
 ];
 

@@ -81,7 +81,7 @@ MEDIA_TYPES = (
     ("brand-mark.svg", "image/svg+xml"),
     ("favicon.svg", "image/svg+xml"),
     ("favicon.png", "image/png"),
-    ("assets/build-anywhere.png", "image/png"),
+    ("assets/your-agents.png", "image/png"),
     ("content.json", "application/json"),
     ("fonts/inter-400-latin.woff2", "font/woff2"),
 )
@@ -229,21 +229,30 @@ def test_docs_publish_current_host_and_harness_status():
     for copy in (
         "The bridge runs on Apple silicon and Intel Macs and on Linux (x86-64 or ARM64).",
         "The optional desktop app runs on Apple silicon Macs and on Linux (x86-64 or ARM64).",
-        "Claude Code",
-        "Codex",
-        "Pi",
-        "OpenCode",
-        "Not currently available",
     ):
         assert copy in html
+    for name, detail in (
+        ("Claude Code", "Mac and Linux"),
+        ("Codex", "Mac and Linux"),
+        ("Pi", "Mac and Linux, stable 1.x from 1.4.0"),
+        ("OpenCode", "Mac and Linux, stable 2.x from 2.6.7"),
+    ):
+        assert (
+            f'<strong>{name}</strong><span class="status status--available">available</span>'
+            f'</div><p>{detail}</p>'
+        ) in html
+    assert "Not currently available" not in html
+    assert "terminal mode" not in html.lower()
     assert escape(releases.install_command(public_base_url)) in html
     assert escape(
         releases.install_command(public_base_url, desktop=True)
     ) in html
     assert (
-        "Installer downloads are public. You need invite preview access to pair and use a host."
+        "Installer downloads are public. You need invite-only alpha access to pair and use a host."
         in html
     )
+    assert "Open alpha setup" in html
+    assert "preview" not in html.lower()
     assert "authenticated installer" not in html
     assert 'id="architecture"' in html
     assert 'href="/app/"' in html
@@ -260,8 +269,8 @@ def test_public_pages_describe_who_can_read_each_connection_path(page):
         "WebRTC encrypts traffic end to end between your app and bridge, including through TURN"
     ) in html
     assert (
-        "Hosted HTTPS passes through Cloudflare. "
-        "Cloudflare can read your code, prompts and terminal traffic on this connection. "
+        "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at "
+        "Cloudflare's edge, not at your Build bridge. "
         "To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it."
     ) in html
     assert (
@@ -360,8 +369,8 @@ def test_the_app_image_ships_the_generated_page_and_assets():
 def test_deploy_smoke_checks_the_homepage_and_critical_assets():
     workflow = CI_WORKFLOW_PATH.read_text()
     for expected in (
-        "Build — Build software from anywhere",
-        "for stem in day day-phone",
+        "Build — Your agents. Your machines. Your life.",
+        "for stem in day day-phone evening evening-phone",
         "for ext in mp4 webp",
         "/landing/generated/_astro/",
         "--range 0-1",

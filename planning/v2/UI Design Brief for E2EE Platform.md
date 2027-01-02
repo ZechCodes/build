@@ -2,6 +2,14 @@
 
 > This describes the WebRTC path. See [Account types and hosted tunnels](<Account Types and Hosted Tunnels Plan.md>).
 
+## Renaming an agent · #949
+
+Choose **Rename** on the Inbox row or in the conversation header menu to
+open **Edit agent**. This works for project and workspace agents, including
+agents that have finished. Keep the name in the field when validation fails
+and explain the problem there. Saving protects the name from changes by
+the agent. Clear the field and save to return to automatic naming.
+
 ## Global inbox and conversations · #1661 design (2026-12-15)
 
 The inbox and the workspace have independent selections. Opening a chat
@@ -93,6 +101,20 @@ task's own timeline. Split runs at comments, day changes and unread
 boundaries. Full conversations retain agent configuration, option replies
 and model controls. Both views place the Unread divider immediately above
 the first unread item.
+
+### Inbox pins (#948)
+
+Pin or unpin a conversation from its Inbox row, the agent or task chat
+header, or the task page’s More menu. All surfaces show a choice immediately.
+Both Inbox views show pins once above the first heading, oldest pin first.
+Keep each project name visible. New messages leave pins in place. A repeated
+Pin keeps its place, while unpinning and pinning again moves it to the bottom.
+Device, project and type filters still apply.
+
+Pins stay visible past completion, closure, muting and expiry. While snoozed,
+a pin shows “zzz” in the bubble position with its snooze duration available to
+screen readers. Restore the normal bubble on expiry or Unsnooze. Keep the
+ordinary Snoozed group for unpinned rows.
 
 ### Motion and color
 

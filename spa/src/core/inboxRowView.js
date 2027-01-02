@@ -42,17 +42,17 @@ const inOrder = (...parts) => parts.filter(Boolean).join(" · ");
 const placeText = ({ lead, deviceName, rest }) => inOrder(projectNameText(lead, deviceName), rest);
 
 /** Whether the row stands in a group its status no longer names. */
-const isHeld = (row, group, status) => group !== "snoozed" && row.unreadCount === 0
+const isHeld = (row, group, status) => group !== "pinned" && group !== "snoozed" && row.unreadCount === 0
   && !hasAlerts(row.alerts) && status !== GROUP_LABELS[group];
 
 /** Where the row lives. A snooze says its end first. A row held in a group its
  *  status no longer names says so first, and a task's column does not repeat
  *  that status. `lead` ends with the project, which `deviceName` follows. */
-function placeOf(row, { group, showProject, now }, status) {
+function placeOf(row, { group, showProject, snooze }, status) {
   const kind = kindOf(row.kind);
   const held = showProject && isHeld(row, group, status);
   return {
-    lead: inOrder(snoozeLabel(row, now), held && status, showProject && row.project),
+    lead: inOrder(snooze, held && status, showProject && row.project),
     deviceName: (showProject && row.project && row.deviceName) || "",
     rest: inOrder(...kind.place(row, held && status)),
   };
@@ -71,16 +71,22 @@ const noOptions = () => [];
  *  action it asks the reader to confirm. */
 export function inboxRowPresentation(row, { group, activeKey, showProject = true, now = Date.now(), optionsFor = noOptions, askingOf = () => null }) {
   const status = statusOf(row);
+  const snooze = snoozeLabel(row, now);
+  const snoozedPin = group === "pinned" && snooze;
   return {
     key: row.key,
     showProject,
     kind: row.kind,
     provider: row.kind === "task" ? null : row.provider,
+    agentId: row.agentId,
+    deviceId: row.deviceId,
+    projectId: row.projectId,
     isProjectAgent: Boolean(row.isProjectAgent),
     projectBadge: row.projectBadge ?? null,
     name: kindOf(row.kind).name(row),
     status,
-    place: placeOf(row, { group, showProject, now }, status),
+    snoozedPin,
+    place: placeOf(row, { group, showProject, snooze: !snoozedPin && snooze }, status),
     current: row.key === activeKey,
     alerts: row.alerts,
     unread: row.unreadCount > 0 ? row.unreadCount : 0,
@@ -92,6 +98,10 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
 
 /** The badge or working mark, and no cell at all without one. */
 function metaHtml(row) {
+  if (row.snoozedPin) {
+    const label = esc(row.snoozedPin);
+    return `<span class="conversation-meta"><span class="conversation-snooze" role="img" aria-label="${label}" title="${label}">zzz</span></span>`;
+  }
   const visible = row.unread || hasAlerts(row.alerts) || row.working;
   return `<span class="${visible ? "conversation-meta" : "conversation-quiet"}">${markHtml(row)}</span>`;
 }

@@ -2,12 +2,13 @@
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
 import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_PROJECT, ICON_TASK } from "./icons.js";
+import { projectMarkHtml } from "./environmentIdentity.js";
+import { splitDeviceKey } from "./deviceKey.js";
 import { paintBubble } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { sameFilters } from "./inboxFilters.js";
 import { createInboxRowMotion } from "./inboxRowMotion.js";
-import { GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxJump } from "./inboxJump.js";
@@ -98,7 +99,7 @@ const GROUP_COUNT = '<span class="conversation-group-count" aria-hidden="true"><
 
 const sectionHtml = (id, foldId, project) => `<section hidden data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
-    <span class="conversation-heading-label"><b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${project ? GROUP_COUNT : ""}${HEADING_BUBBLE}</span>
+    <span class="conversation-heading-label">${project ? '<span class="group-project-icon" aria-hidden="true"></span>' : ""}<b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${project ? GROUP_COUNT : ""}${HEADING_BUBBLE}</span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectStrip(projectNameText(project.label, project.device)) : ""}
   ${project ? "" : GROUP_COUNT}
   <div class="conversation-fold" id="${foldId}">
@@ -159,10 +160,14 @@ function mount(list) {
   return frame;
 }
 
+const PINNED = `<div data-inbox-group="pinned">
+  <div class="conversation-fold"><div class="conversation-rows"></div></div>
+</div>`;
+
 function mountSection(frame, id, project) {
   const holder = frame.scroll.ownerDocument.createElement("template");
   const foldId = project ? `group-project-${frame.nextFoldId++}` : `group-${id}`;
-  holder.innerHTML = sectionHtml(id, foldId, project);
+  holder.innerHTML = id === "pinned" ? PINNED : sectionHtml(id, foldId, project);
   return holder.content.firstElementChild;
 }
 
@@ -232,7 +237,13 @@ function paintStatusHeading(section, heading, name, rows, alerts) {
 }
 
 /** A project's bubble stands in its count's place (#647). */
-function paintProjectHeading(section, heading, { label, device }, rows, alerts) {
+function paintProjectHeading(section, heading, { label, device, projectKey }, rows, alerts) {
+  const owner = splitDeviceKey(projectKey);
+  const slot = heading.querySelector(".group-project-icon");
+  if (owner && slot.dataset.key !== projectKey) {
+    slot.dataset.key = projectKey;
+    slot.innerHTML = projectMarkHtml(owner, "empty");
+  }
   const name = projectNameText(label, device);
   say(heading.querySelector("b"), label);
   syncDeviceChip(heading, device);
@@ -257,16 +268,12 @@ function show(element, visible, batch) {
   else element.hidden = !visible;
 }
 
-function paintSection(section, frame, batch) {
-  const { model, reveal } = frame;
-  const id = section.dataset.inboxGroup;
-  const rows = model.groups[id];
+function paintFold(section, model, id, project, rows, batch) {
   const expanded = model.expanded.has(id);
   const visible = !HIDDEN_WHEN_EMPTY.has(id) || rows.length > 0;
   show(section, visible, expanded && batch);
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
-  const project = model.metadata?.get(id);
   const alerts = model.headingAlerts?.get(id);
   if (project) paintProjectHeading(section, heading, project, rows, alerts);
   else paintStatusHeading(section, heading, GROUP_LABELS[id], rows, alerts);
@@ -276,8 +283,18 @@ function paintSection(section, frame, batch) {
   const hint = section.querySelector(".conversation-empty");
   say(hint.firstElementChild, emptyText(id, model));
   show(hint, visible && !rows.length, expanded && visible && batch);
+  return expanded;
+}
+
+function paintSection(section, frame, batch) {
+  const { model, reveal } = frame;
+  const id = section.dataset.inboxGroup;
+  const rows = model.groups[id];
+  const container = section.querySelector(".conversation-rows");
+  const project = model.metadata?.get(id);
   const view = rowView(id, project, model, reveal);
-  paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, frame, batch);
+  const expanded = id === "pinned" || paintFold(section, model, id, project, rows, batch);
+  paintRows(container, expanded ? rows : [], view, frame, batch);
 }
 
 function rowView(group, project, model, reveal) {
@@ -338,7 +355,7 @@ export function renderInboxGroups(list, model) {
   const batch = frame.rowMotion.begin(model, changed);
   frame.rows.clear();
   const restoreView = holdView(frame, model, fresh, Boolean(model.metadata));
-  syncSections(frame, model.metadata ? Object.keys(model.groups) : GROUP_NAMES, model.metadata, batch);
+  syncSections(frame, Object.keys(model.groups), model.metadata, batch);
   paintStatus(frame, model);
   placeGroups(frame, model.expanded, Boolean(model.metadata));
   for (const id of frame.ids) paintSection(frame.sections[id], frame, batch);

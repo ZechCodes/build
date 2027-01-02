@@ -44,7 +44,7 @@ const page = `
         <p id="transcription-turns-on-note" class="settings-intro" hidden></p>
         <p id="transcription-scope-note" class="settings-intro">Your choice covers every chat and task in this browser.</p>
         <p class="settings-intro">If that device can’t be reached, the recording is kept. Build never sends it to another device.</p>
-        <p class="settings-intro" data-choice="hosted" hidden>Recordings go straight from this browser to the chosen device. On hosted HTTPS, Cloudflare can read the audio.</p>
+        <p class="settings-intro" data-choice="hosted" hidden>Recordings go straight from this browser to the chosen device. On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.</p>
       </section>
     </fieldset>
     <div data-choice="setup"></div>

@@ -172,7 +172,8 @@ impl DeliveryRunner {
         lease: Option<AdmissionLease>,
     ) {
         let global = device(&app);
-        if !global && app.delivery_queue.is_idle() {
+        let resumes = app.take_comment_workspace_resumes();
+        if !global && app.delivery_queue.is_idle() && resumes.is_empty() {
             return;
         }
         // An agent with a queued turn sends its own compaction first.
@@ -207,7 +208,34 @@ impl DeliveryRunner {
             );
         }
         DeliveryRunner::spawn_compactions(state, timer, compactions, lease.clone());
+        Self::spawn_comment_resumes(state, timer, resumes, lease.clone());
         DeliveryRunner::spawn(state, turns, lease);
+    }
+
+    fn spawn_comment_resumes(
+        state: &Arc<AppMutex>,
+        timer: &FrameTimer,
+        resumes: Vec<PendingAgentTurn>,
+        lease: Option<AdmissionLease>,
+    ) {
+        if resumes.is_empty() {
+            return;
+        }
+        let state = Arc::clone(state);
+        let clock = Arc::clone(timer.clock());
+        let restore = move || {
+            let timer = clock.frame("workspace.comment_resume");
+            for turn in resumes {
+                let app = timer.lock(&state);
+                AgentWrite::reserved(&state, &timer, app).resume_workspace_for_comment(&turn);
+            }
+            Self::drain_admitted(&state, &timer, lease);
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(restore);
+        } else {
+            restore();
+        }
     }
 
     /// Send the compactions agents asked for that a drain took, off this

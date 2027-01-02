@@ -364,6 +364,11 @@ fn workspace_review_stage_profile() {
     for (names, files, layouts) in [
         (["small", "large"], [0, 2048], ["single", "single"]),
         (["disjoint", "shared"], [0, 0], ["disjoint", "shared"]),
+        (
+            ["single-directory", "disjoint-many"],
+            [0, 0],
+            ["single", "disjoint"],
+        ),
         (["small-idle", "small-live"], [0, 0], ["single", "single"]),
         (
             ["disjoint-local", "disjoint-remote"],

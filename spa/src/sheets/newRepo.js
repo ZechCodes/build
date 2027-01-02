@@ -1,4 +1,4 @@
-import { newProjectFields, spaceDraftKey } from "../core/spaceView.js";
+import { newProjectFields, spaceDraftKey, subscribeSpaceView } from "../core/spaceView.js";
 import { inferredSourceName, uniqueSourceName, sourceDraftError, sourceDraftParams } from "../core/sourceDraft.js";
 import { $ } from "../dom.js";
 import { esc, messageOf } from "../core/text.js";
@@ -86,7 +86,10 @@ export function openNewRepo(onDone, { callRpc, deviceName, deviceId = null, devi
     repoAsks.set(target, refreshGithubRepos(target, selectedCall(), { wanted: () => active && pickerDeviceId() === target }));
   };
   const visible = (node) => active && node?.isConnected && scrim.classList.contains("show");
-  const close = () => { active = false; version += 1; repoAsks.forEach((ask) => ask.stop()); disposeRepoPickers(sheet); projectsDirRecord?.dispose(); draftRecord?.dispose(); scrim.classList.remove("show"); };
+  const unsubscribe = subscribeSpaceView(({ switched, removed }) => {
+    if (switched || removed) close();
+  });
+  const close = () => { unsubscribe(); active = false; version += 1; repoAsks.forEach((ask) => ask.stop()); disposeRepoPickers(sheet); projectsDirRecord?.dispose(); draftRecord?.dispose(); scrim.classList.remove("show"); };
   const finish = (project, target) => {
     close();
     if (selectable) onDone?.(project, target);

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { registerSpaceProjects, watchSpaceSelection } from "../src/core/spaceView.js";
+import { openSpace } from "../src/core/spaces.js";
 import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
 import { writeAlerts, readAlertRecord } from "../src/core/alertCache.js";
 import { alertOutcomeHtml } from "../src/core/alertOutcome.js";
@@ -16,15 +18,14 @@ import { runOptimistic } from "../src/core/optimistic.js";
 import { mountTaskCompletionToast } from "../src/core/taskCompletionToast.js";
 import { dismissAllNotices, notifyError } from "../src/core/notify.js";
 
-const spaces = vi.hoisted(() => ({ project: "public", listeners: new Set() }));
-vi.mock("../src/core/spaceView.js", () => ({
-  projectVisible: (_device, project) => spaces.project === project,
-  subscribeSpaceView: (listener) => { spaces.listeners.add(listener); return () => spaces.listeners.delete(listener); },
-}));
+for (const id of ["device", "alerts-on-two-projects"]) {
+  registerSpaceProjects(id, [{ id: "public" }, { id: "private", space_id: "studio" }]);
+}
+const stop = watchSpaceSelection();
+afterAll(stop);
 
 function switchProject(project) {
-  spaces.project = project;
-  for (const listener of [...spaces.listeners]) listener({ switched: true });
+  openSpace(project === "private" ? "studio" : "default");
 }
 
 afterEach(() => {

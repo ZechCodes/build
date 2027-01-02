@@ -1,4 +1,4 @@
-import { projectKeyVisible, spaceDraftKey } from "./spaceView.js";
+import { projectKeyVisible, spaceDraftKey, spaceStillCurrent } from "./spaceView.js";
 // The inbox's create modal: a new agent or a new task, in a project chosen
 // here, or a project made here on the way.
 //
@@ -162,6 +162,7 @@ export function openInboxCreate(kind, options = {}) {
   const spec = KINDS[kind];
   if (!spec) throw new Error(`Unknown create kind: ${kind}`);
   const navigate = options.navigate || goFromInbox;
+  const current = spaceStillCurrent();
   const opener = options.anchor || document.activeElement;
   const state = { choices: projectChoices(options.projects, options.devices), projectKey: "", panel: null, away: null, done: false,
     madeWorkspaces: [] };
@@ -196,7 +197,7 @@ export function openInboxCreate(kind, options = {}) {
     if (modal.isClosing()) return;
     state.done = true;
     void modal.close().then(() => {
-      if (route && location.hash === page) navigate(route);
+      if (route && current() && location.hash === page) navigate(route);
     });
   }
 

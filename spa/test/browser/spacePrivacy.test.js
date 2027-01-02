@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
-import { groupInboxBy, openInboxFilters, closeInboxFilters } from "./inboxGrouping.mjs";
+import { pressRowAction } from "./inboxRowPress.mjs";
+import { inboxTaskSelector, groupInboxBy, openInboxFilters, closeInboxFilters } from "./inboxGrouping.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 
 const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const modules = {
-  app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
+  popover: "src/core/composerPopover.js", app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
   settings: "src/core/settingsRecords.js", store: "src/core/spaces.js", alerts: "src/core/alertCache.js",
   alertStore: "src/core/alertStore.js", theme: "src/core/theme.js", view: "src/core/spaceView.js",
 };
@@ -89,12 +90,17 @@ async function seedCache(page, count) {
         unread_count: 1, last_message_at: now, inbox_pinned: true }],
     }));
     await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Computer" }]);
+    await cache.writeCached(address("device-method-support"),{methods:["inbox.snooze","inbox.completeChat"]});
     await cache.writeCached(address("projects"), projects);
     await cache.writeCached(address("device-projects"), projects);
     await cache.writeCached(address("archive"), {items:projects.map(({id,name})=>({
       kind:"task",project_id:id,task_id:"archived-"+id,title:name+" archive",project:name
     }))});
     await cache.writeCached(address("workspaces"), workspaces);
+    if (!count) for (const item of items) {
+      Object.assign(item, {kind:"project", entity_id:item.run_id, pinned_agent_id:item.agents[0].id});
+      await cache.writeCached({deviceId, entityId:item.run_id, kind:"row"},item);
+    }
     await cache.writeCached(address("feed"), { items, projects, workspaces, runs: items });
     await cache.writeCached(address("environment-support"), { list: true, createProject: true, projectOnly: true });
     await cache.writeCached(address("environments"), [{environment_id:"env",name:"Development",project_ids:["p0","p1"]}]);
@@ -126,6 +132,10 @@ async function incoming(page) {
     const feed = (await cache.readCached(address)).value;
     Object.assign(feed.items[1].agents[0], { unread_count: 2, last_message_preview: "HiddenOnly incoming" });
     await cache.writeCached(address,feed);
+    await cache.writeCached({deviceId,entityId:"run1",kind:"row"},feed.items[1]);
+    await cache.writeCached({deviceId,entityId:"run1",kind:"thread",sub:"a1"}, {
+      items:[{type:"message",data:{sequence:1,role:"agent",body:"HiddenOnly incoming"}}],deliveredSequence:1,
+    });
     await alerts.writeAlerts(deviceId,[alert]);
     const record = await tracker.readTasksRecord(deviceId,"p1");
     record.tasks[0].title = "HiddenOnly task change";
@@ -148,6 +158,10 @@ for (const viewport of [{width:390,height:844,hasTouch:true},{width:1440,height:
       await page.getByText("PublicOnly project", {exact:true}).first().waitFor({state:"attached"});
       await clean(page);
       await incoming(page);
+      await pressRowAction(page,page.locator(inboxTaskSelector("taskp0")),"snooze",viewport);
+      await page.locator(".inbox-row-menu").waitFor();
+      await clean(page);
+      await page.keyboard.press("Escape");
       await openInboxFilters(page);
       await clean(page);
       await closeInboxFilters(page);
@@ -178,13 +192,34 @@ for (const viewport of [{width:390,height:844,hasTouch:true},{width:1440,height:
       await expect.poll(() => openId(other)).toBe(work);
       await other.getByText("HiddenOnly project",{exact:true}).first().waitFor({state:"attached"});
       await clean(other);
+      const alertTitles = tab => tab.evaluate(async () => {
+        const {alertStore} = window.__layoutModules;
+        await alertStore.loadAlerts(["computer"]);
+        return Object.values(alertStore.cachedAlerts("computer")).map(row=>row.title);
+      });
+      expect(await alertTitles(other)).toContain("HiddenOnly alert");
+      expect(await alertTitles(page)).toEqual([]);
+      expect(await openId(page)).toBe("default");
+      await clean(page);
+      await page.reload();
+      await boot(page,basePath);
       expect(await openId(page)).toBe("default");
       await clean(page);
       await other.reload();
       await boot(other,basePath);
       expect(await openId(other)).toBe(work);
       await clean(other);
+      const agent = other.locator('#inbox-list .conversation-row[data-kind="chat"] .conversation-name').first();
+      await agent.click();
+      await other.getByText("HiddenOnly incoming", {exact:true}).first().waitFor();
+      await other.locator("[data-alert-text]").filter({hasText:"HiddenOnly question"}).first().waitFor({state:"attached"});
+      await clean(other);
       await other.evaluate(() => {
+        const anchor = document.querySelector('[data-space-id="default"]');
+        const popover = window.__layoutModules.popover.openComposerPopover({
+          anchor, label:"File details", html:"HiddenOnly attachment",
+        });
+        popover.close();
         window.watch = "HiddenOnly";
         document.querySelector('[data-space-id="default"]').click();
         window.audit();
@@ -193,9 +228,12 @@ for (const viewport of [{width:390,height:844,hasTouch:true},{width:1440,height:
       await clean(other);
       expect(new URL(other.url()).hash).toBe("#/inbox");
       await other.close();
-      for (const hash of ["#/account/settings/archive","#/account/settings/environments","#/account/settings/insights",
+      for (const hash of ["#/account/settings/devices","#/account/settings/new-work","#/account/settings/voice-agent",
+        "#/account/settings/notifications","#/account/settings/archive","#/account/settings/environments","#/account/settings/insights",
         "#/device/computer/settings/projects","#/device/computer/overview","#/device/computer/project/p0",
-        "#/device/computer/project/p0/tasks/taskp0","#/device/computer/project/p0/settings"]) await route(page,hash);
+        "#/device/computer/project/p0?agent=a0","#/device/computer/project/p0/settings/workspaces",
+        "#/device/computer/project/p0/workspace/wp0/changes","#/device/computer/project/p0/workspace/wp0/files",
+        "#/device/computer/project/p0/tasks/taskp0","#/device/computer/project/p0/settings/general"]) await route(page,hash);
       await page.locator("#project-space").first().waitFor({state:"attached"});
       await page.evaluate(async work => {
         const {cache}=window.__layoutModules;
@@ -243,9 +281,40 @@ for (const [screen, viewport] of Object.entries({phone:{width:390,height:844,has
       await page.locator("#confirm-scrim").waitFor();
       await shots("delete");
       await page.keyboard.press("Escape");
-      await route(page,"#/device/computer/project/p0/settings");
+      await route(page,"#/device/computer/project/p0/settings/general");
       await page.locator("#project-space").waitFor();
       await shots("project");
     },viewport);
   }, 90_000);
 }
+
+it("switches for project activity over a page and replaces both on a remote move", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await boot(page, basePath, true);
+    await route(page,"#/device/computer/project/p0");
+    await page.evaluate(() => { location.hash = "#/device/computer/projects/p1"; });
+    await page.locator("[data-dashboard-title]").waitFor();
+    await expect.poll(() => openId(page)).toBe(work);
+    await clean(page);
+    await page.evaluate(async () => {
+      const {cache} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      delete projects[1].space_id;
+      await cache.writeCached(address,projects);
+    });
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    expect(await openId(page)).toBe(work);
+    expect(await page.locator("[data-dashboard-title]").count()).toBe(0);
+  });
+},30_000);
+
+it("does not mount a workspace under another project's URL", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await boot(page,basePath,true);
+    await page.evaluate(() => { location.hash = "#/device/computer/project/p0/workspace/wp1/changes"; });
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    expect(await openId(page)).toBe("default");
+    await clean(page);
+  });
+},30_000);

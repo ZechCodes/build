@@ -299,10 +299,11 @@ export function unmountInboxList() {
 
 // The editor may still be loading when its opener goes away.
 async function openCreateEditor(kind, projectKey, anchor) {
+  const report = noticeInThisSpace(notifyError);
   if (kind === "project") {
     const devices = App.devices.filter(device => accepts(App.deviceFilter, device.id));
     const screen = openInboxProject({ deviceId: creationDevice(), devices, anchor, navigate: openCreatedProject });
-    await screen.ready.catch(error => notifyError("Could not open New Project", messageOf(error)));
+    await screen.ready.catch(error => report("Could not open New Project", messageOf(error)));
     return;
   }
   const owner = conversations;
@@ -314,7 +315,7 @@ async function openCreateEditor(kind, projectKey, anchor) {
       getProjects: () => projects, deviceId: creationDevice(), navigate: openCreated,
     });
   } catch (error) {
-    if (!(error instanceof ChunkUnavailable)) notifyError("Could not open the editor", messageOf(error));
+    if (!(error instanceof ChunkUnavailable)) report("Could not open the editor", messageOf(error));
   }
 }
 

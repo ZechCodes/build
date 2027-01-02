@@ -1,4 +1,4 @@
-import { projectVisible, spaceDraftKey } from "./spaceView.js";
+import { projectVisible, spaceDraftKey, spaceStillCurrent } from "./spaceView.js";
 import { closeFolderBrowser, folderDraftError, wireFolderDrafts } from './createWorkspaceFolders.js';
 import { initialEnvironmentDraft, draftEnvironmentTarget, environmentDraftError, wireEnvironmentDraft, refusalDraftPage } from './createWorkspaceEnvironmentDraft.js';
 import { creationSupportForMethod, creationMethodForTarget } from './writeOperationProgress.js';
@@ -82,9 +82,10 @@ function retainedCreationAttempts(snapshot,options) {
 const wizardDraftAddress=options=>uiAddress({deviceId:options.deviceId,entityId:options.projectId || options.environmentId,
   view:options.projectOnly ? 'create-project':'create-workspace',kind:'draft',sub:spaceDraftKey()});
 function openLegacySurface(options,savedDraft) {
+  const address=wizardDraftAddress(options);
   const target=!options.projectId && savedDraft?.target?.kind === 'project' ? savedDraft.target:null;
   return openCreateWorkspaceLegacy({...options,...(target ? {projectId:target.id,deviceId:target.deviceId,projectName:target.name}:{}),
-    name:savedDraft?.name || '',isolation:savedDraft?.isolation || '',onClose:()=>{void deleteDraft(wizardDraftAddress(options));}});
+    name:savedDraft?.name || '',isolation:savedDraft?.isolation || '',onClose:()=>{void deleteDraft(address);}});
 }
 function draftVisible(draft) {
   const target = draft?.target;
@@ -99,9 +100,10 @@ function openCreationSurface(options,snapshot,savedDraft) {
   return options.fromShortcut ? null : openLegacySurface(options,savedDraft?.continues ? savedDraft:undefined);
 }
 export function openCreateWorkspaceWizard(options = {}) {
+  const current=spaceStillCurrent();
   let screen=null,closed=false;
   const ready=readCreationOpening(wizardDraftAddress(options)).then(async({snapshot,savedDraft})=>{
-    if(closed)return;
+    if(closed || !current())return;
     screen=openCreationSurface(options,snapshot,savedDraft);
     await screen?.ready;
   });
@@ -112,6 +114,8 @@ export function openCreateWorkspaceWizard(options = {}) {
   };
 }
 function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null,savedDraft=null) {
+  const current=spaceStillCurrent();
+  const navigate=(...args)=>current() && (options.navigate || go)(...args);
   const fixedProject=options.fixedProject ?? Boolean(options.projectId);
   let snapshot=initialSnapshot;
   const initial=createWorkspaceWizardModel({...snapshot,...options,fixedProject});
@@ -182,7 +186,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
   async function detach() {await draft.flush();dispose();await modal.close();}
   async function cancelled() {
     if(detached) return;
-    await draft.flush();dispose();if(!state.operationId)await deleteDraft(address);opener?.focus();
+    await draft.flush();dispose();if(current() && !state.operationId)await deleteDraft(address);opener?.focus();
   }
   async function cancel() {
     if(state.busy) return;
@@ -377,6 +381,11 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(!error)return true;
     state.error=error;state.advancedExpanded=true;paint();return false;
   }
+  async function submitTarget() {
+    if(!current())return;
+    if(!targetSupportsDurableCreation(snapshot,state.target)) await submitLegacy();
+    else await submitDurable();
+  }
   async function submit() {
     if(submitting || state.operationId) return;
     if(!state.target || state.missingEnvironment){
@@ -388,15 +397,14 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     try {
       state.projectAgent=selectedProjectAgent();
       await draft.write(draftOf(state));
-      if(!targetSupportsDurableCreation(snapshot,state.target)) await submitLegacy();
-      else await submitDurable();
+      await submitTarget();
     }catch(error){if(!detached){state.busy=false;state.error=messageOf(error);refusalPage(error);save();paint();}}
     finally{submitting=false;}
   }
   async function submitLegacy() {
     if(state.target.kind !== 'project') throw new Error('This device needs an update to create environments here');
     const route=await createLegacyWorkspace({target:state.target,name:state.name,isolation:state.isolation});
-    await deleteDraft(address);dispose();await modal.close();(options.navigate || go)(route);
+    await deleteDraft(address);dispose();await modal.close();navigate(route);
   }
   async function submitDurable(continues=state.continues) {
     const submitted=draftOf(state);
@@ -419,6 +427,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     state.error=messageOf(error);refusalPage(error);
     await updateUiState(address,held=>({...held,...draftOf(state),operationId:null,continues}));
     if(continues)await consumeCreateWorkspaceAttempt(state.target.deviceId,continues);
+    if(!current())return;
     const next=openCreateWorkspaceWizard({...options,error:state.error});await next.ready;
   }
   function landedProjectTarget(project) {
@@ -437,6 +446,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await submitContinuation(operationId);
   }
   async function submitContinuation(operationId) {
+    if(!current())return;
     const nextDraft={...draftOf(state),operationId:null,continues:operationId};
     const attempt=submitCreateWorkspace({...nextDraft,projectName:optionalProjectName(state,snapshot),operationId:crypto.randomUUID(),draft:nextDraft});
     await attempt.ready;
@@ -463,6 +473,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await cacheCreatedResources(deviceId,result);
     await consumeCreateWorkspaceAttempt(deviceId,operationId);
     await deleteDraft(address);
+    if(!current())return;
     if(options.navigate)return options.navigate(route,result.project);
     return go(route);
   }
@@ -475,6 +486,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     await retryWorkspace({...payload,agentRepaired:true});
   }
   function openProgress(operationId) {
+    if(!current())return {close:()=>{}};
     return openCreateWorkspaceProgress({operationId,deviceId:state.target.deviceId,target:state.target,targetSummary:targetText(state.target),
       onKeepProject:async()=>{await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);},onClose:({done}={})=>{if(done)void finishCreation(address,state.target.deviceId,operationId);if(document.activeElement===document.body)opener?.focus();},
       onBack:payload=>returnToWizard(payload?.record?.confirmation?.error || payload?.record?.error || ''),onRetryWorkspace:retryWorkspace,
@@ -487,7 +499,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       onOpenWorkspace:async({record,workspace})=>{
         const result=record.confirmation?.result || record.result || record.ack?.result || workspace;
         const route=createdWorkspaceRoute(state.target.deviceId,result);
-        await cacheCreatedResources(state.target.deviceId,result);await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);(options.navigate || go)(route);
+        await cacheCreatedResources(state.target.deviceId,result);await consumeCreateWorkspaceAttempt(state.target.deviceId,operationId);await deleteDraft(address);navigate(route);
       }});
   }
   async function showProgress(operationId) {await detach();return openProgress(operationId);}

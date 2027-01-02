@@ -504,3 +504,13 @@ it("includes the current space on the selected capable device", async () => {
   await vi.waitFor(() => expect(calls.lap).toHaveBeenCalledWith("project.create", expect.objectContaining({ space_id: "studio" })));
   await vi.waitFor(() => expect(done).toHaveBeenCalled());
 });
+
+it("disposes the old sheet before a draft can arrive from another space", async () => {
+  const { watchSpaceSelection } = await import("../src/core/spaceView.js");
+  const { openSpace } = await import("../src/core/spaces.js");
+  const stop = watchSpaceSelection();
+  openSelectableSheet(undefined, "desk");
+  openSpace("studio");
+  expect(document.querySelector("#scrim").classList.contains("show")).toBe(false);
+  stop();
+});

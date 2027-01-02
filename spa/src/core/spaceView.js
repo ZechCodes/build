@@ -3,6 +3,7 @@
 import { splitDeviceKey } from "./deviceKey.js";
 import { FEED_COLLECTIONS } from "./feedMerge.js";
 import { projectSpaceId, readSpaces, subscribeSpaces, supportsSpaces } from "./spaces.js";
+import { workspaceDisplayName } from "./workspaceModel.js";
 
 const devices = new Map();
 const listeners = new Set();
@@ -76,7 +77,16 @@ export function subscribeSpaceView(listener) {
   return () => listeners.delete(listener);
 }
 
+// A pending action can still write its result to the cache, but may no
+// longer open a page, dialog or notice in this window.
+let generation = 0;
+export function spaceStillCurrent() {
+  const starting = generation;
+  return () => generation === starting;
+}
+
 function publish(event) {
+  if (event.switched || event.removed) generation += 1;
   for (const listener of [...listeners]) listener(event);
 }
 
@@ -113,34 +123,66 @@ function lostVisibleProject(prior, membership) {
   return [...prior.membership].some(([key, space]) => space === openId && membership.get(key) !== space);
 }
 
-// A named reference usually falls back to its literal spelling when a link
-// cannot be resolved. Keep private names out of that fallback and its tooltip.
+// Resolve against the visible index first. For a miss, use only the keys
+// needed to distinguish a private reference from ordinary unresolved prose.
+function privateNames(device) {
+  const { openId } = readSpaces();
+  if (device.privateNames?.openId !== openId) device.privateNames = privateKeys(device, openId);
+  return device.privateNames;
+}
+
+function privateKeys({ projects, membership, workspaces, rows }, openId) {
+  const hidden = id => membership.has(id) && membership.get(id) !== openId;
+  const project = new Set(), workspace = new Set(), agent = new Set();
+  const agents = holder => holder?.agents?.forEach(row => agent.add(row.id));
+  for (const row of projects) {
+    const id = row.project_id || row.id;
+    if (!hidden(id)) continue;
+    addNames(project, id, row.name);
+    agents(row.projectRoster);
+  }
+  for (const row of workspaces) {
+    if (hidden(row.project_id)) addNames(workspace, row.workspace_id || row.id, workspaceDisplayName(row, ""));
+  }
+  for (const row of rows) {
+    if (!hidden(row.project_id)) continue;
+    agents(row);
+    agents(row.run);
+  }
+  return { openId, project, workspace, agent, signature: JSON.stringify([[...project], [...workspace], [...agent]]) };
+}
+
+function addNames(keys, id, name) {
+  if (id) keys.add(id.toLowerCase());
+  if (name) keys.add(name.toLowerCase());
+}
+
+// A formerly unresolved name can turn private even when the visible feed
+// stays identical. Include those changes in the markdown paint fingerprint.
+export const privateReferenceSignature = () => [...devices.values()].map(device => privateNames(device).signature);
+
 export function privateReference(ref) {
   const workspace = ref.workspace || (ref.kind === "workspace" && ref.name);
-  if (!workspace && ref.kind !== "project" && ref.kind !== "agent") return false;
-  const { openId } = readSpaces();
+  if (workspace) return knownPrivately(keys => privateWorkspace(keys.workspace, workspace));
+  if (ref.kind === "project") return knownPrivately(keys => keys.project.has(ref.name.toLowerCase()));
+  if (ref.kind === "agent") return knownPrivately(keys => keys.agent.has(ref.id));
+  return false;
+}
+
+function knownPrivately(matches) {
   for (const device of devices.values()) {
-    if (hiddenTarget(device, openId, ref, workspace)) return true;
+    if (matches(privateNames(device))) return true;
   }
   return false;
 }
 
-function hiddenTarget({ projects, membership, workspaces, rows }, openId, ref, workspace) {
-  const hidden = id => membership.has(id) && membership.get(id) !== openId;
-  if (workspace) return workspaces.some(row => hidden(row.project_id)
-    && namesRow(workspace, row, row.workspace_id || row.id));
-  if (ref.kind === "project") return projects.some(row => hidden(row.project_id || row.id)
-    && namesRow(ref.name, row, row.project_id || row.id));
-  return hiddenAgent(ref.id, projects, rows, hidden);
-}
-
-function hiddenAgent(id, projects, rows, hidden) {
-  const found = holder => holder?.agents?.some(agent => agent.id === id);
-  return projects.some(project => hidden(project.id || project.project_id) && found(project.projectRoster))
-    || rows.some(row => hidden(row.project_id) && (found(row) || found(row.run)));
-}
-
-function namesRow(said, row, id) {
-  const key = said.toLowerCase();
-  return [id, row.name].some(name => name && (key === name.toLowerCase() || key.startsWith(name.toLowerCase() + "/")));
+function privateWorkspace(keys, workspace) {
+  let key = workspace.toLowerCase();
+  while (key) {
+    if (keys.has(key)) return true;
+    const slash = key.lastIndexOf("/");
+    if (slash < 0) break;
+    key = key.slice(0, slash);
+  }
+  return false;
 }

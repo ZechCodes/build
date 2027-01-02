@@ -68,3 +68,17 @@ it("redacts hidden project and workspace references including link labels in tex
     expect(plainReferences("[Hidden label]("+ref+")",resolver)).not.toContain("Hidden");
   }
 });
+
+it("repaints written links when a hidden workspace becomes known", async () => {
+  const { holdReferenceSources, referenceIndexVersion, referenceResolver } = await import("../src/core/referenceIndex.js");
+  const { plainReferences } = await import("../src/core/markdownLinks.js");
+  const projects = [{id:"p", name:"Elsewhere", space_id:"work"}];
+  openSpace("default");
+  registerSpaceProjects("late",projects);
+  holdReferenceSources({});
+  const prior = referenceIndexVersion();
+  registerSpaceProjects("late",projects,[{id:"w",root:"/home/HiddenFolder",project_id:"p"}]);
+  holdReferenceSources({});
+  expect(referenceIndexVersion()).toBeGreaterThan(prior);
+  expect(plainReferences("@workspace:HiddenFolder",referenceResolver())).toBe("Private reference");
+});

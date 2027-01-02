@@ -850,7 +850,11 @@ async fn application_event_renewal_read_scope_loss_retires_the_socket() {
 
 #[tokio::test]
 async fn application_event_full_opening_is_retryable_and_keeps_its_socket() {
-    let server = Server::start(fake_handler()).await;
+    let handler = FrameHandler::new(FrameClock::new(), |_, frame, _| {
+        assert_eq!(frame.payload["method"], "session.hello");
+        crate::api::reply(frame.payload["id"].clone(), Ok(json!({})))
+    });
+    let server = Server::start(handler).await;
     let opening = server.opening().await;
     let session = case_text(&opening["session_id"]);
     let (handle, mut stream) = TestEventStream::open(&server, session, false).await;
@@ -1236,6 +1240,7 @@ async fn overlapping_event_watches(sse: bool) {
     assert_eq!(second.0, 201);
 
     bus.note_kind(owner, crate::changes::Kind::State);
+    tokio::time::sleep(bus.window()).await;
     bus.flush();
     let first = stream.change().await;
     let second = stream.change().await;

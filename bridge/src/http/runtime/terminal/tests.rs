@@ -99,7 +99,10 @@ impl GrantVerifier for Verifier {
                 issuer: "https://issuer.test".into(),
                 account_id: "account".into(),
                 device_id: self.bridge.clone(),
-                family_id: "family".into(),
+                family_id: bearer
+                    .strip_prefix("event-family-")
+                    .map_or("family", |_| bearer)
+                    .into(),
                 origin: self.bridge.clone(),
                 endpoint_epoch: "endpoint".into(),
                 authorization_epoch: 1,
@@ -112,7 +115,12 @@ impl GrantVerifier for Verifier {
                 },
             live: Arc::new(move || !writer || !revoked.load(Ordering::Acquire)),
             scopes: scopes.into(),
-            credential_digest: if writer { [1; 32] } else { [2; 32] },
+            credential_digest: match bearer {
+                "event-family-a" => [3; 32],
+                "event-family-b" => [4; 32],
+                _ if writer => [1; 32],
+                _ => [2; 32],
+            },
             changed: self.changed.clone(),
         })
     }
@@ -814,12 +822,21 @@ impl TestEventStream {
         if sse {
             return Self::sse(server, session).await;
         }
+        Self::websocket(server, session, "writer", false).await
+    }
+
+    async fn websocket(
+        server: &Server,
+        session: &str,
+        bearer: &str,
+        small_buffer: bool,
+    ) -> (String, Self) {
         use crate::http::listener::terminal_upgrade::{EVENTS_PATH, EVENTS_PROTOCOL};
         let (status_code, reply) = server
             .json(
                 "POST",
                 "/v2/event-tickets",
-                "writer",
+                bearer,
                 session,
                 json!({"changed_data":true}),
             )
@@ -833,7 +850,21 @@ impl TestEventStream {
                 .parse()
                 .unwrap(),
         );
-        let mut io = server.connect().await;
+        let mut io = if small_buffer {
+            let tcp = tokio::net::TcpSocket::new_v4().unwrap();
+            tcp.set_recv_buffer_size(4096).unwrap();
+            let tcp = tcp
+                .connect(([127, 0, 0, 1], server.port).into())
+                .await
+                .unwrap();
+            server
+                .client
+                .connect("localhost".try_into().unwrap(), tcp)
+                .await
+                .unwrap()
+        } else {
+            server.connect().await
+        };
         write_request(&mut io, EVENTS_PATH, &headers).await;
         assert_eq!(status(&read_head(&mut io).await), 101);
         let mut stream = Self::Socket(Box::new(
@@ -924,6 +955,114 @@ impl TestEventStream {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn application_event_ten_live_sockets_isolate_a_stalled_reader() {
+    let server = Server::start(fake_handler()).await;
+    let (witness, mut outputs) = tokio::sync::mpsc::unbounded_channel();
+    *server.state.output_observer.lock().unwrap() = Some(Arc::new(move |authority| {
+        let _ = witness.send(authority);
+    }));
+    let mut live = Vec::new();
+    let mut stalled = None;
+    for index in 0..10 {
+        let bearer = if index < 5 {
+            "event-family-a"
+        } else {
+            "event-family-b"
+        };
+        let (code, opening) = server
+            .json(
+                "POST",
+                "/v1/sessions",
+                bearer,
+                "",
+                json!({"api_range":">=3 <4"}),
+            )
+            .await;
+        assert_eq!(code, 201, "{opening}");
+        let session = case_text(&opening["session_id"]);
+        let (handle, stream) =
+            TestEventStream::websocket(&server, session, bearer, index == 0).await;
+        let authority = timeout(TIMEOUT, outputs.recv()).await.unwrap().unwrap();
+        if index == 0 {
+            let streams = server
+                .state
+                .openings
+                .lock()
+                .unwrap()
+                .get(session)
+                .unwrap()
+                .streams
+                .clone();
+            stalled = Some((stream, streams.binding(Some(&handle)).unwrap(), authority));
+        } else {
+            live.push(stream);
+        }
+    }
+    let (slow, stream, output) = stalled.unwrap();
+    async fn ping_all(clients: &mut [TestEventStream]) -> Duration {
+        let start = Instant::now();
+        for client in clients.iter_mut() {
+            let TestEventStream::Socket(socket) = client else {
+                panic!("expected WebSocket");
+            };
+            socket
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    r#"{"type":"ping","nonce":"healthy"}"#.into(),
+                ))
+                .await
+                .unwrap();
+        }
+        for client in clients {
+            assert_eq!(
+                client.next().await,
+                json!({"type":"pong","nonce":"healthy"})
+            );
+        }
+        start.elapsed()
+    }
+    let initial = ping_all(&mut live).await;
+    park_application_output(&stream, &output).await;
+    let during = ping_all(&mut live).await;
+    assert!(
+        output.has_pending_write(),
+        "all nine peers answered while the tenth writer was pending"
+    );
+    eprintln!("nine application WebSocket ping round trips before stall {initial:?}, during stall {during:?}");
+    drop(slow);
+    for client in live {
+        let TestEventStream::Socket(mut socket) = client else {
+            panic!("expected WebSocket");
+        };
+        let _ = socket.close(None).await;
+    }
+    server.stop().await;
+}
+
+async fn park_application_output(
+    stream: &super::super::subscriptions::HttpStream,
+    output: &crate::http::listener::OutputAuthority,
+) {
+    let payload = json!({"type":"event","body":"x".repeat(256 * 1024)});
+    for _ in 0..32 {
+        if output.has_pending_write() {
+            break;
+        }
+        assert!(stream.binding.events().push(payload.clone()).is_ok());
+        timeout(TIMEOUT, async {
+            while stream.queued().0 > 0 && !output.has_pending_write() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert!(
+        output.has_pending_write(),
+        "application output must be blocked"
+    );
 }
 
 async fn overlapping_event_watches(sse: bool) {
@@ -1079,24 +1218,7 @@ async fn application_event_rebinding_replaces_sse_and_websocket_in_one_slot() {
     let old = &old_stream.binding;
     let output = timeout(TIMEOUT, output.recv()).await.unwrap().unwrap();
     assert!(old.is_live());
-    let payload = json!({"type":"event","body":"x".repeat(256 * 1024)});
-    for _ in 0..32 {
-        if output.has_pending_write() {
-            break;
-        }
-        assert!(old.events().push(payload.clone()).is_ok());
-        timeout(TIMEOUT, async {
-            while old_stream.queued().0 > 0 && !output.has_pending_write() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-    }
-    assert!(
-        output.has_pending_write(),
-        "the old SSE writer must be blocked"
-    );
+    park_application_output(&old_stream, &output).await;
 
     let (code, ticket) = server
         .json_with_binding(

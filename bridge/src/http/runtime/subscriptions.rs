@@ -74,7 +74,7 @@ impl HttpStream {
     pub(super) fn queued(&self) -> (usize, usize) {
         match &self.output {
             StreamOutput::Sse(sender) => sender.buffered(),
-            StreamOutput::Socket(socket) => socket.sse_buffered(),
+            StreamOutput::Socket(socket) => socket.buffered(),
         }
     }
 }

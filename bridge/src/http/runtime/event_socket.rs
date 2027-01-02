@@ -95,10 +95,10 @@ impl EventSocket {
     }
 
     #[cfg(test)]
-    pub(super) fn sse_buffered(&self) -> (usize, usize) {
+    pub(super) fn buffered(&self) -> (usize, usize) {
         match &self.output {
             EventOutput::Sse(sender) => sender.buffered(),
-            EventOutput::WebSocket(_) => (0, 0),
+            EventOutput::WebSocket(queue) => queue.buffered(),
         }
     }
 
@@ -222,6 +222,7 @@ fn upgraded(state: &HttpState, request: &mut Request<Body>) -> HttpResult<Respon
                 Ok((socket, reservation))
             })?;
     socket.fence(&output);
+    super::observe_output(state, &output);
     upgrade
         .accept_events(request, handshake, Arc::new(reservation), move |wire| {
             Box::pin(async move { socket.serve(wire).await })

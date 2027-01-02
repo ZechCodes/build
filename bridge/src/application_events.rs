@@ -208,6 +208,12 @@ impl Queue {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn buffered(&self) -> (usize, usize) {
+        let state = self.state.lock().unwrap();
+        (state.charge.count, state.charge.bytes)
+    }
+
     /// Enqueue without waiting for the transport. The writer keeps the frame
     /// charged until its physical send completes or is abandoned.
     pub(crate) fn push(&self, frame: Frame) -> bool {

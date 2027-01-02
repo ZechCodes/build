@@ -437,12 +437,8 @@ fn cut_freshness(bridge: &Bridge, profile: &Profile, root: &Path) {
                 "primary",
                 json!({"project_id":project["project_id"],"name":"sample","isolation":"worktree"}),
             );
-            profile.call(
-                bridge,
-                label,
-                pair,
-                "workspace.reclaim",
-                "primary",
+            bridge.ok(
+                "workspace.delete",
                 json!({"workspace_id":workspace["workspace_id"]}),
             );
         }

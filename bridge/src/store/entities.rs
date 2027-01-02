@@ -438,25 +438,33 @@ impl Store {
             )
             .expect("the archived worktree row is updated");
     }
-    /// The attention map. A row that will not parse is skipped rather than
-    /// fatal: this is ordering and colour, never correctness, and losing one
-    /// costs a badly sorted rail rather than a task.
-    pub fn load_attention(&self) -> HashMap<String, Attention> {
+    /// Read the complete SQLite result before restoring live attention.
+    /// Malformed JSON keeps the historical behavior of skipping that record.
+    pub(crate) fn read_attention(&self) -> Result<HashMap<String, Attention>, StoreError> {
         self.with_read(|read| {
-            let conn = read.connection();
-            let Ok(mut statement) = conn.prepare("SELECT entity_id, record FROM attention") else {
-                return HashMap::new();
-            };
-            let Ok(rows) = statement.query_map([], |row| {
+            let mut statement = read
+                .connection()
+                .prepare("SELECT entity_id, record FROM attention")?;
+            let rows = statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            }) else {
-                return HashMap::new();
-            };
-            rows.flatten()
-                .filter_map(|(id, raw)| serde_json::from_str(&raw).ok().map(|value| (id, value)))
-                .collect()
-        })
-        .unwrap_or_default()
+            })?;
+            let mut attention = HashMap::new();
+            for row in rows {
+                let (id, raw) = row?;
+                match serde_json::from_str(&raw) {
+                    Ok(record) => {
+                        attention.insert(id, record);
+                    }
+                    Err(_) => eprintln!("attention: skipped malformed JSON for owner {id:?}"),
+                }
+            }
+            Ok(attention)
+        })?
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn load_attention(&self) -> HashMap<String, Attention> {
+        self.read_attention().expect("stored attention is readable")
     }
 
     /// Commit a scoped read without replacing timestamps from the off-lock

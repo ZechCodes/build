@@ -53,11 +53,14 @@ impl ReadTransaction<'_> {
                 values,
                 after.map(|p| p.value),
                 after.map(|p| &p.id),
-                limit
+                limit.min(super::MAX_SUMMARY_CANDIDATES) as i64
             ],
             |row| {
+                let number: i64 = row.get(0)?;
+                let number = u64::try_from(number)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, number))?;
                 Ok((
-                    row.get(0)?,
+                    number,
                     Position {
                         value: row.get(1)?,
                         id: row.get(2)?,

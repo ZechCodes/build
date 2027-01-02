@@ -140,7 +140,7 @@ impl ExecutionService {
         sender: CallContext,
         matched: crate::api::v2::Matched,
         id: crate::api::v2::RequestId,
-        complete: impl FnOnce(crate::api::v2::Response) + Send + 'static,
+        complete: impl FnOnce(crate::api::v2::Response) + Send + Sync + 'static,
     ) {
         if sender.read_is_live() {
             self.dispatcher

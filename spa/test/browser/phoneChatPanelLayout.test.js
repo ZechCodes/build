@@ -160,17 +160,17 @@ it("skips covered task layout and reveals the updated board at the same scroll p
     const pane = page.locator("#project-pane");
     const board = pane.locator(".task-body");
     const first = pane.locator('[data-task="task-0"]');
-    const publish = (updated) => page.evaluate(async ({ deviceId, projectId, updated }) => {
+    const publish = (title) => page.evaluate(async ({ deviceId, projectId, title }) => {
       const { tracker } = window.__layoutModules;
       const tasks = Array.from({ length: 60 }, (_, index) => ({
         id: `task-${index}`, number: 60 - index, state: "open", status: "in_progress",
-        title: updated && index === 0 ? "Updated task" : `Task ${index}`,
+        title: index === 0 && title ? title : `Task ${index}`,
         assignee: { kind: "user" }, updated_at: "2026-12-31T00:00:00Z",
       }));
       await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(tasks, []));
-    }, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT, updated });
+    }, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT, title });
     await pane.locator("[data-dashboard-tab]").first().waitFor();
-    await publish(false);
+    await publish(null);
     await first.waitFor();
     await first.evaluate((row) => { window.__firstTaskRow = row; });
     const scrolled = await pane.evaluate((element) => { element.scrollTop = 600; return element.scrollTop; });
@@ -180,9 +180,23 @@ it("skips covered task layout and reveals the updated board at the same scroll p
     expect(await board.evaluate((element) => getComputedStyle(element).contentVisibility)).toBe("hidden");
     expect(await pane.evaluate((element) => element.scrollTop)).toBe(scrolled);
 
-    await publish(true);
+    await publish("Earlier task update");
+    await expect.poll(() => first.textContent()).toContain("Earlier task update");
+    await publish("Updated task");
     await expect.poll(() => first.textContent()).toContain("Updated task");
+    await page.evaluate(() => {
+      const view = document.getElementById("view");
+      window.__revealedTask = new Promise((resolve) => {
+        const reveal = new MutationObserver(() => {
+          if (view.hasAttribute("inert")) return;
+          reveal.disconnect();
+          requestAnimationFrame(() => resolve(view.querySelector('[data-task="task-0"] .task-dashboard-title')?.textContent));
+        });
+        reveal.observe(view, { attributes: true, attributeFilter: ["inert"] });
+      });
+    });
     await page.locator(`${HEAD} [data-panel-close]`).click();
+    expect(await page.evaluate(() => window.__revealedTask)).toBe("Updated task");
     expect(await board.evaluate((element) => getComputedStyle(element).contentVisibility)).toBe("visible");
     expect(await first.textContent()).toContain("Updated task");
     expect(await first.evaluate((row) => row === window.__firstTaskRow)).toBe(true);

@@ -63,6 +63,77 @@ it("publishes a complete snapshot membership and its opaque cursor together", as
   expect((await raw(summaries.summaryAddress(place, "task-1"))).task.id).toBe("task-1");
 });
 
+it("applies summary coverage once per snapshot row while retaining stale detail", async () => {
+  const tracker = await import("../src/core/trackerCache.js");
+  const detail = tracker.taskAddress(deviceId, projectId, "task-1");
+  await cache.writeCached(detail, { task: task("task-1", { body: "Cached body" }), timeline: [] });
+
+  const authority = await import("../src/core/taskContentAuthority.js");
+  const observe = vi.spyOn(authority, "observeTaskContent");
+  try {
+    const writer = create();
+    expect(await publish(writer, [record("task-1"), record("task-2")], { snapshot: true })).toBe(true);
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(await raw(detail)).toMatchObject({ task: { body: "Cached body" }, stale: true });
+    expect(await raw(tracker.taskAddress(deviceId, projectId, "task-2"))).toBeUndefined();
+    expect(await ids()).toEqual(["task-2", "task-1"]);
+  } finally {
+    observe.mockRestore();
+  }
+});
+
+it("keeps unchanged revision records while repairing an equal-revision snapshot summary", async () => {
+  const writer = create();
+  const rows = [record("task-1"), record("task-2")];
+  expect(await publish(writer, rows, { snapshot: true })).toBe(true);
+  const revision = { deviceId, entityId: projectId, kind: "sync-task-revision", sub: rows[0].key };
+  const firstWrite = (await cache.readCanonicalCached(revision)).write;
+  const missing = summaries.summaryAddress(place, rows[0].key);
+  await cache.deleteCached([missing]);
+
+  expect(await publish(writer, rows, {
+    snapshot: true, expectedCursor: "opaque-cursor", response: response("replacement"),
+  })).toBe(true);
+  expect((await cache.readCanonicalCached(revision)).write).toBe(firstWrite);
+  expect(await raw(missing)).toMatchObject({ task: { id: rows[0].key }, stale: false });
+  expect(await ids()).toEqual(["task-2", "task-1"]);
+  expect((await writer.readCursor()).cursor).toBe("replacement");
+});
+
+it.each([
+  ["stale", { operation: "invalidate", row: null }, {}, { incarnation: "incarnation", stale: true }],
+  ["incarnation", {}, { incarnation: "next-incarnation" }, { incarnation: "next-incarnation", stale: false }],
+])("writes a changed %s even when the task revision number is the same", async (_field, row, bridge, expected) => {
+  const writer = create();
+  const id = "task-1";
+  const revision = { deviceId, entityId: projectId, kind: "sync-task-revision", sub: id };
+  expect(await publish(writer, [record(id)], { snapshot: true })).toBe(true);
+  expect(await publish(writer, [record(id, "1", row)], {
+    expectedCursor: "opaque-cursor", response: response("updated-cursor", bridge),
+  })).toBe(true);
+  expect(await raw(revision)).toMatchObject({ revision: "1", ...expected });
+  expect((await writer.readCursor()).cursor).toBe("updated-cursor");
+});
+
+it("reads a snapshot's revisions in one bounded range instead of one request per task", async () => {
+  const writer = create();
+  const rows = Array.from({ length: 30 }, (_, index) => record(`task-${index + 100}`));
+  await publish(writer, rows, { snapshot: true });
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  const getAllKeys = vi.spyOn(IDBObjectStore.prototype, "getAllKeys");
+  try {
+    expect(await publish(writer, rows, {
+      snapshot: true, expectedCursor: "opaque-cursor", response: response("replacement"),
+    })).toBe(true);
+    expect(get.mock.calls.filter(([key]) => String(key).includes("|sync-task-revision|"))).toHaveLength(0);
+    expect(getAllKeys.mock.calls.filter(([range]) => String(range.lower).includes("|sync-task-revision|"))).toHaveLength(1);
+    expect(await ids()).toHaveLength(rows.length);
+  } finally {
+    get.mockRestore();
+    getAllKeys.mockRestore();
+  }
+});
+
 it("rolls back rows and membership when cursor persistence fails; reread applies once", async () => {
   const writer = create();
   await publish(writer, [record("task-1")], { snapshot: true });

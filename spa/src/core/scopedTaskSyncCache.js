@@ -67,13 +67,27 @@ function admittedRecords(records, get, place, incarnation) {
   return [...newest.values()];
 }
 
+function sameRevisionValue(previous, current) {
+  return Boolean(previous) && previous.revision === current.revision && previous.incarnation === current.incarnation
+    && previous.deleted === current.deleted && previous.stale === current.stale;
+}
+
 function applyRows(addresses, held, records, options) {
   const get = (address) => held.get(keyOf(address));
   const selected = admittedRecords(records, get, options.place, options.response.incarnation);
-  const next = new Map(), taskOf = (id) => next.get(keyOf(summaryAddress(options.place, id)))?.task
-    || get(summaryAddress(options.place, id))?.value?.task;
+  const next = new Map(), tasks = new Map();
+  const taskOf = (id) => {
+    if (!tasks.has(id)) {
+      const key = keyOf(summaryAddress(options.place, id));
+      tasks.set(id, next.get(key)?.task || held.get(key)?.value?.task);
+    }
+    return tasks.get(id);
+  };
   for (const record of selected) {
-    next.set(keyOf(revisionAddress(options.place, record.key)), revisionValue(record, options.response.incarnation));
+    const revisionKey = keyOf(revisionAddress(options.place, record.key));
+    const previous = held.get(revisionKey)?.value;
+    const revision = revisionValue(record, options.response.incarnation);
+    if (!sameRevisionValue(previous, revision)) next.set(revisionKey, revision);
     for (const address of [summaryAddress(options.place, record.key), taskAddress(options.place.deviceId, options.place.projectId, record.key)]) {
       next.set(keyOf(address), taskRecordValue(get(address), record, { ...options, address }));
     }

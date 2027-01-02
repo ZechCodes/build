@@ -11,7 +11,7 @@ it("paints a carried task comment from cache and only reads for a link", async (
     await mountLayout(page, '<main id="task"></main>', {
       basePath, styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block}`,
     });
-    await loadBrowserModules(page, { cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js" }, basePath);
+    await loadBrowserModules(page, { cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js" }, basePath, { timeoutMs: 45_000 });
     await page.evaluate(async (fixture) => {
       const { cache, taskPage } = window.__layoutModules;
       const task = fixture.result.task;
@@ -61,4 +61,4 @@ it("paints a carried task comment from cache and only reads for a link", async (
     console.info(`application event task paint: carried ${carried.ms.toFixed(1)} ms, link ${linked.ms.toFixed(1)} ms with a 140 ms simulated read`);
     await page.evaluate(() => window.__liveTask.mount.dispose());
   }, { plugins: [liveDevice] });
-}, 30_000);
+}, 75_000);

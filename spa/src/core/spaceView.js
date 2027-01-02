@@ -46,13 +46,20 @@ export function workspaceProject(deviceId, workspaceId) {
   return rows?.find(row => (row.workspace_id || row.id) === workspaceId)?.project_id;
 }
 
-export const projectsListed = deviceId => devices.get(deviceId)?.listed === true;
+// Creation can navigate after the write commits but before the paced read.
+// Keep the last published listing intact for comparison. Only the router
+// waiting on a miss needs to hear about an unchanged read.
+export function projectsListed(deviceId, retry) {
+  const device = devices.get(deviceId);
+  if (!device?.listed) return false;
+  if (!device.pending) return true;
+  if (retry) device.retry = retry;
+  return false;
+}
 
-// A successful creation can navigate as soon as its transaction commits,
-// before the paced feed reader has seen the new project list.
 export function projectListChanging(deviceId) {
   const prior = devices.get(deviceId);
-  if (prior) prior.listed = false;
+  if (prior) prior.pending = true;
 }
 
 const hasOtherSpaces = ({ spaces }) => spaces?.some(space => space.id !== "default") ?? false;
@@ -122,17 +129,24 @@ export function watchSpaceSelection(redraw) {
   });
 }
 
+function projectMembership(projects) {
+  return new Map((projects || []).map(row => [row.id || row.project_id, projectSpaceId(row)]));
+}
+
 // Refresh the index before anyone can receive the new snapshot. A move away
 // has to dismiss retained views too, even if this window made no selection.
 export function registerSpaceProjects(deviceId, projects, workspaces = [], rows = [], listed = true) {
   const prior = devices.get(deviceId);
   if (!prior && !projects) return;
   const only = defaultOnly();
-  const membership = new Map((projects || []).map(row => [row.id || row.project_id, projectSpaceId(row)]));
+  const membership = projectMembership(projects);
   const outside = [...membership.values()].some(id => id !== "default");
   if (projects) devices.set(deviceId, { projects, membership, workspaces, rows, listed, outside });
   else devices.delete(deviceId);
-  if (unchangedList(prior, listed, membership)) return;
+  if (unchangedList(prior, listed, membership)) {
+    prior.retry?.();
+    return;
+  }
   const removed = lostVisibleProject(prior, membership);
   publish({ switched: false, removed, deviceId: only === defaultOnly() ? deviceId : undefined });
 }

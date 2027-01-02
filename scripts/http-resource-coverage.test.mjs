@@ -499,6 +499,8 @@ const stagedConsumerExclusions = {};
 // RPC methods and payloads once the module arrives.
 // #1050: Space filters, navigation, draft retention and notices keep existing dispatch.
 // The project and environment creation paths add space_id to existing payloads.
+// #1056: Retrying a waiting route and scoping upload trays to a device context
+// change local state only. The dispatch methods and payloads are unchanged.
 const sourceFingerprintParts = {
   "core/spacesSync.js": ["3bf95eaa", "bf68b645", "f3b3e4da", "d663ff88", "e578b4a8", "274c217a", "c9d02d2d", "bfcf73f5"],
   "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
@@ -559,7 +561,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["a6ba5fa3", "6e3ecb8c", "283bcd72", "0eea396c", "a069b214", "62a08194", "78ff1204", "a8d30afe"],
+  "app.js": ["e5e8a9b3", "3161b825", "a7d55ecb", "85d7cd2c", "74836e3a", "71820f3e", "e80f9e64", "b1b97a75"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -968,7 +970,7 @@ const sourceFingerprintParts = {
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
   // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
-  "core/taskComposer.js": ["a61d6ce8", "a62d8f7e", "841629a3", "5f39ced2", "f233f5bc", "5e7d89e1", "f4ef5002", "a0b2c2e6"],
+  "core/taskComposer.js": ["19728fdf", "c7cccc37", "7cdd0cf9", "51a21e37", "d9ddf033", "a8b605e6", "3e11344b", "05031a74"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],

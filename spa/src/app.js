@@ -525,8 +525,12 @@ function linkProjectKey() {
   return dialog || page;
 }
 
+function resumeSpaceRoute() {
+  if (routerRuns && pendingSpaceRoute && pendingSpaceRoute === App.route) render();
+}
+
 function missingSpaceProject(deviceId) {
-  if (!projectsListed(deviceId)) {
+  if (!projectsListed(deviceId, resumeSpaceRoute)) {
     pendingSpaceRoute = App.route;
     return false;
   }
@@ -580,10 +584,7 @@ function leavingSpacePage(switched) {
 }
 
 function spaceChanged({ switched, removed }) {
-  if (!switched && !removed) {
-    if (pendingSpaceRoute === App.route) render();
-    return;
-  }
+  if (!switched && !removed) return resumeSpaceRoute();
   // The rail can already be painted while a deep link waits for its
   // project list or during cold boot, even though no page is mounted.
   if (followingLink) return clearSpaceContent();

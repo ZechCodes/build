@@ -383,6 +383,24 @@ it("leaves missing projects on direct links, Back and Forward without opening st
   },{width:1440,height:900});
 },30_000);
 
+it("settles a missing link during an unchanged projects write without broadcasting a space change", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await boot(page, basePath, true);
+    await page.evaluate(async () => {
+      const { cache, app, view } = window.__layoutModules;
+      const address = { deviceId: "computer", entityId: "", kind: "projects" };
+      const projects = (await cache.readCached(address)).value;
+      window.spaceEvents = [];
+      view.subscribeSpaceView(event => window.spaceEvents.push(event));
+      await cache.writeCached(address, projects);
+      await app.go({ name: "project", deviceId: "computer", projectId: "missing" });
+    });
+    await page.waitForFunction(() => location.hash === "#/inbox" && !document.body.innerText.includes("Opening project…"));
+    expect(await page.evaluate(() => window.spaceEvents)).toEqual([]);
+    await clean(page);
+  });
+}, 30_000);
+
 it("opens a newly cached project even before the feed delivers its new list", async () => {
   await session.withPage(async ({page,basePath}) => {
     await boot(page,basePath,true);

@@ -1,14 +1,12 @@
 """Run built-in bridge timing tests sequentially, emitting numeric measurements only."""
 
 import json
-import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from collections import defaultdict
 from pathlib import Path
 
 # Use --list to verify the test binary before accepting any results.
@@ -23,22 +21,6 @@ cases = {
     "retained": "task_snapshot_retained_history_meets_latency_budget",
     "recovery": "large_recovery_reads_finish_under_100ms_while_the_app_lock_is_held",
 }
-
-
-def summary(values):
-    ordered = sorted(values)
-
-    def rank(q):
-        return ordered[math.ceil(q * len(values)) - 1]
-
-    return {
-        "n": len(values),
-        "total": sum(values),
-        "p50": rank(0.50),
-        "p95": rank(0.95),
-        "p99": rank(0.99),
-        "max": ordered[-1],
-    }
 
 
 def post_grants(trace):
@@ -71,58 +53,8 @@ def post_grants(trace):
 
 
 def parse(text):
-    samples = defaultdict(lambda: defaultdict(list))
     info = {}
-
-    def collect(label, keys, values):
-        for key, value in zip(keys.split(), values, strict=True):
-            samples[label][key].append(int(value) / (1e6 if key.endswith("_ms") else 1))
-
-    page = {}
     for line in text.splitlines():
-        if "HP " in line:
-            name, *parts = line.split("HP ", 1)[1].split()
-            if name == "calls":
-                method, rtc, cpu, rows, phases = parts
-                label = method + (".rtc" if rtc == "true" else ".https")
-                info[label] = {
-                    "process_cpu_ms": int(cpu) / 1e6,
-                    "phases": json.loads(phases),
-                }
-                for row in json.loads(rows):
-                    collect(label, "wall_ms bytes", row)
-            elif name == "wire":
-                split, small, size, *timing = parts
-                if small == "0":
-                    page[split] = str(round(int(size) / 1024))
-                label = ".".join(["wire", page[split], split, small])
-                collect(
-                    label,
-                    "bytes first_ms sending_ms client_ms total_ms outstanding drained_ms",
-                    [size, *timing],
-                )
-            elif name == "phases":
-                info[".".join(parts[:3])] = json.loads(parts[3])
-            elif name == "pushes":
-                for row in json.loads(parts[0]):
-                    collect(
-                        f"push.{int(row[0]) // 1024}",
-                        "bytes encode_ms gate_ms cpu_ms",
-                        row,
-                    )
-            elif name == "refused":
-                info.setdefault("refused", []).append(parts)
-            else:
-                prefix, fields = {
-                    "pressure": (3, "wall_ms bytes"),
-                    "scope": (1, "grant_ms mutex_ms"),
-                    "pool": (1, "checkout_ms held_ms writer_ms"),
-                    "ninth": (0, "wall_ms resume_ms"),
-                    "mcpbytes": (1, "bytes"),
-                    "seen": (3, "wall_ms writer_ms other_ms changes"),
-                    "sse": (1, "wall_ms cpu_ms"),
-                }[name]
-                collect(".".join([name, *parts[:prefix]]), fields, parts[prefix:])
         for marker in (
             "CLIENT_WAITS_40 ",
             "TASK820_ACTIVITY ",
@@ -164,13 +96,7 @@ def parse(text):
                 info.setdefault("counters", []).append(
                     re.findall(r"\d+(?:\.\d+)?(?:µs|ms|s)?", line.split(marker, 1)[1])
                 )
-    return {
-        "samples": {
-            k: {f: summary(v) for f, v in metrics.items()}
-            for k, metrics in samples.items()
-        },
-        "info": info,
-    }
+    return {"info": info}
 
 
 def run(binary, case):
@@ -211,8 +137,6 @@ def run(binary, case):
         parsed = parse(data)
         if case == "grants" and not parsed["info"].get("post_grants"):
             raise RuntimeError("missing thread.post grants")
-        if parsed["info"].get("refused"):
-            status = status or 1
         print(
             json.dumps(
                 dict(

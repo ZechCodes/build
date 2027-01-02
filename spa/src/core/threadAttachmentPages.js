@@ -1,4 +1,4 @@
-import { attachmentRange } from "./attachmentRange.js";
+import { ATTACHMENT_RANGE_BYTES, attachmentRange, readAttachmentAssetPart } from "./attachmentRange.js";
 import { base64ByteLength } from "./base64.js";
 import { ATTACHMENT_PAGED_MAX_BYTES } from "./cacheThresholds.js";
 import { threadAttachmentAsset } from "./assetStream.js";
@@ -10,7 +10,7 @@ import { requestPriorityFields } from "./readRequests.js";
 // One mebibyte keeps the JSON/base64 reply comfortably below the 8 MiB
 // reassembly limit. Legacy first reads can be capped too: their full size
 // metadata, rather than the greeting, decides whether another range is owed.
-export const THREAD_ATTACHMENT_PAGE_BYTES = 1_048_576;
+export const THREAD_ATTACHMENT_PAGE_BYTES = ATTACHMENT_RANGE_BYTES;
 
 function attachmentSize(answer) {
   if (answer.size === undefined) return null;
@@ -82,6 +82,8 @@ export async function fetchThreadAttachment(call, entityId, path, canPage, ident
   };
   if (how.downloadOffset === 0 && !canPage) return load(path);
   if (how.downloadOffset !== undefined) return load(path, how.downloadOffset, THREAD_ATTACHMENT_PAGE_BYTES);
-  const streamed = how.firstPart ? null : await streamedAttachment(entityId, path, identity, how.signal);
+  const streamed = how.firstPart
+    ? await readAttachmentAssetPart(identity.deviceId, threadAttachmentAsset({ ...identity, entityId }, path), how.signal)
+    : await streamedAttachment(entityId, path, identity, how.signal);
   return streamed ?? readThreadAttachment(load, path, canPage, how);
 }

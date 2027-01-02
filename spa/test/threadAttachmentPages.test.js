@@ -1,5 +1,41 @@
 import { describe, expect, it, vi } from "vitest";
-import { readThreadAttachment, THREAD_ATTACHMENT_PAGE_BYTES } from "../src/core/threadAttachmentPages.js";
+import { fetchThreadAttachment, readThreadAttachment, THREAD_ATTACHMENT_PAGE_BYTES } from "../src/core/threadAttachmentPages.js";
+import { contextFor } from "../src/core/deviceContexts.js";
+
+vi.mock("../src/core/deviceContexts.js", async (importOriginal) => ({
+  ...await importOriginal(),
+  contextFor: vi.fn(),
+}));
+
+it("previews one bounded range of a large thread document on the asset lane", async () => {
+  const signal = new AbortController().signal;
+  const bytes = new Uint8Array([97, 98, 99]);
+  const open = vi.fn(async () => ({
+    mime: "application/octet-stream", size: 2 * THREAD_ATTACHMENT_PAGE_BYTES, length: bytes.length,
+    stream: new Blob([bytes]).stream(),
+  }));
+  vi.mocked(contextFor).mockReturnValueOnce({ session: { assets: { open } } });
+  const call = vi.fn(() => { throw new Error("unexpected attachment RPC"); });
+  const body = await fetchThreadAttachment(call, "workspace", "/store/long.txt", true, {
+    deviceId: "device", agentId: "agent", conversationId: "conversation", threadId: "thread",
+  }, { firstPart: true, signal });
+  expect(open).toHaveBeenCalledWith({
+    kind: "thread_attachment", path: "/store/long.txt", entity_id: "workspace",
+    agent_id: "agent", conversation_id: "conversation", thread_id: "thread",
+  }, { range: { start: 0, end: THREAD_ATTACHMENT_PAGE_BYTES }, signal });
+  expect(body).toMatchObject({ pages: ["YWJj"], partial: true });
+  expect(call).not.toHaveBeenCalled();
+});
+
+it("keeps an asset authorization refusal from falling back to an attachment RPC", async () => {
+  const denied = Object.assign(new Error("Conversation ended"), { code: "scope_ended" });
+  const open = vi.fn().mockRejectedValue(denied);
+  vi.mocked(contextFor).mockReturnValueOnce({ session: { assets: { open } } });
+  const call = vi.fn();
+  await expect(fetchThreadAttachment(call, "workspace", "/store/long.txt", true,
+    { deviceId: "device", threadId: "old-thread" }, { firstPart: true })).rejects.toBe(denied);
+  expect(call).not.toHaveBeenCalled();
+});
 
 describe("thread attachment pages", () => {
   it("reads every announced page without joining a whole-file base64 string", async () => {

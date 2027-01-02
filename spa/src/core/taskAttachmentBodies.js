@@ -1,7 +1,7 @@
 // Task attachment bytes are fetched in ranges, persisted as byte pages, and
 // read back from the cache before the lightbox creates its Blob URL.
 
-import { attachmentRange } from "./attachmentRange.js";
+import { ATTACHMENT_RANGE_BYTES, attachmentRange, readAttachmentAssetPart } from "./attachmentRange.js";
 import { taskAttachmentAsset } from "./assetStream.js";
 import { base64ByteLength, base64OfBytes } from "./base64.js";
 import { createCachedBodies } from "./cachedBodies.js";
@@ -16,7 +16,6 @@ export const TASK_VIDEO_RECORDS = 2;
 export const DEVICE_VIDEO_RECORDS = 4;
 export const TASK_VIDEO_TTL_MS = 72 * 60 * 60 * 1000;
 export const TASK_VIDEO_META_KIND = "attachment-video";
-const WIRE_RANGE_BYTES = 1_048_576;
 
 const isLargeVideo = (record) => record.value?.mime?.startsWith("video/")
   && Number(record.value.size) > ATTACHMENT_BODY_MAX_BYTES;
@@ -142,7 +141,7 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   const reads = new Map(); // path → { signal, body }: the load its fetch is for, and the body when a GET brought it
   const readRange = (path, offset, fields) => call("tasks.attachment", {
     ...fields,
-    task_id: taskId, path, ...(offset ? { offset } : {}), length: WIRE_RANGE_BYTES,
+    task_id: taskId, path, ...(offset ? { offset } : {}), length: ATTACHMENT_RANGE_BYTES,
   }, { priority: "background" });
   const streamRange = (path, offset) => attachmentRange(deviceId, fields => readRange(path, offset, fields));
   const rangesOf = (path, signal) => readAttachmentPages((offset) => {
@@ -199,9 +198,12 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
 
   /** The start of a file, for a preview that shows no more: the copy already
    *  held if there is one, and otherwise one range that is not kept. */
-  async function firstPartOf(path, fresh) {
+  async function firstPartOf(path, fresh, signal) {
     const held = await heldMedia(path, fresh);
     if (held) return held;
+    const asset = await readAttachmentAssetPart(deviceId, taskAttachmentAsset(taskId, path), signal);
+    if (asset) return asset;
+    signal?.throwIfAborted();
     const answer = await streamRange(path, 0);
     const size = Number(answer?.size) || 0;
     const { content, length } = partAt(answer, 0, size);
@@ -236,7 +238,7 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
      *  `firstPart` is enough of a large file to start reading it. */
     async load(path, { fresh = false, firstPart = false, downloadOffset, signal } = {}) {
       if (downloadOffset !== undefined) return streamRange(path, downloadOffset);
-      if (firstPart) return firstPartOf(path, fresh);
+      if (firstPart) return firstPartOf(path, fresh, signal);
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;
       const file = await wholeFile(path, fresh, signal);

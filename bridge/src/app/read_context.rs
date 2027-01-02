@@ -1021,7 +1021,7 @@ impl EventViewFence {
         };
         match self {
             Self::Agent { id, owner } => held.addresses.agent_owner(id) == Some(owner.as_str()),
-            Self::Task(fence) => held.tasks.validate_fence(fence).is_ok(),
+            Self::Task(fence) => held.tasks.event_fence_is_live(fence),
         }
     }
 }

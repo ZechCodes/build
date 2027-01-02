@@ -397,6 +397,12 @@ impl TaskReadContext {
         self.project_paths.contains_key(project_id)
     }
 
+    pub(in crate::app) fn event_fence_is_live(&self, fence: &TaskReadFence) -> bool {
+        !self.deleting.contains(&fence.project_id)
+            && !self.deleting.contains(&fence.project_path)
+            && self.validate_fence(fence).is_ok()
+    }
+
     pub(in crate::app) fn validate_fence(&self, fence: &TaskReadFence) -> Result<(), String> {
         if self.project_paths.get(&fence.project_id) == Some(&fence.project_path) {
             Ok(())

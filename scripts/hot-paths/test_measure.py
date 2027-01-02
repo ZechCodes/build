@@ -37,3 +37,25 @@ class ReportChecks(unittest.TestCase):
             'unrelated\nCLIENT_WAITS_40 {"measurements":{},"freeform":"unrelated"}'
         )
         self.assertNotIn("unrelated", str(data))
+
+    def test_diagnostics_cannot_split_a_report(self):
+        import subprocess
+        from unittest.mock import patch
+
+        from measure import run
+
+        def fixture(command, *, capture_output, **kwargs):
+            self.assertTrue(capture_output)
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                b'running 1 test\nCLIENT_WAITS_40 {"measurements":{}}\n',
+                b"noisy diagnostic\n",
+            )
+
+        with (
+            patch("subprocess.run", fixture),
+            patch("os.getloadavg", return_value=(0, 0, 0)),
+            patch("builtins.print"),
+        ):
+            self.assertEqual(run("test", "writers"), 0)

@@ -173,12 +173,13 @@ def run(binary, case):
             [binary, "--ignored", "--test-threads=1", "--nocapture", name],
             check=False,
             env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            # Avoid interleaving diagnostics with large JSON writes.
+            capture_output=True,
             timeout=900,
         )
         elapsed = time.monotonic() - start
-        data = result.stdout.decode(errors="replace")
+        streams = result.stdout + b"\n" + result.stderr
+        data = streams.decode(errors="replace")
         status = result.returncode
         if "running 1 test\n" not in data:
             raise RuntimeError("expected exactly one matching test")

@@ -1529,6 +1529,12 @@ fn check_webhook_metadata_event(event: &Value) {
     assert!(event["truncated"].is_boolean());
 }
 
+fn check_space_changed_event(event: &Value) {
+    check_untyped_push(event, &["project_id", "space_id"]);
+    assert!(event["project_id"].is_string());
+    assert!(event["space_id"].is_string());
+}
+
 fn check_secret_metadata_event(event: &Value) {
     let mut fields = match event["scope"].as_str().expect("secret grant scope") {
         "device" => {
@@ -1649,11 +1655,7 @@ fn every_event_example_is_what_the_bridge_serialises() {
                     "bridge update event is the status wire shape plus type"
                 );
             }
-            changes::SPACE_CHANGED_EVENT => {
-                check_untyped_push(event, &["project_id", "space_id"]);
-                assert!(event["project_id"].is_string());
-                assert!(event["space_id"].is_string());
-            }
+            changes::SPACE_CHANGED_EVENT => check_space_changed_event(event),
             changes::SECRETS_CHANGED_EVENT => check_secret_metadata_event(event),
             changes::WEBHOOKS_CHANGED_EVENT => check_webhook_metadata_event(event),
             changes::LIBRARY_CHANGED_EVENT => check_library_event(event),
@@ -3774,10 +3776,18 @@ fn comment_readers_are_the_only_3_79_addition() {
     let renamed = read_json(&fixtures_root().join("history/verbs-3.94.json"));
     assert_eq!(string_set(&renamed, "capabilities"), expected);
     expected.extend(["icon.list", "icon.read", "icon.set", "icons.v1"].map(String::from));
-    assert_eq!(
-        string_set(&previous_release_manifest(), "capabilities"),
-        expected
-    );
+    let icons = previous_release_manifest();
+    assert_eq!(string_set(&icons, "capabilities"), expected);
+    let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
+    let readers = &detail["result"]["timeline"][1]["readers"];
+    assert!(readers[0]["read_at"].is_string());
+    assert!(readers[1]["read_at"].is_null());
+}
+
+#[test]
+fn spaces_are_the_only_3_96_capability_addition() {
+    let hello = read_json(&fixtures_root().join("v1/session.hello.json"));
+    let mut expected = string_set(&previous_release_manifest(), "capabilities");
     expected.extend(
         [
             "project.set_space",
@@ -3788,10 +3798,6 @@ fn comment_readers_are_the_only_3_79_addition() {
         .map(String::from),
     );
     assert_eq!(string_set(&hello["result"], "capabilities"), expected);
-    let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
-    let readers = &detail["result"]["timeline"][1]["readers"];
-    assert!(readers[0]["read_at"].is_string());
-    assert!(readers[1]["read_at"].is_null());
 }
 
 #[test]

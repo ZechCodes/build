@@ -133,6 +133,17 @@ impl AppState {
 }
 
 #[cfg(test)]
+impl AppState {
+    pub(super) fn test_space_owner(&mut self, device: &str, account: &str) {
+        self.space_owner = Some(Arc::new(SpaceOwner {
+            device: device.to_owned(),
+            issuer: "https://account.example".into(),
+            account: OnceLock::from(account.to_string()),
+        }));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -146,16 +157,5 @@ mod tests {
         for len in [0, 31, 33, 36] {
             assert!(proposed_key(make(len), "a").is_err());
         }
-    }
-}
-
-#[cfg(test)]
-impl AppState {
-    pub(super) fn test_space_owner(&mut self, device: &str, account: &str) {
-        self.space_owner = Some(Arc::new(SpaceOwner {
-            device: device.to_owned(),
-            issuer: "https://account.example".into(),
-            account: OnceLock::from(account.to_string()),
-        }));
     }
 }

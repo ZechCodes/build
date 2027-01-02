@@ -5,7 +5,7 @@ import { startSpaceSync, syncSpaces } from "../src/core/spacesSync.js";
 const harness = vi.hoisted(() => ({ adapters: new Map(), account: "a0e04220-933b-4c69-8074-c3a7ae757994" }));
 vi.mock("../src/core/accountIdentity.js", () => ({ authenticatedAccountId: () => harness.account }));
 vi.mock("../src/core/deviceContexts.js", () => ({ liveContexts: () => [...harness.adapters.keys()].map(deviceId => ({ deviceId })) }));
-vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed: async () => {}, subscribeFeed: (fn, options) => { harness.feed = options?.allSpaces && fn; return () => {}; } }));
+vi.mock("../src/core/taskFeed.js", () => ({ refreshFeed: async () => [], subscribeFeed: (fn, options) => { harness.feed = options?.allSpaces && fn; return () => {}; } }));
 vi.mock("../src/appState.js", () => ({ App: { accountEpoch: 1, devices: [{ id: "a" }, { id: "b" }] } }));
 vi.mock("../src/core/changeEvents.js", () => ({
   bridgeAdapter: id => harness.adapters.get(id), onBridgeGreeted: fn => { harness.greet = fn; return () => {}; },

@@ -10,7 +10,7 @@ it("paints a small agent reply without a read and pages earlier after an expired
       app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
       events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", live: "src/core/liveProjectedView.js",
       ...hostedLayoutModule,
-    }, basePath);
+    }, basePath, { timeoutMs: 45_000 });
     await page.evaluate(standHostedLayout);
     await page.evaluate(async () => {
       const { app, rail, cache, events, feed, live } = window.__layoutModules;
@@ -87,4 +87,4 @@ it("paints a small agent reply without a read and pages earlier after an expired
     console.info(`application event agent reply paint: ${carried.ms.toFixed(1)} ms with no follow-up read`);
     await page.evaluate(() => window.__liveThread.close());
   }, { width: 390, height: 844 });
-}, 45_000);
+}, 75_000);

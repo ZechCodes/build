@@ -1786,7 +1786,7 @@ function unreadCursor(context, mounted, agent) {
   return cursor !== undefined ? cursor : visible;
 }
 
-async function syncThread(context, entityId, agent, priority) {
+async function syncThread(context, entityId, agent, priority, fixedUnreadAfter) {
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
   const mounted = threadReadIsVisible(context, target);
   const opening = context.session?.bridgeEpoch?.current()?.opening;
@@ -1794,7 +1794,7 @@ async function syncThread(context, entityId, agent, priority) {
   return syncThreadWindow({
     deviceId: context.deviceId,
     session: mounted ? context.session : null,
-    unreadAfter: unreadCursor(context, mounted, agent),
+    unreadAfter: fixedUnreadAfter === undefined ? unreadCursor(context, mounted, agent) : fixedUnreadAfter,
     opening,
     call: (method, params, envelope) => callWhileActive(reader, method, params, envelope, target),
     active: reader.active,
@@ -1933,8 +1933,9 @@ function startVisibleChat(context) {
     const { entityId, agentId, conversationId, threadId } = captured.identity;
     const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
     const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
-    const read = () => syncThread({ ...context, active }, entityId, agent, "foreground").catch(() => false);
-    const live = liveVisibleThread(context, entityId, agent, active, read);
+    const unreadAfter = unreadCursor(context, true, agent);
+    const read = () => syncThread({ ...context, active }, entityId, agent, "foreground", unreadAfter).catch(() => false);
+    const live = liveVisibleThread(context, entityId, agent, active, read, unreadAfter);
     retireVisibleChat(previous, live);
     const page = live ? live.ready.then((ok) => ok || (active() && read())) : read();
     let release;
@@ -1957,12 +1958,12 @@ function retireVisibleChat(previous, replacement) {
   else previous.dispose();
 }
 
-function liveVisibleThread(context, entityId, agent, active, bootstrap) {
+function liveVisibleThread(context, entityId, agent, active, bootstrap, unreadAfter) {
   const session = context.session;
   const watch = session.watchStream;
   if (!agent.thread_id || !watch?.carriedData) return null;
   const address = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
-  const live = followProjectedView({ session, address, threadId: agent.thread_id, active, bootstrap });
+  const live = followProjectedView({ session, address, threadId: agent.thread_id, active, bootstrap, unreadAfter });
   const status = followProjectedView({
     session, address: addressOf(context, entityId, "row"), active,
     definition: {

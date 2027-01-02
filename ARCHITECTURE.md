@@ -2086,6 +2086,9 @@ of history pages by message position. The app merges carried data and the
 after cursor in one cache transaction when its saved cursor matches before.
 A fresh message tail restores its paging bounds and keeps pending drafts.
 The full thread read recovers activity and establishes its own delivery cursor.
+A known unread boundary still starts a forward page walk. A message tail
+outside the connected window stays pending until the committed thread pages
+reach it. A forward reply issued before that replacement keeps its old fence.
 
 ### HTTP ingress admission
 

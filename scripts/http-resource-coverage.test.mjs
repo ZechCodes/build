@@ -644,7 +644,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["f59918de", "97f15a3b", "1fdb72a4", "3633eec6", "64f0400e", "07ba7adb", "d6f2fa0a", "be668e0e"],
+  "core/cacheSync.js": ["b9bd9ac4", "8f7ecd3e", "d1be07f5", "09e0b188", "233dcfc9", "ac50eda3", "da6f6ce1", "c5728a56"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -998,7 +998,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["4dd513b4", "4f9f2d2d", "e3b0a486", "1316f6b8", "eb8f1a23", "445f6ca2", "02397fab", "aa6edcd3"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
-  "core/threadSync.js": ["6c802633", "a48ef1bf", "9b60495d", "2a566b51", "4f6577aa", "f430812f", "72012161", "e59cea64"],
+  "core/threadSync.js": ["bdd945f7", "a4be9f1c", "01a2dfeb", "0712144e", "bf1c01fb", "f0069c20", "3838e34f", "2cce9d1e"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -1269,9 +1269,9 @@ const sourceFingerprintParts = {
   // #2240 binds negotiated event delivery and catch-up to named v2 resources.
   "core/httpApplicationSocket.js": ["eb7bd6c5", "03dfa579", "7ab7fbd8", "28a03838", "ec9ba0c3", "e81c3fc5", "f7b0bb30", "541fee33"],
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
-  "core/liveProjectedView.js": ["0ccee63b", "215bcece", "a64e8a29", "bbdb28a6", "19247c73", "fa263c0b", "3cc7c4f3", "c40b54c9"],
+  "core/liveProjectedView.js": ["78511be5", "b3831b93", "6dccae2a", "2f4e5c48", "6237f6bf", "e2141e6a", "9562934b", "67598482"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["1a1acab4", "f6c15214", "c54eb26e", "a79e22a0", "18dd2117", "5fb37f04", "5cd1d45d", "b85030ed"],
+  "core/liveThreadWatch.js": ["a5c9d5c9", "4c9e0985", "c4d7ab1b", "4ed78455", "afc32473", "96d8c8ab", "1648d05a", "af2ca4f2"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)

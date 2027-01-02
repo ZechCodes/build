@@ -236,7 +236,7 @@ it.each([
     return put.call(this, record, key);
   });
   const sync = () => syncThreadWindow({
-    deviceId: address.deviceId, entityId: address.entityId, agentId: address.sub, threadId: "a", unreadAfter: 12, call,
+    deviceId: address.deviceId, entityId: address.entityId, agentId: address.sub, threadId: "a", call,
   });
   const view = followProjectedView({
     session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
@@ -267,6 +267,116 @@ it.each([
   } finally {
     view.dispose();
     fault.mockRestore();
+    await deleteCached([address]);
+  }
+});
+
+it.each([
+  { unreadAfter: 12, expired: false, failure: "quota" },
+  { unreadAfter: 12, expired: true, failure: "network" },
+  { unreadAfter: 0, expired: false, failure: "network" },
+  { unreadAfter: 12, expired: false, failure: "network", prefix: true },
+])("walks unread pages from $unreadAfter after a $failure failure (expired $expired)", async ({ unreadAfter, expired, failure, prefix }) => {
+  const address = { deviceId: "unread-fixture", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  const legacy = (position) => ({ type: "message", data: { id: `m${position}`, sequence: position, role: "agent", body: "Reply" } });
+  const positions = (first, last) => Array.from({ length: last - first + 1 }, (_, offset) => first + offset);
+  if (expired || prefix) await writeCached(address, {
+    thread_id: "a", thread_generation_revision: 1, deliveredSequence: unreadAfter, items: positions(1, unreadAfter).map(legacy),
+    ...(expired && { v2Messages: { databaseId: "db", resource, cursor: "expired", historyFence: "old-window" } }),
+  });
+  const request = vi.fn(async (path, method) => {
+    if (method === "PUT") return { read: resource };
+    if (method !== "GET") return null;
+    if (path.includes("changed_since=expired")) throw Object.assign(new Error("expired"), { httpStatus: 410 });
+    const items = path.includes("changed_since=") ? [] : positions(177, 226).map((position) => message(`m${position}`, position));
+    return { items, change_cursor: "through-226", thread_generation_revision: 1 };
+  });
+  const cut = unreadAfter + 50;
+  let refused = false;
+  const call = vi.fn(async (_method, params) => {
+    const after = params.after_sequence ?? 0;
+    if (after === cut && failure === "network" && !refused) { refused = true; return null; }
+    const last = Math.min(after + 50, 226);
+    return { items: positions(after + 1, last).map(legacy), has_more: last < 226, oldest_sequence: after + 1,
+      thread_id: "a", thread_generation_revision: 1, thread_last_sequence: 226 };
+  });
+  const put = IDBObjectStore.prototype.put;
+  const fault = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(record, key) {
+    if (failure === "quota" && !refused && record?.value?.deliveredSequence === cut + 50) {
+      refused = true;
+      throw new DOMException("Refused the second unread page", "QuotaExceededError");
+    }
+    return put.call(this, record, key);
+  });
+  const view = followProjectedView({
+    session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
+    address, threadId: "a", unreadAfter: prefix ? undefined : unreadAfter, active: () => true,
+    bootstrap: () => syncThreadWindow({ ...address, agentId: "a", threadId: "a", unreadAfter: prefix ? undefined : unreadAfter, call }),
+  });
+  try {
+    expect(await view.ready).toBe(true);
+    expect(refused).toBe(true);
+    const pending = (await readCached(address)).value;
+    expect(pending.v2Messages).toMatchObject({ cursor: "through-226", deferredThrough: 226 });
+    expect(pending.items.map(({ data }) => data.sequence)).toEqual(positions(expired || prefix ? 1 : unreadAfter + 1, cut));
+    await vi.waitFor(async () => {
+      const ready = (await readCached(address)).value;
+      expect(ready.v2Messages.pendingTail).toBeUndefined();
+      expect(ready.deliveredSequence).toBe(226);
+    }, { timeout: 3000 });
+    const recovered = (await readCached(address)).value;
+    expect(recovered.items.filter(({ data }) => data.sequence > unreadAfter).map(({ data }) => data.sequence))
+      .toEqual(positions(unreadAfter + 1, 226));
+    expect(call.mock.calls.slice(0, 3).map(([, params]) => params.after_sequence)).toEqual([unreadAfter, cut, cut]);
+    expect(recovered.v2Messages.cursor).toBe("through-226");
+  } finally {
+    view.dispose();
+    fault.mockRestore();
+    await deleteCached([address]);
+  }
+});
+
+it("rejects a delayed legacy forward page from before a fresh v2 window", async () => {
+  const address = { deviceId: "old-forward-fixture", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  const rows = (first, last) => Array.from({ length: last - first + 1 }, (_, offset) => ({
+    type: "message", data: { id: `m${first + offset}`, sequence: first + offset, role: "agent", body: "Reply" },
+  }));
+  const record = { thread_id: "a", thread_generation_revision: 1 };
+  await writeCached(address, { ...record, items: rows(91, 100), deliveredSequence: 100,
+    v2Messages: { databaseId: "db", resource, cursor: "expired", historyFence: "old" } });
+  const started = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  const sync = (call) => syncThreadWindow({ ...address, agentId: "a", threadId: "a", call });
+  const stale = sync(async (_method, params) => { started.resolve(params); return delayed.promise; });
+  expect((await started.promise).after_sequence).toBe(100);
+  const request = async (path, method) => {
+    if (method === "PUT") return { read: resource };
+    if (method !== "GET") return null;
+    if (path.includes("changed_since=")) throw Object.assign(new Error("expired"), { httpStatus: 410 });
+    return { items: rows(451, 500).map(({ data }) => message(data.id, data.sequence)), change_cursor: "through-500",
+      thread_generation_revision: 1, history_start_sequence: 401 };
+  };
+  const view = followProjectedView({
+    session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
+    address, threadId: "a", active: () => true, bootstrap: () => sync(async () => ({
+      ...record, items: rows(451, 500), thread_last_sequence: 500, history_start_sequence: 401,
+    })),
+  });
+  try {
+    expect(await view.ready).toBe(true);
+    const fresh = (await readCached(address)).value;
+    delayed.resolve({ ...record, items: rows(101, 150), thread_last_sequence: 150 });
+    expect(await stale).toBe(false);
+    const current = (await readCached(address)).value;
+    expect(current).toEqual(fresh);
+    expect(current).toMatchObject({ deliveredSequence: 500, v2Messages: { cursor: "through-500" } });
+    expect(current.v2Messages.pendingTail).toBeUndefined();
+    expect(current.items[0].data.sequence).toBe(451);
+  } finally {
+    delayed.resolve(null);
+    view.dispose();
     await deleteCached([address]);
   }
 });

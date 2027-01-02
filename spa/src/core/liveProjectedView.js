@@ -2,11 +2,11 @@ import { deleteCached, mergeCachedAtomically, readCached } from "./localCache.js
 import { followThreadEvents } from "./liveThreadWatch.js";
 
 /** Use the same install-before-read and cursor compare as the thread view. */
-export function followProjectedView({ session, address, active, definition, apply, onFailure, threadId, bootstrap = () => true }) {
+export function followProjectedView({ session, address, active, definition, apply, onFailure, threadId, unreadAfter, bootstrap = () => true }) {
   const watch = session?.watchStream;
   if (!watch?.carriedData) return null;
   const live = followThreadEvents({
-    watch, threadId, active, definition, bootstrap,
+    watch, threadId, unreadAfter, active, definition, bootstrap,
     subscribe: (accept) => session.onPush(accept),
     current: async () => (await readCached(address))?.value,
     write: (merge) => mergeCachedAtomically(address, merge),

@@ -50,6 +50,7 @@ const threadTarget = (request) => request.address || {
 };
 const requestPriority = (request) => request.priority === undefined ? "foreground" : request.priority;
 const requestIsActive = (request) => (request.active === undefined ? ALWAYS_ACTIVE : request.active)();
+const threadWindowFence = (held) => held?.v2Messages?.historyFence;
 
 // Only reads dispatched under the same acknowledged coverage can share a
 // reply. An opening page already on the wire cannot cover the admission gap.
@@ -65,7 +66,10 @@ function readThreadPage(request, params) {
   if (!request.session) return load(requestPriorityFields(priority));
   const key = rpcReadKey({
     deviceId: request.deviceId, requestScope: request.session, repository: request.opening,
-    method: "thread.page", params: [threadTarget(request).sub, coverageBySession.get(request.session), params],
+    method: "thread.page", params: [
+      threadTarget(request).sub, coverageBySession.get(request.session), params,
+      ...(request.windowFence ? [request.windowFence] : []),
+    ],
   });
   return coordinatedRead({ key, priority, load, active: () => requestIsActive(request) });
 }
@@ -130,23 +134,32 @@ export async function syncThreadWindow(request) {
 
 async function walkThreadPages(request, target, held) {
   while (requestIsActive(request)) {
+    const windowFence = threadWindowFence(held);
     const step = await nextThreadPage(request, held);
     if (!step) return false;
     const { page, progress } = step;
-    if (!progress.more && needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page);
-    // Full-thread recovery clears its debt only after a page is stored.
-    const committed = await mergeCachedAtomically(target, (current) =>
-      mergedThreadPage(request, current, page, progress), { reportCommit: !held?.v2Messages?.pendingTail });
-    if (!committed) return false;
+    if (!progress.more && needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page, windowFence);
+    if (!await commitThreadPage(request, target, held, step, windowFence)) return false;
     if (!progress.more) return true;
     held = (await readCached(target))?.value;
-    if (!coversPage(held, step)) return false;
+    if (!coversPage(held, step, windowFence)) return false;
     if (!held.catchingUpThrough) return true;
   }
   return false;
 }
 
-const coversPage = (held, { page, progress }) => held
+async function commitThreadPage(request, target, held, { page, progress }, windowFence) {
+  let sameWindow = false;
+  // A pending repair needs an actual write. A superseded read cannot
+  // borrow a successful no-op transaction from the replacement window.
+  const committed = await mergeCachedAtomically(target, (current) => {
+    sameWindow = threadWindowFence(current) === windowFence;
+    return sameWindow ? mergedThreadPage(request, current, page, progress) : null;
+  }, { reportCommit: !held?.v2Messages?.pendingTail });
+  return committed && sameWindow;
+}
+
+const coversPage = (held, { page, progress }, windowFence) => held && threadWindowFence(held) === windowFence
   && !differentThreadGeneration(held, page) && delivered(held) >= progress.through;
 
 // A known read chat can take a single newest page. An address-only
@@ -159,10 +172,8 @@ function pageSelection(held, unreadAfter) {
 }
 
 async function nextThreadPage(request, held) {
-  // A message-only tail cannot certify the activity skipped by an unread seek.
-  const unreadAfter = held?.v2Messages?.pendingTail ? undefined : request.unreadAfter;
-  const selection = pageSelection(held, unreadAfter);
-  const response = await requestForwardPage(request, held, selection);
+  const selection = pageSelection(held, request.unreadAfter);
+  const response = await requestForwardPage({ ...request, windowFence: threadWindowFence(held) }, held, selection);
   if (!response || !repairGenerationMatches(request, held, response.page)) return null;
   const { page, lean } = response;
   const append = holdsAWindow(held) && !selection.restart;
@@ -184,11 +195,12 @@ function pageProgress(page, { after, newest, restart }, lean, append) {
 const needsDismissalRefresh = (held, page) => page.dismissals_truncated === true
   && holdsAWindow(held) && !held.catchingUpThrough;
 
-async function refreshTruncatedDismissals(request, target, page) {
+async function refreshTruncatedDismissals(request, target, page, windowFence) {
   let dropped = false;
   const committed = await mergeCachedAtomically(target, (current) => {
     dropped = false;
     if (!requestIsActive(request) || !current || differentThreadGeneration(current, page)) return null;
+    if (threadWindowFence(current) !== windowFence) return null;
     if (delivered(current) > snapshotEnd(page)) return null;
     dropped = true;
     return discardStaleWindow(current, page);

@@ -1,4 +1,5 @@
 import { isProvisionalItem, latestItemSequence, mergeThreadItems } from "./thread.js";
+import { trimThreadHistory } from "./threadRetention.js";
 
 const isCursor = (value) => typeof value === "string" && value.length > 0 && value.length <= 1024;
 const sequence = (value) => Number(value);
@@ -12,10 +13,12 @@ export function followThreadEvents(options) {
 }
 
 class ThreadWatch {
-  constructor({ watch, threadId, active, bootstrap, subscribe, current, write, clear, definition, apply, onFailure }) {
+  constructor({ watch, threadId, unreadAfter, active, bootstrap, subscribe, current, write, clear, definition, apply, onFailure }) {
     this.watch = watch;
     this.definition = definition || threadDefinition(threadId);
-    this.apply = apply || ((held, data, _cursor, _databaseId, replace, snapshot) => threadPatch(held, data, threadId, replace, snapshot));
+    this.apply = apply || ((held, data, _cursor, databaseId, replace, snapshot, staged) =>
+      threadPatch(held, data, { threadId, databaseId, replace, snapshot, staged }));
+    this.unreadAfter = unreadAfter;
     this.active = active;
     this.bootstrap = bootstrap;
     this.current = current;
@@ -65,6 +68,7 @@ class ThreadWatch {
     if (!isCursor(event.before) || !isCursor(event.after) || !this.definition.validData(event.data)) return false;
     return this.write((held) => {
       if (!this.stands() || this.storedCursor(held) !== event.before) return null;
+      if (this.savedView(held)?.deferredThrough !== undefined) return null;
       return this.patch(held, event.data, event.after);
     });
   }
@@ -73,13 +77,17 @@ class ThreadWatch {
     this.recovering = true;
     while (this.dirty && this.stands()) {
       this.dirty = false;
-      await this.recover();
+      if (!await this.recover()) break;
     }
     this.recovering = false;
   }
 
   async recover() {
     const held = await this.current();
+    if (this.savedView(held)?.deferredThrough !== undefined) {
+      await this.repairFullHistory();
+      return this.savedView(await this.current())?.deferredThrough === undefined;
+    }
     const before = this.storedCursor(held);
     const { data, cursor, reset } = await this.readRecovery(before);
     const applied = await this.write((current) => {
@@ -93,6 +101,7 @@ class ThreadWatch {
       this.dirty = true;
     }
     if (applied && this.definition.changedSince) await this.repairFullHistory();
+    return true;
   }
 
   storedCursor(held) {
@@ -109,9 +118,13 @@ class ThreadWatch {
     if (this.historyReading) { this.retryFullHistory(); return; }
     this.historyReading = true;
     try {
-      const pending = this.savedView(await this.current())?.pendingTail;
-      if (!pending || !this.stands()) return;
-      if (!await this.bootstrap() || !await this.clearHistoryRepair(pending)) this.retryFullHistory();
+      const pending = this.savedView(await this.current());
+      if (!pending?.pendingTail || !this.stands()) return;
+      if (!await this.bootstrap() || !await this.clearHistoryRepair(pending)) {
+        this.retryFullHistory();
+      } else if (pending.deferredThrough !== undefined) {
+        this.resumeAfterFullHistory();
+      }
     } finally {
       this.historyReading = false;
     }
@@ -120,10 +133,17 @@ class ThreadWatch {
   clearHistoryRepair(pending) {
     return this.write((held) => {
       const view = this.savedView(held);
-      if (!this.stands() || view?.pendingTail !== pending) return null;
-      const { pendingTail: _pending, ...ready } = view;
+      if (!this.stands() || !finishedHistory(held, view, pending)) return null;
+      const { pendingTail: _pending, deferredThrough: _deferred, ...ready } = view;
       return { ...held, [this.definition.field]: ready };
     });
+  }
+
+  resumeAfterFullHistory() {
+    this.dirty = true;
+    this.serial = this.serial.then(async () => {
+      if (!this.recovering) await this.drain();
+    }).catch((error) => this.fail(error));
   }
 
   retryFullHistory() {
@@ -135,11 +155,14 @@ class ThreadWatch {
   }
 
   patch(held, data, cursor, replace, snapshot) {
-    const next = this.apply(held, data, cursor, this.watch.databaseId, replace, snapshot);
+    const tail = snapshot && data.tail;
+    const staged = stageTail(held, tail, replace);
+    const next = this.apply(held, data, cursor, this.watch.databaseId, replace, snapshot, staged);
     if (!next) return null;
-    const pendingTail = snapshot && data.tail ? cursor : this.savedView(held)?.pendingTail;
-    return { ...next, [this.definition.field]: { databaseId: this.watch.databaseId, resource: this.resource, cursor,
-      ...(pendingTail && { pendingTail }) } };
+    return { ...next, [this.definition.field]: {
+      ...this.savedView(held), databaseId: this.watch.databaseId, resource: this.resource, cursor,
+      ...freshTailState(tail, cursor, staged),
+    } };
   }
 
   async readRecovery(before) {
@@ -165,7 +188,7 @@ class ThreadWatch {
       data.items.push(...page.items);
       data.removed.push(...(page.removed || []));
       if (isCursor(page.change_cursor)) {
-        return { data: before ? data : { ...data, tail: tailBounds(page) }, cursor: page.change_cursor };
+        return { data: before ? data : { ...data, tail: freshTail(page, this.unreadAfter) }, cursor: page.change_cursor };
       }
       if (!isCursor(page.next_cursor)) throw new Error("Missing message continuation");
       query = `cursor=${encodeURIComponent(page.next_cursor)}`;
@@ -200,6 +223,16 @@ function threadResourceMatches(resource, expected) {
   catch { return false; }
 }
 
+function finishedHistory(held, view, pending) {
+  return view?.pendingTail === pending.pendingTail && view.historyFence === pending.historyFence
+    && (view.deferredThrough === undefined || Number(held?.deliveredSequence || 0) >= view.deferredThrough);
+}
+
+function freshTailState(tail, cursor, staged) {
+  if (!tail) return {};
+  return { pendingTail: cursor, historyFence: tail.fence, deferredThrough: staged ? tail.through : undefined };
+}
+
 const threadDefinition = (threadId) => ({
   resource: `/v2/threads/${encodeURIComponent(threadId)}/messages`, field: "v2Messages", changedSince: true,
   target: { topic: "thread", thread_id: threadId, kinds: ["messages", "delivery"] }, validData: validChanges,
@@ -216,6 +249,19 @@ const tailBounds = (page) => ({
   thread_generation_revision: Number(page.thread_generation_revision) || 0,
 });
 
+function freshTail(page, unreadAfter) {
+  const first = sequence(page.items[0]?.position);
+  const through = page.items.reduce((head, item) => Math.max(head, sequence(item.updated_position || item.position)), 0);
+  return { bounds: tailBounds(page), fence: crypto.randomUUID(), unreadAfter, first, through };
+}
+
+function stageTail(held, tail, replace) {
+  if (!tail) return false;
+  if (Number.isFinite(tail.unreadAfter)) return true;
+  const covered = Number(held?.deliveredSequence || 0);
+  return !replace && covered > 0 && tail.first > covered + 1;
+}
+
 function replaceThreadBounds(bounds) {
   return {
     ...bounds,
@@ -229,8 +275,10 @@ function replaceThreadBounds(bounds) {
 
 const heldThreadWindow = (items) => items.some((item) => !isProvisionalItem(item));
 
-function threadPatch(held, data, threadId, replace, snapshot) {
+function threadPatch(held, data, { threadId, databaseId, replace, snapshot, staged }) {
   if (held?.thread_id && held.thread_id !== threadId) return null;
+  const tail = snapshot ? data.tail : null;
+  if (staged) return stageThreadTail(held, threadId, databaseId, tail);
   const previous = held?.items || [];
   const removed = new Set(data.removed || []);
   const kept = previous.filter((item) => keepItem(item, removed, replace));
@@ -238,12 +286,28 @@ function threadPatch(held, data, threadId, replace, snapshot) {
   const messages = data.items.filter((item) => !removed.has(item.id)).map((item) => liveMessage(item, existing.get(item.id)));
   return {
     ...held, thread_id: threadId, items: mergeThreadItems(kept, messages),
-    ...threadTailMetadata(data, previous, replace, snapshot),
+    ...threadTailMetadata(tail, previous, replace),
   };
 }
 
-function threadTailMetadata(data, previous, replace, snapshot) {
-  return snapshot && data.tail && (replace || !heldThreadWindow(previous)) ? replaceThreadBounds(data.tail) : {};
+function stageThreadTail(held, threadId, databaseId, tail) {
+  const sequenceHeld = Number(held?.deliveredSequence || 0);
+  if (sequenceHeld > 0 && sequenceHeld >= (tail.unreadAfter ?? 0) && sameTailGeneration(held, databaseId, tail.bounds)) {
+    return trimThreadHistory(held, { thread_id: threadId, history_start_sequence: tail.bounds.historyStartSequence });
+  }
+  return {
+    ...held, thread_id: threadId, items: (held?.items || []).filter(isProvisionalItem),
+    ...replaceThreadBounds(tail.bounds),
+  };
+}
+
+function sameTailGeneration(held, databaseId, bounds) {
+  return (held.v2Messages?.databaseId ?? databaseId) === databaseId
+    && Number(held.thread_generation_revision || 0) === bounds.thread_generation_revision;
+}
+
+function threadTailMetadata(tail, previous, replace) {
+  return tail && (replace || !heldThreadWindow(previous)) ? replaceThreadBounds(tail.bounds) : {};
 }
 
 const keepItem = (item, removed, replace) => isProvisionalItem(item) || !replace && !removed.has(item.data?.id);

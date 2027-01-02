@@ -580,10 +580,12 @@ function emptyShellRegions() {
 
 // A step that throws is reported, and the rest still run: the page is drawn
 // again after this, and nothing of the last space may stay behind it.
-const SPACE_TEARDOWN = new Set([
-  notifyNavigationCommitted, unmountView, stopShell, clearConversation, clearSpaceOverlays, emptyShellRegions, resetSpaceInbox,
-]);
-const clearSpaceContent = () => notifyEach(SPACE_TEARDOWN);
+// The steps are read here, not at load, because this module sits in import cycles.
+function clearSpaceContent() {
+  notifyEach(new Set([
+    notifyNavigationCommitted, unmountView, stopShell, clearConversation, clearSpaceOverlays, emptyShellRegions, resetSpaceInbox,
+  ]));
+}
 
 function leavingSpacePage(switched) {
   if (App.route.name === "capture") return true;

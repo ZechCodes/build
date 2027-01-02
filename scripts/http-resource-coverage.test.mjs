@@ -563,7 +563,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["c5dc2197", "0866035c", "6d97b8dc", "5fc24c38", "46a740aa", "a5ba21c4", "d2e59294", "5a45b3dd"],
+  "app.js": ["c0cd8f2e", "61b51eb9", "a866d4c8", "6ac5b2eb", "f8add68d", "f9e97b5f", "e5ef3a32", "cebb0d22"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],

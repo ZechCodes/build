@@ -60,12 +60,12 @@ const FEED_KINDS = new Set(["project-agents", "project-agents-support", "feed", 
 /** Subscribe to feed snapshots ({items, plans, runs, externalWorktrees,
  *  pending, projects, devices}); the current snapshot (if any) is delivered
  *  immediately. Returns unsubscribe. */
-export function subscribeFeed(listener, { resolveLink = false } = {}) {
-  // Only the legacy URL resolver can look beyond the current space. It names
-  // the owner without painting and hands the route back to the normal gate.
-  const fn = resolveLink ? () => listener(mergeFeeds(byDevice, App.devices.map(device => device.id))) : listener;
+export function subscribeFeed(listener, { allSpaces = false } = {}) {
+  // Only the legacy URL resolver and the worker's notification privacy check
+  // need the full set of owners. Neither paints these records.
+  const fn = allSpaces ? () => listener(mergeFeeds(byDevice, App.devices.map(device => device.id))) : listener;
   subscribers.add(fn);
-  if (byDevice.size) fn(merged());
+  if (byDevice.size) fn(allSpaces ? undefined : merged());
   return () => subscribers.delete(fn);
 }
 

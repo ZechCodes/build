@@ -51,7 +51,7 @@ export function renderResolving() {
   const unsubscribe = subscribeFeed((feed) => {
     latest = feed;
     if (answersThisLink(feed)) land();
-  }, { resolveLink: true });
+  }, { allSpaces: true });
   // A snapshot already in hand answers above, before this line: the link has
   // landed and the surface that took its place owns the teardown now.
   if (settled) {

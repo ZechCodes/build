@@ -12433,8 +12433,10 @@ access, evict records, or stop sync. `core/spaceView.js` indexes each cached
 project by device and project ID. `taskFeed.js` keeps its input intact and
 projects every collection, including each device's copy, **before** computing
 agent rollups. Inbox, search, navigation, task followers, references and voice
-consume that projection. The legacy URL resolver alone asks for the full
-feed to locate the device and project without displaying a result. Independent
+consume that projection. Only the legacy URL resolver and the push notification
+privacy check ask for the full feed with `{ allSpaces: true }`. The resolver
+locates a link's owner without rendering any results. The privacy check needs
+to know about assignments that the current window cannot see. Independent
 readers such as alert delivery, creation, settings, archive, device activity,
 environment membership and source pickers use the same visibility rules.
 When a bridge supports spaces, an orphan row waits for its owner. A known

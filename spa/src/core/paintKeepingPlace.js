@@ -219,11 +219,23 @@ export const chatOpeningTop = (scroller, line) => unreadLineTop(scroller, line, 
 const ACTION_RUN = ":is(.thread-activity-run, .task-chat-actions)";
 const FOLDED_BOUNDARY = `${ACTION_RUN} + *, ${ACTION_RUN} + [data-chat-day] + *, :has(~ ${ACTION_RUN})`;
 
+const historySpace = list => parseFloat(list.style.getPropertyValue("--history-space")) || 0;
+
 export function chatStopsShort(scroller) {
   if (!scroller?.clientHeight) return false;
   const line = scroller.querySelector("[data-folded-opening]");
-  const space = line ? parseFloat(line.parentElement.style.getPropertyValue("--history-space")) || 0 : 0;
+  const space = line ? historySpace(line.parentElement) : 0;
   return scroller.scrollHeight - space <= scroller.clientHeight;
+}
+
+// Measure from the divider to the end of the rows. The phone reserves
+// composer clearance in a separate spacer, the desktop in bottom padding.
+function foldedTailHeight(scroller, line, scale) {
+  const style = getComputedStyle(scroller);
+  const clearance = parseFloat(style.scrollPaddingBottom) || 0;
+  const padding = Math.max(0, parseFloat(style.paddingBottom) - clearance);
+  const height = line.parentElement.getBoundingClientRect().bottom - line.getBoundingClientRect().top;
+  return height / scale + padding;
 }
 
 // A whole unread page can fold into a single run and a reply. In that
@@ -239,14 +251,11 @@ export function createChatOpeningTop() {
     line.toggleAttribute("data-folded-opening", true);
     const { position, insetTop, bottom, scale } = linePosition(scroller, line);
     const list = line.parentElement;
-    const padding = parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
-    const end = scroller.scrollTop + (list.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom) / scale + padding;
-    tailHeight ??= bottom - (position - end);
+    tailHeight ??= foldedTailHeight(scroller, line, scale);
     const offset = Math.max(insetTop, bottom - tailHeight);
     // Reserve the missing context *above* the rows. The space shrinks as
     // history arrives, even if a new reply has already overflowed the pane.
-    const space = parseFloat(list.style.getPropertyValue("--history-space")) || 0;
-    const wanted = position - space - offset;
+    const wanted = position - historySpace(list) - offset;
     list.style.setProperty("--history-space", `${Math.max(0, Math.round(-wanted))}px`);
     return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
   };

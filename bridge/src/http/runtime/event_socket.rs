@@ -401,12 +401,7 @@ impl Drop for SocketBinding {
 }
 
 async fn send(wire: &mut TerminalSocket, text: &str) -> bool {
-    match timeout(
-        WRITE_TIMEOUT,
-        wire.send(Message::Text(text.to_owned().into())),
-    )
-    .await
-    {
+    match timeout(WRITE_TIMEOUT, wire.send(Message::Text(text.to_owned()))).await {
         Ok(Ok(())) => true,
         Ok(Err(_)) => false,
         Err(_) => {

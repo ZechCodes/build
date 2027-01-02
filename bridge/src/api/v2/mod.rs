@@ -26,7 +26,7 @@ pub(crate) enum Execution {
 }
 
 pub(crate) enum Input {
-    ListTasks(tasks::ListTasks),
+    ListTasks(Box<tasks::ListTasks>),
     ListMessages(threads::ListMessages),
     EventView(crate::application_events::watch::Target),
 }

@@ -450,12 +450,14 @@ fn rpc_rejections_and_failed_append_do_not_stamp_or_publish_attention() {
     }
 }
 
-#[test]
-fn rpc_attention_save_failure_still_publishes_both_live_stamps_and_durable_message() {
+#[tokio::test]
+async fn rpc_attention_save_failure_still_publishes_both_live_stamps_and_durable_message() {
     let fixture = Fixture::new();
     let before = fixture.saved_attention(&fixture.owner);
     fixture.sql("CREATE TRIGGER reject_post_attention BEFORE INSERT ON attention BEGIN SELECT RAISE(ABORT, 'injected attention failure'); END;");
-    let ((answer, deferred), phases) = fixture.dispatch(&fixture.params("attention save refused"));
+    let mut params = fixture.params("attention save refused");
+    params["operation_id"] = json!("attention-save-refused");
+    let ((answer, deferred), phases) = fixture.dispatch(&params);
     assert!(answer.is_ok(), "{answer:?}");
     assert!(deferred.is_none());
     assert_eq!(fixture.message_count("attention save refused"), 1);
@@ -466,6 +468,176 @@ fn rpc_attention_save_failure_still_publishes_both_live_stamps_and_durable_messa
     fixture.assert_full_oracle();
     assert_eq!(count(&phases, "finisher.attention"), 2);
     assert_eq!(count(&phases, "publication.global"), 2);
+    let receipt = fixture
+        .state
+        .lock()
+        .unwrap()
+        .operation_receipt("attention-save-refused")
+        .unwrap()
+        .unwrap();
+    fixture.sql("DROP TRIGGER reject_post_attention");
+    fixture.state.lock().unwrap().schedule_attention_prune();
+    release_writer_after_contended_recovery_attempts(&fixture, &current).await;
+    assert_eq!(fixture.saved_attention(&fixture.owner), current);
+    assert_eq!(fixture.message_count("attention save refused"), 1);
+    assert_eq!(
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .operation_receipt("attention-save-refused")
+            .unwrap(),
+        Some(receipt)
+    );
+    let Fixture {
+        _directory,
+        state,
+        owner,
+        ..
+    } = fixture;
+    drop(state);
+    let reopened = crate::store::Store::new(_directory.path().join("store")).unwrap();
+    assert_eq!(reopened.load_attention()[&owner], current);
+}
+
+async fn release_writer_after_contended_recovery_attempts(
+    fixture: &Fixture,
+    expected: &crate::attention::Attention,
+) {
+    use crate::app::runtime::off_the_workers::observe_sections_for_test;
+    use std::time::Duration;
+
+    let (_observe, mut attempts) = observe_sections_for_test();
+    let (release, writer) = occupy_attention_writer(fixture).await;
+    let _recovery = AppState::spawn_attention_recovery(&fixture.state).unwrap();
+    await_overdue_attention_attempt(&mut attempts).await;
+    // Keep the writer occupied over two 100 ms deadlines. Release it in
+    // the gap where a one-shot waiter would still be sleeping for 250 ms.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(275), attempts.recv())
+            .await
+            .is_err(),
+        "the overdue attempt did not wait for a writer turn"
+    );
+    assert!(
+        fixture.state.try_lock().is_ok(),
+        "attention recovery held AppState while waiting for the writer"
+    );
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    tokio::select! {
+        biased;
+        _ = await_attention_save(fixture, expected) => {}
+        _ = attempts.recv() => panic!("recovery missed the release during its overdue turn"),
+    }
+}
+
+async fn occupy_attention_writer(
+    fixture: &Fixture,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let store = fixture.state.store().unwrap();
+    let (held, holding) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let _writer = store.writer_for_test();
+        held.send(()).unwrap();
+        let _ = released.recv();
+    });
+    holding.await.unwrap();
+    (release, writer)
+}
+
+async fn await_overdue_attention_attempt(
+    attempts: &mut tokio::sync::mpsc::UnboundedReceiver<std::thread::ThreadId>,
+) {
+    use crate::app::runtime::busy_ticks::SKIP_LIMIT;
+    use std::time::Duration;
+
+    for _ in 0..=SKIP_LIMIT {
+        tokio::time::timeout(Duration::from_secs(10), attempts.recv())
+            .await
+            .expect("a fast recovery attempt waited on the occupied writer")
+            .expect("the recovery worker stopped");
+    }
+}
+
+async fn await_attention_save(fixture: &Fixture, expected: &crate::attention::Attention) {
+    let store = fixture.state.store().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        while store.load_attention().get(&fixture.owner) != Some(expected) {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the recovery worker did not save the pending attention");
+}
+
+#[tokio::test]
+async fn attention_recovery_retries_sustained_sql_errors_without_another_post() {
+    use crate::app::runtime::off_the_workers::observe_sections_for_test;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let before = fixture.saved_attention(&fixture.owner);
+    fixture.sql("CREATE TRIGGER reject_attention BEFORE INSERT ON attention BEGIN SELECT RAISE(ABORT, 'attention store refused'); END;");
+    assert!(fixture
+        .dispatch(&fixture.params("recover attention"))
+        .0
+         .0
+        .is_ok());
+    let (_observe, mut attempts) = observe_sections_for_test();
+    let _recovery = AppState::spawn_attention_recovery(&fixture.state).unwrap();
+    for _ in 0..4 {
+        tokio::time::timeout(Duration::from_secs(10), attempts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(fixture.saved_attention(&fixture.owner), before);
+    fixture.sql("DROP TRIGGER reject_attention");
+    let current = fixture.attention(&fixture.owner);
+    await_attention_save(&fixture, &current).await;
+    assert_eq!(fixture.message_count("recover attention"), 1);
+}
+
+#[tokio::test]
+async fn idle_attention_recovery_wakes_and_exits_on_shutdown() {
+    let fixture = Fixture::new();
+    let recovery = AppState::spawn_attention_recovery(&fixture.state).unwrap();
+    tokio::task::yield_now().await;
+    fixture.state.begin_shutdown();
+    tokio::time::timeout(std::time::Duration::from_secs(2), recovery)
+        .await
+        .expect("idle recovery slept through shutdown")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn attention_recovery_exits_on_shutdown_without_the_writer() {
+    use crate::app::runtime::off_the_workers::observe_sections_for_test;
+    use std::time::Duration;
+
+    let fixture = Fixture::new();
+    let before = fixture.saved_attention(&fixture.owner);
+    fixture.sql("CREATE TRIGGER reject_attention BEFORE INSERT ON attention BEGIN SELECT RAISE(ABORT, 'attention store refused'); END;");
+    assert!(fixture
+        .dispatch(&fixture.params("shutdown with pending attention"))
+        .0
+         .0
+        .is_ok());
+    fixture.sql("DROP TRIGGER reject_attention");
+    let (_observe, mut attempts) = observe_sections_for_test();
+    let (release, writer) = occupy_attention_writer(&fixture).await;
+    let recovery = AppState::spawn_attention_recovery(&fixture.state).unwrap();
+    await_overdue_attention_attempt(&mut attempts).await;
+    fixture.state.begin_shutdown();
+    let stopped = tokio::time::timeout(Duration::from_secs(2), recovery).await;
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    stopped
+        .expect("recovery waited for the writer at shutdown")
+        .unwrap();
+    assert_eq!(fixture.saved_attention(&fixture.owner), before);
 }
 
 #[test]

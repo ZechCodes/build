@@ -11,6 +11,8 @@ struct AppReader {
     channel: Arc<TestChannel>,
     task: tokio::task::JoinHandle<()>,
     outbound: mpsc::UnboundedReceiver<OutboundEnvelope>,
+    /// Let go on close: a handle keeps `outbound` open.
+    carrier: Option<CarrierHandle>,
     text: ChannelText,
     codec: ClearCodec,
 }
@@ -30,6 +32,7 @@ impl AppReader {
             .any(|name| name == "v2.request"));
 
         let channel = TestChannel::new();
+        let carrier = app.carrier.clone();
         let task = tokio::spawn(pump_channel_events(
             channel.clone(),
             Box::new(app.reader),
@@ -42,6 +45,7 @@ impl AppReader {
             channel,
             task,
             outbound: app.outbound,
+            carrier: Some(carrier),
             text: app.text,
             codec,
         }
@@ -81,6 +85,7 @@ impl AppReader {
     }
 
     async fn close(&mut self) {
+        self.carrier = None;
         self.channel.close().await.unwrap();
         tokio::time::timeout(PATIENCE, &mut self.task)
             .await
@@ -292,4 +297,43 @@ async fn a_full_negotiated_sql_lane_drops_parked_reads_when_the_app_closes() {
     reopened.check_ping().await;
     assert!(pressure.backlog.try_recv().is_err());
     assert!(reopened.outbound.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parked_app_reads_end_with_their_binding_while_the_session_and_channel_live() {
+    let mut pressure = SqlPressure::new(2);
+    let intake = pressure.intake.clone();
+    let (page, key) = page_with(&intake);
+    let mut app = AppReader::open(&page, &key).await;
+    pressure.fill(&mut app).await;
+    app.request(resource("parked", &pressure.project)).await;
+    app.request(json!({"id":"parked-v1","method":"tasks.get","params":{"task_id":"later"}}))
+        .await;
+    app.check_ping().await;
+    let (budget, ceiling) = intake.sql_admission_budget();
+    assert!(budget.available_permits() < ceiling as usize);
+
+    // The relay still carries the session. Only this channel's right to read
+    // is withdrawn, with every SQL worker still held.
+    let opening = intake.sender_of(APP).opening();
+    intake.close_session(APP, app.carrier.as_ref().unwrap());
+    let _returned = tokio::time::timeout(PATIENCE, budget.acquire_many(ceiling))
+        .await
+        .expect("parked reads return their bytes before any worker frees up")
+        .unwrap();
+    assert!(opening.is_open());
+    assert!(opening.is(&intake.sender_of(APP).opening()));
+    assert!(!app.task.is_finished());
+
+    for _ in 0..SQL_WORKERS {
+        pressure.held.release();
+    }
+    let mut reopened = AppReader::open(&page, &key).await;
+    reopened.request(resource("fresh", &pressure.project)).await;
+    let reply = reopened.read().await;
+    assert_eq!(reply["id"], "fresh");
+    assert_eq!(resource_response(&reply).0, 200, "{reply}");
+    assert_eq!(within_patience(pressure.backlog.recv()).await, "http-fresh");
+    assert!(pressure.backlog.try_recv().is_err());
+    assert!(app.outbound.try_recv().is_err());
 }

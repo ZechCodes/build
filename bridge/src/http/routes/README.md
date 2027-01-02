@@ -41,7 +41,7 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.94.0 has 229
+Manifest version 1 identifies the resource schema. Wire 3.95.0 has 232
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
@@ -64,6 +64,14 @@ Live transcription uses four optional `transcription.live_*` operations, all
 requiring `bridge:write` on the initiating Opening. The chunk POST carries at
 most one second of raw mono PCM16 in a 64 KiB JSON body. Polling for the
 result uses POST because it consumes the final answer.
+
+Wire 3.95.0 adds three optional icon operations. `GET /v1/icons` lists
+the device's overrides without images. `POST /v1/icon-queries` reads one
+owner and revision, with a JSON request cap of 8 KiB. `PUT /v1/icons`
+sets or clears the choice and requires `bridge:write`. Its 192 KiB JSON
+cap allows a 96 KiB PNG encoded as base64 plus metadata. Both owner selectors
+stay in the JSON body. The `icons.changed` event tells listeners to refresh
+the list and carries no identity or image bytes.
 
 The optional `agent_rename` operation uses
 `PUT /v1/entities/{entity_id}/agents/{agent_id}/name` with `bridge:write`.

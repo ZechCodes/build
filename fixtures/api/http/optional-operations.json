@@ -1,5 +1,8 @@
 {
   "legacy_client_optional": [
+    "icon_list",
+    "icon_read",
+    "icon_set",
     "agent_rename",
     "conversation_set_inbox_pin",
     "tasks_set_inbox_pin",

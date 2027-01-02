@@ -1,4 +1,4 @@
-# Wire 3.94.0. 229 explicit operations.
+# Wire 3.95.0. 232 explicit operations.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -77,6 +77,9 @@ git.unpushed	POST	/v1/git/unpushed-queries
 github.repos	GET	/v1/github/repositories
 harnesses.list	GET	/v1/harnesses
 harnesses.refresh	POST	/v1/harness-refreshes
+icon.list	GET	/v1/icons
+icon.read	POST	/v1/icon-queries
+icon.set	PUT	/v1/icons
 models.list	GET	/v1/models
 ping	GET	/v1/health
 project.activity	POST	/v1/projects/{project_id}/activity-queries

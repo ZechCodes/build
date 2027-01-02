@@ -28,11 +28,13 @@ CONTENT_FILE_NAME = "content.json"
 ACTIVITY_FRAGMENT_NAME = "activity-section.html"
 DOCS_PATH = "/docs"
 GUIDE_DIR = Path(__file__).resolve().parents[2] / "docs/how-to"
+ARTICLES_PATH = "/articles"
+ARTICLE_DIR = Path(__file__).resolve().parents[2] / "docs/articles"
 PRIVACY_PATH = "/privacy"
 
 _CONNECTION_PATHS = """<p>WebRTC encrypts traffic end to end between your app and bridge, including through TURN.</p>
   <p>For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.</p>
-  <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>"""
+  <p>Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>"""
 
 
 def load_content() -> dict[str, Any]:
@@ -51,31 +53,39 @@ def render_homepage_slots() -> dict[str, str]:
 
 
 @dataclass(frozen=True)
-class Guide:
+class MarkdownPage:
     title: str
     summary: str
     source: str
 
-    def render(self) -> str:
+    def render(self, *, back_href: str, back_label: str) -> str:
         article = MarkdownIt("commonmark", {"html": False}).render(self.source)
         return f"""<main class="public-doc content-container guide">
-  <a class="doc-back" href="{DOCS_PATH}#how-to"><span aria-hidden="true">←</span> How-to</a>
+  <a class="doc-back" href="{back_href}"><span aria-hidden="true">←</span> {back_label}</a>
   {article}
 </main>"""
 
 
-def published_guides() -> dict[str, Guide]:
-    """Only docs/how-to/ is public. Start each guide with a plain # title and intro."""
-    guides = {}
-    for path in sorted(GUIDE_DIR.glob("*.md")):
+def published_guides() -> dict[str, MarkdownPage]:
+    return _published_pages(GUIDE_DIR)
+
+
+def published_articles() -> dict[str, MarkdownPage]:
+    return _published_pages(ARTICLE_DIR)
+
+
+def _published_pages(directory: Path) -> dict[str, MarkdownPage]:
+    """Only docs/how-to/ and docs/articles/ are public. Start each page with a plain # title and intro."""
+    pages = {}
+    for path in sorted(directory.glob("*.md")):
         if not re.fullmatch(r"[a-z0-9-]+", path.stem) or path.is_symlink() or not path.is_file():
             continue
         source = path.read_text(encoding="utf-8")
         heading, _, body = source.partition("\n")
         if heading.startswith("# ") and heading[2:].strip() and body.strip():
             summary = body.strip().partition("\n\n")[0]
-            guides[path.stem] = Guide(heading[2:].strip(), summary, source)
-    return guides
+            pages[path.stem] = MarkdownPage(heading[2:].strip(), summary, source)
+    return pages
 
 
 def _render_how_to() -> str:

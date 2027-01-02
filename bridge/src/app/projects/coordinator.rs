@@ -17,11 +17,11 @@ use serde_json::Value;
 
 /// The refusal for a request that would retire the project's pinned agent.
 pub(crate) const PINNED_AGENT_STAYS: &str =
-    "Build keeps the project's agent for as long as the project exists. Delete the project to retire it.";
+    "Build keeps the Project Builder for as long as the project exists. Delete the project to retire it.";
 
 /// The refusal for an `agent.add` that asks for any purpose but a worker's.
 const ONLY_WORKERS_ARE_ADDED: &str =
-    "agent.add: project_role must be \"worker\"; Build makes the project's own agent itself.";
+    "agent.add: project_role must be \"worker\"; Build creates the Project Builder itself.";
 
 /// The refusal for a purpose asked of an owner that is not a project's.
 const NO_PROJECT_ROLE_HERE: &str =
@@ -103,6 +103,10 @@ impl AppState {
             Some(asked) => asked,
             None => self.mint_model_choice(owner)?,
         };
+        if self.entity_agents(owner)?.is_empty() {
+            self.cli_readings.admit_choice(&choice)?;
+            choice.validate()?;
+        }
         let kind = self.agent_owner(owner);
         let mut active = self.take_run(owner)?;
         let mut roster = ProjectRoster::new(&mut active.pinned_agent_id, &mut active.agents);

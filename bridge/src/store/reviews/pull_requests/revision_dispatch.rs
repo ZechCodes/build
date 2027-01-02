@@ -62,7 +62,7 @@ pub(super) fn enqueue(
         Some(Assignee::Agent { .. } | Assignee::ProjectAgent) => {
             let reviewer = match &task.assignee {
                 Some(Assignee::Agent { agent_id }) => format!("@agent:{agent_id}"),
-                _ => "the project coordinator".into(),
+                _ => "the Project Builder".into(),
             };
             tx.execute("INSERT INTO review_revision_dispatches(task_id,snapshot_id,previous_snapshot_id,number,reviewer) VALUES (?1,?2,?3,?4,?5)", params![task_id,snapshot.id,previous_snapshot_id,snapshot.number as i64,reviewer])?;
             Ok(())

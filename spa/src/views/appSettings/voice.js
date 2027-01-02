@@ -28,7 +28,7 @@ const form = `
     <p class="voice-settings-status" id="voice-agent-settings-status" role="status"></p>
     <fieldset disabled>
       <section class="panel">
-        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own device. The original EdgeIn model allows noncommercial use only.</p>
+        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own device. Its makers set the terms for using it.</p>
         <label class="voice-settings-toggle">
           <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-enable-reason voice-agent-enabled-status voice-agent-licence-note voice-agent-reliability-note voice-agent-trust-note voice-agent-mic-note voice-agent-disclosure"> Enable experimental voice
         </label>
@@ -37,7 +37,7 @@ const form = `
         <p id="voice-agent-reliability-note" class="settings-intro">Voice is experimental. It often mishears and sometimes acts on the wrong thing, so keep actions that change something on Ask.</p>
         <p id="voice-agent-trust-note" class="settings-intro">Programs on the model's device, including your coding agents, can use or block the voice model. A malicious one could pose as it and hear you.</p>
         <p id="voice-agent-mic-note" class="settings-intro">A slow microphone, such as some Bluetooth headsets, can still send the last moment of a mute.</p>
-        <p id="voice-agent-disclosure" class="settings-intro">Once you press Start, the service hears your speech. It can receive Build details and ask to run actions under the permissions below. On hosted HTTPS, Cloudflare can read the audio.</p>
+        <p id="voice-agent-disclosure" class="settings-intro">Once you press Start, the service hears your speech. It can receive Build details and ask to run actions under the permissions below. On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.</p>
         <p class="settings-intro" data-browser-unsupported hidden>Voice requires a supported Chromium browser and HTTPS connection.</p>
       </section>
       <section class="panel">
@@ -55,7 +55,7 @@ const form = `
         </div>
         <p id="voice-agent-readiness" class="settings-intro voice-settings-readiness"></p>
         <p id="voice-agent-provider-note" class="settings-intro"></p>
-        <p class="settings-intro" id="voice-agent-install" hidden><a href="https://github.com/ZechCodes/build/blob/dev/docs/voice-agent.md">Install or register on this device</a></p>
+        <p class="settings-intro" id="voice-agent-install" hidden><a href="https://github.com/ZechCodes/build/blob/dev/docs/how-to/voice-agent.md">Install or register on this device</a></p>
         <p class="settings-intro" id="voice-agent-registration" hidden>Some voice settings on this device could not be read. Check the registration files, their permissions and the bridge log.</p>
         <p class="settings-intro" id="voice-agent-access"></p>
         <p class="settings-intro" id="voice-agent-features"></p>

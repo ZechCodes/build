@@ -1,7 +1,9 @@
 use super::{DiskId, RelativePath};
 use crate::reclaim::Budget;
-use std::collections::{BTreeMap, BTreeSet};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +11,11 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Inventory(BTreeMap<PathBuf, Entry>);
+
+pub(super) struct MovedLinks(HashMap<DiskId, (PathBuf, [u8; 32])>);
+
+const CHANGED_AFTER_MOVE: &str =
+    "A staged checkout changed after the final move. Stop processes writing to it and retry.";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
@@ -19,6 +26,7 @@ struct Entry {
     len: u64,
     blocks: u64,
     directory: bool,
+    regular: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -26,7 +34,8 @@ struct DiscardGuard {
     identity: DiskId,
     mode: u32,
     file_len: Option<u64>,
-    file_modified: Option<((i64, i64), (i64, i64))>,
+    file_modified: Option<(i64, i64)>,
+    file_changed: Option<(i64, i64)>,
 }
 
 impl Inventory {
@@ -65,42 +74,70 @@ impl Inventory {
                 if metadata.is_dir() {
                     pending.push(path.clone());
                 }
-                entries.insert(
-                    path,
-                    Entry {
-                        identity: DiskId::of(&metadata),
-                        modified: (metadata.mtime(), metadata.mtime_nsec()),
-                        changed: (metadata.ctime(), metadata.ctime_nsec()),
-                        mode: metadata.mode(),
-                        len: metadata.len(),
-                        blocks: metadata.blocks(),
-                        directory: metadata.is_dir(),
-                    },
-                );
+                entries.insert(path, Entry::of(&metadata));
             }
         }
         Ok(Self(entries))
     }
 
-    pub(super) fn verify_discard(&self, current: &Self, retained: &[RelativePath]) -> Result<()> {
-        let retained = retained
+    pub(super) fn capture_moved_links(
+        &self,
+        retained: &[RelativePath],
+        open: &impl Fn(&Path) -> io::Result<fs::File>,
+        budget: &Budget,
+    ) -> Result<MovedLinks> {
+        let retained = retained_paths(retained)?;
+        let mut moved: HashSet<_> = retained
             .iter()
-            .map(RelativePath::path)
-            .collect::<Result<BTreeSet<_>>>()?;
-        let expected = self
-            .0
-            .iter()
-            .filter(|(path, _)| !path.ancestors().any(|ancestor| retained.contains(ancestor)));
+            .filter_map(|path| self.0.get(path))
+            .filter(|entry| entry.regular)
+            .map(|entry| entry.identity)
+            .collect();
+        let mut proofs = HashMap::new();
+        for (path, entry) in self.discarded(&retained) {
+            if moved.remove(&entry.identity) {
+                let digest = entry.fingerprint(open(path).map_err(display)?, budget)?;
+                proofs.insert(entry.identity, (path.clone(), digest));
+            }
+        }
+        Ok(MovedLinks(proofs))
+    }
+
+    pub(super) fn verify_discard(
+        &self,
+        current: &Self,
+        retained: &[RelativePath],
+        moved: &MovedLinks,
+        open: &impl Fn(&Path) -> io::Result<fs::File>,
+        budget: &Budget,
+    ) -> Result<()> {
+        let retained = retained_paths(retained)?;
+        let values = |entry: &Entry| entry.guard_values(moved.0.contains_key(&entry.identity));
+        let expected = self.discarded(&retained);
         if !expected
-            .map(|(path, entry)| (path, entry.guard_values()))
-            .eq(current
-                .0
-                .iter()
-                .map(|(path, entry)| (path, entry.guard_values())))
+            .map(|(path, entry)| (path, values(entry)))
+            .eq(current.0.iter().map(|(path, entry)| (path, values(entry))))
         {
-            return Err("A staged checkout changed after the final move. Stop processes writing to it and retry.".into());
+            return Err(CHANGED_AFTER_MOVE.into());
+        }
+        // Renaming a kept name changes ctime through every hard link. Only
+        // accept that change for an inode whose contents still match.
+        for (path, digest) in moved.0.values() {
+            let entry = current.0.get(path).ok_or(CHANGED_AFTER_MOVE)?;
+            if entry.fingerprint(open(path).map_err(display)?, budget)? != *digest {
+                return Err(CHANGED_AFTER_MOVE.into());
+            }
         }
         Ok(())
+    }
+
+    fn discarded<'a>(
+        &'a self,
+        retained: &'a BTreeSet<PathBuf>,
+    ) -> impl Iterator<Item = (&'a PathBuf, &'a Entry)> {
+        self.0
+            .iter()
+            .filter(|(path, _)| !path.ancestors().any(|ancestor| retained.contains(ancestor)))
     }
 
     pub(super) fn retained(
@@ -209,13 +246,53 @@ impl Inventory {
 }
 
 impl Entry {
-    fn guard_values(&self) -> DiscardGuard {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            identity: DiskId::of(metadata),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            mode: metadata.mode(),
+            len: metadata.len(),
+            blocks: metadata.blocks(),
+            directory: metadata.is_dir(),
+            regular: metadata.is_file(),
+        }
+    }
+
+    fn guard_values(&self, allow_changed_time: bool) -> DiscardGuard {
         DiscardGuard {
             identity: self.identity,
             mode: self.mode,
             file_len: (!self.directory).then_some(self.len),
-            file_modified: (!self.directory).then_some((self.modified, self.changed)),
+            file_modified: (!self.directory).then_some(self.modified),
+            file_changed: (!self.directory && !allow_changed_time).then_some(self.changed),
         }
+    }
+
+    fn fingerprint(&self, mut file: fs::File, budget: &Budget) -> Result<[u8; 32]> {
+        self.verify_open_file(&file)?;
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            budget
+                .check()
+                .map_err(|_| "Hard-link verification exceeded its budget.")?;
+            let count = file.read(&mut buffer).map_err(display)?;
+            if count == 0 {
+                break;
+            }
+            hash.update(&buffer[..count]);
+        }
+        self.verify_open_file(&file)?;
+        Ok(hash.finalize().into())
+    }
+
+    fn verify_open_file(&self, file: &fs::File) -> Result<()> {
+        let current = Self::of(&file.metadata().map_err(display)?);
+        if current.guard_values(false) != self.guard_values(false) {
+            return Err(CHANGED_AFTER_MOVE.into());
+        }
+        Ok(())
     }
 
     fn bytes(&self) -> u64 {
@@ -232,6 +309,10 @@ impl Entry {
                         || name == "__pycache__"
                 })
     }
+}
+
+fn retained_paths(retained: &[RelativePath]) -> Result<BTreeSet<PathBuf>> {
+    retained.iter().map(RelativePath::path).collect()
 }
 
 fn check_entry(path: &Path, metadata: &fs::Metadata, device: u64, checkout: bool) -> Result<()> {

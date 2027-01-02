@@ -14,7 +14,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
 // #948 adds the Inbox pin flag. The previous capability lookups retain their contexts.
-const baseCapabilitiesFingerprint = ["74196253", "09d7da66", "5fdad98f", "7b14b66d", "0b67a07a", "a190b9ab", "d13e8c33", "2da9ef5b"].join("");
+const baseCapabilitiesFingerprint = ["f9429047", "149b5036", "30d26b2e", "8dc28115", "ae57ef18", "31e10803", "59a18cd0", "48a1a38b"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -262,7 +262,8 @@ const metadataUses = {
     ["projects.deleteTasks",". has ( [\"projects.deleteTasks\"] ) , deletePreview",baseCapabilitiesFingerprint],
     ["projects.deletePreview",". has ( [\"projects.deletePreview\"] ) , }",baseCapabilitiesFingerprint],
     ["workspace.measure_sizes",". has ( [\"workspace.measure_sizes\"] ) , setLocked",baseCapabilitiesFingerprint],
-    ["workspace.set_locked",". has ( [\"workspace.set_locked\"] ) , suspends",baseCapabilitiesFingerprint],
+    ["workspace.set_locked",". has ( [\"workspace.set_locked\"] ) , setAutoSuspend",baseCapabilitiesFingerprint],
+    ["workspace.set_auto_suspend",". has ( [\"workspace.set_auto_suspend\"] ) , suspends",baseCapabilitiesFingerprint],
     // #2196: actions require both advertised operations. The requests are audited in workspaceSuspension.js.
     ["workspace.suspend",". has ( [\"workspace.suspend\"] ) && names",baseCapabilitiesFingerprint],
     ["workspace.resume",". has ( [\"workspace.resume\"] ) , }",baseCapabilitiesFingerprint],
@@ -485,7 +486,7 @@ const sourceFingerprintParts = {
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
-  "core/dynamicModelCatalog.js": ["e91bd72c", "fcc1404b", "44757aa7", "c9ba6b1b", "7ea623b8", "1472b8b7", "7c248beb", "c5ca793e"],
+  "core/dynamicModelCatalog.js": ["58062972", "4fed3e58", "68e1cf5f", "18f2392f", "b29a90bc", "2b505277", "5a4f3a93", "63277904"],
   "core/httpRoutes.js": ["6fe03c10", "e3885f12", "64f2d1ef", "dd2af7b2", "c284d617", "87ec0e8a", "942ac8a5", "53022522"],
   // #719: tasks.commentReads gates comment_reads on changes.subscribe. Reconnect
   // and overflow reuse sync.snapshot for open tasks. Timeline pages and write
@@ -550,8 +551,7 @@ const sourceFingerprintParts = {
   "connection.js": ["5a0671e6", "64558c21", "10b6f730", "555a958c", "453d61bd", "fc9451ac", "2985fe27", "015aaa33"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
-  "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
-  "core/agentModes.js": ["f8f2e4e4", "5e3d36a1", "d4671f63", "55b60266", "69a7a6e1", "d987ba1a", "72af0aaf", "b393c4aa"],
+  "core/agentDefaults.js": ["90e586c3", "74d84d7d", "b0ba3029", "95d594a7", "0b83ef67", "7c5f41ab", "6f8e048d", "99107fcd"],
   // #1006 secret draft service forwards only secrets.create/secrets.revoke;
   // cached capability rendering does not widen the transport contract.
   // #1099: Cache-only environment scope and composer preselection; existing create/revoke/post dispatch remains in its services.
@@ -592,11 +592,11 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["781f577c", "d09b740b", "04fbff4e", "b137062c", "08b52826", "85b0743b", "c73e7de2", "23595aeb"],
+  "core/agentRail.js": ["090d268a", "2f335ee9", "2f0f8805", "48cab866", "9eab7288", "59501724", "59f60f8d", "174d6c7d"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
-  "core/agentRolesPanel.js": ["1ab764a6", "f8df1410", "dd8c6ca5", "8be206a1", "cdd11efa", "3e1cc3ff", "733129cb", "cbb5070b"],
+  "core/agentRolesPanel.js": ["98b787da", "e36500e8", "e7b81703", "fb69fd36", "d8047c72", "db6be7a1", "849b6d3a", "d6e7f6aa"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["555c2aef", "fa2a3f77", "8f26a8b3", "d77a88a3", "802f5e9d", "ae4585ab", "a9a0623b", "413bb4ec"],
   // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
@@ -612,7 +612,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["ccf4dcff", "7f2a4976", "f05cdda5", "1e635066", "0d6e9104", "0f95633e", "f32ba868", "d2b5c4df"],
+  "core/bridgeApi/v1/index.js": ["08556b8a", "8085ff88", "060555ee", "d51413e8", "9ea5d7d9", "f6050344", "3738106a", "4f72fad4"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -648,7 +648,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["d78ca33e", "3b7dda5c", "86b17429", "f39b0248", "b5ed7e56", "72dc7589", "764953bd", "1a260a1b"],
+  "core/changeEvents.js": ["9fe9bc77", "8744feea", "2a9fc2b5", "766f2c18", "7bd9e260", "c5f37748", "176ac81b", "6d29e567"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -667,7 +667,7 @@ const sourceFingerprintParts = {
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
   "core/compose.js": ["04ba4233", "c03d8a65", "2fb7e1a0", "33dd7876", "b9eebdbe", "8f295ce8", "d3407278", "65247a74"],
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
-  "core/composeView.js": ["fd29ecaa", "47bf0725", "8bc752d4", "dc8fda43", "f2943b7c", "2f3c18f4", "a0c28c30", "21dcf970"],
+  "core/composeView.js": ["3b5db587", "91b7594f", "7358ad31", "14193435", "dfcb825f", "be1e785c", "de39f1be", "a131c07b"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
@@ -675,11 +675,11 @@ const sourceFingerprintParts = {
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
-  "core/defaultHarness.js": ["f4834450", "eed968f6", "0d743dc6", "a9fbc03f", "b1bfd023", "b92cbc52", "0cc67283", "0c364584"],
+  "core/defaultHarness.js": ["2ae52fbb", "a5e2274a", "60b84418", "38991f94", "b2db95b2", "e637e9e3", "d1790b70", "9660e70f"],
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
+  "core/deviceContexts.js": ["51e264b3", "83e86193", "4d7db36e", "f795462f", "2b489991", "6a498d2e", "98ef412a", "d2784ead"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
   // #967: Only the privacy message changed. Setup actions and payloads are unchanged.
@@ -728,12 +728,13 @@ const sourceFingerprintParts = {
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
   // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
-  "core/httpSession.js": ["68fedfbc", "dba2cba3", "12fedbb2", "db1d7e42", "9a069da1", "1c21b79f", "5094a31a", "23f97721"],
+  "core/httpSession.js": ["26b12498", "3eae2329", "36b98419", "edff2ed0", "067c3c94", "ac42c49e", "bcf75edf", "10bd14c4"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
   // #968: Automatic saves its restriction through the existing picker. No new RPC or change to connections.setup.
-  "core/httpTransportControls.js": ["6d109e2e", "9e2a4d2e", "24ffa862", "10ccd540", "0d199c51", "ae7b5292", "2aa7e29e", "87505802"],
+  // #1012: Clarify the encrypted-only note. No change to connection selection or RPCs.
+  "core/httpTransportControls.js": ["f23cefcb", "7c9ec62f", "294a8f8a", "e8ac9837", "de78cbe7", "1a7f8d3f", "23d2463b", "7ffda51d"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -744,7 +745,7 @@ const sourceFingerprintParts = {
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
-  "core/inboxCreateAgent.js": ["e55396b1", "edcccc9e", "9475ed5f", "bf4b3fed", "96093b35", "f7a2b92c", "46bb8ade", "343560a7"],
+  "core/inboxCreateAgent.js": ["9f7397c8", "77e6305c", "610006f0", "9cc22d54", "78b53fd1", "24a25b3d", "b2dacaa3", "8f02cd5a"],
   // #410: hands the composer the words a page's request opens on; tasks.create is unchanged.
   "core/inboxCreateTaskPanel.js": ["072a59ce", "c45c75f4", "ab8b7324", "093b6467", "4cca0942", "145c09d7", "b1ced60d", "92ef52ef"],
   // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
@@ -799,7 +800,7 @@ const sourceFingerprintParts = {
   "core/projectAgentsCache.js": ["df092d26", "8fdabdd1", "668840f8", "93c32b41", "b6767aca", "8a31e047", "37a5ab43", "22b0a7b9"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   // #960 also reads settings.get on first use of New project, on its selected device.
-  "core/projectAgentSetting.js": ["2f14eb55", "777ada6c", "026258df", "18961e5c", "e3492f41", "a06600a4", "7a58661c", "72c7f975"],
+  "core/projectAgentSetting.js": ["6499356e", "869804f2", "299a10b9", "761a6a63", "8e681351", "4096beca", "f10e5b57", "6a3be397"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
   "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],
@@ -833,7 +834,7 @@ const sourceFingerprintParts = {
   "core/rtcTerminalLink.js": ["ac1ced87", "69f12fee", "8d817dba", "b749a032", "c4c07aa1", "2f68575d", "10bd5f6d", "1ef730e2"],
   // #1065: project replies share the atomic identity-preserving writer; dispatch and acceptance fences are unchanged.
   // #205: The harness-default button writes through settings.set, project.set_compaction or workspace.set_compaction, as before.
-  "core/scopedCompactionEditor.js": ["bf7d15d4", "57dfdeff", "11d0d1bd", "c1a7a674", "3dd6e05b", "fb3f64f1", "01b53fb2", "ee18629a"],
+  "core/scopedCompactionEditor.js": ["31fad180", "f1c72e3d", "81a06f05", "c00c7aca", "46d05eaa", "7f62ab70", "eddd83e0", "ac8b119d"],
   "core/scopedProjectColumns.js": ["050be4f1", "7bc93888", "92cfb0a6", "eec46373", "f5b4c3f8", "22bbd079", "a8a0081b", "cf9db94a"],
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
@@ -940,7 +941,7 @@ const sourceFingerprintParts = {
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
   // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
-  "core/taskComposer.js": ["404909ab", "12cd3bf3", "23bacdfb", "225c34f5", "5cb1e821", "3be2f892", "d0a6da1e", "fc5b7f47"],
+  "core/taskComposer.js": ["37d239f9", "69698f7a", "cd5cb075", "108ce684", "43f01cbb", "82cb2723", "4eb64ef9", "015045f8"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
@@ -1110,9 +1111,10 @@ const sourceFingerprintParts = {
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],
-  "core/workspaceDefaults.js": ["26caf0ff", "77dcee98", "234785f1", "a7858438", "d1599850", "87f6f3f6", "90d71240", "2d106714"],
+  "core/workspaceDefaults.js": ["7be9f0b8", "a7575aa4", "d7e91b35", "7fd62fde", "73a8c9a9", "2eb68f0f", "84e97df3", "64b3da0c"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
-  "core/workspaceLifecycleSetting.js": ["6c54b425", "3ca39bac", "30870c35", "c6e3b51b", "4921009a", "c4b129a5", "8e32f6b2", "5d49348c"],
+  // #982: the daily check time opts out of autocomplete and autocapitalization. The settings calls are unchanged.
+  "core/workspaceLifecycleSetting.js": ["afd7e85c", "d84fb456", "35399fdf", "a280c8c0", "d982e12c", "5c42ae90", "929c660f", "9926896a"],
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
   "core/workspaceLock.js": ["d053ab98", "74f37928", "e5ed56c9", "f5fe2290", "7b426b04", "39ebac35", "69b318a2", "d968810f"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
@@ -1121,7 +1123,7 @@ const sourceFingerprintParts = {
   "core/workspaceReviewTasks.js": ["1593fa54", "1d31fe52", "f848eb1b", "2c7acad5", "fdf8ddb6", "4b803284", "4912e596", "cfda317a"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
-  "core/workspaceSuspension.js": ["016c178d", "dff4a244", "b47f646f", "e3ed3e17", "93025962", "3476fbb3", "5f8379a6", "56f766c0"],
+  "core/workspaceSuspension.js": ["771fec4f", "d4dc4554", "b40ef642", "87773024", "fd74bdf7", "e4a2cdd3", "6426d5c3", "f12ecc75"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],
@@ -1149,7 +1151,7 @@ const sourceFingerprintParts = {
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
   // #997 workspaceSettings.js:292: the existing project.list catalog loader delegates to owned device recovery.
-  "sheets/workspaceSettings.js": ["d71ad33a", "8bb218db", "0756c113", "2b1496fb", "48d43874", "e3d15b01", "6b5762b9", "3665b979"],
+  "sheets/workspaceSettings.js": ["c4ac8e29", "66726ef9", "15b8ac67", "635ce96c", "1ed7db7a", "f0f803d0", "4e7d25fe", "9fdfe0b2"],
   "terminal/manager.js": ["7a1131c9", "bcdc852d", "85b2e194", "bfafdea3", "f7860398", "5791771b", "7cd93d1f", "75544a65"],
   "terminal/paneSession.js": ["a94889d2", "8b930957", "1441340d", "a24769b2", "36bb050f", "cbfb2350", "76340436", "76442c39"],
   "terminal/session.js": ["9243910d", "807bb2d7", "f42ae6b3", "8d16a483", "056ccbea", "7717cf1b", "1211a1f7", "2a85b224"],
@@ -1194,7 +1196,7 @@ const sourceFingerprintParts = {
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
   "views/projectSettingsSources.js": ["a9e7bbe0", "7c1ab165", "42acbd2f", "5ce64367", "622a4eb8", "f590595a", "5ecb8a92", "50dfb891"],
-  "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
+  "views/projectTaskStallSettings.js": ["33e8856f", "e84a6ca5", "76b7290e", "c14a425d", "bca28980", "765a0cf6", "013813e7", "95ce24be"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
   // #402: only the header comment changed.
@@ -1221,12 +1223,12 @@ const sourceFingerprintParts = {
   "core/taskTimelinePages.js": ["4b1c5ce2", "cfb4adb7", "ed71a3bc", "25707eb6", "e0fc5791", "54d172e8", "7b1e1236", "897f794d"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
-  "core/createWorkspaceProgress.js": ["f479a599", "8282e977", "a341e159", "8bd923f0", "36c03ccb", "0e96d46d", "6d779836", "aeabb40b"],
+  "core/createWorkspaceProgress.js": ["d6ca750c", "966772f3", "3fe89904", "c1a2c70d", "0c85f80b", "ddfe75df", "6161caaa", "a717c9e9"],
   // #1087: project and environment discards keep their existing methods/selectors,
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.
   // #1088: project/workspace names are separate and blank workspace names are omitted; RPC methods and target dispatch edges remain unchanged.
-  "core/createWorkspaceTargets.js": ["d0cd00d5", "5aff6659", "8571716e", "5c73a8cf", "3ec6fa46", "c20cd98c", "8745059a", "6d73398d"],
+  "core/createWorkspaceTargets.js": ["dab3d718", "b224932a", "b391d9a5", "2ce0827e", "ad6d5179", "5f55a715", "cdbf4cc0", "ec38ffc5"],
   "core/writeOperationProgress.js": ["b9b772a7", "5a3414ab", "0d62e1e9", "72ec36ed", "053bbb26", "28063cd4", "1c1e1f88", "b8300944"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   // #960 orders cached environments by recency for New project. No change to method selection.
@@ -1296,9 +1298,6 @@ const dynamicSites = {
     "call ( method )",
     "runCall ( method )"
   ],
-  "core/agentModes.js": [
-    "producer `settings.agent_modes.${family} is missing or malformed`"
-  ],
   "core/agentRail.js": [
     // Secret draft dispatch expands only to secrets.create and secrets.revoke.
     ". currentCall ( ) ( ... args )",
@@ -1360,7 +1359,9 @@ const dynamicSites = {
   ],
   "core/deviceContexts.js": [
     "? transport ( ) ( ... asked )",
-    "call ( ... asked )",
+    // #979: native keeps project.ensure_conversation or workspace.ensure_conversation.
+    // Project defaults can require a separate literal settings.get on a cache miss.
+    "call ( ... native )",
     // Guarded task-secret and management dispatch reuse the current device caller.
     "call ( method )",
     "call ( method )",
@@ -2217,7 +2218,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /227 explicit resource routes; generated artifacts current/);
+  assert.match(output, /228 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2244,7 +2245,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 227);
+  assert.equal(manifest.operations.length, 228);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

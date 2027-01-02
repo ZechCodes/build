@@ -14,7 +14,7 @@ import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from 
 import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
 import { normalizeModelCatalog, providerOptionsHtml } from "./modelPicker.js";
 import { isDynamicHarness } from "./dynamicModelCatalog.js";
-import { providerLabel } from "./providerCatalog.js";
+import { catalogForProvider, creatableCatalog, creationProviderId, providerLabel } from "./providerCatalog.js";
 import {
   AGENT_CAPABILITIES,
   AGENT_ROLES,
@@ -50,8 +50,13 @@ export function agentRolesPanelHtml() {
     </div>`;
 }
 
-const rowHtml = (row, index, last) => `<tr data-row="${index}" title="${esc(rowSummary(row))}">
-    <th scope="row">${esc(row.model)}${row.provider ? ` <span class="dim">${esc(providerLabel(row.provider))}</span>` : ""}</th>
+function roleProviderLabel(catalog, provider) {
+  const id = creationProviderId(provider);
+  return catalogForProvider(catalog, id).unavailableReason || providerLabel(id);
+}
+
+const rowHtml = (row, index, last, catalog) => `<tr data-row="${index}" title="${esc(rowSummary(row))}">
+    <th scope="row">${esc(row.model)}${row.provider ? ` <span class="dim">${esc(roleProviderLabel(catalog, row.provider))}</span>` : ""}</th>
     ${AGENT_ROLES.map(
       (role) => `<td class="aroles-role"><label class="aroles-role-label" for="arole-${index}-${esc(role.id)}">${esc(role.label)}</label>
         <input type="checkbox" id="arole-${index}-${esc(role.id)}" data-role="${esc(role.id)}"${(row.roles || []).includes(role.id) ? " checked" : ""}></td>`,
@@ -83,12 +88,16 @@ export async function mountAgentRoles(host, { callRpc, deviceId = "", onSaved = 
   const saved = root.querySelector("#arolessaved");
   const failed = root.querySelector("#aroleserr");
   const form = root.querySelector("[data-aroles-add]");
-  const picker = mountRoleModelPicker(form, deviceId, loadCatalog);
+  let catalog = creatableCatalog();
   let models = [];
 
   const paint = () => {
-    body.innerHTML = models.map((row, index) => rowHtml(row, index, index === models.length - 1)).join("");
+    body.innerHTML = models.map((row, index) => rowHtml(row, index, index === models.length - 1, catalog)).join("");
   };
+  const picker = mountRoleModelPicker(form, deviceId, loadCatalog, (offer) => {
+    catalog = creatableCatalog(offer);
+    paint();
+  });
   const record = watchSettingsRecord(deviceSettingsAddress(deviceId), (settings) => {
     if (!settings) return;
     models = settings.role_models || [];
@@ -145,7 +154,7 @@ export async function mountAgentRoles(host, { callRpc, deviceId = "", onSaved = 
   return { dispose() { record.dispose(); picker.dispose(); } };
 }
 
-function mountRoleModelPicker(form, deviceId, loadCatalog) {
+function mountRoleModelPicker(form, deviceId, loadCatalog, onCatalog) {
   const label = form.querySelector("[data-aroles-harness]");
   const harness = label.querySelector("select");
   const slot = form.querySelector("[data-aroles-catalog]");
@@ -167,7 +176,9 @@ function mountRoleModelPicker(form, deviceId, loadCatalog) {
   };
   harness.onchange = () => { provider = harness.value; draft = ""; paint(); };
   const record = loadCatalog && watchSettingsRecord(deviceModelsAddress(deviceId), (catalog) => {
-    providers = normalizeModelCatalog(catalog, deviceId).providers.filter(({ dynamic }) => dynamic);
+    const offer = normalizeModelCatalog(catalog, deviceId);
+    onCatalog(offer);
+    providers = offer.providers.filter(({ dynamic }) => dynamic);
     paint();
   }, { owner: form });
   if (loadCatalog) void loadCatalog().catch(() => {});

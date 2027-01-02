@@ -526,7 +526,7 @@ impl AppState {
     /// a client-side latch.
     pub(crate) fn run_adopt(&mut self, params: &Value) -> Result<VerbReply, String> {
         let project_id = require_str(params, "project_id")?;
-        let model_choice = model_choice_from(params, self.default_harness)?;
+        let model_choice = model_choice_from(params, self.default_harness.for_new_agent())?;
         self.cli_readings.admit_choice(&model_choice)?;
         let base = self.base_for(&project_id)?;
         if params

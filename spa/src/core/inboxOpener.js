@@ -2,7 +2,7 @@ import { paintBubble } from "./attentionBubble.js";
 import { selectedConversationKey, selectedTask, subscribeConversation } from "./conversationHost.js";
 import { feedHoldsDevice } from "./feedMerge.js";
 import { followTasks } from "./followTasks.js";
-import { subscribeInboxAttentionCount } from "./inboxAttention.js";
+import { subscribeUnreadConversations } from "./inboxAttention.js";
 import { agentRowForKey } from "./inboxConversations.js";
 import { layoutFloats, layoutState, revealFace, subscribeLayout, togglePanel } from "./layoutController.js";
 import { chosenChat } from "./shell.js";
@@ -34,7 +34,7 @@ function openerIcon(slot) {
   };
 }
 
-const unreadWords = count => `${count} unread notification${count === 1 ? "" : "s"}`;
+const unreadWords = count => `${count} unread conversation${count === 1 ? "" : "s"}`;
 const inbox = { kind: "inbox", name: "the inbox" };
 
 function taskDestination(row, record) {
@@ -98,9 +98,9 @@ export function mountInboxOpener(open) {
   });
   subscribeConversation(sync);
   subscribeLayout(sync);
-  subscribeInboxAttentionCount((count, alerts) => {
+  subscribeUnreadConversations((count, alerts) => {
     attention = paintBubble(open.querySelector(".inbox-open-count"), { ...alerts, unread: count }, {
-      className: "inbox-open-count", keepClass: true, compact: true, unreadLabel: unreadWords,
+      className: "inbox-open-count", keepClass: true, compact: "99", countOnly: true, unreadLabel: unreadWords,
     });
     open.classList.toggle("has-attention", Boolean(attention));
     labelOpener();

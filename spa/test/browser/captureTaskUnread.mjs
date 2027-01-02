@@ -156,8 +156,8 @@ async function expectText(locator, want, what) {
 // ---- the inbox ------------------------------------------------------------
 await withLayoutPage(async ({ page, basePath }) => {
   await open(page, basePath, { inbox: true });
-  // The toggle sums six task comments and four chat messages.
-  await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "inbox count");
+  // The toggle counts three unread tasks and three unread chats.
+  await expectText(page.locator("#inbox-open .inbox-open-count"), "6", "inbox count");
   const group = page.locator('#inbox-list [data-inbox-group="unread"]');
   for (const [number, count] of [[12, "3"], [7, "2"], [5, "1"]]) {
     await expectText(group.locator(`${inboxTaskSelector(`task-${number}`)} .conversation-count`), count, `task ${number}`);
@@ -176,12 +176,12 @@ await withLayoutPage(async ({ page, basePath }) => {
   const head = project.locator(".conversation-heading");
   await expectText(project.locator(".conversation-row[data-kind=chat]").filter({ hasText: "Builder" })
     .locator(".conversation-count"), "2", "Builder in project");
-  await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "expanded inbox count");
+  await expectText(page.locator("#inbox-open .inbox-open-count"), "6", "expanded inbox count");
   await page.locator("#inbox-rail").screenshot({ path: `${output}/projects-face-expanded.png` });
   await head.click();
   await page.waitForFunction(() =>
     document.querySelector('[data-inbox-group^="project:"] .conversation-heading')?.getAttribute("aria-expanded") === "false");
-  await expectText(page.locator("#inbox-open .inbox-open-count"), "10", "folded inbox count");
+  await expectText(page.locator("#inbox-open .inbox-open-count"), "6", "folded inbox count");
   await page.evaluate(() => document.activeElement?.blur());
   await page.mouse.move(0, 0);
   await page.locator("#inbox-rail").screenshot({ path: `${output}/projects-face-folded.png` });

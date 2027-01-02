@@ -26,7 +26,7 @@ import {
   layerHarnessDefaults,
   loadHarnessDefaults,
 } from "./agentDefaults.js";
-import { creatableCatalog } from "./providerCatalog.js";
+import { creatableCatalog, creationChoice } from "./providerCatalog.js";
 
 export const WORKSPACE_DEFAULTS_KEY = "build.workspaceDefaults";
 
@@ -94,7 +94,7 @@ export function layeredHarnessDefaults(workspaceKey, storage = localStorage) {
 export function agentDefaultsForWorkspace(workspaceKey, providerId, storage = localStorage) {
   if (!workspaceKey) return agentDefaultsFor(providerId, storage);
   const provider = typeof providerId === "string" ? providerId : "";
-  return { provider, ...harnessDefaultsFor(layeredHarnessDefaults(workspaceKey, storage), provider) };
+  return creationChoice({ provider, ...harnessDefaultsFor(layeredHarnessDefaults(workspaceKey, storage), provider) });
 }
 
 /** `agentDefaultsIn`, layered: which harness a start in this workspace leads

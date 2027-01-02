@@ -171,7 +171,7 @@ impl PendingAgentTurn {
     /// human emptied: this is Build about to run something, and something Build
     /// runs must be heard by somebody.
     pub(in crate::app) fn for_run(owner: &str, active: &mut ActiveRun, turn: AgentTurn) -> Self {
-        let choice = active.model_choice.clone();
+        let choice = active.model_choice.clone().for_new_agent();
         let agent_id = active
             .agents
             .ensure_primary(owner, choice, &now_rfc3339())
@@ -627,6 +627,11 @@ impl AppState {
     #[cfg(test)]
     pub(in crate::app) fn take_pending_turns(&mut self) -> PendingTurns {
         self.take_device_turns()
+    }
+
+    pub(in crate::app) fn take_comment_workspace_resumes(&mut self) -> Vec<PendingAgentTurn> {
+        self.delivery_queue
+            .take_comment_resumes(|turn| self.workspace_claims.suspension_contains(&turn.root))
     }
 
     fn take_device_turns(&mut self) -> PendingTurns {

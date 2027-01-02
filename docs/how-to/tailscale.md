@@ -2,8 +2,8 @@
 
 Give your phone or laptop another way to reach a paired computer when you’re away from home.
 
-If both devices are on the same Tailscale network, or *tailnet*, Build’s
-default WebRTC connection can try that route automatically. You don’t need
+If both devices are on the same Tailscale network, or *tailnet*, WebRTC
+can try that route automatically. You don’t need
 to enter an address or change the bridge settings.
 
 ## Check the connection
@@ -45,7 +45,7 @@ unable to connect.
 ## What stays private
 
 - Build’s relay introduces the devices. WebRTC encrypts your code, prompts and terminal traffic end to end. Build records account and device details, connection times and which kind of connection you used. The devices can see each other’s IP addresses.
-- Cloudflare TURN can see network addresses, timing and traffic size when it relays WebRTC. It can’t read the contents. With **Tunnel**, Cloudflare handles HTTPS and can read the contents.
+- Cloudflare TURN can see network addresses, timing and traffic size when it relays WebRTC. It can’t read the contents. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 - [Tailscale](https://tailscale.com/docs/concepts/control-data-planes) knows which devices belong to your network and their addresses. Traffic through Tailscale is encrypted between your devices, even through a Tailscale relay.
 
 ## When to use private HTTPS
@@ -56,7 +56,7 @@ Build registers the address and checks your account and pairing. Other
 devices allowed to reach that port still need authorization to access your work.
 
 These steps assume a standard bridge installation on Linux or Mac and a
-Build account using the default WebRTC settings. Your tailnet must allow
+Build account with WebRTC access. Your tailnet must allow
 your other device to reach the bridge on TCP port `9443`.
 
 These steps require **bridge 0.2.18 or later**. If you use 0.2.17 or
@@ -192,6 +192,6 @@ each client separately.
 
 ## Switch back to WebRTC
 
-1. In **Devices & keys**, press **Settings…** beside the computer and open **Connection**. Set **Views and actions** to **WebRTC** and press **Remove HTTPS address**.
+1. In **Devices & keys**, open the computer’s **Settings…** → **Connection**. Choose **Build WebRTC** and check that a task opens. If you added this address by URL, press **Remove saved HTTPS address**.
 2. On the bridge machine, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
 3. Check that a task opens. You can now delete the certificate and key files you made.

@@ -62,8 +62,8 @@ stays on skriftapp and never reaches a browser or a bridge.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code,
-  prompts and terminal traffic on this connection.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic
+  in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 
 A device connected by personal URL uses its verified HTTPS endpoint.
 Application calls use REST and changes arrive over SSE. When terminal WSS is
@@ -2980,7 +2980,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.92.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.93.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.93.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for
+  older HTTP openings. The workspace row and bridge settings expose their
+  respective suspension preferences as optional fields.
   3.92.0 adds `inbox.pin`, `conversation.set_inbox_pin` and `tasks.set_inbox_pin`
   (#948). Older HTTP Openings can omit both pin operations.
   3.91.0 adds workspace suspension and resume (#2196).
@@ -3000,8 +3003,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
-  A qualified Linux dev bridge advertises `models.dynamicCatalog` when
-  OpenCode (#2065) or Pi RPC (#2141, #2070) is explicitly enabled.
+  Linux and macOS bridges advertise `models.dynamicCatalog` during startup discovery
+  and when Pi RPC or OpenCode has a catalog or an installation error.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
   HTTPS Openings and greeted peers (#2042). The optional
   `voice_services_list` HTTP operation reads the local registry. Clients
@@ -3287,7 +3290,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   an agent's `create_task` can mark its `created` timeline event with optional
   `mentions_user`, making the watched task need the user until it is read.
   1.28.0 adds `board.conversationSessions`: a conversation's feed row carries
-  its own `session_started_ms` and `last_activity_ms` (the project agent's
+  its own `session_started_ms` and `last_activity_ms` (the Project Builder's
   inbox row is ordered by them, #103). 1.29.0 adds `tasks.unreadCounts`:
   a watched task on `tasks.list` and `tasks.get` carries `unread_count`,
   the count its inbox row says, which the Tasks tab badges and the rail read
@@ -3773,7 +3776,7 @@ nine fractional digits, omitted when unpinned. The conversation reply returns
 the agent ID and optional timestamp. The task reply includes the full task.
 A pin leaves activity times, notifications, read marks and the task
 timeline unchanged. Normal roster and task synchronization carries the change to peers.
-The project coordinator's `pinned_agent_id` is independent of Inbox placement.
+The Project Builder's `pinned_agent_id` is independent of Inbox placement.
 
 ### Snoozes (#344)
 
@@ -3921,7 +3924,7 @@ store tests both run.
   the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
   watch verbs set `messages` or `muted`.
 - **Owners.** What a level keeps from the user goes to the owner: the agent that
-  created an agent or filed a task, else the project agent (`venue.rs`, which
+  created an agent or filed a task, else the Project Builder (`venue.rs`, which
   asks `venue::available` whether that agent can still be told).
   `AlertRouting::route` decides who holds an alert. There is one owner, its own
   level does not matter, and mutual creators do not loop: everything an owner
@@ -3946,7 +3949,7 @@ store tests both run.
   raised or holds. Only the agent holding an alert can surface it. The
   first resolution wins and records who gave it. `Waiting` is refused without an
   ask attached or already open. An agent or task made by an agent starts
-  `muted` unless its creator passes `level`; a project agent starts at
+  `muted` unless its creator passes `level`; a Project Builder starts at
   `messages`. What agents are told about posting lives in
   `bridge/src/alert/words.rs`, and tests hold the templates to it.
 - **The switch.** `ALERTS_ENABLED` is on. Turned off, the writer keeps every alert
@@ -3975,7 +3978,7 @@ asks and current reviews. A linked review with requested changes carries the
 author's reminder. For approval, the merge owner is the current assignment
 actor of the review's current parent task, or of the review if it is standalone.
 A workspace agent can own the merge. Other notices go to a project-level
-agent. The filing project agent and pinned coordinator are fallbacks. User-held
+agent. The filing project agent and Project Builder are fallbacks. User-held
 work is exempt. Receipts persist the current assignment or approval and repeat
 after 15, 30 and then 60 minutes while the same situation continues. Notices
 carry Build authorship and live in the recipient's conversation. Each reason
@@ -5682,12 +5685,12 @@ drafts. New project opens on the most recently used environment unless a
 shortcut or a saved draft selected another. Its menu lists each environment
 once with its device. The last action opens the environment editor, which
 also opens directly when there are no environments. The optional name,
-project agent and extra project-only folders or Git repositories share the
+Project Builder and extra project-only folders or Git repositories share the
 form (`createProjectForm.js`). New workspace still makes a first workspace
 when an environment is chosen.
 On a device with cached `project_only_creation`, both ways of creating a
 project offer `projectAgentPicker.js` using that device's cached models and
-project agent setting. In New project, choosing a harness immediately selects
+Project Builder setting. In New project, choosing a harness immediately selects
 its default model and clears the old effort. The displayed choice travels in
 `project_agent` for an existing environment or `project.project_agent` for a
 new one. A withdrawn choice needs reselection before submission. A retained
@@ -5696,7 +5699,8 @@ The write service rechecks the greeting on admission
 and replay. Older environment bridges show **Create project and workspace**
 before submission. Progress uses the retained attempt's steps across reloads.
 On success the SPA caches the conversation with the project, opens the
-project with its agent selected or returns it to the Inbox create window.
+project with its Project Builder selected or returns it to the Inbox create
+window.
 In New workspace, search and footer actions stay pinned while targets scroll
 in the middle region. Advanced is one native details
 element in the footer: its body stays directly below its summary, has a capped
@@ -6257,28 +6261,36 @@ descriptors, so replacing a pathname cannot redirect deletion into another
 tree. Explicit reclaim carries the same boundary through its deferred removal.
 An invalid boundary leaves the workspace unmeasured and preserves its files.
 
-Each project agent gets one digest a day listing every quiet workspace in its
-project, including ones listed on earlier days (#958,
-`bridge/src/app/workspaces/reclaim/digest.rs`). Going quiet sends nothing by
-itself, and a day with nothing quiet sends nothing. Nor does a quiet
-workspace's task finishing: it shows as reclaimable in the next digest, not
-in a notice of its own. The digest goes out at the
-first sweep at or after the day's time: 09:00 device-local, or the device's
-`workspace_idle_digest_at` setting (`HH:MM`). The service wakes for that time
-as well as its sweep interval, and a bridge that was down then sends at its
-first sweep after, once; a day missed entirely is not made up the next morning
-before that day's time. The day each project was sent is kept in the store
-(`meta` row `idle_digest_sent`), so a restart never sends twice; a digest that
-failed to land is tried at the next sweep. It is queued as
-`MessageKind::IdleWorkspaces`, its wording in `bridge/templates/messages/`.
-Every digest tells the agent to message the user only if necessary and
-otherwise handle or leave the workspace without posting to the user.
-Locked workspaces are listed every day in their own group, each with whatever
-else holds it: the agent evaluates whether a reminder is needed, without
-reclaiming them or asking to unlock them. The linked tasks record
-`workspace_idle` once per quiet period, when the first digest listing the
-workspace lands (`noticed_at_ms` at or after its last activity), and
-`workspace_pruned`, as actor `build`, without waking their trackers.
+Each project agent gets one digest a day for its quiet workspaces (#958,
+`bridge/src/app/workspaces/reclaim/digest.rs`). The first sweep at or after
+09:00 device-local, or the time selected in Quiet workspaces settings, runs
+the check. A bridge that was down runs it at the next sweep after that day's
+time. The digest message and its day's receipt are saved in the same store
+transaction. Failed publication leaves the day owed.
+
+Before the digest, the bridge attempts to suspend every eligible quiet
+workspace in that project, one at a time, through the manual suspend
+operation with its app mutex released (#2213). It rechecks recent filesystem,
+Git and conversation activity and refuses to suspend automatically when an
+agent is working or a terminal is open. An open linked task and the user's
+removal lock permit suspension. The lock remains in effect across suspension
+and resume. A completed resume restarts the quiet period in the manifest.
+`BRIDGE_WORKSPACE_AUTO_SUSPEND` and `BRIDGE_WORKSPACE_IDLE_DIGEST_AT` can
+pin the machine's automatic switch and daily check time. Devices and managed
+workspaces both default to allowing auto-suspend. The Workspace settings
+switch and the project agent's `set_workspace_auto_suspend` tool set a
+workspace's opt-out. Manual suspension remains available.
+
+The suspension manifest records when automatic suspension was selected.
+The digest reports each successful suspension once, with the measured freed
+bytes, and lists failures with their blockers and workspaces that opted out.
+An agent can resume a workspace by messaging or assigning its agent, or
+explicitly resuming it. A task comment that already calls for an agent to
+answer is durable before asynchronous resume begins. Passive notices wait
+for resume. A failed resume leaves the comment and its notice queued.
+Linked task timelines record `workspace_idle` on the first listing in a
+quiet period and `workspace_pruned` after cleanup, without waking trackers.
+Suspended workspaces are skipped by regular Git and size observations.
 
 Dropping build output (tier 1) is off unless the device's `workspace_prune`
 setting turns it on, or `BRIDGE_WORKSPACE_PRUNE` is set, which overrides it.
@@ -6352,7 +6364,7 @@ without marking the device registry: it holds no lifecycle row, and its
 reconcile needs exclusive Device.
 
 The bridge never removes a workspace on its own. `workspace.reclaim` (the
-project agent's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
+Project Builder's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
 refuses at once on the holds the app state knows, then reserves the workspace
 and measures Git off the app lock using the sweep's bounded, killable reader.
 The first settlement rechecks the workspace revision, storage boundary and
@@ -6389,6 +6401,15 @@ falls back to exclusive Device. The settlement keeps the narrow grant as
 described for removals above, and leaves the device lifecycle for a Device
 settle.
 
+For private suspensions, one transaction-owned source ref per checkout
+pins a deterministic commit containing the saved commit tips as parents
+(#2214). Non-commit tips such as annotated tags have direct pins. Older
+journals still recognize their per-object refs. The reserved transaction
+refs copied into a private clone do not count as local work and are removed
+from new Rift checkouts and from restored private checkouts. The completed
+freed-space qualifier follows the deletion measurements. An uncertain
+preview or a retained file does not qualify the completed freed-byte total.
+
 Before explicit reclaim deletes the workspace, it moves the checkout tree
 aside, rechecks Git and the checkout identity, and then deletes immediately.
 A save at the original path is outside that tree. Reclaim cannot preserve
@@ -6409,7 +6430,7 @@ since FIEMAP marks those extents as shared until one copy remains.
 Background workspace sizes use the same counter.
 Held-trash figures still describe the allocation being held. A completed
 suspend reports the sum of retained and freed space as its before size.
-The project agent uses `suspend_workspace` for work it may return to,
+The Project Builder uses `suspend_workspace` for work it may return to,
 `reclaim_workspace` for finished work, and `resume_workspace` to reopen the
 existing checkout. `list_workspaces`, `workspace.list` and device sync carry
 the same suspended status and space figures. The restore journal stays in the
@@ -6587,9 +6608,9 @@ captures its task trackers except the author in the comment transaction.
 `tracker_comment_audiences` distinguishes an empty audience from an old
 comment with no record. The additive migration leaves historical and
 rollback-era comments alone. Reading can add a later agent once. Leaving
-the task or changing a name does not rewrite the snapshot. An unnamed
-coordinator uses the project's bot name at posting or, for a late reader,
-at first read. Device comment replies include the audience. Agent write
+the task or changing a name does not rewrite the snapshot. An unnamed Project
+Builder uses its default name at posting or, for a late reader, at first read.
+Device comment replies include the audience. Agent write
 replies and replays omit it.
 
 The bridge counts the first successful handoff of the whole body. The MCP
@@ -7060,7 +7081,7 @@ bases resolve in the project source repository. Workspace HEAD supplies the
 committed work to publish. If preflight fails before a Git plan is saved, the
 journal retains the original request for retry and releases the workspace
 claim. A failed or interrupted opening with a saved plan retains its recovery
-claim. The creator or project coordinator can use `cancel_review_opening`
+claim. The creator or Project Builder can use `cancel_review_opening`
 with its workspace and request ID to unwind that setup and release the claim.
 Cancellation removes only owned setup at expected values. The original
 workspace branches and dirty index/files are preserved.
@@ -7653,8 +7674,8 @@ agent settings or migrates explicit pins. Any future automatic migration of
 pins needs its own policy for opting in, session continuity, and effort.
 The model menu does not verify account quota, access on a paid turn, or
 worktree-specific overrides. Codex already uses `model/list` for both
-carriers. Pi still exposes the installed version without discovering its
-configured providers' models.
+carriers. On Linux and macOS, Pi RPC probes the installed Pi version. Asking the
+legacy carrier by name could execute a wrapper on PATH.
 A spawn is refused on a model the CLI cannot run, before anything is written
 or started: `AgentSpawnPlan::probe_and_scaffold` (`bridge/src/delivery.rs`)
 asks `refuse_unrunnable` with the `AppState`'s readings, which asks the CLI
@@ -7664,8 +7685,8 @@ needs; it is the agent's `start_error` and its conversation's `last_error`, and
 the message that asked is settled as failed, not uncertain. `agent.add`
 refuses such a model on a fresh answer alone, since an RPC cannot wait on a
 CLI. A role (`role_models`) or the
-project-agent setting that names such a model is a default rather than a pick:
-the role passes to the next declared model, and the project agent starts on
+Project Builder setting that names such a model is a default rather than a pick:
+the role passes to the next declared model, and the Project Builder starts on
 the harness's own default.
 
 **The harness inventory** (#434) is `bridge/src/harness/inventory/`, a daemon
@@ -7841,8 +7862,13 @@ An explicit saved ID stays visible through discovery changes. Only a
 complete, ready, fresh list confirms a missing model. Optional
 `dropped_models` (zero when omitted) leaves a missing choice unconfirmed.
 Matched models still offer their own effort levels. Known sign-out,
-unavailability and catalog overflow have their own messages. The app displays
-`pi_rpc` as Pi and `pi` as Pi TUI.
+unavailability and catalog overflow have their own messages. The app calls both Pi carriers Pi. New work uses
+`claude_adk` for Claude Code and `codex_app_server` for Codex. Pi (`pi_rpc`)
+and OpenCode (`opencode`) follow the device's dynamic offer. The app resolves
+old choices when it reads them, keeping the stored settings intact. A saved
+Pi choice without a native offer and a Codex installation without a supported
+app server show as unavailable. Existing conversations keep their original
+carrier and open in chat, including panels once saved in terminal mode.
 
 | Client and bridge combination | Catalog and saved selections |
 | --- | --- |
@@ -7850,37 +7876,69 @@ unavailability and catalog overflow have their own messages. The app displays
 | Legacy client reads from a current bridge | Omitted or false opt-in keeps the legacy catalog shape and static Pi TUI entry. |
 | Current client connects to an older bridge without `models.dynamicCatalog` | The app requests the legacy catalog and withdraws cached dynamic choices. Saved model and harness IDs remain available to display. |
 | Current bridge withdraws just one harness | After refresh the other eligible harness stays offered. A saved selection on the disabled harness keeps its identity and cannot start until enabled. |
-| Production bridge | The installed Pi RPC opt-in is unavailable. Existing Pi TUI agents retain `pi` and their terminal. |
+| Linux and macOS, production or dev | Both channels use the same installation and version checks. |
 
-#### OpenCode on the dev bridge (#2065)
+#### Installed Pi RPC and OpenCode on Linux and macOS (#984, #985)
 
-On Linux dev, `buildctl` reads `opencode.toml` from the environment's state
-directory and passes its `binary` selection as `BRIDGE_OPENCODE_BIN`. An
-absolute path selects that executable. Set `binary = "auto"` to opt in to
-discovery at startup. Build checks absolute `PATH` entries and their npm
-installations, the native OpenCode user install, `~/.local/bin`, and mise's
-`opencode/latest` installation. It resolves files directly and skips wrapper
-scripts and version-manager shims, including hard links to known managers in
-the candidate's directory or on `PATH`. An explicit path is authoritative.
-Startup checks the first native candidate's stable version before advertising the device
-capability. The version probe is bounded and its output stays private. Build
-uses the same resolved path directly for the version probe, catalog and
-sessions. Restarting with `auto` picks up a changed installation target.
-Each native server verifies authentication and version. Discovery
-checks the MCP and model API before publishing selectable models. The supported
-version range is stable 2.x starting at 2.6.7.
+The [installation table](docs/using.md#pi-and-opencode-on-linux-and-macos) lists the
+supported layouts. `harness/installed/discovery.rs` runs one qualification
+job per enabled harness, off the app lock. The greeting can advertise the
+catalog protocol immediately. An empty search or `off` publishes no row.
+An unusable install publishes an existing typed discovery error and no
+models. A qualified launch target is installed once in the device readings
+before starting its independent catalog producer. Saved choices survive
+disablement. Session admission and authenticated creation consult the same
+readings. There is no change to the wire version.
 
-Moving `opencode.toml` aside and deploying the same dev SHA withdraws the
-capability and offer after the bridge restarts. Saved defaults, role rows and
-agent selections retain their harness identity. An OpenCode session refuses
-to start while the harness is unavailable.
-Changing the device default applies to new work. A role selects the first
-declared model that the device catalog can confirm. Both HTTP and MCP use the
-completeness-aware offer. The Pi RPC opt-in is independent.
+`harness/installation.rs` checks up to 64 absolute PATH entries, fixed
+service locations and bounded mise release candidates. Linux package paths
+are in `installation/linux.rs`. It skips scripts and manager aliases, including
+hard links. An explicit `BRIDGE_PI_BIN` or `BRIDGE_OPENCODE_BIN` path is
+authoritative. Missing settings and `auto` select discovery. Dev buildctl
+maps the respective `pi.toml` and `opencode.toml` files to these variables.
+Removing a dev override restores discovery. Production service installations
+preserve explicit settings and support systemd drop-ins.
+
+Build bypasses the Arch launchers. OpenCode's native executable must report
+stable 2.x from 2.6.7. Its server subsequently verifies authentication,
+version, MCP configuration and model API. Pi accepts native releases or a
+verified npm entry with its own absolute Node runtime. Build checks the
+package identity, declared bin, version, Node requirement and file identities.
+The startup probes use separate temporary homes, a cleared environment and
+a three-second limit each. Each search has ten seconds in total, including
+Node checks. Automatic discovery probes distinct launch targets in order
+until one qualifies. Otherwise the newest identified release determines
+the failure. An explicit path gets one attempt. Each carrier retains the resolved launch target
+until restart. The bridge never asks an installer or shim to resolve it.
+
+#### Mac harness lifetime and local trust (#985)
+
+The LaunchAgent preserves the installing PATH and explicit harness settings.
+`installation/darwin.rs` also searches both Homebrew prefixes. Each native
+program, including Node, must be a thin or universal Mach-O executable
+with a slice for the bridge architecture. The Homebrew Pi wrapper leads to
+the package in the Cellar. Build launches Node with the checked entry file.
+
+A supervisor starts the agent in its own process group. It watches for pipe
+EOF with kqueue even when data remains unread. When the bridge dies or the
+agent exits, it enumerates reachable descendants, checks their PID, kernel
+identity and start time before signalling them, then ends the group before
+reaping its leader. The scoped MCP server watches its parent for exit.
+As with Claude Code and Codex, a child that left the group and lost its
+parent before observation may survive. Linux keeps its child subreaper.
+
+On 1 January 2027 the user accepted the Mac account as the trust boundary.
+Build does not isolate programs running as the same user from each other.
+Pi receives a fresh 0600 Unix socket in a 0700 directory for each launch.
+Build checks the connecting UID with `getpeereid`, the socket identity,
+the proxy and Pi executables and their ancestry up to the pinned supervisor.
+These checks guard against accidental cross-session connections. The owner,
+tool surface and token stay bound to the scoped server. OpenCode uses a
+separate loopback password and checks session ownership on each tool call.
 
 #### Private OpenCode transport (#2061)
 
-The Linux transport takes an absolute path to an installed native OpenCode
+The transport takes an absolute path to an installed native OpenCode
 binary. The bridge starts one supervised `serve --stdio` process per agent
 with an ephemeral IPv4 loopback port and a unique environment password.
 OpenCode removes that password before spawning tools. The bridge validates
@@ -7894,7 +7952,7 @@ The supervisor lives in the bridge’s child placement, holds an stdin lease
 from the bridge, and reaps the OpenCode tree. It observes the lease while
 waiting for the placement release, so a bridge crash can end startup
 before OpenCode runs. Lease closure also ends the live server on abrupt
-bridge death. The supervisor adopts orphaned descendants and cleans up
+bridge death. On Linux the supervisor adopts orphaned descendants and cleans up
 processes that started another process group. OpenCode stderr is discarded
 and stdout after startup is drained to a sink.
 
@@ -7921,14 +7979,14 @@ model-specific variants and typed states. An empty initial snapshot and a
 timed-out discovery have separate outcomes. Providers can add models after
 initial activation, so absence is unresolved in the private catalog, even
 when the sanitizer discarded no rows. Publishing this distinction is part
-of the public catalog rollout. The catalog remains withheld from public clients.
+of the public catalog rollout. The picker publishes only sanitized observations.
 
 #### Private OpenCode sessions (#2062)
 
-The Linux session adapter starts the supervised transport and confirms an
+The session adapter starts the supervised transport and confirms an
 exact provider, model and variant through the private catalog and the session
 read-back. Model changes are frozen into queued turns and applied at native
-idle boundaries. OpenCode is offered only on qualified Linux dev devices.
+idle boundaries. Both channels use the same qualification.
 On a bridge binary built with the testing feature, the internal fixture can
 submit the provider through the normal agent and thread RPCs by setting
 `BUILD_TEST_ENABLE_OPENCODE=1` and `BUILD_TEST_OPENCODE` to an absolute
@@ -7977,12 +8035,12 @@ times when present.
 
 #### Private Pi RPC transport (#2066)
 
-The Linux adapter qualifies an absolute native Pi executable with an isolated
+The adapter qualifies the resolved Pi command with an isolated
 version check. Pi 1.4.0 or a newer stable 1.x release must answer the commands
 for state, models, thinking levels and native MCP. The bridge places the
 ephemeral `--mode rpc` process in the agents slice where systemd is available.
-Its supervisor inherits the RPC stdin pipe as a lease, then reaps Pi and its
-detached descendants when the bridge closes the pipe or dies. A bounded reader
+Its supervisor inherits the RPC stdin pipe as a lease. When it closes, Linux
+reaps Pi and its detached descendants. macOS uses the group policy above. A bounded reader
 splits stdout at LF and correlates command replies by ID. Streaming events have
 a separate bounded queue. Pi stderr and native error strings stay private.
 
@@ -8007,26 +8065,26 @@ The native list can omit models, so an absent ID stays unresolved. Live
 selection checks the model's levels at an idle boundary and confirms the
 native result. The RPC setters keep global defaults intact.
 
-#### Pi RPC sessions on the dev bridge (#2067, #2141, #2070)
+#### Pi RPC sessions (#2067, #2141, #2070, #984)
 
-Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. On Linux dev,
-`buildctl` reads the absolute `binary` path in `pi.toml` under the dev state
-root and passes it as `BRIDGE_PI_BIN` to the installed service (#2141). The
-bridge checks the native ELF and requires stable Pi 1.x starting at 1.4.0.
-The version check uses an empty temporary home. The catalog and sessions use
-Pi's normal provider configuration. Removing the file and deploying the same
-verified SHA withdraws Pi RPC from the device after restart. OpenCode uses its
-own opt-in.
+Build registers `pi_rpc` as Pi. Existing terminal sessions keep their
+original `pi` carrier. For a new agent, a saved `pi` preference selects
+`pi_rpc` only when the device offers it. Otherwise Pi appears unavailable
+with a reason. Build never falls back to a terminal for this choice.
 
-The Linux test bridge can offer Pi RPC. The local fixture opts in with the `testing`
-feature, `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute
-`BUILD_TEST_PI` executable and a temporary home containing the bridge state.
-It uses the Dev channel configuration with isolated state and services. The
-production channel offers neither Pi RPC route. In testing mode, the
-special `pi_rpc` choice in agent creation schemas is confined to the
-isolated Pi session's scoped MCP server. On the installed Linux dev route,
-authenticated Coding and Project sessions discover Pi RPC when the device
-opts in. A child created through those tools is a Build
+The supervisor spawns the checked native file directly or invokes the
+checked Node executable with Pi's absolute entry file as its first argument.
+The same pair is used for version checks, catalog, auth and sessions.
+No shell sits between supervisor and Pi. For either launch, the proxy
+executable must match Build and the proxy's grandparent must be this
+session's supervisor.
+
+The isolated Pi test route still requires the testing feature,
+`BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute `BUILD_TEST_PI`
+and a temporary Dev home containing bridge state. Its special schema is
+confined to that Pi session's scoped MCP server. Installed Linux and macOS bridges
+offer qualified Pi RPC to authenticated Coding and Project sessions.
+A child created through those tools is a Build
 roster agent with a `created_by` link. Pi's supported RPC stream describes
 the current session and its tool calls, so it supplies no native child rows.
 
@@ -8494,17 +8552,17 @@ Router sessions have no task-secret capability.
 
 The workspace and project agent creation tools negotiate OpenCode and Pi RPC
 independently through `agents.create.opencode` and `agents.create.pi_rpc` on
-the same authenticated discovery path. An opted-in installed Linux dev bridge
+the same authenticated discovery path. An installed Linux or macOS bridge
 advertises each eligible harness while its catalog
 is loading. When either is offered, both creation schemas accept string
 effort values. Use `list_harnesses` to get the exact provider/model IDs and
 their OpenCode variants or Pi thinking levels.
 
-| Installed Linux dev opt-ins | Dynamic choices in each creation schema | Effort field |
+| Qualified installations | Dynamic choices in each creation schema | Effort field |
 | --- | --- | --- |
 | Neither | None | Legacy enumerated values |
-| `opencode.toml` only | OpenCode (`opencode`) | String |
-| `pi.toml` only | Pi (`pi_rpc`) | String |
+| OpenCode only | OpenCode (`opencode`) | String |
+| Pi only | Pi (`pi_rpc`) | String |
 | Both | OpenCode and Pi | String |
 
 Before either tool creates a conversation or changes a roster, the daemon
@@ -8514,7 +8572,9 @@ schemas cannot authorize a disabled harness or an effort for the wrong
 model or harness. Listed available models in a partial catalog are usable.
 An absent model stays unconfirmed until a complete catalog can settle it.
 The saved worker uses the admitted choice, and a newly created coordinator
-uses its own project setting. Pi TUI retains the static `pi` entry.
+uses its own project setting. The legacy catalog retains `pi`, `claude` and
+`codex` for compatibility. Creation tools and `list_harnesses` offer the
+native providers.
 
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the
@@ -8600,7 +8660,7 @@ A project's agents below). Each action is a `BridgeAction` variant. The tool lis
 `add_workspace_agent`, `list_project_agents`, `add_project_agent`, …) and the
 tracker (`get_task`, `comment_task`, `move_task`, `label_task`, …).
 
-The project coordinator can call `set_agent_model` with an `agent_id`, an exact
+The Project Builder can call `set_agent_model` with an `agent_id`, an exact
 model ID from that agent's installed harness catalogue, and optional `effort`.
 It reaches the same agents as `compact_agent` and saves with the same
 `set_agent_model_choice` path as the composer's model picker. The reply reports
@@ -8680,11 +8740,11 @@ The coordinator, project workers, and coding agents share
 `bridge/templates/notes/agent_placement.md`. A cold workspace delivery also
 carries it. Use a new workspace for
 work that changes files and needs its own branch. Use an agent in the existing
-workspace to help with its work. Default to a project agent for work that
+workspace to help with its work. Default to a project worker for work that
 changes no files. Choose a project worker for edits only when the work calls
 for changes in the shared sources.
 
-Don't create a workspace just to review. Tell a project agent assigned to
+Don't create a workspace just to review. Tell a project worker assigned to
 review to leave the shared sources unchanged and use `get_review` and
 `read_review`. For PRs, the latest snapshot shows committed Git work through
 the last publish. Uncommitted changes are outside the snapshot. Use the
@@ -8698,7 +8758,7 @@ where a task goes (#1217): one direct ask from the user is one top-level task,
 work serving it is a sub-task, non-essential work is `later`, and a step
 finished this turn gets no task. They say a user comment on a task an agent
 holds is that agent's to answer, and that a task an agent files starts muted.
-The project agent's prompt adds one top-level task per
+The Project Builder's prompt adds one top-level task per
 ask, with reviews filed under the work they review. Wording only: nothing is
 refused for filing elsewhere.
 
@@ -9509,6 +9569,23 @@ schedules, staging, helper dispatch, recovery, probation or heartbeat. Its
 calls no backend. This is separate from a production-channel development
 binary, whose explicit release-replacement behavior below is unchanged.
 
+The [hosted tunnel installer](bridge/src/update/release/connector.rs) shares
+`connectors/<cloudflared version>/` across bridge upgrades in the same state
+root. Before each start it checks the private directories, regular file type,
+owner, mode 0700, single link and platform SHA-256 from
+[`bridge/cloudflared.SHA256SUMS`](bridge/cloudflared.SHA256SUMS). Missing files
+and owned regular files with a bad digest, mode or link count get a verified
+atomic replacement from Cloudflare's official HTTPS release (96 MiB limit).
+Unsafe paths and foreign owners stop the attempt. An absolute, unaliased
+`BRIDGE_CLOUDFLARED_EXECUTABLE` must match the same pin before private staging.
+
+The compiled pin inherits the trust of the running bridge. The installer
+checks the bridge tarball checksum and skips Sigstore when cosign is absent.
+The updater always verifies the signature. A second manifest check could
+catch a misbuilt pin, but a tampered bridge could skip that check too.
+Older bridges still need the pins in signed release manifests. Current
+tunnel startup requires neither a published Build release nor cosign.
+
 - `bridge/src/update/`: `UpdateService` (`service.rs`) checks the public releases
   repo (`release.rs`) and verifies the signed `SHA256SUMS`. `installer.rs` runs a
   detached helper (via `systemd-run` on Linux) that swaps the binary, watches the
@@ -9729,7 +9806,7 @@ flag is our own drawing, `assets/flag-checkered.svg`: three by two squares,
 because Lucide has none and more squares blur at 14px.
 
 Where agents wear their provider's logo (Inbox rows, chat headers, message
-headings, task avatars and notices), a project's own agent, the one
+headings, task avatars and notices), the Project Builder, the one
 `core/projectPin.js` picks from the cached roster, wears its project's coloured,
 lettered badge instead. `agentIconHtml` in `core/harnessIcon.js` makes that
 choice, so a surface passes it `isProjectAgent` and `projectBadge` rather than
@@ -9742,7 +9819,7 @@ badge's tooltip. A badge is never drawn under 16px, where its letters stop being
 readable: a smaller slot grows to fit it.
 
 Where agents wear the robot (the Agents menu, search, the update shade,
-settings), the project's own agent wears the robot too. The agent strip shows
+settings), the Project Builder wears the robot too. The agent strip shows
 neither: there it wears its project's initial in a squared-off bubble. The
 project icon stands for projects, never for an agent.
 
@@ -9988,12 +10065,12 @@ to the replacement namespace. `projectChangesRpc.js` captures the opened source
 and rechecks membership/location and current capabilities at dispatch, including
 after a queued greeting. Stale source writes refuse instead of following a move.
 
-### Project agents and rosters
+### Project Builders and rosters
 
-A project's pinned coordinator uses its chosen name when present. Otherwise
-the bridge derives the full project name plus ` Bot` at read time
+A Project Builder is the pinned coordinator and uses its chosen name when
+present. Otherwise the bridge derives the full project name plus ` Builder` at read time
 (`project_roster::coordinator_name`). It collapses whitespace, keeps an
-existing final word “Bot” in any case, and uses “Project agent” for an empty
+existing final word “Builder” in any case, and uses “Project Builder” for an empty
 project name. The 24-character limit applies only to chosen names. The
 roster and durable task identities retain only chosen names, so a project
 rename changes the default and reading a new coordinator leaves it untouched.
@@ -10001,14 +10078,16 @@ Outgoing messages capture the sender's name at send time.
 
 The SPA uses `projectAgentName` in `agentName.js` for older cached rows.
 The Inbox, rail, task actors, mentions and voice directory identify the pin
-separately from its workers. Voice also accepts “the Build agent” and
-“Build's project agent” for Build Bot. A role shared by multiple agents
-still requires disambiguation.
+separately from its workers. Voice accepts “project builder” and “Trailhead
+builder” for Trailhead Builder, along with the older “project agent”,
+“Trailhead agent” and “Trailhead bot”. A role shared by multiple agents still
+requires disambiguation. Settings search accepts both “project builder” and
+“project agent”.
 
-The Agents menu lists the project's protected agent and its workers, with
+The Agents menu lists the Project Builder and its workers, with
 unwatched workers under Show background agents. Choosing an agent that goes with
 the open page only changes the chat: the page is not left, so its scroll, tabs
-and unsaved edits stay and Back has no new step. A project agent or worker goes
+and unsaved edits stay and Back has no new step. A Project Builder or worker goes
 with every page of its project, a workspace agent with its workspace's pages and
 its project's task list and tasks. Any other agent brings its own page along
 (`agentPick.js`, also behind the menu on the shade over a chat). The Inbox lists watched
@@ -10047,7 +10126,7 @@ visible beside the chat. The compact heading keeps the project breadcrumb
 (including the number for a task) and hides Back and Layout.
 
 An explicit cached
-`projectWorkers: false` shows “Update this device to use project agents.”
+`projectWorkers: false` shows “Update this device to use project workers.”
 on a project host; unknown support and workspace pins keep
 that notice absent. Rendering the notice does not replace the mounted
 composer or thread, and never waits for connection state.
@@ -10295,7 +10374,7 @@ retain the full text in chat, and the bridge delivers and stores the full
 body for every message.
 
 The conversation menu's **Detail** group has independent **Activity** and
-**Messages with other agents** switches. Both default off for project agents
+**Messages with other agents** switches. Both default off for Project Builders
 and on elsewhere. `conversationDetail.js` reads the thread filter in
 `build-ui` and applies it to cached items at paint time. Old `all`, `messages`
 and `agent` choices map to both on, messages only and both off. Writes retain
@@ -10406,8 +10485,9 @@ scrim, so `lightboxInput.js` listens there for swipes, excluding controls
 and content that scrolls sideways. Only a mounted reading view gets a window.
 Its title shares a grid row with the gallery actions. Pictures and videos
 keep the filename extension visible in the toolbar. On phones the preview
-uses the safe area of the full screen, with labelled icons for actions and
-the chevrons in the top row.
+keeps its labelled actions and chevrons below the top safe area. When the
+bottom bar is visible, the scrim supplies the height for the preview and its
+media, and the bar reserves the bottom safe area.
 `attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as
 `application/octet-stream`, so the name decides where the type says nothing, and
@@ -11797,8 +11877,9 @@ app treats them as unmarked, including Tailscale names. No URL, certificate
 name or local hint supplies that assurance.
 
 **Open before production (#968).** The dev picker and setup dialog explain
-that Cloudflare can read or change tunnel traffic. Older setup promised a
-separate choice and some account grants required no setup at all. Decide how
+that tunnel traffic is encrypted in transit and TLS terminates at
+Cloudflare’s edge. Older setup promised a separate choice and some account
+grants required no setup at all. Decide how
 existing users learn of the change before their first Automatic tunnel dial,
 including a losing race. A ready assignment and a promotion notice prove no
 consent. Add any required gate to `automaticEligible` before release.
@@ -12525,7 +12606,7 @@ When the open chat is not of the open project or workspace, the side the reader
 is not on is greyed (#470). `mismatchShadeModel.js` says what belongs with what,
 from the cached feed and task lists:
 
-- a project agent, with its project's pages and every workspace in it;
+- a Project Builder or project worker, with their project's pages and every workspace in it;
 - a workspace agent, with its own workspace and its own project's pages;
 - a task, with its project's pages and the workspace of the agent assigned to it.
 
@@ -12543,7 +12624,7 @@ shade blurs what it covers, and its tint alone keeps its words readable where
 blur is unsupported. Under "Jump To", its buttons bring the two sides back in
 line. Over the page they are the chat's project, its workspace and a list of its
 agent's unfinished tasks (`anchoredMenu.js`), or the task itself when the open
-chat is a task's discussion. Over the chat they are the page's project agent,
+chat is a task's discussion. Over the chat they are the page's Project Builder,
 its workspace's agent and the Agents menu. "Move back to …", and a press
 anywhere else on the shade, turn to the greyed side as it is; a press that shuts
 an open list does only that. A change of page, chat and side is answered once,
@@ -12568,13 +12649,14 @@ carry `data-over-shade`, as do Mute and Stop during a voice session (#1967).
 Using them leaves the focused side unchanged. The open connection menu
 also clears the floating panel on narrow screens.
 
-A hosted chat's Back button (`backBadge.js`) shows a chevron at zero and
-otherwise the number of waiting Inbox entries, capped at 99 (#303, #749).
+A hosted chat's Back button (`backBadge.js`) and the top-bar Inbox button
+show the same number of waiting Inbox entries, capped at 99 (#303, #749).
+At zero, Back shows a chevron and the Inbox button has no badge.
 `inboxGroups.js` counts each agent chat or task that belongs in Unread once,
 whether it has unread messages, open alerts or both. It does this before
 filters, folding and holds, so a read chat kept in place counts only while it
 still has an alert. `conversationInbox.js` sends that count and the distinct
-alerts on those rows through `inboxAttention.js`. The number alone appears on
+alerts on those rows through `inboxAttention.js`. Both buttons show the number on
 orange for a question, blue for an update or green for messages alone.
 The tooltip and accessible name give the full count and name the alerts behind
 the colour. CSS transitions reverse from the current shape.
@@ -12611,8 +12693,8 @@ group or age out, except that terminal tasks leave Unread immediately and
 closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
 `conversationInbox.js` owns these holds and the device, project and type filters
-for one mounted rail. The clock wakes on the next deadline. The shell's Inbox opener counts
-unread messages on open rows before filtering and the filter banner counts hidden ones.
+for one mounted rail. The clock wakes on the next deadline. The filter banner
+counts hidden entries.
 
 `inboxFolds.js` reads the browser's saved status groups from `build-ui` before
 the list first appears. By default only Unread is open. Each heading click
@@ -12973,10 +13055,11 @@ greeting, trying a failed read again with the next read of the alerts.
   cache. An ask puts “?” on the left and turns the whole pill orange. An
   update does the same with “!” and blue when no ask is open. Unread messages
   put their number on the right, alone in mint when no alert remains. Reading
-  clears only the number. The accessible name includes both parts. The Inbox
-  opener, agent rail, workspace groups in the agent menu, Tasks tab and menu
-  trigger, and sub-task filter tabs use 99+ above 99. Back retains its 99
-  limit. All give the exact number in words.
+  clears only the number. The accessible name includes both parts. The agent
+  rail, workspace groups in the agent menu, Tasks tab and menu trigger, and
+  sub-task filter tabs use 99+ above 99. The Inbox and Back buttons use the
+  alert colour with a conversation count capped at 99. All give the exact
+  number in words.
 - **Pill motion.** `attentionPillMotion.js` observes visibility on the row,
   including when the pill itself is empty. A stable key identifies the same
   place within a view. A replacement can reclaim the previous face and any
@@ -12985,7 +13068,7 @@ greeting, trying a failed read again with the next read of the alerts.
   unchanged face and reduced motion need no new animation. Wrapping task
   titles have a dedicated slot for the pill on narrow screens.
 - **Inbox.** Every agent and task at `messages` or `alerts` has a row, so each
-  "?" and "!" on a heading or the Inbox icon has one that explains it, unless a
+  "?" and "!" on a heading has a row that explains it, unless a
   filter hides it. A row with an alert stands in Unread, finished or not, and in
   its project's group. A task at `alerts` never has an unread number. A heading shows its
   alerts only while folded. One that no row explains, because a filter hides the

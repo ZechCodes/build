@@ -149,13 +149,13 @@ describe("what waits behind the opener", () => {
     window.innerWidth = PHONE;
     await shell.initInboxRail();
     const opener = $("#inbox-open");
-    attention.publishInboxAttentionCount(3);
+    attention.publishUnreadConversations(3);
     expect(opener.classList.contains("has-attention")).toBe(true);
     expect(opener.querySelector(".inbox-open-count").textContent).toBe("3");
-    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 3 unread notifications");
-    attention.publishInboxAttentionCount(1);
-    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 1 unread notification");
-    attention.publishInboxAttentionCount(0);
+    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 3 unread conversations");
+    attention.publishUnreadConversations(1);
+    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 1 unread conversation");
+    attention.publishUnreadConversations(0);
     expect(opener.classList.contains("has-attention")).toBe(false);
     expect(opener.querySelector(".inbox-open-count").textContent).toBe("");
     expect(opener.getAttribute("aria-label")).toBe("Open the inbox");
@@ -166,27 +166,27 @@ describe("what waits behind the opener", () => {
     await shell.initInboxRail();
     const opener = $("#inbox-open");
     const count = opener.querySelector(".inbox-open-count");
-    attention.publishInboxAttentionCount(137, { asks: 1, updates: 2 });
-    expect(count.textContent).toBe("?99+");
-    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 1 question, 137 unread notifications");
-    attention.publishInboxAttentionCount(1, { asks: 0, updates: 2 });
-    expect(count.textContent).toBe("!1");
-    expect(opener.title).toBe("Open the inbox, 2 updates, 1 unread notification");
-    attention.publishInboxAttentionCount(0, { asks: 0, updates: 2 });
-    expect(count.textContent).toBe("!");
-    expect(opener.title).toBe("Open the inbox, 2 updates");
+    attention.publishUnreadConversations(137, { asks: 1, updates: 2 });
+    expect(count.textContent).toBe("99");
+    expect(opener.getAttribute("aria-label")).toBe("Open the inbox, 137 unread conversations, 1 question");
+    attention.publishUnreadConversations(1, { asks: 0, updates: 2 });
+    expect(count.textContent).toBe("1");
+    expect(opener.title).toBe("Open the inbox, 1 unread conversation, 2 updates");
+    attention.publishUnreadConversations(0, { asks: 0, updates: 2 });
+    expect(count.hidden).toBe(true);
+    expect(opener.title).toBe("Open the inbox");
   });
 
   it("stays inside the fixed-width button however large, and the button still opens", async () => {
     window.innerWidth = PHONE;
     await shell.initInboxRail();
     const opener = $("#inbox-open");
-    attention.publishInboxAttentionCount(137);
-    expect(opener.querySelector(".inbox-open-count").textContent).toBe("99+");
-    expect(opener.getAttribute("aria-label")).toContain("137 unread notifications");
+    attention.publishUnreadConversations(137);
+    expect(opener.querySelector(".inbox-open-count").textContent).toBe("99");
+    expect(opener.getAttribute("aria-label")).toContain("137 unread conversations");
     opener.click();
     expect(body().classList.contains("panel-open")).toBe(true);
-    expect(opener.getAttribute("aria-label")).toBe("Close the inbox, 137 unread notifications");
+    expect(opener.getAttribute("aria-label")).toBe("Close the inbox, 137 unread conversations");
   });
 
   it("is the one global control, with no branding beside it", async () => {

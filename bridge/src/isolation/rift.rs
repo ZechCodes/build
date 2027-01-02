@@ -681,10 +681,14 @@ fn populate_rift(project: &Path, branch: &str, path: &Path) -> Result<(), Worktr
     if inherited_records.exists() {
         std::fs::remove_dir_all(&inherited_records)?;
     }
-    let index_lock = git_dir.join("index.lock");
-    if index_lock.exists() {
-        std::fs::remove_file(&index_lock)?;
+    for file in ["index.lock", "packed-refs.lock"] {
+        let lock = git_dir.join(file);
+        if lock.exists() {
+            std::fs::remove_file(lock)?;
+        }
     }
+    crate::workspace::suspension::remove_inherited_pins(&repository, path)
+        .map_err(WorktreeError::Refused)?;
     write_rift_marker(path, project)?;
 
     let head_ref = local_branch_ref(branch);
@@ -714,6 +718,34 @@ fn verify_head_on_tip(project: &Path, branch: &str, path: &Path) -> Result<(), W
 mod tests {
     use super::*;
     use crate::git_fixture::init_repo;
+
+    #[test]
+    fn suspension_pins_are_removed_from_a_new_rift_checkout_only() {
+        use crate::git_fixture::git_in;
+        let (tmp, source) = init_repo();
+        let repo = git2::Repository::open(&source).unwrap();
+        let tip = repo.head().unwrap().target().unwrap().to_string();
+        let name = format!("refs/build/suspension/{}/{}", uuid::Uuid::new_v4(), tip);
+        git_in(&source, &["update-ref", &name, &tip]);
+        let checkout = tmp.path().join("checkout");
+        git_in(
+            &source,
+            &[
+                "clone",
+                source.to_str().unwrap(),
+                checkout.to_str().unwrap(),
+            ],
+        );
+        git_in(&checkout, &["update-ref", &name, &tip]);
+        git_in(&checkout, &["update-ref", "refs/notes/keep", &tip]);
+        git_in(&checkout, &["pack-refs", "--all"]);
+
+        populate_rift(&source, "main", &checkout).unwrap();
+        let local = git2::Repository::open(&checkout).unwrap();
+        assert!(local.find_reference(&name).is_err());
+        assert!(local.find_reference("refs/notes/keep").is_ok());
+        assert!(repo.find_reference(&name).is_ok());
+    }
 
     #[test]
     fn registry_is_private_to_the_worktrees_root() {

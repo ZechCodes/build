@@ -456,6 +456,11 @@ pub enum BridgeAction {
     SuspendWorkspace {
         workspace_id: String,
     },
+    /// Set whether the daily check may suspend one of this project's workspaces.
+    SetWorkspaceAutoSuspend {
+        workspace_id: String,
+        enabled: bool,
+    },
     /// Restore a suspended workspace at the same paths.
     ResumeWorkspace {
         workspace_id: String,
@@ -751,6 +756,7 @@ impl BridgeAction {
             BridgeAction::ReclaimWorkspace { .. } => "reclaim_workspace",
             BridgeAction::SuspendWorkspace { .. } => "suspend_workspace",
             BridgeAction::ResumeWorkspace { .. } => "resume_workspace",
+            BridgeAction::SetWorkspaceAutoSuspend { .. } => "set_workspace_auto_suspend",
             BridgeAction::AddWorkspaceDirectory { .. } => "add_workspace_directory",
             BridgeAction::RemoveWorkspaceDirectory { .. } => "remove_workspace_directory",
             // The task tracker's twelve, on both working surfaces.
@@ -852,6 +858,7 @@ impl BridgeAction {
             | BridgeAction::RemoveEnvironmentSource { .. }
             | BridgeAction::SuspendWorkspace { .. }
             | BridgeAction::ResumeWorkspace { .. }
+            | BridgeAction::SetWorkspaceAutoSuspend { .. }
             | BridgeAction::ReclaimWorkspace { .. } => &[McpSurface::Project],
             // Managing another agent's session belongs to the coordinator.
             BridgeAction::CompactAgent { .. } | BridgeAction::SetAgentModel { .. } => {
@@ -1056,7 +1063,7 @@ impl DoneServer {
         }
     }
 
-    #[cfg(all(target_os = "linux", feature = "testing"))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "testing"))]
     pub(crate) fn with_private_pi_rpc(mut self) -> Self {
         self.offer_private_pi_rpc = true;
         self
@@ -1199,7 +1206,7 @@ impl DoneServer {
             }),
         ];
         tools.extend(self.workspace_tools(creation));
-        tools.extend(Self::task_tools());
+        tools.extend(self.task_tools(creation));
         Value::Array(tools)
     }
 
@@ -1263,14 +1270,9 @@ impl DoneServer {
         })
     }
 
-    /// The registry as a tool schema reads it: every harness this bridge can
-    /// run, named by its wire id, with its label and whether it is installed
-    /// here in the one line an agent sees beside the value.
-    ///
-    /// Built here rather than written down, so a harness added to the registry
-    /// shows up in the schema without anybody remembering to copy it across.
+    /// The harnesses a new agent can use, with their installation status.
     fn harness_enum(&self, creation: CreationHarnesses) -> Value {
-        let catalogs = crate::models::provider_catalogs();
+        let catalogs = crate::models::creation_catalogs_from(crate::harness::installed::readings());
         let mut ids = catalogs
             .iter()
             .map(|catalog| catalog.id.wire_id())
@@ -1396,7 +1398,7 @@ impl DoneServer {
     /// the session, so there is nothing to pass and no other project reachable.
     /// None takes an author either — the bridge knows who is calling, so a
     /// comment is signed by whoever wrote it and an event by whoever caused it.
-    fn task_tools() -> Vec<Value> {
+    fn task_tools(&self, creation: CreationHarnesses) -> Vec<Value> {
         let task_id = json!({
             "type": "string",
             "description": "From list_tasks, or the task you were handed."
@@ -1456,7 +1458,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_task",
-                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted unless you pass `level`. A task filed from something the user reported is not one they asked to follow. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
+                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the Project Builder is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted unless you pass `level`. A task filed from something the user reported is not one they asked to follow. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1520,7 +1522,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. Reuse an idle agent if it fits the work. Use `new_workspace` for work that changes files and needs its own branch. Use `new_agent` to put an agent in the existing workspace to help with its work. Use `new_project_agent` for work that changes no files. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. Don't create a workspace just to review. Tell a project agent assigned to review to leave the shared sources unchanged. Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes. Give any new agent a short job name in `agent_name`. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. Reuse an idle agent if it fits the work. Use `new_workspace` for work that changes files and needs its own branch. Use `new_agent` to put an agent in the existing workspace to help with its work. Use `new_project_agent` for work that changes no files. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. Don't create a workspace just to review. Tell a project worker assigned to review to leave the shared sources unchanged. Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes. Give any new agent a short job name in `agent_name`. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone. Assigning a task or review to the user switches it to messages, unless they picked its level.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1529,13 +1531,13 @@ impl DoneServer {
                             "type": "object",
                             "description": "Who gets it, and where the work runs. Pass null to unassign.",
                             "properties": {
-                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"], "description": "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent." },
+                                "kind": { "type": "string", "enum": ["user", "project_agent", "agent", "new_workspace", "new_agent", "new_project_agent"], "description": "Use `project_agent` for the Project Builder. Use `agent` with `agent_id` for an existing project worker or workspace agent." },
                                 "agent_id": { "type": "string", "description": "With kind=agent. An agent of your project; one outside it is refused." },
                                 "workspace_id": { "type": "string", "description": "With kind=new_agent: the workspace the new agent works in." },
                                 "name": { "type": "string", "description": "With kind=new_workspace, the WORKSPACE name. The task's title when omitted." },
                                 "agent_name": { "type": "string", "minLength": 1, "description": "Required with kind=new_workspace, new_agent or new_project_agent. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\"." },
                                 "isolation": { "type": "string", "enum": ["worktree", "rift"], "description": "With kind=new_workspace. Omit for the project's own setting." },
-                                "harness": { "type": "string", "description": "What a new agent runs on. Omit for the user's default." },
+                                "harness": self.harness_enum(creation),
                                 "model": { "type": "string" },
                                 "effort": { "type": "string" }
                             },
@@ -1910,7 +1912,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "list_harnesses",
-                "description": "Every harness this device can run an agent on, with its models, its reasoning efforts, which of them are installed here, and what the user has chosen for each kind of task. Read it when the user names a model — the ids are here — or when you want to know what you are choosing between. Prefer passing `task` and `scope` to a create tool over picking a model yourself: those are the user's own choices.",
+                "description": "Every harness offered for new agents on this device, with its models, its reasoning efforts, which of them are installed here, and what the user has chosen for each kind of task. Read it when the user names a model — the ids are here — or when you want to know what you are choosing between. Prefer passing `task` and `scope` to a create tool over picking a model yourself: those are the user's own choices.",
                 "inputSchema": { "type": "object", "properties": {} }
             }),
             json!({
@@ -1983,7 +1985,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_project_agent",
-                "description": "Default to a project agent for work that changes no files. This includes reviews, research, planning, and answering questions. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
+                "description": "Default to a project worker for work that changes no files. This includes reviews, research, planning, and answering questions. Project workers share the original sources with the user and other agents. Choose one for edits only when the work calls for changes in those shared sources. For a review, tell the agent to leave the shared sources unchanged and use `get_review` and `read_review`. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -2067,9 +2069,21 @@ impl DoneServer {
                 "required": ["workspace_id"]
             }
         }), workspace_suspension_tool("suspend_workspace",
-            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard a workspace."),
+            "Free checkout space for work you may return to. Keeps workspace settings, conversations, recoverable branches and local files Git cannot recreate. You can suspend a locked workspace and the user's removal lock stays in effect. Lists blockers by directory and reports starting, freed and retained bytes. Use reclaim_workspace for finished work and delete_workspace to discard an unlocked workspace."),
             workspace_suspension_tool("resume_workspace",
             "Restore a suspended workspace at its recorded paths, branches and commits. The same agents, conversations and queued notices are available after resume."),
+            json!({
+                "name": "set_workspace_auto_suspend",
+                "description": "Choose whether the daily quiet-workspace check may suspend this workspace. Disable it for a workspace serving ongoing work even when its agent is idle. Manual suspension remains available.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "workspace_id": { "type": "string", "description": "From list_workspaces. Must be in your project." },
+                        "enabled": { "type": "boolean" }
+                    },
+                    "required": ["workspace_id", "enabled"]
+                }
+            }),
             compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
             "name": "post_thread_message",
             "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or chose to get its messages), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question, a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. The comment_task result says whether the user was notified and lists the agents notified. Do not post in your thread or message anyone it lists about the same comment, not even as Waiting: an ask on a task needs no thread message. A question the user asked in your thread is still answered there, and finished work still gets its one Complete or Blocked. {POST_ONLY} {PLAIN_UPDATE_OR_ASK} {ASK_STAYS_OPEN} {WAITING_AND_BLOCKED}"),
@@ -2087,7 +2101,7 @@ impl DoneServer {
             "description": SET_TOPIC_DESCRIPTION,
             "inputSchema": Self::set_topic_input_schema()
         }), compaction::compact_self_tool()]);
-        tools.extend(Self::task_tools());
+        tools.extend(self.task_tools(creation));
         Value::Array(tools)
     }
 
@@ -2284,6 +2298,25 @@ impl DoneServer {
                 Ok(workspace_id) => acted(id, BridgeAction::SuspendWorkspace { workspace_id }),
                 Err(message) => refused(id, message),
             },
+            "set_workspace_auto_suspend" => {
+                let workspace_id = match required_argument(params, "workspace_id") {
+                    Ok(id) => id,
+                    Err(message) => return refused(id, message),
+                };
+                let Some(enabled) = params
+                    .and_then(|params| params.get("enabled"))
+                    .and_then(Value::as_bool)
+                else {
+                    return refused(id, "enabled must be a boolean.");
+                };
+                acted(
+                    id,
+                    BridgeAction::SetWorkspaceAutoSuspend {
+                        workspace_id,
+                        enabled,
+                    },
+                )
+            }
             "resume_workspace" => match required_argument(params, "workspace_id") {
                 Ok(workspace_id) => acted(id, BridgeAction::ResumeWorkspace { workspace_id }),
                 Err(message) => refused(id, message),
@@ -3352,7 +3385,7 @@ pub fn daemon_action_result(value: Value) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[cfg(all(target_os = "linux", feature = "testing"))]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "testing"))]
     #[test]
     fn private_pi_rpc_changes_only_the_agent_creation_harness_choices() {
         let tools_list = |server: DoneServer| {
@@ -3364,12 +3397,17 @@ mod tests {
         };
         for ordinary in [server, project] {
             let mut expected = tools_list(ordinary());
-            for name in ["add_workspace_agent", "add_project_agent"] {
+            for name in ["add_workspace_agent", "add_project_agent", "assign_task"] {
                 let tool = expected
                     .iter_mut()
                     .find(|tool| tool["name"] == name)
                     .unwrap();
-                let harness = &mut tool["inputSchema"]["properties"]["harness"];
+                let properties = &mut tool["inputSchema"]["properties"];
+                let harness = if name == "assign_task" {
+                    &mut properties["assignee"]["properties"]["harness"]
+                } else {
+                    &mut properties["harness"]
+                };
                 let choices = harness["enum"].as_array_mut().unwrap();
                 assert!(!choices.contains(&json!("pi_rpc")));
                 choices.push(json!("pi_rpc"));
@@ -4948,7 +4986,7 @@ mod tests {
                 ["kind"]["description"];
             assert_eq!(
                 kind,
-                "Use `project_agent` for the coordinator. Use `agent` with `agent_id` for an existing project worker or workspace agent.",
+                "Use `project_agent` for the Project Builder. Use `agent` with `agent_id` for an existing project worker or workspace agent.",
             );
             for (name, guidance) in [
                 (
@@ -4971,7 +5009,7 @@ mod tests {
                 (
                     "add_project_agent",
                     &[
-                        "Default to a project agent for work that changes no files.",
+                        "Default to a project worker for work that changes no files.",
                         "Choose one for edits only when the work calls for changes in those shared sources.",
                         "For a review, tell the agent to leave the shared sources unchanged",
                     ],
@@ -4980,7 +5018,7 @@ mod tests {
                     "open_review",
                     &[
                         "Don't create a workspace just to review.",
-                        "If no project agent is idle, add one first with `add_project_agent`.",
+                        "If no project worker is idle, add one first with `add_project_agent`.",
                         "Use the existing workspace if the reviewer needs to build or run its code or inspect newer or uncommitted changes.",
                     ],
                 ),
@@ -5300,6 +5338,7 @@ mod tests {
                     "reclaim_workspace",
                     "suspend_workspace",
                     "resume_workspace",
+                    "set_workspace_auto_suspend",
                     "compact_agent",
                     "set_agent_model"
                 ][..],
@@ -6038,6 +6077,8 @@ mod tests {
             (server(), "resume_workspace"),
             (router(), "suspend_workspace"),
             (router(), "resume_workspace"),
+            (server(), "set_workspace_auto_suspend"),
+            (router(), "set_workspace_auto_suspend"),
             (router(), "list_workspace_agents"),
         ] {
             let refused = server.handle_message(&format!(

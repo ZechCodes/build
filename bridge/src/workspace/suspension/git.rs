@@ -1,4 +1,5 @@
 mod pins;
+pub(crate) use pins::remove_inherited;
 mod remote_tracking;
 
 use super::DiskId;
@@ -26,6 +27,8 @@ pub(super) struct Checkout {
     refs: RefSnapshot,
     #[serde(default)]
     pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) compact_pins: Option<String>,
     pub(super) branch: String,
     head: String,
     kind: Kind,
@@ -185,6 +188,7 @@ pub(super) fn checkout(
         objects,
         refs,
         pinned: true,
+        compact_pins: matches!(kind, Kind::Private).then(|| uuid::Uuid::new_v4().to_string()),
         branch,
         head: head.to_string(),
         kind,
@@ -443,7 +447,9 @@ fn private_saves(
     let current_ref = format!("refs/heads/{branch}");
     for reference in local.references().map_err(display)? {
         let reference = reference.map_err(display)?;
-        if remote_tracking::is_remote_tracking(reference.name_bytes()) {
+        if remote_tracking::is_remote_tracking(reference.name_bytes())
+            || pins::inherited(&reference)
+        {
             continue;
         }
         let Some(name) = reference.name() else {
@@ -489,11 +495,10 @@ fn check_symbolic_local_ref(
     name: &str,
     blockers: &mut Vec<String>,
 ) {
-    if reference
-        .symbolic_target_bytes()
-        .is_some_and(remote_tracking::is_remote_tracking)
-    {
-        blockers.push(format!("{name} points at a remote-tracking ref. Preserve its commit on a regular local ref before suspending."));
+    if reference.symbolic_target_bytes().is_some_and(|target| {
+        remote_tracking::is_remote_tracking(target) || target.starts_with(b"refs/build/suspension/")
+    }) {
+        blockers.push(format!("{name} points at a remote-tracking ref or Build suspension ref. Preserve its commit on a regular local ref before suspending."));
     }
 }
 
@@ -503,6 +508,9 @@ fn named_refs(repo: &Repository) -> Result<RefSnapshot> {
     let mut refs = BTreeMap::new();
     for reference in repo.references().map_err(display)? {
         let reference = reference.map_err(display)?;
+        if pins::inherited(&reference) {
+            continue;
+        }
         let target = match reference.symbolic_target_bytes() {
             Some(target) => target.to_vec(),
             None => reference
@@ -527,6 +535,9 @@ impl SourceRefs {
         let mut commits = std::collections::BTreeSet::new();
         for reference in repo.references().map_err(display)? {
             let reference = reference.map_err(display)?;
+            if pins::inherited(&reference) {
+                continue;
+            }
             objects.extend(reference.target());
             if let Ok(commit) = reference.peel_to_commit() {
                 commits.insert(commit.id());
@@ -924,6 +935,7 @@ impl Checkout {
                 guard.suspension_remove(&entry, budget).map_err(display)?;
             }
         }
+        pins::remove_inherited(&checkout, &path, budget)?;
         // refs/remotes itself can be a user ref. Leave that ref and its log
         // alone if it occupies the name normally used for the cache.
         if checkout
@@ -1023,6 +1035,7 @@ impl Checkout {
             source: &self.source,
             transaction,
             objects: &self.objects,
+            compact: self.compact_pins.as_deref(),
         }
     }
 

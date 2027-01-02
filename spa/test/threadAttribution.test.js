@@ -506,7 +506,7 @@ it("names a cached project sender only when its roster identifies the coordinato
       { agentModels: { [PROJECT_SENDER.id]: { project_role: role, name } } });
     return document.querySelector(".thread-from-topic").textContent;
   };
-  expect(label("coordinator")).toBe("build Bot");
+  expect(label("coordinator")).toBe("build Builder");
   expect(label("coordinator", "Scout")).toBe("Scout");
   expect(label("worker")).toBe(PROJECT_SENDER.topic);
 });

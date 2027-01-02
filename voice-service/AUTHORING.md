@@ -23,10 +23,11 @@ same port while your service is stopped. Use synthetic input and a disposable
 project while testing. Treat audio from the room and text from tools as untrusted
 input. Keep actions that change things on **Ask** for ordinary use.
 
-The bridge-to-service link stays on the bridge machine. On hosted HTTPS,
-Cloudflare can read the voice traffic between the app and bridge. A verified
-WebRTC connection encrypts that leg end to end. Voice backends you run separately
-can see what you send them regardless of which app transport you select.
+The bridge-to-service link stays on the bridge machine. On hosted HTTPS, audio
+is encrypted in transit, but TLS terminates at Cloudflare's edge, not at your
+Build bridge. A verified WebRTC connection encrypts that leg end to end. Voice
+backends you run separately can see what you send them regardless of which app
+transport you select.
 
 ## Connect a service you already have
 

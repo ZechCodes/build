@@ -229,13 +229,20 @@ def test_docs_publish_current_host_and_harness_status():
     for copy in (
         "The bridge runs on Apple silicon and Intel Macs and on Linux (x86-64 or ARM64).",
         "The optional desktop app runs on Apple silicon Macs and on Linux (x86-64 or ARM64).",
-        "Claude Code",
-        "Codex",
-        "Pi",
-        "OpenCode",
-        "Not currently available",
     ):
         assert copy in html
+    for name, detail in (
+        ("Claude Code", "Mac and Linux"),
+        ("Codex", "Mac and Linux"),
+        ("Pi", "Mac and Linux, stable 1.x from 1.4.0"),
+        ("OpenCode", "Mac and Linux, stable 2.x from 2.6.7"),
+    ):
+        assert (
+            f'<strong>{name}</strong><span class="status status--available">available</span>'
+            f'</div><p>{detail}</p>'
+        ) in html
+    assert "Not currently available" not in html
+    assert "terminal mode" not in html.lower()
     assert escape(releases.install_command(public_base_url)) in html
     assert escape(
         releases.install_command(public_base_url, desktop=True)
@@ -262,8 +269,8 @@ def test_public_pages_describe_who_can_read_each_connection_path(page):
         "WebRTC encrypts traffic end to end between your app and bridge, including through TURN"
     ) in html
     assert (
-        "Hosted HTTPS passes through Cloudflare. "
-        "Cloudflare can read your code, prompts and terminal traffic on this connection. "
+        "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at "
+        "Cloudflare's edge, not at your Build bridge. "
         "To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it."
     ) in html
     assert (

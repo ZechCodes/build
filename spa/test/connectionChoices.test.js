@@ -202,7 +202,7 @@ it("requires another Add by URL disclosure when the same address has been reassi
   App.devices = [hosted];
   await restoreHttpConnections();
   const identity = { deviceId: id, origin, fingerprint: "pin" };
-  expect(captureHttpDisclosure(identity)).toContain("Cloudflare");
+  expect(captureHttpDisclosure(identity)).toContain("Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.");
   App.devices = [{ ...hosted, transport: { ...hosted.transport, assignment_revision: 2 } }];
   await expect(selectHttpConnection(identity)).rejects.toMatchObject({ code: "binding_mismatch" });
   expect(read().selection.kind).toBe("blocked");

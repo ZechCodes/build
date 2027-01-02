@@ -679,13 +679,14 @@ impl CommentReader {
         id: &'a str,
         name: Option<&'a str>,
         workspace: Option<&'a str>,
+        project_role: Option<crate::project_roster::ProjectRole>,
     ) -> &'a str {
-        name.or(workspace).unwrap_or_else(|| {
-            if crate::agent::is_project_agent(id) {
-                "Project agent"
-            } else {
-                id
-            }
+        use crate::project_roster::ProjectRole;
+        name.or(workspace).unwrap_or_else(|| match project_role {
+            Some(ProjectRole::Coordinator) => "Project Builder",
+            Some(ProjectRole::Worker) => "Project worker",
+            None if crate::agent::is_project_agent(id) => "Project agent",
+            None => id,
         })
     }
 }

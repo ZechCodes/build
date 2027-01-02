@@ -12,7 +12,7 @@ export const agentHeaderModuleGroups = [navigationFixtureModules(true), agentHea
 export async function mountAgentHeader(page, basePath, { theme = "light", kind = "project", layout = "workspace" } = {}) {
   await mountNavigationBreadcrumbs(page, basePath, { theme, kind, inboxHeader: true, layout });
   await standHeaderChat(page, basePath, kind);
-  await page.evaluate(() => window.__layoutModules.attention.publishInboxAttentionCount(2));
+  await page.evaluate(() => window.__layoutModules.attention.publishUnreadConversations(2));
   await page.evaluate(() => document.fonts.ready);
 }
 

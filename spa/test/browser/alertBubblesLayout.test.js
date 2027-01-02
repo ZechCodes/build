@@ -74,7 +74,7 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
     expect(shown["?4"].colour).not.toBe(shown["!1"].colour);
     // The opener says the same in the same colour, wherever it stands.
     const opener = page.locator(".inbox-open-count");
-    expect(await opener.textContent()).toBe("?10");
+    expect(await opener.textContent()).toBe("3");
     expect(await opener.evaluate((bubble) => getComputedStyle(bubble).backgroundColor)).toBe(shown["?4"].colour);
     expect(await fits(page, "#inbox-list")).toBe(true);
     await settled(page);

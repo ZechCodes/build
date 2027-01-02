@@ -28,7 +28,7 @@ const feed = {
 const CATALOG = {
   default_provider: "claude",
   providers: [
-    { id: "claude", label: "Claude Code", models: [{ id: "opus", label: "Opus" }], efforts: ["low", "high"] },
+    { id: "claude_adk", label: "Claude Code", models: [{ id: "opus", label: "Opus" }], efforts: ["low", "high"] },
   ],
 };
 
@@ -99,7 +99,7 @@ describe("the picker", () => {
   it("offers one New agent near the top in system menus and skips empty headings", () => {
     open({ options: assigneeOptions([...workspaceAgents(feed, PROJECT_KEY), { workspaceId: "empty", name: "Alpha", agents: [] }]) });
     expect([...assignee().options].map(one => one.label)).toEqual([
-      "Unassigned", "New agent…", "You", "Project agent", "wire-facade · Agent 1",
+      "Unassigned", "New agent…", "You", "Project Builder", "wire-facade · Agent 1",
     ]);
     expect([...assignee().querySelectorAll("optgroup")].map(group => group.label)).toEqual(["wire-facade"]);
     expect(placement()).toBeNull();
@@ -234,7 +234,7 @@ describe("the picker", () => {
     await choose("new_workspace");
     press("[data-assign-go]");
     await flush();
-    expect(call.mock.calls[0][1].assignee).toEqual({ kind: "new_workspace", provider: "claude" });
+    expect(call.mock.calls[0][1].assignee).toEqual({ kind: "new_workspace", provider: "claude_adk" });
   });
 
   it("keeps the dialog up and says why when the assign is refused", async () => {

@@ -54,6 +54,11 @@ async function installFixture({ records, before, version, changed, reverse, owns
       if (method === "session.hello") return { api_version: version, bridge_epoch: version, push_events: true,
         capabilities: ["bridge.epoch", "sync.device", "sync.projectTasks", "sync.task", "changes.subscriptions", "conversation.reset", ...secretCapabilities,
           ...(version === "3.62.0" ? ["inbox.snooze", "inbox.completeChat"] : [])] };
+      // The cached agent still uses Codex TUI. A deliberate clear starts a
+      // fresh conversation on the native harness offered by the bridge.
+      if (method === "models.list") return { providers: [
+        { id: "codex_app_server", installed: true, models: [], efforts: [] },
+      ] };
       if (method === "sync.snapshot") return { ...opening, scope: params.scope,
         watermark: revision, cursor: revision, consistency: "leased", lease: { id: "lease", expires_at_ms: Date.now() + 60_000 }, records: fresh() };
       if (method === "sync.changes") {
@@ -657,6 +662,8 @@ async function clearConversation(page) {
   await page.locator("[data-confirm-ok]").click();
   await page.locator("[data-clear-start]").click();
   await page.locator("[data-clear-start]").waitFor({ state: "detached" });
+  expect(await page.evaluate(() => window.chatFixture.calls.find(({ method }) => method === "conversation.reset")?.params))
+    .toMatchObject({ provider: "codex_app_server" });
   await expect.poll(() => page.evaluate(() => window.chatFixture.read())).toMatchObject({
     roster: "thread-2", window: "thread-2",
   });

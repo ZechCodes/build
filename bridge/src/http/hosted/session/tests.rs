@@ -411,3 +411,37 @@ async fn hosted_source_budget_keeps_another_tunnel_client_admissible() {
     stop.send_replace(true);
     assert!(matches!(server.await.unwrap().unwrap(), Attempt::Stop));
 }
+
+#[tokio::test]
+async fn hosted_session_reports_unsafe_connector_directory() {
+    let test = TestSession::new();
+    let connectors = test.directory.path().join("connectors");
+    fs::create_dir(&connectors).unwrap();
+    fs::set_permissions(&connectors, fs::Permissions::from_mode(0o755)).unwrap();
+    let session = Session::new(&test.services, Arc::new(assignment()));
+    let private = PrivateRuntime::open(test.runtime()).unwrap();
+    let (_shutdown, stop) = watch::channel(false);
+    let error = session.attempt(&private, stop).await.err().unwrap();
+    assert_eq!(
+        error,
+        "connector install directory must be private and unaliased"
+    );
+}
+
+#[tokio::test]
+async fn hosted_session_reports_bad_override_before_starting_child() {
+    let mut test = TestSession::new();
+    test.services.executable = Some(test.executable.clone());
+    let session = Session::new(&test.services, Arc::new(assignment()));
+    let private = PrivateRuntime::open(test.runtime()).unwrap();
+    let (_shutdown, stop) = watch::channel(false);
+    let error = session.attempt(&private, stop).await.err().unwrap();
+    assert_eq!(error, "connector hash does not match the built-in pin");
+    assert!(!test.runtime().join("started").exists());
+    assert!(!test
+        .directory
+        .path()
+        .join("connectors")
+        .join(env!("CARGO_PKG_VERSION"))
+        .exists());
+}

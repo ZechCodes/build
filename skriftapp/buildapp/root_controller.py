@@ -37,8 +37,11 @@ from buildapp.landing_page import (
     render_shell,
 )
 from buildapp.landing_content import (
+    ARTICLES_PATH,
     DOCS_PATH,
     PRIVACY_PATH,
+    MarkdownPage,
+    published_articles,
     published_guides,
     render_docs_body,
     render_homepage_slots,
@@ -89,6 +92,19 @@ def render_docs_page(public_base_url: str, *, build_channel: BuildChannel) -> st
         title="Docs — Build",
         description="Set up a Build host and check the current coding harness integrations.",
         body=render_docs_body(public_base_url, build_channel=build_channel),
+        scripts="",
+        head=LANDING_HEAD,
+        body_class="cinematic-page public-doc-page",
+    )
+
+
+def render_markdown_page(page: MarkdownPage | None, *, back_href: str, back_label: str) -> str:
+    if page is None:
+        raise NotFoundException()
+    return render_shell(
+        title=f"{escape(page.title)} — Build",
+        description=escape(page.summary),
+        body=page.render(back_href=back_href, back_label=back_label),
         scripts="",
         head=LANDING_HEAD,
         body_class="cinematic-page public-doc-page",
@@ -198,17 +214,14 @@ class RootController(Controller):
 
     @get(DOCS_PATH + "/{slug:str}", sync_to_thread=True)
     def guide(self, slug: FromPath[str]) -> Response:
-        guide = published_guides().get(slug)
-        if guide is None:
-            raise NotFoundException()
-        html = render_shell(
-            title=f"{escape(guide.title)} — Build",
-            description=escape(guide.summary),
-            body=guide.render(),
-            scripts="",
-            head=LANDING_HEAD,
-            body_class="cinematic-page public-doc-page",
+        html = render_markdown_page(
+            published_guides().get(slug), back_href=f"{DOCS_PATH}#how-to", back_label="How-to"
         )
+        return Response(html, media_type=MediaType.HTML)
+
+    @get(ARTICLES_PATH + "/{slug:str}", sync_to_thread=True)
+    def article(self, slug: FromPath[str]) -> Response:
+        html = render_markdown_page(published_articles().get(slug), back_href="/", back_label="Build")
         return Response(html, media_type=MediaType.HTML)
 
     @get(PRIVACY_PATH)

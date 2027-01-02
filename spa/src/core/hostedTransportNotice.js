@@ -1,11 +1,12 @@
 import { App } from "../appState.js";
 import { onDevicesChanged } from "../devices.js";
+import { tunnelDisclosure } from "./deviceTransportSelection.js";
 import { desktopHttpValue } from "./httpDesktopEndpoint.js";
 import { readUiRecord, subscribeUiRecords } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 import { writeAccountId } from "./writeOperationRuntime.js";
 
-export const HOSTED_HTTPS_DISCLOSURE = "Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection.";
+export const HOSTED_HTTPS_DISCLOSURE = `Hosted HTTPS passes through Cloudflare. ${tunnelDisclosure}`;
 export const hostedNoticeAddress = (accountId, revision) =>
   uiAddress({ entityId: accountId, view: "account", kind: "hosted-https-notice", sub: String(revision) });
 

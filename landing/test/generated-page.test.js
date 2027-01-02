@@ -93,7 +93,7 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
   assert.match(html, /waitlist-boot.js/);
   assert.match(html, /WebRTC encrypts traffic end to end between your app and bridge, including through TURN/);
   assert.match(html, /For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends/);
-  assert.match(html, /Cloudflare can read your code, prompts and terminal traffic on this connection/);
+  assert.ok(html.includes("Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge."));
 });
 
 it("answers the cost question and explains invite-only alpha limits", () => {

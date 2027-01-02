@@ -51,6 +51,13 @@ impl ValidatedBoundary {
         sync_directory(&destination)
     }
 
+    pub(crate) fn suspension_open_file(&self, path: &Path) -> io::Result<std::fs::File> {
+        let (parent, name) = self.suspension_parent(path)?;
+        let file = open_file(parent.as_raw_fd(), name)?;
+        same_volume(&self.root, &file)?;
+        Ok(file.into())
+    }
+
     pub(crate) fn suspension_set_mode(&self, path: &Path, inode: u64, mode: u32) -> io::Result<()> {
         let (parent, name) = self.suspension_parent(path)?;
         let child = open_child(parent.as_raw_fd(), name)?;

@@ -548,10 +548,10 @@ fn project_bot_name_follows_project_until_explicitly_named() {
     let roster = |app: &mut AppState| {
         app.project_agent_project_agents(owner).unwrap()["agents"][0]["name"].clone()
     };
-    assert_eq!(roster(&mut app), "First Bot");
+    assert_eq!(roster(&mut app), "First Builder");
     assert_eq!(
         app.sender_identity(owner, &pin).name.as_deref(),
-        Some("First Bot")
+        Some("First Builder")
     );
     let rename = |app: &mut AppState, name: &str| {
         ok(
@@ -563,11 +563,11 @@ fn project_bot_name_follows_project_until_explicitly_named() {
     rename(&mut app, "Long project name with a distinguishing suffix");
     assert_eq!(
         roster(&mut app),
-        "Long project name with a distinguishing suffix Bot"
+        "Long project name with a distinguishing suffix Builder"
     );
     assert!(app.runs[owner].agents.by_id(&pin).unwrap().name.is_none());
-    app.set_agent_name(owner, &pin, "Chosen").unwrap();
+    app.set_agent_name(owner, &pin, "Trail Bot").unwrap();
     rename(&mut app, "Third");
-    assert_eq!(roster(&mut app), "Chosen");
-    assert_eq!(app.agent_name(owner, &pin).as_deref(), Some("Chosen"));
+    assert_eq!(roster(&mut app), "Trail Bot");
+    assert_eq!(app.agent_name(owner, &pin).as_deref(), Some("Trail Bot"));
 }

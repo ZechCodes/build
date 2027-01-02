@@ -1,6 +1,7 @@
 //! The workspace reclaim service and `workspace.reclaim` (#135), end to end
 //! over a real project, workspace and tracker.
 
+mod auto_suspend;
 mod digest_budget;
 
 use super::project_agent::{rooted, workspace};
@@ -28,6 +29,7 @@ fn digest_at(hour: i8) -> DigestSchedule {
 pub(super) fn daily() -> ReclaimPolicy {
     ReclaimPolicy {
         digest: digest_at(0),
+        auto_suspend: false,
         ..ReclaimPolicy::default()
     }
 }
@@ -304,7 +306,7 @@ fn locked_workspaces_are_listed_daily_in_their_own_group() {
         assert_eq!(notices.len(), (day + 1) as usize, "{notices:?}");
         let latest = notices.last().unwrap();
         let (open, held) = latest
-            .split_once("Locked by the user, so kept on purpose.")
+            .split_once("Locked by the user against removal.")
             .unwrap_or_else(|| panic!("no locked group in {latest}"));
         assert!(
             open.contains(&unlocked) && !open.contains(&locked),
@@ -490,7 +492,7 @@ fn unlocking_during_measurement_lists_the_workspace_as_unlocked() {
 fn at_nine() -> ReclaimPolicy {
     ReclaimPolicy {
         digest: digest_at(9),
-        ..ReclaimPolicy::default()
+        ..daily()
     }
 }
 

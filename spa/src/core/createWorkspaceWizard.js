@@ -291,7 +291,7 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
     if(options.deviceId !== askedCatalogDevice){
       askedCatalogDevice=options.deviceId;
       void deviceCatalog(options.deviceId).catch(()=>{});
-      if(state.projectOnly && !state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
+      if(!state.operationId && !snapshot.agentOptions?.[options.deviceId]?.settings){
         void loadProjectAgentSetting(options.deviceId,deviceCall(options.deviceId),modal.body).catch(()=>{});
       }
     }
@@ -378,9 +378,9 @@ function mountCreateWorkspaceWizard(options,initialSnapshot,recoveryAttempt=null
       paint();focusPage();return;
     }
     if(!validSubmission())return;
-    state.projectAgent=selectedProjectAgent();
     submitting=true;state.busy=true;state.error='';paint();
     try {
+      state.projectAgent=selectedProjectAgent();
       await draft.write(draftOf(state));
       if(!targetSupportsDurableCreation(snapshot,state.target)) await submitLegacy();
       else await submitDurable();

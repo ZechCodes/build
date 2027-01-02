@@ -131,7 +131,7 @@ someone promotes it with `place_task`. Plan your own multi-step work as
 sub-tasks of the task you hold, assigned to yourself. File nothing for a step
 you finish this turn. When you are not sure whether something is an ask, it is
 a sub-task or later. A
-parentless task filed by an agent other than the project's coordinator goes to
+parentless task filed by an agent other than the Project Builder goes to
 Later: when the user asks you directly in your thread and no task holds it
 yet, file it with `later: false`. Assign yourself any task you pick up that
 nobody handed you, too: assigning records the workspace and conversation you

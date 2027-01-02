@@ -10,9 +10,9 @@
 > Join the waitlist at [getbuild.ing](https://getbuild.ing).
 > What works today: the bridge on macOS
 > and Linux (Intel and ARM), the web client and the desktop app, several paired
-> machines at once, Claude Code, Codex CLI and Pi agents, and git worktree or
-> Rift copy-on-write isolation. What does not yet: a native Windows bridge,
-> OpenCode, and self-updates for a bridge you built yourself. For WebRTC,
+> machines at once, Claude Code and Codex CLI, Pi and OpenCode on Linux and macOS, and git worktree or
+> Rift copy-on-write isolation. What does not yet: a native Windows bridge
+> and self-updates for a bridge you built yourself. For WebRTC,
 > the app shows a device as blocked when both the direct and TURN paths fail.
 
 **Your agents. Your machine. Your call.**
@@ -86,9 +86,16 @@ To build either one from source, see
 
 ## Supported agents
 
-**Claude Code**, **Codex CLI** and **Pi**, chosen for each agent you start,
-with each provider's model and reasoning-effort options; the CLI must already
-be installed and signed in on the machine running `build-bridge`.
+Choose **Claude Code** or **Codex CLI** for each agent. On **Linux and macOS** you can
+also choose **Pi** (stable 1.x from 1.4.0, RPC mode) or **OpenCode** (stable
+2.x from 2.6.7, server mode). Install the CLI on the machine running the
+bridge and sign in there if your provider requires it.
+
+The bridge looks for Pi and OpenCode each time it starts. After an
+install or upgrade, restart the bridge to refresh the selection. If an
+installation needs attention, the model picker explains what to check.
+See [Pi and OpenCode setup](docs/using.md#pi-and-opencode-on-linux-and-macos) for install
+locations, Node requirements and individual opt-outs.
 
 ## How it works
 
@@ -101,7 +108,7 @@ The app connects to your bridge over WebRTC or verified HTTPS.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge. During the invite-only alpha, each account can use up to three Build tunnels. This limit applies to the alpha only and may change. Pairing a new device does not create a tunnel.
 
 The diagram shows WebRTC signaling and data paths.
 
@@ -158,7 +165,7 @@ machine and surfaces) is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 - [Using Build](docs/using.md): devices, device project folders, projects and
   workspaces, work isolation (git worktrees or Rift).
-- [Voice agent](docs/voice-agent.md): experimental and off by default. Setup,
+- [Voice agent](docs/how-to/voice-agent.md): experimental and off by default. Setup,
   recovery and turning it off.
 - [Contributing](CONTRIBUTING.md): getting started, building locally, testing,
   and the working rules.

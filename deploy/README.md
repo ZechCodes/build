@@ -533,8 +533,10 @@ see. The `version` job checks whether the tagged commit is reachable from
 `origin/main`. A commit on `main` publishes as the latest stable release.
 A commit outside that history publishes as a pre-release, with the latest
 flag disabled and release notes that identify it as coming from `dev`.
-Default installs and self-updates follow the latest stable release. The
-hosted tunnel connector fetches the signed manifest by the bridge's own tag.
+Default installs and self-updates follow the latest stable release. Keep the
+`cloudflared` checksums in the signed manifest for older bridges that fetch it
+by tag. Current bridges verify the connector against the same pins compiled
+into the bridge, including on unpublished builds.
 
 Re-running publication uploads assets with `--clobber`. Once the release is
 public, a rerun skips the publication edit and preserves its flags and notes.

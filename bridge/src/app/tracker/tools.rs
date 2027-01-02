@@ -1234,5 +1234,8 @@ pub(super) fn provider_for_harness(assignee: &Value) -> Value {
     if let Some(harness) = object.remove("harness") {
         object.entry("provider").or_insert(harness);
     }
+    if let Some(Value::String(name)) = object.get_mut("provider") {
+        *name = crate::models::AgentProvider::creation_id(name).to_owned();
+    }
     assignee
 }

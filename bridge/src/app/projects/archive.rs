@@ -127,7 +127,7 @@ impl AppState {
             .filter(|agent| self.agent_session_held(&TabKey::agent(&root, &agent.id)))
             .map(|agent| {
                 let role = if agent.project_role == Some(ProjectRole::Coordinator) {
-                    "coordinator"
+                    "Project Builder"
                 } else {
                     "worker"
                 };

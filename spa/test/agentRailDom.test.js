@@ -6686,6 +6686,29 @@ describe("sending to an agent that is already there", () => {
     await vi.waitFor(() => expect(copiesOf("look at the login flow")).toBe(1));
   });
 
+  // #2247: a bridge that names no operation on the message can push it back
+  // before the receipt says which sequence it was written at.
+  it("draws one copy and keeps repainting when the echo arrives before its receipt", async () => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    await press("look at the login flow");
+    await waitForCall("thread.post");
+    await pushRailThreadItems("run-3", "ag-1", [
+      { type: "message", data: { sequence: 7, role: "user", body: "look at the login flow" } },
+    ]);
+    await waitForRailPaint(() => expect(timeline().querySelector('[data-sequence="7"]')).toBeTruthy());
+
+    release();
+    await called(refreshFeed);
+    await pushRailThreadItems("run-3", "ag-1", [
+      { type: "message", data: { sequence: 8, role: "agent", body: "on it" } },
+    ]);
+
+    await waitForRailPaint(() => expect(timeline().textContent).toContain("on it"));
+    expect(copiesOf("look at the login flow")).toBe(1);
+  });
+
   it("leaves a delivered message where it landed when only the wake is refused", async () => {
     payload = branchRow({ agents: [agent({ state: "exited" })] });
     await mount();

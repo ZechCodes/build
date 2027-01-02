@@ -639,6 +639,14 @@ describe("provisional items in the thread record", () => {
     expect(acknowledged[1].data.delivery_status).toBe("sent");
   });
 
+  it("leaves the message alone when it arrived before its receipt without naming the operation", () => {
+    const held = mergeThreadItems([item(1, "a"), sent("op-1", "ship it"), sent("op-2", "and this")], [item(6, "ship it")]);
+
+    const acknowledged = acknowledgeProvisionalItem(held, "op-1", 6);
+
+    expect(acknowledged.map(threadItemKey)).toEqual(["1", "6", "provisional:op-2"]);
+  });
+
   // The stand-in is ordered last while it has no sequence. A reply that arrives
   // before the receipt does takes a HIGHER sequence than the message it is a
   // reply to, so stamping alone would leave the reader's own words drawn under

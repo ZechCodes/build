@@ -328,6 +328,10 @@ export function withoutProvisionalItem(items = [], operationId, { keepRetired = 
  *  itself where it holds no such stand-in, so a caller can tell nothing
  *  happened.
  *
+ *  A message that came back before its receipt, from a bridge that names no
+ *  operation on it, is only recognised here: the stand-in leaves, because two
+ *  rows at one sequence cannot both be drawn (#2247).
+ *
  *  Re-seated rather than left in place, because until the receipt lands the
  *  stand-in is ordered LAST: an agent's reply arriving in between takes a
  *  higher sequence than the message it is a reply to, and leaving the stand-in
@@ -336,12 +340,12 @@ export function acknowledgeProvisionalItem(items = [], operationId, sequence, de
   const key = provisionalItemKey(operationId);
   const entry = items.find((item) => threadItemKey(item) === key && !item.data.retired_post_thread_id);
   if (!entry) return items;
+  const acknowledged = { ...entry, data: { ...entry.data, sequence, delivery_status: deliveryStatus } };
+  if (items.some((item) => isWireItem(item) && standsInFor(acknowledged, item))) {
+    return items.filter((item) => item !== entry);
+  }
   return items
-    .map((item) =>
-      item === entry
-        ? { ...item, data: { ...item.data, sequence, delivery_status: deliveryStatus } }
-        : item,
-    )
+    .map((item) => (item === entry ? acknowledged : item))
     .sort((one, other) => orderingSequence(one) - orderingSequence(other));
 }
 

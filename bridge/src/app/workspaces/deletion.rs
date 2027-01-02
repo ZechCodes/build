@@ -947,6 +947,7 @@ impl AppState {
         for id in removed_workspaces {
             self.workspaces.forget(&id);
         }
+        self.notify_icons_changed();
         self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
         Ok(cleanup)
     }

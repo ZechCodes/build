@@ -12,25 +12,13 @@
 
 import { cachedProjectPin } from "./projectRosterFeed.js";
 import { agentDisplayName, normalizedAgentName, projectAgentName, workspaceAgentLabel } from "./agentName.js";
-import { entityIdOf } from "./entityId.js";
+import { freshestRosters } from "./inboxRoster.js";
 import { workspaceChoices, workspaceDisplayName } from "./workspaceModel.js";
 import { assigneeKey } from "./trackerModel.js";
 
 /** The conversation owner a workspace's agents stand on — the same derivation
  *  the rail's own grouping makes (core/inbox.js `workspaceEntries`). */
 const ownerOf = (workspace) => workspace.entity_id || workspace.run_id || workspace.id;
-
-/** The board row holding one workspace's conversation, which is where its agent
- *  digests are. Keyed by the pair, because both machines mint a `proj-1` and a
- *  bare owner id says nothing about which one. */
-function conversationsByOwner(items) {
-  const rows = new Map();
-  for (const item of items || []) {
-    const entityId = entityIdOf(item);
-    if (entityId) rows.set(JSON.stringify([item.projectKey, entityId]), item);
-  }
-  return rows;
-}
 
 /**
  * Every workspace of one project, with the agents standing in it.
@@ -40,12 +28,12 @@ function conversationsByOwner(items) {
  * two machines both mint.
  */
 export function workspaceAgents(feed, projectKey) {
-  const rows = conversationsByOwner(feed?.items || []);
+  const rosterOf = freshestRosters([...(feed?.runs || []), ...(feed?.items || [])]);
   return (feed?.workspaces || [])
     .filter((workspace) => workspace.projectKey === projectKey)
     .map((workspace) => {
       const name = workspaceDisplayName(workspace);
-      const row = rows.get(JSON.stringify([projectKey, ownerOf(workspace)]));
+      const row = rosterOf(projectKey, ownerOf(workspace));
       return {
         workspaceId: workspace.workspace_id || workspace.id,
         name,

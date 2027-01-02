@@ -74,6 +74,7 @@ import { projectLibraryChangedOn } from "./projectPages/events.js";
 import { rememberWebhookSupport } from "./webhookCache.js";
 import { rememberAlertSupport } from "./alertCache.js";
 import { alertsChangedOn } from "./alertEvents.js";
+import { iconsChangedOn } from "./iconEvents.js";
 import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 import { rememberNeedsYouRule } from "./needsYouRule.js";
 import { rememberBranchDelete } from "./branchDeleteSupport.js";
@@ -131,10 +132,11 @@ const NO_CAPABILITIES = Object.freeze({
   branches: Object.freeze({ finishDelete: false }),
   push: Object.freeze({ registerKey: false, revokeKey: false }),
   inbox: Object.freeze({ pin: false, messageFacts: false }),
-  agents: Object.freeze({ createdBy: false, projectWorkers: false, projectWorkerSurfaces: false }),
+  agents: Object.freeze({ createdBy: false, projectWorkers: false, projectWorkerSurfaces: false, rename: false }),
   projects: Object.freeze({ updateSource: false, syncBase: false, syncBasePath: false }),
   environments: Object.freeze({ list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false, setAutoSuspend: false, suspends: false }),
+  icons: Object.freeze({ v1: false }),
   webhooks: Object.freeze({ v1: false }),
   alerts: Object.freeze({ v1: false, snooze: false }),
   rift: Object.freeze({ install: false }),
@@ -1120,6 +1122,10 @@ const DEVICE_EVENTS = new Map([
   ["bridge.update_status", (payload, deviceId) => {
     void rememberBridgeUpdateStatus(deviceId, updateStatusPayload(payload));
   }],
+  ["icons.changed", (_payload, deviceId) => {
+    const state = bridgeFor(deviceId);
+    if (state?.current() && state.adapter?.capabilities.icons?.v1) iconsChangedOn(deviceId);
+  }],
   ["models.changed", (_payload, deviceId) => modelsChangedOn(deviceId)],
   ["harnesses.changed", ({ revision }, deviceId) => harnessesChangedOn(deviceId, revision)],
   ["compaction.changed", (payload, deviceId) => refreshCompactionOn(deviceId, payload)],
@@ -1374,6 +1380,7 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   const methods = Array.isArray(greeting.capabilities) ? greeting.capabilities : [];
   void rememberDeviceMethodSupport(deviceId, methods.filter((method) =>
     (method !== "connections.setup" || adapter.capabilities.connections?.setup)
+    && (method !== "agent.rename" || adapter.capabilities.agents?.rename)
     && (method !== "inbox.pin" || adapter.capabilities.inbox?.pin)));
   onGreeting(greeting);
   armChangeEvents(greeting, deviceId);

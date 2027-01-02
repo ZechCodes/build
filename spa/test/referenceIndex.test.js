@@ -114,6 +114,31 @@ describe("the index every surface asks", () => {
     expect(referenceResolver({ place: here }).task(42)?.taskId).toBe("task-42");
   });
 
+  it("publishes changes to project workers and the coordinator without another task read", () => {
+    const replace = (pin, worker) => holdReferenceSources({ feed: {
+      ...feed, projects: [{ ...build, projectRoster: {
+        entity_id: "run-project", pinned_agent_id: "project-pin", agents: [
+          { id: "project-pin", project_role: "coordinator", name: pin },
+          { id: "project-worker", project_role: "worker", name: worker },
+        ],
+      } }],
+    } });
+    replace("Old", "Worker");
+    const version = referenceIndexVersion();
+    replace("Old", "Scout");
+    expect(referenceIndexVersion()).toBe(version + 1);
+    expect(referenceResolver({ place: here }).agent("project-worker").name).toBe("Scout");
+    replace(null, "Scout");
+    expect(referenceIndexVersion()).toBe(version + 2);
+    expect(referenceResolver({ place: here }).agent("project-pin").name).toBe("Build Builder");
+  });
+
+  it("resolves a workspace mention against the current roster before a saved name", () => {
+    holdReferenceSources({ feed });
+    const identities = { "agent-7": { available: true, workspace_id: "ws-1", name: "Old" } };
+    expect(referenceResolver({ place: here, identities }).agent("agent-7").name).toBe("tasks-spa · Ada");
+  });
+
   it("moves its version, and tells its listeners, only when an answer could change", () => {
     holdReferenceSources({ feed, tasks });
     const heard = vi.fn();

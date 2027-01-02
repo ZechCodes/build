@@ -31,7 +31,10 @@ export function paintLaterList(list, entries, { later, href }) {
     wire(row) {
       row.onclick = (event) => {
         const button = event.target.closest("[data-later-queue]");
-        if (button && !button.disabled) void later.queue(button.dataset.laterQueue);
+        if (!button || button.disabled) return;
+        // The dashboard can defer its pending-state paint while it reads unread counts.
+        button.disabled = true;
+        void later.queue(button.dataset.laterQueue);
       };
     },
   });

@@ -1267,17 +1267,7 @@ impl AppState {
             return Err(why);
         }
         if let Some(name) = &name {
-            let taken = self.entity_agents(&entity_id)?.iter().any(|agent| {
-                agent
-                    .name
-                    .as_deref()
-                    .is_some_and(|theirs| crate::agent::same_agent_name(theirs, name))
-            });
-            if taken {
-                return Err(format!(
-                    "Another agent on this conversation is already called \"{name}\". Pick a different name."
-                ));
-            }
+            self.check_agent_name(self.entity_agents(&entity_id)?, None, name)?;
         }
         let owner = self.agent_owner(&entity_id);
         let mut active = self.take_run(&entity_id)?;
@@ -1296,11 +1286,6 @@ impl AppState {
             ),
         };
         if let Some(agent) = active.agents.iter_mut().find(|agent| agent.id == added.id) {
-            if let Some(name) = &name {
-                agent.name = Some(name.clone());
-                // Given a name, so never asked for one.
-                agent.name_asked = true;
-            }
             // A creation the UI made is the user's own and starts at their
             // pick, or at messages. One an agent made starts muted unless it
             // asks for more: an agent spawning three must not put three rows
@@ -1314,6 +1299,13 @@ impl AppState {
                 .get("created_by")
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            if let Some(name) = name {
+                if agent.created_by.is_some() {
+                    agent.set_automatic_name(Some(name));
+                } else {
+                    agent.set_user_name(name);
+                }
+            }
             agent.project_role = project_role;
         }
         let added = active
@@ -1503,6 +1495,7 @@ impl AppState {
             self.changes.note_tasks(&project_id, &task_ids);
         }
         persisted?;
+        self.notify_icons_changed();
         // Nothing prunes cursors by agent, so one left behind here would
         // outlive the daemon it was written in.
         self.board.attention_mut().remove_agent_cursor(

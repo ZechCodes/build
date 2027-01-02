@@ -581,7 +581,10 @@ impl ReadService {
             .context
             .load_full()
             .expect("read context initialized before admission");
-        if context.deleting_project && (method.starts_with("tasks.") || method.starts_with("sync."))
+        if context.deleting_project
+            && (method.starts_with("tasks.")
+                || method.starts_with("sync.")
+                || method.starts_with("icon."))
         {
             return Err(ApiError::unavailable(
                 super::rpc::PROJECT_DELETION_IN_PROGRESS,
@@ -617,8 +620,20 @@ impl ReadService {
         if method.starts_with("sync.") {
             return Self::query_sync(context, read, method, params);
         }
-        if method == "alerts.list" {
-            let answer = super::alerts::read_list(read, &context.tasks, params)?;
+        // These use one committed snapshot. Icon revisions are immutable,
+        // and installation in the browser is fenced by owner and revision.
+        let unowned = match method {
+            "alerts.list" => Some(super::alerts::read_list(read, &context.tasks, params)?),
+            "icon.list" => Some(super::icons::list(read)?),
+            "icon.read" => Some(super::icons::image_at(
+                read,
+                params["project_id"].as_str().unwrap_or_default(),
+                params["agent_id"].as_str(),
+                params["revision"].as_str().unwrap_or_default(),
+            )?),
+            _ => None,
+        };
+        if let Some(answer) = unowned {
             return Ok((answer, ReadFence::Unowned));
         }
         let fence = context

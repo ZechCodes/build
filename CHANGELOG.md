@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [0.2.18] - 2027-01-02
 
-Wire 3.93.0.
+Wire 3.95.0.
 
 ### Before you update
 
@@ -74,12 +74,18 @@ Wire 3.93.0.
   if it finds an older installation first. The agent picker hides terminal
   versions of Claude Code, Codex and Pi. Existing agents keep their
   original setup (#979, #984, #985, #993).
+- Task-filing guidance tells agents to enable notifications only when you explicitly ask for them.
 
 ### Added
 
 - Choose **Suspend** in **Workspace settings** to see how much space
   you could free before confirming. You can suspend and resume a workspace
   manually even with automatic suspension off (#2196).
+- Choose a project icon in General or an agent icon in Edit agent. Upload
+  an image or pick an emoji. Agents can also follow their current harness
+  or the project’s icon (#950).
+- Rename an agent from its Inbox row or conversation menu, even after it
+  finishes. The agent keeps your choice until you clear the name (#949).
 - Pin agents and tasks above the Inbox groups on every client. Pins stay
   in the order you chose, even while snoozed or after completion (#948).
 
@@ -92,6 +98,17 @@ Wire 3.93.0.
   keeps the recording in the browser and tries the whole recording on the
   same device. Server, Command and older bridges still transcribe after
   recording stops (#689).
+
+### Changed
+
+- Select the task number in a chat header to open the task in its project.
+- The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
+
+### Fixed
+
+- Pi agents no longer fail to start or resume when another process inherits the session lock during launch.
+- The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
+- In Backlog, the Queue button disables immediately when you move a task out of Later, even while the list refreshes.
 
 ## [0.2.17] - 2026-12-26
 

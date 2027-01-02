@@ -236,7 +236,8 @@ function reviewTarget(tables, here, number, revision, directoryId, path = "") {
  * standing at `place` (`{ deviceId, projectId }`, or nothing).
  *
  * `identities` is what a surface knows about agents beyond the feed — a task
- * carries every actor on it, departed ones included — and is asked first.
+ * carries every actor on it, departed ones included. Current rosters name
+ * agents that are still present.
  */
 export function resolverFor(tables, { place = null, identities = {} } = {}) {
   const here = place?.deviceId && place?.projectId
@@ -253,7 +254,7 @@ export function resolverFor(tables, { place = null, identities = {} } = {}) {
       if (known[id]?.available === false) return heldOrUnknown(null);
       const projectTarget = projectAgentTarget(tables, id, here, known);
       if (projectTarget !== undefined || String(id || "").startsWith(PROJECT_AGENT_PREFIX)) return heldOrUnknown(projectTarget);
-      const standing = identified(tables, id, known[id]) || tables.agents.get(id);
+      const standing = tables.agents.get(id) || identified(tables, id, known[id]);
       if (!standing) return heldOrUnknown(null);
       const { workspace, name } = standing;
       return { deviceId: workspace.deviceId, projectId: workspace.projectId, workspaceId: workspace.workspaceId, agentId: id, name };

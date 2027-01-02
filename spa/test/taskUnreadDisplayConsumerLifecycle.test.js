@@ -137,12 +137,12 @@ async function countReportedDraws() {
   return drawn;
 }
 
-async function mountActualPane() {
+async function mountActualPane(taskRoute) {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(document.querySelector("#consumer-pane"), { ...scope,
     projectKey: project.projectKey, projectName: project.name,
     callRpc: () => new Promise(() => {}), catalog: () => ({ providers: [] }),
-    feed: () => ({ items: [], workspaces: [] }) });
+    feed: () => ({ items: [], workspaces: [] }), taskRoute });
   await vi.waitFor(() => expect(document.querySelector("#consumer-pane .task-unread")?.textContent).toBe("3"), WAIT);
 }
 
@@ -183,12 +183,17 @@ function failActualTemplateAfterHtml(matches, beforeFailure = () => {}) {
 describe("D5 first actual consumer lifecycle boundaries", () => {
   it("preserves the prior visible Pane selection without creating persistence from a later failed actual DOM paint", async () => {
     await seedActualInputs(); const writes = delayActualDisplayMerges(), drawn = await countReportedDraws();
-    await mountActualPane();
+    let commentId;
+    await mountActualPane((task) => ({ name: "trackerTask", ...scope, taskId: task.id, commentId }));
     await vi.waitFor(() => expect(writes.captured).toBeGreaterThan(0), WAIT);
     await sourceReadbacks(); const before = { drawn: drawn.count, saves: writes.captured };
+    const link = document.querySelector("#consumer-pane .task-dashboard-link");
+    const href = link.getAttribute("href");
+    commentId = "tc-new";
     const failed = failActualTemplateAfterHtml((html) => html.includes(`data-task="${taskId}"`));
     try { expect(() => pane.feedMoved()).toThrow(failed.failure); } finally { failed.restore(); }
     expect(failed.reached).toBe(1);
+    expect(link.getAttribute("href")).toBe(href);
     await sourceReadbacks();
     expect(drawn.count).toBe(before.drawn);
     expect(writes.captured).toBe(before.saves);

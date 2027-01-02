@@ -12,10 +12,13 @@ import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 import { voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 import { createSoleVoice } from "./voiceAgent/soleVoice.js";
 
+const iconOperations = [["icon_list", "icon.list"], ["icon_read", "icon.read"], ["icon_set", "icon.set"]];
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
 // Older bridges predate these operations.
 const legacyOptionalOperations = [
+  ...iconOperations.map(([id]) => id),
+  "agent_rename",
   "conversation_set_inbox_pin", "tasks_set_inbox_pin",
   "workspace_resume", "workspace_suspend", "workspace_set_auto_suspend",
   "connections_setup",
@@ -277,6 +280,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
   };
 
+  const iconRoutes = iconOperations.every(([id, method]) => opening.transport.operation_ids.includes(id) && routes.has(method));
   const taskSecretRoute = opening.transport.operation_ids.includes(taskSecretDetailOperation);
   const managementRoutes = managementOperations.every(id => opening.transport.operation_ids.includes(id))
     && routes.has("secrets.inventory") && routes.has("secrets.edit");
@@ -341,7 +345,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return adapter.call(method, params, options);
     },
     installAdapter(selection, options) {
-      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes }) : null;
+      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes, iconRoutes }) : null;
       gateRelease(); return adapter;
     },
     adapter: () => adapter,

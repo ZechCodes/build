@@ -9,6 +9,7 @@ import { DEVICES_ADDRESS } from "../core/localCache.js";
 import { deviceKey } from "../core/deviceKey.js";
 import { environmentsAddress } from "../core/environmentCache.js";
 import { environmentSupportAddress } from "../core/environmentSupport.js";
+import { mountIconPicker } from "../core/iconPicker.js";
 import { forgetInboxFold } from "../core/inboxFolds.js";
 import { notifyError } from "../core/notify.js";
 import { hideProject } from "../core/projectHide.js";
@@ -119,6 +120,10 @@ function sectionMounts(page) {
     mounted ??= mount(project);
     mounted.repaint();
   };
+  const general = project => {
+    const picker = mountIconPicker(target("icon"), { deviceId: route.deviceId, project });
+    return { repaint: () => picker.repaint(projectOf(state)), dispose: picker.dispose };
+  };
   const defaults = project => mountProjectAgentDefaults(host, { context, project, environments: () => state.environments, current });
   const inventory = () => mountProjectSettingsInventory(target("inventory"), {
     context, projectId, overlay, onEdit, retain: retainSettingsPage(target("inventory"), scrollRoot),
@@ -139,7 +144,7 @@ function sectionMounts(page) {
     mounted.repaint();
   };
   const workspaces = () => { mounted ??= mountProjectWorkspaces(target("workspaces"), { route, context }); };
-  const sections = { "agent-defaults": whileKnown(defaults), secrets: whileKnown(inventory), webhooks, workspaces };
+  const sections = { general: whileKnown(general), "agent-defaults": whileKnown(defaults), secrets: whileKnown(inventory), webhooks, workspaces };
   return { paint: (section, project) => sections[section]?.(project), dispose };
 }
 

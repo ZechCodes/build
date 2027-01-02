@@ -20,6 +20,7 @@
       "agent_interrupt",
       "agent_list",
       "agent_remove",
+      "agent_rename",
       "agent_start",
       "alerts_answer",
       "alerts_clear",
@@ -100,6 +101,9 @@
       "github_repos",
       "harnesses_list",
       "harnesses_refresh",
+      "icon_list",
+      "icon_read",
+      "icon_set",
       "models_list",
       "ping",
       "project_activity",
@@ -346,6 +350,27 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "AgentRemoveParams",
         "result": "AgentRoster"
+      }
+    },
+    {
+      "method": "agent.rename",
+      "operationId": "agent_rename",
+      "verb": "PUT",
+      "path": "/v1/entities/{entity_id}/agents/{agent_id}/name",
+      "pathParams": [
+        "entity_id",
+        "agent_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "AgentRenameParams",
+        "result": "AgentRenamed"
       }
     },
     {
@@ -1861,6 +1886,60 @@
         "source": "bridge/src/api/v1/harnesses.rs",
         "params": "NoParams",
         "result": "RefreshReceipt"
+      }
+    },
+    {
+      "method": "icon.list",
+      "operationId": "icon_list",
+      "verb": "GET",
+      "path": "/v1/icons",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/icons.rs",
+        "params": "NoParams",
+        "result": "IconList"
+      }
+    },
+    {
+      "method": "icon.read",
+      "operationId": "icon_read",
+      "verb": "POST",
+      "path": "/v1/icon-queries",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 8192,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/icons.rs",
+        "params": "IconReadParams",
+        "result": "IconImage"
+      }
+    },
+    {
+      "method": "icon.set",
+      "operationId": "icon_set",
+      "verb": "PUT",
+      "path": "/v1/icons",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 196608,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/icons.rs",
+        "params": "IconSetParams",
+        "result": "SavedIcon"
       }
     },
     {

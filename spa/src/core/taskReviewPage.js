@@ -1,4 +1,7 @@
 import { isFinished } from "./trackerModel.js";
+import { agentModelsFromFeed } from "./agentModelBadge.js";
+import { agentDisplayName, projectAgentName } from "./agentName.js";
+import { projectName } from "./trackerAssignee.js";
 import "../styles/taskReview.css";
 import { mountReviewDecision } from "./taskReviewDecision.js";
 import { REVIEW_TASK_FRAME, mountReviewLayout } from "./taskReviewLayout.js";
@@ -44,6 +47,23 @@ function standaloneHosts(options, node) {
     gitHost: node("git-actions"), verdictHost: node("verdict-host"),
     feedbackHost: options.feedbackHost || node("feedback-host"),
   };
+}
+
+// Review controls use short names and inline comments use full identities.
+// Project both from one roster per paint, leaving the saved task intact.
+function reviewTask(task, { feed, projectKey }) {
+  if (!feed || !projectKey) return task;
+  const view = typeof feed === "function" ? feed() : feed;
+  const agents = agentModelsFromFeed(view, projectKey);
+  const project = projectName(view, projectKey);
+  const identities = { ...task.identities };
+  for (const [id, identity] of Object.entries(identities)) {
+    const agent = agents[id];
+    if (!agent || identity.available === false) continue;
+    const name = agent.project_role === "coordinator" ? projectAgentName(project, agent) : agentDisplayName(agent);
+    identities[id] = { ...identity, name };
+  }
+  return { ...task, identities };
 }
 
 /** Saved review content is drawn from cache; the URL owns the reading place. */
@@ -94,7 +114,7 @@ export function mountTaskReviewPage(host, options) {
   const directory = () => reviewDirectory(snapshot(), selection.directoryId);
   const workspaces = () => options.workspaces?.() || [];
   const currentTask = () => options.task?.() || {};
-  const taskIdentities = () => currentTask().identities;
+  let namedTask = {};
   const taskNumber = () => currentTask().number;
   const baseline = () => reviewComparisonBaseline(review(), rows, snapshot());
   const identity = () => ({ ...scope, snapshot: snapshot(), directory: directory() });
@@ -157,9 +177,9 @@ export function mountTaskReviewPage(host, options) {
 
   function paintHead(saved) {
     paintLegacyNotice();
-    if (tabs) tabs.update({ review: review(), task: currentTask(), support, dir: directory(), saved, scope,
+    if (tabs) tabs.update({ review: review(), task: namedTask, support, dir: directory(), saved, scope,
       workspaces: workspaces(), selection, commits, rows, baseline: baseline() });
-    else setHtml(node("head"), reviewHeadHtml(review(), saved, support, { task: currentTask(), scope, showTitle: !options.taskHeaderOutside, sinceCount: reviewSinceCount(record, reviewBaseline(review(), rows), directory()) }));
+    else setHtml(node("head"), reviewHeadHtml(review(), saved, support, { task: namedTask, scope, showTitle: !options.taskHeaderOutside, sinceCount: reviewSinceCount(record, reviewBaseline(review(), rows), directory()) }));
     const select = host.querySelector('[data-review-snapshot]');
     if (select) select.onchange = () => {
       const target = review().snapshots.find((row) => row.id === select.value);
@@ -169,7 +189,7 @@ export function mountTaskReviewPage(host, options) {
     if (refresh) refresh.onclick = () => { void repository.refresh(); void pane?.refresh(); void commitsReader?.refresh(); };
     const assign = host.querySelector('[data-review-reviewer]');
     if (assign) assign.onclick = () => {
-      picker = openTaskReviewer({ ...options, task: currentTask(), snapshot: saved, onAssigned: options.onTaskChanged });
+      picker = openTaskReviewer({ ...options, task: namedTask, snapshot: saved, onAssigned: options.onTaskChanged });
       void options.refreshCatalog?.().then((catalog) => picker?.setCatalog(catalog));
     };
     const retry = host.querySelector('[data-review-retry-delivery]');
@@ -234,7 +254,7 @@ export function mountTaskReviewPage(host, options) {
   const feedbackAvailable = (saved) => isPr() && support.comments && saved;
   function paintFeedback(saved) {
     const allowOpinion = support.pullRequests;
-    const key = feedbackAvailable(saved) ? JSON.stringify([saved.id, allowOpinion, isPr(), support, currentTask().assignee, reviewAuthorLabel(review(), currentTask(), support)]) : "";
+    const key = feedbackAvailable(saved) ? JSON.stringify([saved.id, allowOpinion, isPr(), support, currentTask().assignee, reviewAuthorLabel(review(), namedTask, support)]) : "";
     if (key === feedbackKey) return feedback?.update();
     feedbackKey = key;
     feedback?.dispose();
@@ -243,7 +263,7 @@ export function mountTaskReviewPage(host, options) {
     target.innerHTML = "";
     if (key) feedback = mountTaskReviewFeedback(target, {
       get confirmationSignal() { return confirmations.signal; },
-      ...scope, ...feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost, feed: options.feed, projectKey: options.projectKey,
+      ...scope, ...feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: namedTask, authorLabel: reviewAuthorLabel(review(), namedTask, support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost, feed: options.feed, projectKey: options.projectKey,
       keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal() && !options.readOnly?.(), onTerminal: options.onTaskChanged,
       onSent: async () => { await repository.refresh(); await options.onTaskChanged?.(); },
       latestSnapshotId: () => review()?.snapshots.at(-1)?.id,
@@ -333,7 +353,7 @@ export function mountTaskReviewPage(host, options) {
       return;
     }
     const params = { ...identity(), workspaceId: review().workspace_id, keepReadingPlace: options.keepReadingPlace, callRpc,
-      path: selection.path || "", anchor: selection.anchor, comparison: comparison(), comments: rows, identities: taskIdentities(), onListing, reviewSupport: support, reviewAssignee: currentTask().assignee,
+      path: selection.path || "", anchor: selection.anchor, comparison: comparison(), comments: rows, identities: namedTask.identities, onListing, reviewSupport: support, reviewAssignee: currentTask().assignee,
       onOpenFile: openFiles,
       ...commentCallbacks(), priorRevision: baseline()?.number,
       onBeforePaint: () => feedback?.captureComposerFocus(),
@@ -370,7 +390,7 @@ export function mountTaskReviewPage(host, options) {
       panePlace = JSON.stringify([selection.path, selection.anchor]);
       return;
     }
-    pane?.updateComments?.(rows);
+    pane?.updateComments?.(rows, namedTask.identities);
     paintPanePlace(view);
   }
 
@@ -421,6 +441,7 @@ export function mountTaskReviewPage(host, options) {
   }
 
   function paintContent() {
+    namedTask = reviewTask(currentTask(), options);
     host.hidden = !support.get && !review();
     selection = resolveFileReference(selection);
     selection = normalizeSelection(selection);
@@ -436,7 +457,7 @@ export function mountTaskReviewPage(host, options) {
     paintGitActions(saved);
     node("more").hidden = !review();
     paintFeedback(saved);
-    decision?.update({ review: review(), record, snapshot: saved, task: currentTask(), support, terminal: isTerminal() });
+    decision?.update({ review: review(), record, snapshot: saved, task: namedTask, support, terminal: isTerminal() });
     paintDirectories(saved, dir);
     resolveCommitReference();
     paintRail();

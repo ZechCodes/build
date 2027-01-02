@@ -69,6 +69,8 @@ describe("SQL reads share eight sender credits per opening", () => {
   it.each([
     ["thread.revision", { revision: 1 }],
     ["secrets.inventory", { secrets: [] }],
+    ["icon.list", { icons: [] }],
+    ["icon.read", { png_base64: "bytes" }],
   ])("queues %s behind eight SQL reads until a credit is released", async (method, result) => {
     const { wire, ask } = setup();
     for (let n = 0; n < 8; n += 1) ask("tasks.get");

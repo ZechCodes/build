@@ -180,17 +180,24 @@ async fn a_delivery_is_timed_under_its_own_method_and_never_the_frames() {
     let (state, handler) = state_and_handler_timed_by(Arc::clone(&clock), &repo, dir.path());
     insert_run_without_agent(&state, &repo, dir.path().join("side"), "run-timed");
 
-    // The spawn's session locator runs with the app mutex released, so a
-    // factory that takes its time is time the delivery spends and the frame
-    // that queued it does not.
-    state.lock().unwrap().session_locator_factory = Arc::new(move |_, _| {
-        std::thread::sleep(SLOW_FRAME + Duration::from_millis(50));
-        None
-    });
-
-    let started = call(&handler, "agent.start", json!({ "id": "run-timed" }));
+    // A loaded machine may log a slow start in its own right. Its timing
+    // must already be final while the delivery is still inside the spawn.
+    let spawning = spawns_parked_at(&state);
+    let started = answered_with_the_spawn_parked(
+        &handler,
+        &spawning,
+        "agent.start",
+        json!({ "id": "run-timed" }),
+    )
+    .await;
     assert_eq!(started["ok"], true, "{started:?}");
+    spawning.wait_for_arrival();
+    let start = clock.stats()["methods"]["agent.start"].clone();
+    assert_eq!(start["served"], 1, "{start:?}");
 
+    // Cross the actual logging threshold with only the delivery in flight.
+    std::thread::sleep(SLOW_FRAME);
+    spawning.release();
     let line = wait_for(Duration::from_secs(20), || {
         lines
             .lock()
@@ -210,12 +217,10 @@ async fn a_delivery_is_timed_under_its_own_method_and_never_the_frames() {
         slow_frame_millis(&line, "total=") >= SLOW_FRAME.as_secs_f64() * 1000.0,
         "the spawn's seconds are the delivery's own: {line}"
     );
-    let lines = lines.lock().unwrap();
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line.starts_with("slow frame agent.start ")),
-        "the start answered before the harness it asked for was up: {lines:?}"
+    assert_eq!(
+        clock.stats()["methods"]["agent.start"],
+        start,
+        "delivery changed the completed start frame"
     );
 }
 

@@ -20,7 +20,17 @@ const IDENTITY_FILE: &str = "identity.json";
 
 pub(super) struct Session {
     record: Identity,
-    preparing: Option<File>,
+    preparing: Option<Lease>,
+}
+
+// A concurrent fork can inherit the descriptor until exec. Release the lock
+// at the handoff, even if that process has yet to close its copy.
+pub(super) struct Lease(File);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -76,7 +86,7 @@ impl Session {
         };
         let identity_file = directory.join(IDENTITY_FILE);
         if fresh {
-            record.initialize(&identity_file, &lease)?;
+            record.initialize(&identity_file, &lease.0)?;
         } else {
             record.check_record(&identity_file)?;
         }
@@ -168,10 +178,10 @@ impl Identity {
     }
 }
 
-pub(super) fn lock(directory: &Path) -> Result<File, Error> {
+pub(super) fn lock(directory: &Path) -> Result<Lease, Error> {
     let lease = require_directory(directory, false, 0o077)?;
     match lease.try_lock() {
-        Ok(()) => Ok(lease),
+        Ok(()) => Ok(Lease(lease)),
         Err(TryLockError::WouldBlock) => Err(Error::SessionBusy),
         Err(TryLockError::Error(_)) => Err(Error::SessionIdentity),
     }

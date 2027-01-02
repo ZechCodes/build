@@ -158,17 +158,15 @@ it("lands a switched conversation after its roster cursor and older history arri
     await page.evaluate(() => window.__openWorkspace("b"));
     await page.waitForFunction(() => document.querySelector(".thread-body")?.textContent.includes("Workspace b message 20"));
     await settled(page);
-    // #1211: with no cursor yet the switch lands at the end, unruled — and it
-    // stays there once the cursor arrives below the window (20–30), because
-    // no line can be drawn until history reaches it.
-    const bottomGap = () => page.locator("#rail-body").evaluate((body) => body.scrollHeight - body.clientHeight - body.scrollTop);
+    // Leave the cached start in view until the real boundary is known.
+    const top = () => page.locator("#rail-body").evaluate((body) => body.scrollTop);
     expect(await page.locator(".thread-unread-line").count()).toBe(0);
-    expect(await bottomGap()).toBeLessThanOrEqual(1);
+    expect(await top()).toBe(0);
     await page.evaluate(() => window.__writeLandingRow("b", { read_through_sequence: 11, topic: "Cursor known" }));
     await page.waitForFunction(() => document.querySelector(".rail-who")?.textContent.includes("Cursor known"));
     await settled(page);
     expect(await page.locator(".thread-unread-line").count()).toBe(0);
-    expect(await bottomGap()).toBeLessThanOrEqual(1);
+    expect(await top()).toBe(0);
     await page.evaluate(() => window.__writeLandingThread("b"));
     await page.waitForSelector(".thread-unread-line", { timeout: 5000 });
     await page.waitForFunction(() => document.querySelector(".thread-body")?.textContent.includes("Workspace b message 1"), null, { timeout: 5000 });

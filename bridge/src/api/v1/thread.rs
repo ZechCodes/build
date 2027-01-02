@@ -1,5 +1,5 @@
 //! The thread family: `thread.*` and the roster verbs `agent.add`,
-//! `agent.choose`, `agent.remove`. (`agent.attach` and
+//! `agent.choose`, `agent.remove`, `agent.rename`. (`agent.attach` and
 //! `agent.start` need the session or the shared handle and stay legacy.)
 //!
 //! Same shape as `git.rs`: typed params in, the existing implementation
@@ -86,6 +86,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("agent.choose", agent_choose, AgentChooseParams, AgentChoice),
         v1_method!("agent.list", agent_list, AgentListParams, AgentList),
         v1_method!("agent.remove", agent_remove, AgentRemoveParams, AgentRoster),
+        v1_method!(
+            "agent.rename",
+            agent_rename,
+            AgentRenameParams,
+            AgentRenamed
+        ),
         v1_method!(
             "conversation.watch",
             conversation_watch,
@@ -451,6 +457,15 @@ pub struct AgentChooseParams {
     /// The revision this menu was drawn from; a stale one is a `conflict`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_choice_revision: Option<u64>,
+}
+
+/// Renaming addresses the durable agent across conversation resets.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AgentRenameParams {
+    pub entity_id: String,
+    pub agent_id: String,
+    /// A blank name releases the user's choice.
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -943,6 +958,13 @@ pub struct AgentRoster {
     pub agents: Vec<AgentDigest>,
 }
 
+/// The effective name after saving. Null means to show the agent ordinal.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AgentRenamed {
+    pub agent_id: String,
+    pub name: Option<String>,
+}
+
 // -------------------------------------------------------------- refusals ---
 
 /// The current value a stale-revision refusal names, as `details.current`.
@@ -1180,6 +1202,21 @@ fn conversation_settings(
     .map_err(refine)
 }
 
+fn agent_rename(app: &mut AppState, params: AgentRenameParams) -> Result<AgentRenamed, ApiError> {
+    let name = if params.name.trim().is_empty() {
+        None
+    } else {
+        Some(crate::agent::agent_name_from(&params.name).map_err(ApiError::invalid_params)?)
+    };
+    let name = app
+        .rename_agent(&params.entity_id, &params.agent_id, name)
+        .map_err(refine)?;
+    Ok(AgentRenamed {
+        agent_id: params.agent_id,
+        name,
+    })
+}
+
 fn agent_remove(
     app: &mut AppState,
     params: AgentRemoveParams,
@@ -1255,6 +1292,11 @@ mod tests {
     #[test]
     fn the_agent_choose_fixture_round_trips() {
         round_trips("agent.choose");
+    }
+
+    #[test]
+    fn the_agent_rename_fixture_round_trips() {
+        round_trips("agent.rename");
     }
 
     #[test]

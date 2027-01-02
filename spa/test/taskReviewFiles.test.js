@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { painted } from "./waits.js";
+import { webcrypto } from "node:crypto";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -11,6 +12,7 @@ const { wipeUiRecords } = await import("../src/core/localUiStore.js");
 const { cacheFileBody } = await import("../src/core/cacheLifetime.js");
 const { armChangeEvents, dispatchChangeEvent, refetchEverything, resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { mountTaskReviewFiles } = await import("../src/core/taskReviewFiles.js");
+const { adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
 
 const snapshot = { id: "snap-1" };
 const git = { id: "dir-1", source_id: "source-1", is_git: true, status: "git", head: "abc" };
@@ -42,22 +44,100 @@ const mount = (directory, callRpc, options = {}) => {
 };
 
 beforeEach(async () => { await wipeCache(); await wipeUiRecords(); resetChangeEvents(); });
-afterEach(() => { hosts.forEach(({ host, view }) => { view.dispose(); host.remove(); }); hosts = []; resetChangeEvents(); });
+afterEach(() => {
+  hosts.forEach(({ host, view }) => { view.dispose(); host.remove(); });
+  hosts = [];
+  resetChangeEvents();
+  resetDeviceContexts();
+  vi.unstubAllGlobals();
+});
 
 describe("task review Files", () => {
+  it("reads a live review body on the asset lane using the exact file scope and version", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const bytes = new TextEncoder().encode("live body\n".repeat(600));
+    const etag = '"8b5927392ee8679b9da23e5bd60c99a567313edc49f575327349d5655e50a591"';
+    const open = vi.fn(async (_locator, { range }) => {
+      const part = bytes.subarray(range.start, range.end);
+      return { size: bytes.length, etag, length: part.length,
+        stream: new ReadableStream({ start(controller) { controller.enqueue(part); controller.close(); } }) };
+    });
+    const callRpc = vi.fn(async (method, params) => {
+      if (method === "fs.tree") return { path: params.path, entries: [{ name: "live.txt", kind: "file", size: bytes.length }] };
+      expect(params.range).toEqual({ offset: 0, bytes: 4096 });
+      return { ...textFile(params.path, "live body\n"), size: bytes.length,
+        range: { offset: 0, end: 10, total: bytes.length, version: "live-version" } };
+    });
+    adoptDeviceSession({ deviceId: "device", call: callRpc, assets: { open }, close() {} });
+    const { host, view } = mount(live, callRpc);
+    await view.open("live.txt");
+    await vi.waitFor(() => expect(open.mock.calls, host.querySelector(".trf-status").textContent).toHaveLength(1));
+    expect(open.mock.calls[0][0]).toEqual({ kind: "file", workspace_id: "workspace", source_id: "dir-live", path: "live.txt" });
+    expect(open.mock.calls[0][1]).toMatchObject({ range: { start: 0, end: bytes.length }, etag });
+    await vi.waitFor(() => expect(host.querySelector(".trf-preview").textContent).toContain("live body"));
+    const cached = await readCached(address(live, "live.txt", "task-review-live-file"));
+    expect(cached.value.file).not.toHaveProperty("range");
+    expect(callRpc.mock.calls.filter(([method]) => method === "fs.read")).toHaveLength(1);
+  });
+
+  it.each([6_000, 270_000])("renders a %i byte streamed README until source is explicitly revealed", async (size) => {
+    vi.stubGlobal("crypto", webcrypto);
+    const paragraph = "a".repeat(1_000) + "\n\n";
+    const text = "# A rendered heading\n\n" + paragraph.repeat(size / 1_000);
+    const bytes = new TextEncoder().encode(text);
+    const open = vi.fn(async (_locator, { range, etag }) => {
+      const part = bytes.subarray(range.start, range.end);
+      return { size: bytes.length, etag, length: part.length,
+        stream: new ReadableStream({ start(controller) { controller.enqueue(part); controller.close(); } }) };
+    });
+    const callRpc = vi.fn(async (method, params) => {
+      if (method === "fs.tree") return { path: params.path, entries: [{ name: "README.md", kind: "file", size: bytes.length }] };
+      expect(params.range).toEqual({ offset: 0, bytes: 4096 });
+      return { ...textFile(params.path, text.slice(0, 4096)), mime: "text/markdown", size: bytes.length,
+        range: { offset: 0, end: 4096, total: bytes.length, version: "readme-version" } };
+    });
+    adoptDeviceSession({ deviceId: "device", call: callRpc, assets: { open }, close() {} });
+    const { host, view } = mount(live, callRpc, { onComment: vi.fn() });
+    await view.open("README.md");
+    await vi.waitFor(() => expect(host.querySelector(".trf-preview h1")?.textContent).toBe("A rendered heading"));
+    expect(open.mock.calls[0][1].range).toEqual({ start: 0, end: bytes.length });
+    await view.reveal({ path: "README.md", side: "new", line: 1 });
+    await vi.waitFor(() => expect(host.querySelector('tr.task-review-anchor[data-new-line="1"]')).toBeTruthy());
+    expect(host.querySelector(".trf-preview h1")).toBeNull();
+  });
+
+  it("surfaces a stale asset version without retrying the live body through fs.read", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const open = vi.fn().mockRejectedValue(Object.assign(new Error("The file changed"), { code: "asset_changed" }));
+    const callRpc = vi.fn(async (method, params) => method === "fs.tree"
+      ? { path: params.path, entries: [{ name: "live.txt", kind: "file" }] }
+      : { ...textFile(params.path, "old bytes"), size: 9000,
+        range: { offset: 0, end: 9, total: 9000, version: "old-version" } });
+    adoptDeviceSession({ deviceId: "device", call: callRpc, assets: { open }, close() {} });
+    const { host, view } = mount(live, callRpc);
+    await view.open("live.txt");
+    await vi.waitFor(() => expect(host.querySelector(".trf-status").textContent).toBe("The file changed"));
+    expect(open).toHaveBeenCalledOnce();
+    expect(callRpc.mock.calls.filter(([method]) => method === "fs.read")).toHaveLength(1);
+    expect(await readCached(address(live, "live.txt", "task-review-live-file"))).toBeUndefined();
+  });
+
   it("lists the saved full head and opens unchanged blobs without filesystem RPC", async () => {
+    const open = vi.fn();
     const callRpc = vi.fn(async (method, params) => {
       expect(method).toBe("tasks.review.diff");
       expect(params).toMatchObject({ task_id: "task", snapshot_id: "snap-1", directory_id: "dir-1" });
       if (params.mode === "tree") return { path: params.path, entries: [{ name: "unchanged.txt", kind: "file", size: 9 }] };
       return textFile(params.path, "unchanged");
     });
+    adoptDeviceSession({ deviceId: "device", call: callRpc, assets: { open }, close() {} });
     const { host, view } = mount(git, callRpc);
     await vi.waitFor(() => expect(host.querySelector('.frow[data-path="unchanged.txt"]')).toBeTruthy());
     await view.open("unchanged.txt");
     await vi.waitFor(() => expect(host.querySelector(".trf-preview")?.textContent).toContain("unchanged"));
     await vi.waitFor(async () => expect(await readCached(address(git, ""))).toMatchObject({ value: { entries: [{ name: "unchanged.txt" }] } }));
     await vi.waitFor(async () => expect(await readCached(address(git, "unchanged.txt", "task-review-file"))).toMatchObject({ value: { file: { path: "unchanged.txt" } } }));
+    expect(open).not.toHaveBeenCalled();
   });
 
   describe("a picture (#461)", () => {
@@ -205,6 +285,8 @@ describe("task review Files", () => {
     const line = host.querySelector('tr[data-new-line="2"]');
     expect(line.classList.contains("task-review-anchor")).toBe(true);
     expect(line.nextElementSibling.textContent).toContain("Keep this line.");
+    view.updateComments([{ ...comments[0], author: { kind: "agent", agent_id: "agent-1" } }], { "agent-1": { name: "Scout" } });
+    expect(line.nextElementSibling.textContent).toContain("Scout");
     expect(host.querySelector("[data-review-comment-line], [data-review-file-comment]")).toBeNull();
     expect(await view.reveal(anchor)).toBe(true);
   });

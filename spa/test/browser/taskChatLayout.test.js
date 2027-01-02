@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { comment as wireComment, event as wireEvent, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
-const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js" };
+const modules = { events: "src/core/changeEvents.js", chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js" };
 const DEVICE = "chat-device", PROJECT = "chat-project", TASK = "chat-task", PROJECT_KEY = `${DEVICE}|${PROJECT}`;
 const AGENT = { kind: "agent", agent_id: "chat-agent" };
 const STYLES = `
@@ -59,23 +59,34 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); }, 60_000);
 afterAll(async () => { await session?.close(); });
 
-async function openChat(page, basePath, { header = "single", width = 0, record, reducedMotion = "reduce" }) {
+async function openChat(page, basePath, { header = "single", width = 0, record, earlier, reducedMotion = "reduce" }) {
   await page.emulateMedia({ reducedMotion });
   await mountLayout(page, markup(width), { basePath, styles: STYLES });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ ids, header, record, feed }) => {
+  await page.evaluate(async ({ ids, header, record, feed, earlier }) => {
     // Mirror the shell's visible detail pane when mounting the chat on its own.
     document.body.dataset.layout = header === "compact" ? "two" : "workspace";
     document.body.dataset.panelFace = "detail";
-    const { chat, tracker } = window.__layoutModules;
+    const { chat, tracker, events } = window.__layoutModules;
+    if (earlier) await events.greetBridge(async () => ({
+      api_version: "3.24.0", capabilities: ["tasks.timelinePaged"], push_events: false,
+    }), { deviceId: ids.DEVICE });
+    const released = new Promise(resolve => { window.releaseEarlier = resolve; });
+    window.olderReads = [];
     await tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, record);
     window.__writeTask = (next) => tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, next);
     window.__chat = chat.mountTaskChat(document.querySelector("#task-chat"), {
       deviceId: ids.DEVICE, projectId: ids.PROJECT, projectKey: ids.PROJECT_KEY, taskId: ids.TASK,
-      callRpc: (method) => (method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({})),
+      callRpc: async (method, params) => {
+        if (method !== "tasks.get") return {};
+        if (!earlier || !params.before) return new Promise(() => {});
+        window.olderReads.push(params.before);
+        await released;
+        return { task: record.task, timeline: earlier, has_more: false };
+      },
       feed: () => feed, header, backLabel: "Inbox",
     });
-  }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header, record, feed });
+  }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header, record, feed, earlier });
   await page.locator(".task-chat-message").first().waitFor();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
@@ -92,7 +103,7 @@ function boxes() {
   return {
     host: box("#task-chat"), header: box(".task-chat-header"), back: box("[data-task-chat-back]"),
     crumb: box("[data-task-chat-crumb]"), title: box("[data-task-chat-title]"), identity: box("[data-task-chat-identity]"),
-    open: box("[data-task-chat-open]"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
+    open: box("a.task-chat-crumb-number"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
     card: box(".task-chat-message > .task-comment-card"),
     avatar: box(".task-chat-message .task-comment-author > :is(.task-avatar, .chat-avatar)"),
     name: box(".task-chat-message .task-actor-name"),
@@ -134,12 +145,21 @@ it("stands the single-panel header, transcript and reply box in one column on a 
     const seen = await page.evaluate(boxes);
     await captureLayout(page, "task-chat-single-390.png");
 
-    // Back, then the breadcrumb, with Open in project at the far right.
+    // The number stays in the breadcrumb with a full-height target.
     expect(seen.back.left).toBeGreaterThanOrEqual(seen.host.left);
     expect(seen.crumb.left).toBeGreaterThan(seen.back.right);
     expect(await page.locator("[data-task-chat-crumb]").innerText()).toMatch(/^Build\s*\/\s*#1639$/);
-    expect(seen.open.right).toBeCloseTo(seen.host.right - 14, 0);
+    expect(seen.open.right).toBeLessThanOrEqual(seen.crumb.right);
+    expect(seen.open.height).toBeGreaterThanOrEqual(seen.back.height);
     expect(Math.abs((seen.open.top + seen.open.bottom) / 2 - (seen.back.top + seen.back.bottom) / 2)).toBeLessThanOrEqual(1);
+    const number = page.getByRole("link", { name: "Open #1639 in project" });
+    const decoration = () => number.evaluate((link) => getComputedStyle(link).textDecorationLine);
+    expect(await decoration()).toBe("none");
+    await number.hover();
+    expect(await decoration()).toBe("underline");
+    await page.locator("a.chat-head-project").focus();
+    await page.keyboard.press("Tab");
+    expect(await number.evaluate((link) => link === document.activeElement && getComputedStyle(link).outlineStyle === "solid")).toBe(true);
     // The title is its own block beneath that row, then who it is with.
     expect(seen.title.top).toBeGreaterThanOrEqual(seen.back.bottom);
     expect(seen.identity.top).toBeGreaterThanOrEqual(seen.title.bottom);
@@ -163,14 +183,14 @@ it("stands the single-panel header, transcript and reply box in one column on a 
   }, { width: 390, height: 844 });
 }, 60_000);
 
-it("keeps the title and the icons on one row in two columns, with no way back and no breadcrumb", async () => {
+it("keeps the title and the icons on one row in two columns, with only the number from the breadcrumb", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { header: "compact", width: 560, record: { task: task(), timeline: timeline() } });
     const seen = await page.evaluate(boxes);
     await captureLayout(page, "task-chat-compact-1280.png");
 
     expect(seen.back).toBeNull();
-    expect(seen.crumb).toBeNull();
+    expect(await page.locator("[data-task-chat-crumb]").innerText()).toBe("#1639");
     expect(seen.host.width).toBe(560);
     expect(seen.title.left).toBeCloseTo(seen.host.left + 20, 0);
     expect(seen.open.right).toBeCloseTo(seen.host.right - 20, 0);
@@ -378,3 +398,100 @@ for (const width of [560, 320]) for (const theme of ["light", "dark"]) {
     }, { width, height: 840, hasTouch: width === 320 });
   }, 40_000);
 }
+
+const taskScreens = [{ width: 1280, height: 800 }, { width: 390, height: 844, hasTouch: true }];
+const writeChat = (page, rows, fields = {}) => page.evaluate((next) => window.__writeTask(next),
+  { task: task({ watched: true, ...fields }), timeline: rows });
+
+it.each(taskScreens)("holds the beginning of a long task reply and offers a keyboard jump from history at $width", async (viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(4000);
+    const rows = timeline();
+    await openChat(page, basePath, { record: { task: task({ watched: true }), timeline: rows } });
+    const scroller = page.locator("[data-task-chat-scroll]");
+    const distance = () => scroller.evaluate((pane) => pane.scrollHeight - pane.clientHeight - pane.scrollTop);
+    expect(await distance()).toBeLessThanOrEqual(1);
+    rows.push(said(49, { author: AGENT, body: "Short answer." }));
+    await writeChat(page, rows);
+    await page.getByText("Short answer.", { exact: true }).waitFor();
+    expect(await distance()).toBeLessThanOrEqual(1);
+    const read = { read_through: id("tc", 49) };
+    await writeChat(page, rows, read);
+    rows.push(said(50, { author: AGENT, body: "The first paragraph.\n\n" + "The rest of the report.\n\n".repeat(80) }));
+    await writeChat(page, rows, { ...read, unread_count: 1 });
+    await page.getByText("The first paragraph.", { exact: true }).waitFor();
+    const divider = page.locator("[data-task-chat-unread]");
+    const offset = () => divider.evaluate((line) => {
+      const layer = document.querySelector(".floating-panels:not([hidden]) .floating-panels-layer");
+      const edge = layer?.getBoundingClientRect().bottom ?? document.querySelector("[data-task-chat-scroll]").getBoundingClientRect().top;
+      return Math.round(line.getBoundingClientRect().top - edge);
+    });
+    expect(await divider.count()).toBe(1);
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
+    expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("The first paragraph.");
+    const withRelations = { ...read, unread_count: 2, subtasks: { required: 1 } };
+    rows.push(said(51, { author: AGENT, body: "And a follow-up." }));
+    await writeChat(page, rows, withRelations);
+    await page.getByText("And a follow-up.", { exact: true }).waitFor();
+    await page.locator("[data-floating-panels-bar]").waitFor();
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
+    await scroller.evaluate((pane) => { pane.scrollTop = 0; });
+    const jump = page.locator("button[data-unread='2']");
+    await jump.waitFor();
+    expect(await scroller.evaluate((pane) => pane.scrollTop)).toBe(0);
+    expect((await jump.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await jump.press("Enter");
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
+    expect(await jump.isVisible()).toBe(false);
+    await page.locator("[data-task-composer] textarea").fill("My reply from history.");
+    await page.locator("[data-task-chat-send]").click();
+    await page.getByText("My reply from history.", { exact: true }).waitFor();
+    await expect.poll(distance).toBeLessThanOrEqual(1);
+  }, viewport);
+}, 30_000);
+
+it.each(taskScreens)("keeps a partial task chat off the tail until its first unread comment is cached at $width", async (viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const rows = timeline(90);
+    const fields = { watched: true, read_through: id("tc", 48), unread_count: 33 };
+    await openChat(page, basePath, {
+      record: { task: task(fields), timeline: rows.slice(-30), has_more: true, next_cursor: "earlier" },
+    });
+    const first = await page.evaluate(boxes);
+    expect(first.scrollTop).toBe(0);
+    expect(first.unread).toBeNull();
+    await writeChat(page, rows, fields);
+    await page.locator("[data-task-chat-unread]").waitFor({ timeout: 4000 });
+    await expect.poll(async () => {
+      const seen = await page.evaluate(boxes);
+      return Math.abs(seen.unread.top - seen.scroll.top - 12);
+    }).toBeLessThanOrEqual(1);
+    expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("Note 52.");
+  }, viewport);
+}, 30_000);
+
+it.each(taskScreens)("shows the conversation around a folded unread task run at $width", async (viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const actions = Array.from({ length: 29 }, (_, index) =>
+      did(49 + index, { kind: "moved", payload: { from: "ready", to: "in_progress" } }));
+    const rows = [...actions, said(78, { author: AGENT, body: "Ready to review." })];
+    await openChat(page, basePath, {
+      record: { task: task({ watched: true, unread_count: 30, body: "" }), timeline: rows, has_more: true, next_cursor: "history" },
+      earlier: timeline(),
+    });
+    const first = await page.evaluate(boxes);
+    await expect.poll(() => page.evaluate(() => window.olderReads)).toEqual(["history"]);
+    await page.evaluate(() => window.releaseEarlier());
+    await page.getByText("Note 48.", { exact: false }).first().waitFor({ timeout: 4000 });
+    await captureLayout(page, `task-folded-unread-${viewport.width}.png`);
+    const { scroll, unread } = await page.evaluate(boxes);
+    const prior = await page.locator(".task-chat-message").nth(-2).boundingBox();
+    const last = await page.locator(".task-chat-message").last().boundingBox();
+    expect(Math.abs(unread.top - first.unread.top)).toBeLessThan(2);
+    expect(prior.y).toBeGreaterThanOrEqual(scroll.top);
+    expect(unread.top).toBeGreaterThanOrEqual(prior.y + prior.height);
+    expect(unread.bottom).toBeLessThan(last.y);
+    expect(last.y + last.height).toBeLessThanOrEqual(scroll.bottom);
+    expect(scroll.bottom - last.y - last.height).toBeLessThan(40);
+  }, viewport);
+}, 30_000);

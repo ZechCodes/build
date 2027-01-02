@@ -355,8 +355,12 @@ it("lists both landed resources when the workspace fails after environment and p
 
 it.each(['project','environment','new-environment'])('keeps the badge in the progress %s target slot',async kind=>{
  const {identityBadgeHtml}=await import('../src/core/environmentIdentity.js');
- open(operation(),{target:{kind,id:'env',environment_id:'env',deviceId:'d1',name:'Target'}});
- expect(document.querySelector('.create-target-summary > .create-kind')?.innerHTML).toBe(identityBadgeHtml({key:'d1/env',name:'Target'},kind==='project'?'project':'environment'));
+ const badge = { key: 'd1/env', name: 'Target' };
+ const expected = kind === 'project'
+   ? identityBadgeHtml({ ...badge, deviceId: 'd1', projectId: 'proj-1' }, 'project')
+   : identityBadgeHtml(badge, 'environment');
+ open(operation(),{target:{kind,id:kind==='project'?'proj-1':'env',environment_id:'env',deviceId:'d1',name:'Target'}});
+ expect(document.querySelector('.create-target-summary > .create-kind')?.innerHTML).toBe(expected);
 });
 
 it.each([true,false])("holds failed actions neutral until cached support resolves (supported: %s)",async supported=>{

@@ -2980,7 +2980,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.93.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.95.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.95.0 adds optional `icons.v1` with `icon.list`, `icon.read`, `icon.set`
+  and `icons.changed` for project and agent icons (#950).
+  3.94.0 adds `agent.rename` for user-chosen agent names (#949). Its HTTPS
+  operation is optional for clients opening sessions on earlier bridges.
   3.93.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for
   older HTTP openings. The workspace row and bridge settings expose their
   respective suspension preferences as optional fields.
@@ -9805,26 +9809,41 @@ for its sub-tasks and `ICON_FLAG_CHECKERED` for what it blocks. The checkered
 flag is our own drawing, `assets/flag-checkered.svg`: three by two squares,
 because Lucide has none and more squares blur at 14px.
 
-Where agents wear their provider's logo (Inbox rows, chat headers, message
-headings, task avatars and notices), the Project Builder, the one
-`core/projectPin.js` picks from the cached roster, wears its project's coloured,
-lettered badge instead. `agentIconHtml` in `core/harnessIcon.js` makes that
-choice, so a surface passes it `isProjectAgent` and `projectBadge` rather than
-choosing itself. The badge is `projectBadgeIdentity` in
-`core/environmentIdentity.js`, which the toolbar and the Inbox's project
-headings use too, so a project has the same letters and colour everywhere. While
-the cache cannot say which agent is the project's, or what the project is
-called, the logo stands. The provider the logo would have shown is in the
-badge's tooltip. A badge is never drawn under 16px, where its letters stop being
-readable: a smaller slot grows to fit it.
+### Project and agent icons
 
-Where agents wear the robot (the Agents menu, search, the update shade,
-settings), the Project Builder wears the robot too. The agent strip shows
-neither: there it wears its project's initial in a squared-off bubble. The
-project icon stands for projects, never for an agent.
+The Project Builder, identified by `core/projectPin.js`, inherits the project
+badge. Other agents default to their current provider. With no custom choice,
+the Agents menu and search keep their robot, the strip keeps its initials
+or patterns, and an unknown provider keeps the neutral mark. The Project
+Builder's badge tooltip identifies its provider. Letter badges stay at least
+16px. Creation controls and the provider picker still use generic icons.
 
-`test/thingIcons.test.js` fails when a surface picks its own icon for one of
-them.
+`agentIconHtml` in `core/harnessIcon.js` resolves each agent's choice, including
+live inheritance after a project edit or provider reset. The project badge in
+`core/environmentIdentity.js` uses the device and project IDs for overrides.
+Only the colour of the default letters is shared by sibling projects through
+their environment key. `test/thingIcons.test.js` checks the shared renderers.
+
+`icons.v1` is optional on both WebRTC and HTTPS. The app reads choices and
+opaque revisions with `icon.list` and requests missing image bytes separately
+by owner and revision with `icon.read`. Both read on the shared SQL lane.
+IndexedDB stores the directory and its matching images together per device.
+The app loads them before the first cached paint and revokes page-local image
+URLs when a revision disappears. A successful `icon.set` invalidates the
+list with `icons.changed`. Neither the list nor the event carries image bytes.
+No task, message or activity changes. A missing capability hides editing.
+The bridge holds one SQLite row per override, including the PNG if present.
+Replacing the choice, clearing it and retiring its owner discard those bytes.
+The browser crops local PNG, JPEG or WebP input (10 MiB, 25 megapixels) to a
+128px square. The bridge accepts a static 128 × 128 PNG of at most 96 KiB and
+stores a new encoding from pixels only. See the [security checks](<planning/v2/Identity Icons Security Checklist.md>)
+and the [emoji data review](fixtures/icons/README.md).
+
+`core/identityIcons.js` reads the device's cached choices and matching
+image revisions before the shell paints. The mirror follows IndexedDB writes
+between tabs. Rendering uses only this local projection. Missing bytes use
+the owner's default. Neither a stale request nor a provider or project
+change can turn a live choice into a copy.
 
 ### Header navigation
 
@@ -10066,6 +10085,20 @@ and rechecks membership/location and current capabilities at dispatch, including
 after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project Builders and rosters
+
+The Inbox action strip and the conversation menu open the same **Edit
+agent** dialog. They read `agent.rename` from the device's cached methods.
+Saving checks the current greeting and sends the roster owner, agent ID
+and normalized name. A reply updates the captured roster only if nothing
+else has written it meanwhile. A push updates the same cache, including
+on other clients. A rename leaves message dates, unread markers and
+the harness session alone.
+
+A user name overrides the previous automatic name on the agent record.
+It survives restart, reset and provider changes. The agent's `set_name`
+cannot replace it. Clearing it with an empty name allows self-naming again
+and restores the previous automatic name when available. Older records
+have no attribution, so saving an existing name also establishes ownership.
 
 A Project Builder is the pinned coordinator and uses its chosen name when
 present. Otherwise the bridge derives the full project name plus ` Builder` at read time
@@ -11359,15 +11392,28 @@ Words written beside a staged secret are never sent without it.
   atomic record-write fences; ordinary file recovery debt does not re-arm them.
   Late background subscription coverage re-arms this validation to close the
   gap between a recovery read and the bridge holding its subscription.
-  A conversation's forward read (`syncThreadWindow` in
-  `spa/src/core/threadSync.js`) only
-  carries items made past the cursor. When its page shows the conversation's
-  counter moved on a value none of its items wears, an item under the cursor
-  changed in place. The record then owes a repair (`repairThrough`, written
-  with the cursor) until the newest `REPAIRED_THREAD_ITEMS` (50) held items
-  have been read again at or past that counter.
-  Only the forward page's snapshot counter advances delivery coverage; a
-  later repair or exact-copy read cannot advance it over unseen creations.
+  Conversation catch-up (`syncThreadWindow` in `spa/src/core/threadSync.js`)
+  asks `thread.page` for the oldest items after the cache's `deliveredSequence`.
+  A cold chat with unread messages starts after the greater of the read and
+  watch cursors, including zero. Without a known boundary it gets the latest
+  page. If another device has read more than a page beyond the local window,
+  sync starts a replacement window at that read boundary and keeps provisional
+  sends, user marks and retention limits. Smaller gaps append to the held rows.
+  A confirmed zero count allows one newest page, replacing the window only
+  across an actual gap. Unknown counts and unfinished walks keep paging forward.
+  Forward requests omit `newest` regardless of activity projection.
+  Each page commits to the cache before the next request. A partial page only
+  advances coverage through the last creation it proves. The final page also
+  covers the snapshot counter. Neither a later edit nor a repair can skip
+  intervening creations. `forwardFrom` records the starting cursor even when
+  edits leave no creation at the next sequence. `catchingUpThrough` records
+  the outstanding snapshot so a disconnect leaves a resumable prefix and
+  Mark all read waits for coverage. A push checks adjacency again at commit.
+  When the counter advances past a value none of the items accounts for,
+  an item under the cursor may have changed in place. The record then owes
+  a repair (`repairThrough`, written with the cursor) until the newest
+  `REPAIRED_THREAD_ITEMS` (50) held items have been read again at or past
+  that counter.
   Empty in-place-only forward pages commit that coverage together with repair
   debt. Capped sparse repairs fetch omitted held representatives through exact
   one-item, unprojected pages (at most 50); failed or mismatched copies leave
@@ -11684,26 +11730,36 @@ them into new code; each is a candidate to bring under the rule.
     read. A surface stood up on a machine's records after that read shows no
     strip until the next one.
 
-Chat openings use a visit state (`spa/src/core/openingPosition.js`) independently
-of the retained transcript DOM. They land on New with 12 pixels of headroom,
-or at the end when nothing is unread; scroll positions are never restored on
-open. While the cached window cannot reach the read cursor (the cursor is
-missing, or older unread history is still on the bridge), no New line is drawn
-and the opening lands at the end (#1211); a line at the window floor would
-claim everything above it was read. The cursor may be a number or a device
-journal decimal string (`agentReadCursor`). Once a page covers the cursor the
-opening moves to the real line, unless the reader has moved. The first transcript paint applies the position
-synchronously. The visit holds the original line or the bottom through later
-transcript paints and observes timeline and viewport resizing for layout
-changes such as image decoding. Reader input releases that opening position
-and hands back to the ordinary reading and stick-to-bottom policies.
-`agentRail.js` loads older cached transcript pages back to the read cursor.
-Its call sites wait for initial layout and
-history before reporting read, bounded by `OPENING_READ_WAIT_MS` (5 seconds);
-settlement, reader takeover (even input without scrolling) or timeout releases
-reports of the rows the viewport has reached. The read calculation
-itself is unchanged. Roster hydration rebinds the transcript subscription when
+Agent and project chats, task chats and task timelines share a visit's
+opening position (`spa/src/core/openingPosition.js`). The first paint places
+Unread below the visible header and activity panel, leaving 12 pixels of
+context in chat. A short last reply gets enough scroll range to land there
+on opening or an explicit jump. When actions fold at the divider or in
+the unread rows, a short opening instead keeps the reply above the composer
+and fills the space above it with earlier history. The rail finishes forward
+paging before it asks for context. Task chat uses the same landing and
+its existing history cursor. Both cap automatic context reads at ten pages.
+A read chat opens at the end.
+A cached window missing its read boundary shows its start without a guessed
+line. Once history reaches the boundary the view lands there unless the
+reader took over. The read cursor can be a number or a device journal decimal
+string. The rail waits for initial layout and history before reporting reads,
+bounded by `OPENING_READ_WAIT_MS` (5 seconds). Read observations exclude rows
+below the composer. Roster hydration rebinds the transcript subscription when
 the transient reader becomes the canonical history, even at the same address.
+
+Task history still pages backwards. While the oldest unread entry is missing,
+the task description stays at the top and the divider waits for coverage.
+A saved task chat position still applies when nothing new was said. A link to
+one message takes precedence over the opening position.
+
+At the end, short arrivals keep the end visible. A taller burst stops at the
+divider. The visit keeps that landing through later pages, activity panel
+changes and delayed media layout. Reader input releases the hold. If the
+divider is below the reading area, `newMessagesPill.js` offers a counted jump
+back to it. On the task page this shares the existing bottom button. Sending
+returns to the end. Scroll compensation waits for touch and fling motion to
+settle.
 
 ### Sync timing diagnostics (#873)
 
@@ -12389,7 +12445,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; live dictation in `composerDictation.js`, `dictationCapture.js`, `liveTranscription.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit opens there unless the watched task already has unread entries. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Activity bar under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a full-width, opaque bar with counted categories. One panel opens below the bar and overlays the transcript. The caller supplies the categories and paints the open panel's rows. When the words no longer fit, the bar shows icons and counts and the panel title offers a category menu. |
 | Agent activity and related tasks | `spa/src/core/agentActivity.js` mounts the bar in `#rail-activity` and pairs the kinds of `agentSurfacesModel.js` with the viewers of `agentSurfaces.js`. `taskChatRelations.js` uses the same bar for related tasks in task chat. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
@@ -12460,7 +12516,9 @@ last `device.metrics` reading from the cache. While either is open and the page
 is visible, `deviceMetricsRefresh.js` asks each connected device again every five
 seconds and writes the answer to the cache; nothing is asked when both are shut.
 `deviceReadings.js` turns a reading into words. A number that was not measured
-is never shown as zero. One line gives the age of the newest reading, and a
+is never shown as zero. The menu groups processor, memory and drive readings
+on one line. When the newest sample is over five minutes old, only the time
+without updates appears. The overview gives the age of the newest reading, and a
 number says its own age only when it is over a minute older than that. Whether
 a bridge serves a method comes from the methods its last greeting named, kept
 per device by `deviceMethodSupport.js`.
@@ -12599,7 +12657,7 @@ The badge still counts attention across the whole Inbox.
 
 `conversationHost.js` opens a task or an agent from cached records.
 Back restores focus to the list and keeps the conversation mounted.
-**Open in project** navigates the page. At send time, `contextShare.js`
+The task number links to the task in its project. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
 
 When the open chat is not of the open project or workspace, the side the reader

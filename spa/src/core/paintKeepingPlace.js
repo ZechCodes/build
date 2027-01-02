@@ -60,6 +60,18 @@ export function readerIsMoving(scroller) {
   return at - state.lastScrollAt < SCROLL_SETTLE_MS && at - state.lastInputAt < FLING_MS;
 }
 
+// Defer a layout change together with its compensating scroll. Applying
+// only the first half during a fling would move the text under the finger.
+export function whenReaderSettles(scroller, apply) {
+  let timer;
+  const attempt = () => {
+    if (readerIsMoving(scroller)) timer = setTimeout(attempt, SCROLL_SETTLE_MS);
+    else apply();
+  };
+  attempt();
+  return () => clearTimeout(timer);
+}
+
 /// Put `scroller` at `top`, unless it is already there. A write that changes
 /// nothing is not free: on iOS it ends a fling in progress.
 export function writeScrollTop(scroller, top) {
@@ -142,7 +154,23 @@ function readingViewport(scroller) {
     const pinned = ["sticky", "fixed"].includes(getComputedStyle(header).position);
     return pinned && box.top <= edge && box.bottom > edge ? box.bottom : edge;
   }, viewport.top);
-  return { top, bottom: viewport.bottom };
+  const panel = scroller.previousElementSibling?.querySelector(".floating-panels-layer");
+  const head = scroller.parentElement?.querySelector(":scope > .rail-head");
+  const edge = Math.max(top, visibleBottom(panel, top), visibleBottom(head, top));
+  return { top: edge, bottom: readingBottom(scroller) };
+}
+
+function visibleBottom(element, fallback) {
+  const box = element?.getBoundingClientRect();
+  return box?.height ? box.bottom : fallback;
+}
+
+// The agent composer, including any alert, floats over the transcript.
+export function readingBottom(scroller) {
+  const bottom = scroller.getBoundingClientRect().bottom;
+  const footer = scroller.parentElement?.querySelector(":scope > .rail-footer");
+  const box = footer?.getBoundingClientRect();
+  return box?.height ? Math.min(bottom, box.top) : bottom;
 }
 
 const intersectsViewport = (element, viewport) => {
@@ -180,40 +208,92 @@ function restoreReadingAnchor(scroller, held) {
   writeScrollTop(scroller, scroller.scrollTop + moved);
 }
 
-/// Where the reader belongs in a conversation that is still being written.
-///
-/// A reader who is at the end is FOLLOWING, and a paint keeps them at the end:
-/// what has just arrived is drawn under what they were reading, and the end is
-/// where they were. A reader who has scrolled up is reading, and nothing moves
-/// them. Neither is moved while the list is moving under their finger or a
-/// fling (`readerIsMoving`): a write then only ends the fling where it stood.
-///
-/// The one time the line is the landing spot is when the panel OPENS: the
-/// reader came for the first thing they have not read, not the last thing
-/// said, and reading a burst starts at its beginning. `unreadSelector` names
-/// the line (core/thread.js rules it). Without one, `fallbackToStart` keeps a
-/// pending unread opening at the start; a settled read tail lands at the end.
-///
-/// `olderItemsPrepended` says this paint grew the timeline at the TOP — a page
-/// of history the reader asked for by scrolling back past the start of the
-/// window. Everything they were reading has moved down by the height of what
-/// arrived, so keeping their scrollTop would keep the pixel and lose the
-/// message, jumping them a page further back on every load.
-function unreadLineTop(scroller, line) {
+// A short reply can follow all the way to the end. For a longer burst
+// the same clamp stops at the first unread line, including when layout
+// catches up after the initial paint.
+// Opening and explicitly jumping to a divider should also work with a
+// single short reply. The divider owns just enough extra scroll range
+// for this landing. A live arrival uses the natural end instead.
+export const chatOpeningTop = (scroller, line) => unreadLineTop(scroller, line, true);
+
+const ACTION_RUN = ":is(.thread-activity-run, .task-chat-actions)";
+const FOLDED_BOUNDARY = `${ACTION_RUN} + *, ${ACTION_RUN} + [data-chat-day] + *, :has(~ ${ACTION_RUN})`;
+
+const historySpace = list => parseFloat(list.style.getPropertyValue("--history-space")) || 0;
+
+export function chatStopsShort(scroller) {
+  if (!scroller?.clientHeight) return false;
+  const line = scroller.querySelector("[data-folded-opening]");
+  if (!line) return scroller.scrollHeight === scroller.clientHeight;
+  return scroller.scrollHeight - historySpace(line.parentElement) <= scroller.clientHeight;
+}
+
+// Measure from the divider to the end of the rows. The phone reserves
+// composer clearance in a separate spacer, the desktop in bottom padding.
+function foldedTailHeight(scroller, line, scale) {
+  const style = getComputedStyle(scroller);
+  const clearance = parseFloat(style.scrollPaddingBottom) || 0;
+  const padding = Math.max(0, parseFloat(style.paddingBottom) - clearance);
+  const height = line.parentElement.getBoundingClientRect().bottom - line.getBoundingClientRect().top;
+  return height / scale + padding;
+}
+
+// A whole unread page can fold into a single run and a reply. In that
+// case extra scroll range would hide the run and stop the older-page fill.
+// Keep the original distance to the composer as history and replies arrive.
+export function createChatOpeningTop() {
+  let folded;
+  let tailHeight;
+  return (scroller, line) => {
+    // Choose once. A run added by a later paint must not change the landing.
+    folded ??= line.matches(FOLDED_BOUNDARY);
+    if (!folded) return chatOpeningTop(scroller, line);
+    line.toggleAttribute("data-folded-opening", true);
+    const { position, insetTop, bottom, scale } = linePosition(scroller, line);
+    const list = line.parentElement;
+    tailHeight ??= foldedTailHeight(scroller, line, scale);
+    const offset = Math.max(insetTop, bottom - tailHeight);
+    // Reserve the missing context *above* the rows. The space shrinks as
+    // history arrives, even if a new reply has already overflowed the pane.
+    const wanted = position - historySpace(list) - offset;
+    list.style.setProperty("--history-space", `${Math.max(0, Math.round(-wanted))}px`);
+    return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
+  };
+}
+
+function linePosition(scroller, line) {
   const viewport = scroller.getBoundingClientRect();
   // The rail can scale while it opens. Convert viewport coordinates back to
   // layout pixels before adding the distance to scrollTop.
   const layoutHeight = scroller.offsetHeight;
   const scale = layoutHeight && viewport.height ? viewport.height / layoutHeight : 1;
   const above = (line.getBoundingClientRect().top - viewport.top) / scale;
-  const clearance = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
-  const wanted = scroller.scrollTop + above - clearance - LINE_HEADROOM_PX;
+  const inset = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+  const reading = readingViewport(scroller);
+  const clearance = Math.max(inset, (reading.top - viewport.top) / scale);
+  const bottom = (reading.bottom - viewport.top) / scale;
+  return { position: scroller.scrollTop + above, insetTop: clearance + LINE_HEADROOM_PX, bottom, scale };
+}
+
+export function unreadLineTop(scroller, line, opening = false) {
+  const { position, insetTop } = linePosition(scroller, line);
+  const wanted = position - insetTop;
+  if (opening) {
+    // An expanded activity panel can reach beyond the first row. The
+    // margin shrinks again as earlier history is added or the panel closes.
+    const margin = parseFloat(line.style.marginTop) || 0;
+    const extra = Math.ceil(Math.max(0, margin - wanted));
+    if (extra !== margin) line.style.marginTop = extra ? `${extra}px` : "";
+    line.style.setProperty("--unread-range", `${Math.max(0, scroller.clientHeight - insetTop)}px`);
+    return Math.max(0, Math.min(wanted - margin, scroller.scrollHeight - scroller.clientHeight));
+  }
   return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
 }
 
 function openingPosition(scroller, unreadSelector, fallbackToStart, scrollEnd, unreadTop = unreadLineTop) {
   const line = unreadSelector && scroller.querySelector(unreadSelector);
   return () => {
+    if (readerIsMoving(scroller)) return false;
     // The old divider can expire or leave the slice. A later divider belongs
     // to another unread burst and must not pull this visit to a new target.
     if (line && !scroller.contains(line)) return false;
@@ -264,11 +344,11 @@ export function followConversation({
 }
 
 function restoreConversationPlace(scroller, held, prepended, end) {
+  if (readerIsMoving(scroller)) return;
   if (prepended) {
     writeScrollTop(scroller, held.scrollTop + (scroller.scrollHeight - held.scrollHeight));
     return;
   }
-  if (readerIsMoving(scroller)) return;
   if (held.atBottom) writeScrollTop(scroller, end(scroller));
   else if (held.anchor) restoreReadingAnchor(scroller, held.anchor);
   else writeScrollTop(scroller, held.scrollTop);

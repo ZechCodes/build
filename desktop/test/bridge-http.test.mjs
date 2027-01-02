@@ -314,7 +314,9 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.55.json", import.meta.url)));
   assert.equal(prior.api_version, "3.55.0");
   assert.ok(!prior.capabilities.includes("inbox.messageFacts"));
-  assert.equal(greeting.api_version, "3.93.0");
+  assert.equal(greeting.api_version, "3.95.0");
+  assert.ok(greeting.capabilities.includes("icons.v1"));
+  const icons = ["icon_list", "icon_read", "icon_set"];
   assert.ok(greeting.capabilities.includes("inbox.pin"));
   const filing = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.64.json", import.meta.url)));
   assert.equal(filing.api_version, "3.64.0");
@@ -349,8 +351,12 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     [current.operations, current.transport.operation_ids.filter((id) => !["tasks_dismiss_ask", "thread_dismiss_failed"].includes(id)), stalled],
     [current.operations, current.transport.operation_ids.filter((id) => id !== "thread_dismiss_failed"), predecessor],
     [current.operations, current.transport.operation_ids, filing],
-    [current.operations, current.transport.operation_ids.filter(id => id !== "workspace_set_auto_suspend"),
-      JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.92.json", import.meta.url)))],
+    [current.operations, current.transport.operation_ids.filter(id => ![...icons, "agent_rename", "workspace_set_auto_suspend"].includes(id)),
+      JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.92.json", import.meta.url)))],
+    [current.operations, current.transport.operation_ids.filter(id => ![...icons, "agent_rename"].includes(id)),
+      JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.93.json", import.meta.url)))],
+    [current.operations, current.transport.operation_ids.filter(id => !icons.includes(id)),
+      JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.94.json", import.meta.url)))],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],

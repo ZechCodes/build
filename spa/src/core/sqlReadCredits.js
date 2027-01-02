@@ -6,6 +6,7 @@ export const SQL_READ_METHODS = Object.freeze([
   "thread.page", "thread.activity", "thread.operation", "thread.revision",
   "thread.user_messages",
   "alerts.list",
+  "icon.list", "icon.read",
   "tasks.list", "tasks.get", "tasks.secretDetail", "tasks.waiting_on.blocks", "tasks.filterChoices",
   "tasks.counts", "tasks.lookup",
   "writes.status", "writes.subscribe",

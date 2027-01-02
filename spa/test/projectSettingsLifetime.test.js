@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, go, initRouter, unmountView } from "../src/app.js";
+import { loadIcons, iconsAddress } from "../src/core/iconStore.js";
 import { openProjectSettings } from "../src/sheets/projectSettings.js";
 import { openNewRepo } from "../src/sheets/newRepo.js";
 import { requestSheetDismiss } from "../src/core/sheetDismiss.js";
@@ -42,7 +43,12 @@ const project = {
 const address = projectSettingsAddress(deviceId, project.project_id);
 const escape = event => { if (event.key === "Escape") requestSheetDismiss(); };
 
-beforeAll(() => {
+beforeAll(async () => {
+  // As at app startup, the device icon directory stays subscribed across sheets.
+  // Count all readers added after startup, including any extra icon subscription.
+  await loadIcons([deviceId]);
+  expect([...readers]).toEqual([{ address: iconsAddress(deviceId) }]);
+  readers.clear();
   history.replaceState(null, "", "#/inbox");
   initRouter();
 });

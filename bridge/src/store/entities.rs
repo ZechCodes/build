@@ -1141,6 +1141,10 @@ impl Store {
                 "DELETE FROM inbox_retained_messages WHERE project_id = ?1",
                 [project_id],
             )?;
+            tx.execute(
+                "DELETE FROM identity_icons WHERE project_id = ?1",
+                [project_id],
+            )?;
             super::sync::clear_device_project(tx, project_id)?;
             Ok(retired)
         })?;

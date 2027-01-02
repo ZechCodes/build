@@ -84,6 +84,7 @@ function temperatureOf(held, now, newest) {
   return {
     percent: null,
     text: celsiusText(temperature.celsius),
+    compact: `${Math.round(temperature.celsius)}°`,
     detail: isNumber(limit) ? `Sensor limit ${celsiusText(limit)}` : "",
     note: processorNote(held, temperature, now, newest),
   };
@@ -96,6 +97,7 @@ function clockOf(held, now, newest) {
   return {
     percent: null,
     text: clockSpeedText(clock.fastest_mhz),
+    compact: clock.fastest_mhz < 1000 ? clockSpeedText(clock.fastest_mhz) : `${Math.round(clock.fastest_mhz / 100) / 10} GHz`,
     detail: `Fastest core · ${average} average`,
     average,
     note: processorNote(held, clock, now, newest),
@@ -164,6 +166,7 @@ export function deviceReadings(held, served, now = Date.now()) {
   const age = newestAge(held, now);
   return {
     message: null,
+    age,
     cpu: cpuOf(held, now, age),
     memory: memoryOf(held, now, age),
     temperature: temperatureOf(held, now, age),
@@ -173,4 +176,14 @@ export function deviceReadings(held, served, now = Date.now()) {
     updated: age === null ? "No reading yet" : ageText(age),
     outdated: served === false ? "Update the bridge to refresh usage" : "",
   };
+}
+
+/** The overview keeps its detail even after the menu stops showing numbers. */
+export function menuReadings(held, served, now = Date.now()) {
+  const readings = deviceReadings(held, served, now);
+  const { age } = readings;
+  if (age == null || age <= 5 * MINUTE) return readings;
+  const [unit, name] = age >= DAY ? [DAY, "day"] : age >= HOUR ? [HOUR, "hour"] : [MINUTE, "minute"];
+  const count = Math.floor(age / unit);
+  return { message: `No updates for ${count} ${name}${count === 1 ? "" : "s"}` };
 }

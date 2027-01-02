@@ -121,7 +121,7 @@ def run_checks(task, repo, limit):
     elif task["tier"] == "web-e2e" and "diagnostics" in job:
         os.environ["COMPOSE_PROJECT_NAME"] = name
         cleanup = ["docker", "compose", "-f", "deploy/compose.real.yml", "--profile", "qa",
-                   "down", "--volumes", "--remove-orphans"]
+                   "down", "--volumes", "--remove-orphans", "--rmi", "local"]
     try:
         if "postgres" in job:
             start_database(job["postgres"], name, limit)

@@ -15,9 +15,11 @@ import yaml
 # Pin the boundary as well as deriving the run list. Adding OR removing a
 # dependency requires deciding where it runs before a status can be issued.
 HOSTED = {"changes", "secrets", "local-tests"}
-LINUX = ("spa", "bridge", "web-e2e", "bridge-http-runtime", "interop", "transport",
-         "web", "landing", "scripts", "skriftapp", "skriftapp-postgres", "shell",
-         "buildctl", "desktop")
+# Start the long tiers first. Leave slots for independent work even when a
+# single host's heavy-build lock serializes all Rust, SPA and Docker commands.
+LINUX = ("spa", "bridge", "web-e2e", "skriftapp", "buildctl", "scripts", "desktop",
+         "landing", "shell", "skriftapp-postgres", "bridge-http-runtime", "transport",
+         "interop", "web")
 MAC = {"bridge-macos", "desktop-macos"}
 
 
@@ -161,8 +163,10 @@ def validate(args, state):
     with ThreadPoolExecutor(max_workers=config.get("parallel", 6)) as pool:
         futures = {}
         for name, job in jobs.items():
-            task = {"sha": args.sha, "tier": name, "job": job, "host": hosts[name],
-                        "timeout": config.get("timeout", 5400), "spa_workers": config.get("spa_workers", 8)}
+            task = {
+                "sha": args.sha, "tier": name, "job": job, "host": hosts[name],
+                "timeout": config.get("timeout", 5400), "spa_workers": config.get("spa_workers", 8),
+            }
             futures[pool.submit(run_tier, worker, task, state, args.resume)] = name
         for future in as_completed(futures):
             name = futures[future]

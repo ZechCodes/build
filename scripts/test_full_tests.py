@@ -13,7 +13,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = Path(".github/workflows/ci.yml")
-LINUX = {"bridge", "bridge-http-runtime", "interop", "transport", "web", "web-e2e", "spa", "landing", "scripts", "skriftapp", "skriftapp-postgres", "shell", "buildctl", "desktop"}
+LINUX = {"bridge", "bridge-http-runtime", "interop", "transport", "web", "web-e2e", "spa",
+         "landing", "scripts", "skriftapp", "skriftapp-postgres", "shell", "buildctl", "desktop"}
 
 
 class Workflow(unittest.TestCase):
@@ -35,6 +36,10 @@ class Workflow(unittest.TestCase):
         self.assertIn(".github/test-changed-tiers.sh", scripts)
         self.assertIn("python3 .github/test-transport-workflow.py", scripts)
 
+    def test_start_independent_work_beside_the_heavy_queue(self):
+        plan = runner.plan(self.workflow, mac=True)
+        first_batch = set(list(plan)[:6])
+        self.assertTrue({"bridge", "spa", "bridge-macos", "skriftapp"} <= first_batch)
 
     def test_all_check_commands_survive_local_setup(self):
         plan = runner.plan(self.workflow, mac=True)

@@ -17,7 +17,7 @@ const setInboxView = vi.fn();
 const mountInboxList = vi.fn();
 const app = { route: { name: "inbox" }, devices: [] };
 const go = vi.fn(() => true);
-vi.mock("../src/app.js", () => ({ App: app, go: (...args) => go(...args) }));
+vi.mock("../src/app.js", () => ({ App: app, go: (...args) => go(...args), requestSpace: vi.fn() }));
 vi.mock("../src/core/inboxView.js", () => ({
   mountInboxList: (...args) => mountInboxList(...args),
   inboxListRouteChanged: vi.fn(),
@@ -53,6 +53,12 @@ beforeEach(async () => {
 });
 
 afterEach(() => layout.disposeLayout());
+
+it("routes a space press through the app's navigation guard", async () => {
+  await shell.initInboxRail();
+  $('[data-space-id="default"]').click();
+  expect((await import("../src/app.js")).requestSpace).toHaveBeenCalledWith("default");
+});
 
 describe("what the cache remembers", () => {
   it("mounts the list and saves the next choice after a malformed conversation", async () => {

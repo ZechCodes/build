@@ -73,6 +73,16 @@ fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
 }
 
 pub(crate) async fn accept(execution: &ExecutionService, sender: CallContext, payload: Value) {
+    // The bound app channel authenticates the owner device.
+    accept_with_scope(execution, sender, payload, |scope| scope == "bridge:read").await;
+}
+
+pub(crate) async fn accept_with_scope(
+    execution: &ExecutionService,
+    sender: CallContext,
+    payload: Value,
+    allows: impl FnOnce(&str) -> bool,
+) {
     let Some(wire_id) = payload["id"]
         .as_str()
         .filter(|id| RequestId::new(Some(id)).is_ok())
@@ -103,7 +113,7 @@ pub(crate) async fn accept(execution: &ExecutionService, sender: CallContext, pa
         return complete(Error::Unauthorized.respond(&id));
     }
     let matched = match validate(&meta, body) {
-        Ok(matched) if matched.operation.scope == "bridge:read" => matched,
+        Ok(matched) if allows(matched.operation.scope) => matched,
         Ok(_) => return complete(Error::Forbidden.respond(&id)),
         Err(error) => return complete(error.respond(&id)),
     };

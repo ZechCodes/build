@@ -8,6 +8,33 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 const NO_PROJECT: &str = "nope";
+const WITHOUT_READ: &str = "fixture-without-read";
+
+struct FixtureVerifier(VerifiedAuthority);
+
+#[async_trait]
+impl GrantVerifier for FixtureVerifier {
+    async fn verify(
+        &self,
+        bearer: &str,
+        _source: Option<IpAddr>,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        let mut authority = self.0.clone();
+        if bearer == WITHOUT_READ {
+            authority.scopes = vec!["bridge:write".into()].into();
+        }
+        Ok(authority)
+    }
+
+    async fn revalidate(
+        &self,
+        bearer: &str,
+        source: Option<IpAddr>,
+        _opening_renewal: Option<OpeningRenewalPermit>,
+    ) -> Result<VerifiedAuthority, AuthError> {
+        self.verify(bearer, source).await
+    }
+}
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -23,6 +50,14 @@ impl Fixture {
     }
 
     async fn with_tasks(count: usize) -> Self {
+        Self::with_task_data(count, |_| {}, |_, _, _| {}).await
+    }
+
+    async fn with_task_data(
+        count: usize,
+        drafts: impl FnOnce(&mut [crate::tracker::Task]),
+        projections: impl FnOnce(&crate::store::Store, &str, &[crate::tracker::Task]),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let repo = crate::git_fixture::init_repo_named(&root, "repo");
@@ -43,8 +78,8 @@ impl Fixture {
                     |row| row.get::<_, String>(0),
                 )
                 .unwrap();
-            store
-                .seed_tracker_tasks_for_test((1..=count).map(|i| {
+            let mut tasks = (1..=count)
+                .map(|i| {
                     let mut task = crate::tracker::Task::drafted(
                         &key,
                         &format!("Task {i}"),
@@ -55,21 +90,17 @@ impl Fixture {
                     task.labels = vec![if i % 4 == 0 { "Bridge" } else { "SPA" }.into()];
                     task.body = "Body content for the legacy task list. ".repeat(25);
                     task
-                }))
-                .unwrap();
+                })
+                .collect::<Vec<_>>();
+            drafts(&mut tasks);
+            let tasks = store.seed_tracker_tasks_for_test(tasks).unwrap();
+            projections(&store, &key, &tasks);
         }
         let intake = crate::carrier::FrameIntake::new(
             AppState::handler(Arc::new(AppMutex::new(state))),
             crate::transport::generate_transport_keypair(),
         );
-        let app = runtime_with(
-            intake.execution(),
-            Arc::new(WitnessVerifier {
-                calls: Arc::default(),
-                authority: Some(authority()),
-            }),
-        )
-        .router();
+        let app = runtime_with(intake.execution(), Arc::new(FixtureVerifier(authority()))).router();
         let opened = app
             .clone()
             .oneshot(open_request(Body::from(r#"{"api_range":">=3 <4"}"#)))
@@ -242,12 +273,23 @@ impl Fixture {
         target: &str,
         authorized: bool,
     ) -> (u16, HeaderMap, Vec<u8>) {
+        self.v2_https_with_token(method, target, authorized, "account-bound-token")
+            .await
+    }
+
+    async fn v2_https_with_token(
+        &self,
+        method: &str,
+        target: &str,
+        authorized: bool,
+        token: &str,
+    ) -> (u16, HeaderMap, Vec<u8>) {
         let mut request = Request::builder()
             .method(method)
             .uri(target)
             .header("X-Build-Request-Id", "parity")
             .header("X-Build-Priority", "background")
-            .header(AUTHORIZATION, "Bearer account-bound-token")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
             .header(
                 "X-Build-Session",
                 if authorized {
@@ -290,14 +332,7 @@ impl Fixture {
                 .unwrap()
                 .into()
         };
-        let (head, body) = message.split_once('\n').unwrap();
-        let meta: Value = serde_json::from_str(head).unwrap();
-        assert_eq!(meta["length"], body.len());
-        (
-            meta["status"].as_u64().unwrap() as u16,
-            meta["headers"].clone(),
-            body.into(),
-        )
+        decode_rtc_response(&message)
     }
 
     async fn v2_answer(
@@ -308,18 +343,39 @@ impl Fixture {
         expected: u16,
     ) -> Value {
         let (status, headers, body) = self.v2_https(method, target, authorized).await;
-        let (rtc_status, rtc_headers, rtc_body) = self.v2_rtc(method, target, authorized).await;
+        let rtc = self.v2_rtc(method, target, authorized).await;
         assert_eq!(status, expected, "{target}");
-        assert_eq!(status, rtc_status, "{target}");
-        assert_eq!(body, rtc_body.as_bytes(), "{target}");
-        for (name, value) in rtc_headers.as_object().unwrap() {
-            assert_eq!(
-                headers[name].to_str().unwrap(),
-                value.as_str().unwrap(),
-                "{name}"
-            );
-        }
+        assert_carrier_parity(status, &headers, &body, rtc, target);
         serde_json::from_slice(&body).unwrap()
+    }
+}
+
+fn decode_rtc_response(message: &str) -> (u16, Value, String) {
+    let (head, body) = message.split_once('\n').unwrap();
+    let meta: Value = serde_json::from_str(head).unwrap();
+    assert_eq!(meta["length"], body.len());
+    (
+        meta["status"].as_u64().unwrap() as u16,
+        meta["headers"].clone(),
+        body.into(),
+    )
+}
+
+fn assert_carrier_parity(
+    status: u16,
+    headers: &HeaderMap,
+    body: &[u8],
+    (rtc_status, rtc_headers, rtc_body): (u16, Value, String),
+    target: &str,
+) {
+    assert_eq!(status, rtc_status, "{target}");
+    assert_eq!(body, rtc_body.as_bytes(), "{target}");
+    for (name, value) in rtc_headers.as_object().unwrap() {
+        assert_eq!(
+            headers[name].to_str().unwrap(),
+            value.as_str().unwrap(),
+            "{name}"
+        );
     }
 }
 
@@ -411,6 +467,140 @@ async fn v2_task_list_has_identical_https_and_rtc_pages_and_permission_refusals(
         let error = fixture.v2_answer(method, &target, authorized, status).await;
         assert_eq!(error["code"], code);
     }
+}
+
+#[tokio::test]
+async fn v2_task_list_matches_filters_and_sort_pages_on_both_carriers() {
+    use crate::tracker::{Actor, Assignee, TaskPriority};
+
+    let fixture = Fixture::with_task_data(
+        4,
+        |tasks| {
+            let parent = tasks[0].id.clone();
+            tasks[1].links.parent_task_id = Some(parent);
+            tasks[1].links.workspace_ids.push("workspace-one".into());
+            tasks[0].assignee = Some(Assignee::User);
+            tasks[2].watched = true;
+            for (task, (created, updated, priority)) in tasks.iter_mut().zip([
+                (2, 4, TaskPriority::High),
+                (1, 5, TaskPriority::Low),
+                (3, 3, TaskPriority::Medium),
+            ]) {
+                task.created_at = format!("2027-01-0{created}T10:00:00Z");
+                task.updated_at = format!("2027-01-0{updated}T10:00:00Z");
+                task.priority = priority;
+            }
+        },
+        |store, key, tasks| {
+            store
+                .edit_waiting_on(
+                    key,
+                    &tasks[1].id,
+                    std::slice::from_ref(&tasks[3].id),
+                    &[],
+                    &Actor::User,
+                    &tasks[1].updated_at,
+                )
+                .unwrap();
+            // Seed the review projection without opening a review or talking to Git hosting.
+            store
+                .writer_for_test()
+                .execute(
+                    "UPDATE tracker_task_query_facts SET review_mode='snapshot' WHERE task_id=?1",
+                    [&tasks[2].id],
+                )
+                .unwrap();
+        },
+    )
+    .await;
+    let tasks = format!("/v2/projects/{}/tasks", fixture.project);
+    let parent = fixture
+        .v2_answer("GET", &format!("{tasks}?number=1"), true, 200)
+        .await;
+    let parent_selector = format!("parent={}", parent["items"][0]["id"].as_str().unwrap());
+    for (selector, expected) in [
+        ("assignee=user", vec![1]),
+        ("exclude_assignee=user", vec![4, 3, 2]),
+        ("watched=true", vec![3]),
+        ("blocked=true", vec![2]),
+        ("workspace=workspace-one", vec![2]),
+        ("review=snapshot", vec![3]),
+        ("exclude_review=snapshot", vec![4, 2, 1]),
+        (parent_selector.as_str(), vec![2]),
+    ] {
+        let reply = fixture
+            .v2_answer("GET", &format!("{tasks}?{selector}"), true, 200)
+            .await;
+        assert_eq!(page_numbers(&reply), expected, "{selector}");
+    }
+
+    for (sort, expected) in [
+        ("number", [1, 2, 3]),
+        ("-number", [3, 2, 1]),
+        ("updated", [3, 1, 2]),
+        ("-updated", [2, 1, 3]),
+        ("priority", [2, 3, 1]),
+        ("-priority", [1, 3, 2]),
+        ("anchor", [2, 1, 3]),
+        ("-anchor", [3, 1, 2]),
+    ] {
+        let target = format!("{tasks}?number=1&number=2&number=3&sort={sort}&limit=2");
+        let page = fixture.v2_answer("GET", &target, true, 200).await;
+        assert_eq!(page_numbers(&page), expected[..2], "{sort}");
+        let cursor = page["next_cursor"].as_str().unwrap();
+        let final_page = fixture
+            .v2_answer("GET", &format!("{target}&cursor={cursor}"), true, 200)
+            .await;
+        assert_eq!(page_numbers(&final_page), expected[2..], "{sort}");
+        assert!(final_page["next_cursor"].is_null(), "{sort}");
+    }
+}
+
+fn page_numbers(page: &Value) -> Vec<u64> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["number"].as_u64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn v2_task_list_denies_an_authenticated_caller_without_read_scope() {
+    use crate::carrier::SessionSender;
+
+    let fixture = Fixture::new().await;
+    let target = format!("/v2/projects/{}/tasks", fixture.project);
+    let (status, headers, body) = fixture
+        .v2_https_with_token("GET", &target, true, WITHOUT_READ)
+        .await;
+    assert_eq!(status, 403);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "forbidden"
+    );
+
+    // RTC currently authenticates owner devices. Exercise a read-scope refusal
+    // at the RTC authorization callback with a verified, greeted sender.
+    let (sender, mut replies, _) = SessionSender::observable_clear("read-scope-refusal");
+    let sender = sender.with_verified_relay_device(Some("device-1".into()));
+    sender.opening().mark_greeted();
+    let request =
+        json!({"method":"GET","path":target,"headers":{"x-build-request-id":"parity"},"length":0});
+    crate::api::v2::rtc::accept_with_scope(
+        &fixture.intake.execution(),
+        sender,
+        json!({"id":"parity", "request":request.to_string()}),
+        |scope| {
+            assert_eq!(scope, "bridge:read");
+            false
+        },
+    )
+    .await;
+    let envelope = replies.try_recv().unwrap();
+    let reply = SessionSender::decrypt_push("", &envelope);
+    let rtc = decode_rtc_response(reply["resource"].as_str().unwrap());
+    assert_carrier_parity(status, &headers, &body, rtc, &target);
 }
 
 #[tokio::test]

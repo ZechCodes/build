@@ -130,24 +130,7 @@ pub(in crate::app) fn validate_live_workspace(
                 directory.id
             ));
         }
-        validate_source_reservations(app, &expected.project_id, &directory.source_id)?;
-    }
-    Ok(())
-}
-
-fn validate_source_reservations(
-    app: &AppState,
-    project_id: &str,
-    source_id: &str,
-) -> Result<(), String> {
-    for checkout in app
-        .workspaces
-        .list(Some(project_id))
-        .into_iter()
-        .flat_map(|workspace| &workspace.directories)
-        .filter(|checkout| checkout.source_id == source_id)
-    {
-        app.refuse_writers_while_reserved(&checkout.path)?;
+        app.refuse_while_source_checkouts_change(&expected.project_id, &directory.source_id)?;
     }
     Ok(())
 }

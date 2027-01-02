@@ -413,6 +413,8 @@ impl WorktreeManager {
                  check out {base_branch:?} (or commit/stash your work) and approve again"
             )));
         }
+        crate::workspace::suspension::refuse_protected_merge(&self.repo_path, base_branch)
+            .map_err(WorktreeError::Refused)?;
         // `--` stops option parsing so an option-shaped branch name can never be
         // read by git as a flag (defense in depth alongside the adopt-time guard).
         if let Err(merge_error) = run_git(&self.repo_path, &["merge", "--no-edit", "--", branch]) {

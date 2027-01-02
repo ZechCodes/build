@@ -76,6 +76,8 @@ fn merge_in_target_expected(
     if let Some(reason) = super::unfinished_on_branch(&repository, branch) {
         return Err(GitActionError::Failed(reason));
     }
+    crate::workspace::suspension::refuse_protected_merge(source, branch)
+        .map_err(GitActionError::Failed)?;
     let target_ref = format!("refs/heads/{branch}");
     if let Some(checkout) =
         super::checked_out_at(source, &target_ref).map_err(GitActionError::Failed)?

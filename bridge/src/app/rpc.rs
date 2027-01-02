@@ -15,6 +15,7 @@ use crate::execution::CallContext as SessionSender;
 use crate::execution::FrameHandler;
 use crate::orchestrator::OrchestratorError;
 use crate::session_summary::UserSession;
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::timing::FrameTimer;
 use crate::timing::LoggedAppLock;
 use crate::transport;
@@ -729,18 +730,21 @@ fn routed(
     // released. See `VerbReply`.
     #[cfg(test)]
     timer.mark_request("dispatch_start");
-    let unlocked =
-        unlocked_route(method).and_then(|route| route(state, timer, method, params, context));
-    let (dispatched, deferred) = if let Some(unlocked) = unlocked {
-        unlocked
-    } else {
+    let action = profile::Action::of(method);
+    let (dispatched, deferred) = profile::in_action(action, || -> Result<_, ApiError> {
+        let _dispatch = profile::stage(Stage::Dispatch);
+        if let Some(unlocked) =
+            unlocked_route(method).and_then(|route| route(state, timer, method, params, context))
+        {
+            return Ok(unlocked);
+        }
         let mut app = route_guard(state, timer, method, params)?;
         app.admit_routed(method, params, context)?;
-        match reserved_route(method) {
+        Ok(match reserved_route(method) {
             Some(route) => route(state, timer, app, method, params, context),
             None => app.dispatch_deferring_with_context(method, params, Some(context)),
-        }
-    };
+        })
+    })?;
     #[cfg(test)]
     timer.mark_request("dispatch_end");
     let (dispatched, released_removal_hold) = match deferred {
@@ -751,13 +755,13 @@ fn routed(
         Some(mut deferred) => loop {
             #[cfg(test)]
             timer.mark_request("external_start");
-            let done = deferred.run();
+            let done = profile::in_action(action, || deferred.run());
             #[cfg(test)]
             timer.mark_request("external_end");
             #[cfg(test)]
             timer.mark_request("apply_start");
             let (applied, wake_delivery, activity) =
-                done.settle_stage(state, timer, method, params);
+                profile::in_action(action, || done.settle_stage(state, timer, method, params));
             #[cfg(test)]
             timer.mark_request("apply_end");
             UserActivityWrite::persist(activity);

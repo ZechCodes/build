@@ -15,6 +15,7 @@ use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::{ReviewOpeningRequest, ReviewOpeningState};
 use crate::reviews::opening::{OpenReviewRequest, OpenedReview};
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::tracker::{Actor, Assignee, Task, TaskEvent};
 use crate::workspace::ManifestPublication;
 use crate::workspace::WorkspaceStatus;
@@ -294,9 +295,11 @@ impl DeferredGitWork for OpeningJob {
             app: RefCell::new(&mut *app),
             job: self,
         };
-        let dispatch =
+        let dispatch = {
+            let _reviewer = profile::stage(Stage::ReviewerSettlement);
             crate::reviews::opening::settle_reviewer_dispatch(&self.store, &self.request, &hooks)
-                .map_err(|error| self.error(error))?;
+                .map_err(|error| self.error(error))?
+        };
         let mut result = result;
         result["reviewer_dispatch"] =
             serde_json::to_value(dispatch).map_err(|error| self.error(error.to_string()))?;

@@ -1425,6 +1425,14 @@ A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
 applies and MCP frames use bounded `app.off_lock_job.apply.*` and
 `mcp.control.*` families.
 
+Workspace create, delete and reclaim and review open, push, refresh and merge
+also expose `workspace_review_stages` in `bridge.stats`. Fixed action and
+stage names label process-wide wall-time histograms for foreground work,
+including MCP permit and pool waits. Stage counts reflect attempts at the
+instrumented operations. Nested timers overlap, and base preparation can run
+several Git groups at once. Use the frame and worker totals for elapsed wall
+time and the finer stages for attribution.
+
 A spawn waiter gives back its reservation before waiting on the agent's
 completion. The `spawn_wait_ms` interval covers this wait, including a
 timeout. Fresh admission records its own `scope_wait` and app-mutex hold,

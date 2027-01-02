@@ -1,4 +1,5 @@
 use super::*;
+use crate::timing::workspace_review::{self as profile, Stage};
 
 pub(super) fn validate_request(request: &OpenReviewRequest) -> Result<(), String> {
     if !request.workspace.managed {
@@ -70,7 +71,10 @@ pub(super) fn prepare(
     for index in 0..opening.bindings.len() {
         prepare_directory(store, request, hooks, opening, index)?;
     }
-    let snapshot = capture_initial(request, opening)?;
+    let snapshot = {
+        let _capture = profile::stage(Stage::CapturePin);
+        capture_initial(request, opening)?
+    };
     hooks.checkpoint(OpeningStep::SnapshotPinned)?;
     hooks.check_workspace(&request.workspace)?;
     let workspace =
@@ -95,6 +99,7 @@ pub(super) fn prepare(
         &opening.task.id,
         &snapshot.id,
         || {
+            let save = profile::stage(Stage::PublishSave);
             let review = store
                 .publish_review_opening(
                     &opening.project_path,
@@ -104,6 +109,7 @@ pub(super) fn prepare(
                     &events,
                 )
                 .map_err(errors::opening_store)?;
+            drop(save);
             hooks.review_published(&opening.project_path, &review);
             Ok(review)
         },
@@ -202,6 +208,7 @@ fn prepare_directory(
     opening: &mut ReviewOpening,
     index: usize,
 ) -> Result<(), String> {
+    let _directory = profile::stage(Stage::OpeningDirectory);
     let source = opening.bindings[index].source_repository.clone();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let source_lock = checked_source_lock(request, hooks, &source, deadline)?;
@@ -259,8 +266,10 @@ fn prepare_directory(
         &opening.bindings[index],
         ReviewPreparationState::RemoteConfigured,
     )?;
-    let received = publication::publish_initial(&opening.bindings[index])
-        .map_err(|error| error.to_string())?;
+    let received = {
+        let _push = profile::stage(Stage::InitialPush);
+        publication::publish_initial(&opening.bindings[index]).map_err(|error| error.to_string())?
+    };
     opening.bindings[index].last_received_head = Some(received);
     opening.bindings[index].preparation = ReviewPreparationState::Ready;
     opening.bindings[index].publication = ReviewPublicationState::Published;

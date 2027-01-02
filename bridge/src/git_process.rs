@@ -5,6 +5,7 @@
 //! streams are read and what a failure reads like are one fact with one owner.
 //! This module knows nothing of worktrees, isolations or runs.
 
+use crate::timing::workspace_review::{self as profile, Stage};
 use std::ffi::OsStr;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
@@ -199,6 +200,7 @@ fn spawn_with_environment(
     environment: &[(&str, &str)],
     stdin: Stdio,
 ) -> std::io::Result<Child> {
+    let _start = (executable == OsStr::new("git")).then(|| profile::stage(Stage::GitStart));
     let mut command = crate::core_dump::command(executable);
     command.envs(environment.iter().copied());
     #[cfg(unix)]
@@ -239,6 +241,7 @@ fn bounded_observed(
     observer: &mut dyn FnMut(GitProcessEvent),
     stopped: Option<&dyn Fn() -> bool>,
 ) -> std::io::Result<Output> {
+    let _child = (executable == OsStr::new("git")).then(|| profile::stage(Stage::GitChild));
     let (closed, pipe_closed) = std::sync::mpsc::channel();
     let stdout = drain(child.stdout.take(), closed.clone());
     let stderr = drain(child.stderr.take(), closed);

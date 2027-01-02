@@ -1,5 +1,6 @@
 //! Slow storage calls log fixed phase names and an operation family or source
 //! location. The writer reports after releasing its connection mutex.
+use crate::timing::workspace_review::{self as profile, Stage};
 use std::fmt::Write;
 use std::panic::Location;
 use std::time::{Duration, Instant};
@@ -32,6 +33,20 @@ impl Operation {
     pub(super) fn report(self, phases: &[(&'static str, Option<Duration>)]) {
         #[cfg(test)]
         capture_recorded_labels(phases);
+
+        if let Some(action) = profile::current() {
+            for (label, elapsed) in phases {
+                let stage = match *label {
+                    "writer_mutex" => Stage::WriterWait,
+                    "writer_hold" => Stage::WriterHold,
+                    "sqlite_commit" => Stage::SqliteCommit,
+                    _ => continue,
+                };
+                if let Some(elapsed) = elapsed {
+                    action.record(stage, *elapsed);
+                }
+            }
+        }
 
         if !phases
             .iter()

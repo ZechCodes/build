@@ -7,6 +7,7 @@ use crate::reviews::receivers::{
     locks::RecoveryWait, validate_registered_receiver_with_recovery_wait, write_owned_json,
 };
 use crate::store::Store;
+use crate::timing::workspace_review::{self as profile, Stage};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
@@ -68,7 +69,10 @@ impl CaptureJournal {
         let identity = format!("{:x}", Sha256::digest(task_id.as_bytes()));
         let path = ensure_child(&root, &identity)?;
         let directory = File::open(&path).map_err(|error| error.to_string())?;
-        lock_capture(&directory, task_id, wait)?;
+        {
+            let _lock = profile::stage(Stage::CaptureLock);
+            lock_capture(&directory, task_id, wait)?;
+        }
         let journal = Self {
             directory,
             path: path.join("candidate.json"),

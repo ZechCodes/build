@@ -18,6 +18,7 @@ use crate::app::workspaces::removal_aliases::RemovalAliases;
 use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
 use crate::reclaim::{Budget, LinkedTask, ReclaimPolicy};
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{TopologyRevision, Workspace};
 use serde_json::{json, Value};
@@ -100,6 +101,7 @@ impl DeferredGitWork for MeasureBeforeReclaim {
     }
 
     fn run(&self, _: &Value) -> Result<Value, String> {
+        let _probe = profile::stage(Stage::ReclaimProbe);
         let claim = &self.claim;
         let stop = Arc::clone(&claim.stop);
         let budget = match self.phase {

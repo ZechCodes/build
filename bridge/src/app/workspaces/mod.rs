@@ -6,6 +6,7 @@ use crate::app::{
     model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork, VerbReply,
 };
 use crate::isolation::{remove_directory_with_rift_root, Isolation};
+use crate::timing::workspace_review::{self as profile, Stage};
 use crate::workspace::{
     ManifestPublication, StorageRoots, Workspace, WorkspaceDirectory, WorkspaceRegistry,
     WorkspaceSource,
@@ -338,6 +339,7 @@ impl WorkspaceCreateWork {
         &self,
         event: journal_creation::WorkspaceCreationEvent,
     ) -> Result<(), String> {
+        let _journal = profile::stage(Stage::CreationJournal);
         match &self.observer {
             Some(observer) => observer(event),
             None => Ok(()),
@@ -361,7 +363,14 @@ impl WorkspaceCreateWork {
             state: "running".into(),
             detail: None,
         })?;
-        let result = self.materialize_inner(source, destination, isolation);
+        let result = {
+            let _materialize = profile::stage(if source.is_git {
+                Stage::Checkout
+            } else {
+                Stage::DirectoryCopy
+            });
+            self.materialize_inner(source, destination, isolation)
+        };
         #[cfg(test)]
         if result.is_ok() {
             self.creation_event(

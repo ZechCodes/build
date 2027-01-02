@@ -31,6 +31,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("npx vitest run", [s["run"] for s in plan["spa"]["steps"]])
         self.assertIn("cargo test --all --no-fail-fast", [s["run"] for s in plan["bridge"]["steps"]])
         self.assertEqual(plan["desktop"]["steps"], plan["desktop-macos"]["steps"])
+        scripts = [s["run"] for s in plan["scripts"]["steps"]]
+        self.assertIn(".github/test-changed-tiers.sh", scripts)
+        self.assertIn("python3 .github/test-transport-workflow.py", scripts)
+
 
     def test_all_check_commands_survive_local_setup(self):
         plan = runner.plan(self.workflow, mac=True)
@@ -159,6 +163,17 @@ test ! -f "{self.root}/fail-{name}"
         self.commit()
         self.invoke("--resume")
         self.assertCountEqual((self.root / "ran").read_text().splitlines(), LINUX)
+
+    def test_empty_heavy_gate_cannot_report_a_pass(self):
+        self.git("reset", "--hard", "-q")
+        self.git("clean", "-fdq")
+        gate = self.repo / "scripts/heavy-build.sh"
+        gate.write_text("#!/bin/sh\nexit 0\n")
+        gate.chmod(0o755)
+        (self.config.parent / "heavy-build.conf").touch()
+        self.commit()
+        self.invoke()
+        self.assertIn("without completing", next((self.root / "state").rglob("web.log")).read_text())
 
     def test_no_publish_and_short_sha(self):
         self.invoke("--no-publish", ok=True)

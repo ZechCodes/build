@@ -23,6 +23,7 @@ tiers and refuses unhandled jobs or steps. Every tier gets a fresh checkout,
 including a clean index and verified HEAD. No path filter narrows testing.
 Workers run the workflow commands under `nice` or the machine's
 [heavy-build policy](heavy-builds.md), with isolated npm and uv tool installs.
+The scripts tier includes the change-filter and workflow contracts.
 The PostgreSQL proof uses a disposable container and the same canary and
 no-skips check as CI. The end-to-end tests use a separate Compose project.
 
@@ -98,7 +99,7 @@ success. Stop promotion if a later check fails.
 
 | Latest status on the exact main SHA | Additional GitHub checks before either image |
 | --- | --- |
-| `Linux and macOS passed` | Windows desktop, secret scan and production change filter with its contract tests |
+| `Linux and macOS passed` | Windows desktop, secret scan and live production change filter |
 | `Linux passed` | The same checks plus macOS desktop and the macOS bridge release check |
 | Missing, unsuccessful or unrecognized | Push blocked |
 

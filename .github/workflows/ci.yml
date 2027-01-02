@@ -108,12 +108,6 @@ jobs:
       - name: Configure kubectl
         run: doctl kubernetes cluster kubeconfig save production-hosting
 
-      - name: The tier filter does what it promises
-        run: .github/test-changed-tiers.sh
-
-      - name: Transport workflow contracts
-        run: python3 .github/test-transport-workflow.py
-
       - id: filter
         run: |
           set -euo pipefail
@@ -480,6 +474,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: The tier filter does what it promises
+        run: .github/test-changed-tiers.sh
+
+      - name: Transport workflow contracts
+        run: python3 .github/test-transport-workflow.py
+
       - name: Install ZIP-capable tar for macOS installer fixtures
         run: sudo apt-get update && sudo apt-get install -y libarchive-tools
       - name: install.sh behaviour

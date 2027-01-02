@@ -224,8 +224,8 @@ const historySpace = list => parseFloat(list.style.getPropertyValue("--history-s
 export function chatStopsShort(scroller) {
   if (!scroller?.clientHeight) return false;
   const line = scroller.querySelector("[data-folded-opening]");
-  const space = line ? historySpace(line.parentElement) : 0;
-  return scroller.scrollHeight - space <= scroller.clientHeight;
+  if (!line) return scroller.scrollHeight === scroller.clientHeight;
+  return scroller.scrollHeight - historySpace(line.parentElement) <= scroller.clientHeight;
 }
 
 // Measure from the divider to the end of the rows. The phone reserves

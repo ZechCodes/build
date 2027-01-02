@@ -97,7 +97,7 @@ it("falls back to the owner's own default on an unavailable or corrupt image", a
 it("syncs on greeting, save, external change and downgrade", async () => {
   let icons = [];
   const hello = alertsGreeting({ events: ["icons.changed"] });
-  hello.api_version = "3.93.0";
+  hello.api_version = "3.95.0";
   hello.capabilities = [...hello.capabilities, "icons.v1", "icon.set", "icon.read", "icon.list"];
   const call = bridgeAnswering({
     "session.hello": () => hello, "icon.list": () => ({ icons }),
@@ -183,7 +183,7 @@ it("does not apply a delayed save over a newer icon even if the next list fails"
   const set = vi.fn(() => late.promise);
   let online = true;
   const hello = alertsGreeting({ events: ["icons.changed"] });
-  hello.api_version = "3.93.0";
+  hello.api_version = "3.95.0";
   hello.capabilities = [...hello.capabilities, "icons.v1", "icon.set", "icon.read", "icon.list"];
   const call = bridgeAnswering({
     "session.hello": () => hello, "icon.set": set,

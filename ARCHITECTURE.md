@@ -2980,7 +2980,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.94.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.95.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.95.0 adds optional `icons.v1` with `icon.list`, `icon.read`, `icon.set`
+  and `icons.changed` for project and agent icons (#950).
   3.94.0 adds `agent.rename` for user-chosen agent names (#949). Its HTTPS
   operation is optional for clients opening sessions on earlier bridges.
   3.93.0 adds `workspace.set_auto_suspend` (#2213). The route is optional for

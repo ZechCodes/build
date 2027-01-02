@@ -249,7 +249,7 @@ describe("the header's stylesheet", () => {
 
   it("leaves the way back to the sheet a task's header shares", () => {
     expect(styles).not.toContain(".chat-head-back");
-    expect(shared).toContain(":is(.chat-head-back, .task-chat-back, .task-chat-open) {");
+    expect(shared).toContain(":is(.chat-head-back, .task-chat-back) {");
     expect(sheet("taskChat")).not.toContain(".task-chat-back {");
   });
 

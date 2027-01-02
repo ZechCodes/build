@@ -8,6 +8,11 @@ protocol versions; see
 
 ## [Unreleased]
 
+### Changed
+
+- Select the task number in a chat header to open the task in its project.
+- The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
+
 ### Fixed
 
 - The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.

@@ -92,7 +92,7 @@ function boxes() {
   return {
     host: box("#task-chat"), header: box(".task-chat-header"), back: box("[data-task-chat-back]"),
     crumb: box("[data-task-chat-crumb]"), title: box("[data-task-chat-title]"), identity: box("[data-task-chat-identity]"),
-    open: box("[data-task-chat-open]"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
+    open: box("a.task-chat-crumb-number"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
     card: box(".task-chat-message > .task-comment-card"),
     avatar: box(".task-chat-message .task-comment-author > :is(.task-avatar, .chat-avatar)"),
     name: box(".task-chat-message .task-actor-name"),
@@ -134,12 +134,21 @@ it("stands the single-panel header, transcript and reply box in one column on a 
     const seen = await page.evaluate(boxes);
     await captureLayout(page, "task-chat-single-390.png");
 
-    // Back, then the breadcrumb, with Open in project at the far right.
+    // The number stays in the breadcrumb with a full-height target.
     expect(seen.back.left).toBeGreaterThanOrEqual(seen.host.left);
     expect(seen.crumb.left).toBeGreaterThan(seen.back.right);
     expect(await page.locator("[data-task-chat-crumb]").innerText()).toMatch(/^Build\s*\/\s*#1639$/);
-    expect(seen.open.right).toBeCloseTo(seen.host.right - 14, 0);
+    expect(seen.open.right).toBeLessThanOrEqual(seen.crumb.right);
+    expect(seen.open.height).toBeGreaterThanOrEqual(seen.back.height);
     expect(Math.abs((seen.open.top + seen.open.bottom) / 2 - (seen.back.top + seen.back.bottom) / 2)).toBeLessThanOrEqual(1);
+    const number = page.getByRole("link", { name: "Open #1639 in project" });
+    const decoration = () => number.evaluate((link) => getComputedStyle(link).textDecorationLine);
+    expect(await decoration()).toBe("none");
+    await number.hover();
+    expect(await decoration()).toBe("underline");
+    await page.locator("a.chat-head-project").focus();
+    await page.keyboard.press("Tab");
+    expect(await number.evaluate((link) => link === document.activeElement && getComputedStyle(link).outlineStyle === "solid")).toBe(true);
     // The title is its own block beneath that row, then who it is with.
     expect(seen.title.top).toBeGreaterThanOrEqual(seen.back.bottom);
     expect(seen.identity.top).toBeGreaterThanOrEqual(seen.title.bottom);
@@ -163,14 +172,14 @@ it("stands the single-panel header, transcript and reply box in one column on a 
   }, { width: 390, height: 844 });
 }, 60_000);
 
-it("keeps the title and the icons on one row in two columns, with no way back and no breadcrumb", async () => {
+it("keeps the title and the icons on one row in two columns, with only the number from the breadcrumb", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { header: "compact", width: 560, record: { task: task(), timeline: timeline() } });
     const seen = await page.evaluate(boxes);
     await captureLayout(page, "task-chat-compact-1280.png");
 
     expect(seen.back).toBeNull();
-    expect(seen.crumb).toBeNull();
+    expect(await page.locator("[data-task-chat-crumb]").innerText()).toBe("#1639");
     expect(seen.host.width).toBe(560);
     expect(seen.title.left).toBeCloseTo(seen.host.left + 20, 0);
     expect(seen.open.right).toBeCloseTo(seen.host.right - 20, 0);

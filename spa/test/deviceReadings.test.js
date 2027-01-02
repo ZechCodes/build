@@ -3,7 +3,7 @@ import partial from "../../fixtures/api/device-metrics/partial.json";
 import stale from "../../fixtures/api/device-metrics/stale.json";
 import unsupported from "../../fixtures/api/device-metrics/unsupported.json";
 import warming from "../../fixtures/api/device-metrics/warming-up.json";
-import { agoText, deviceReadings, driveSizeText } from "../src/core/deviceReadings.js";
+import { agoText, deviceReadings, menuReadings, driveSizeText } from "../src/core/deviceReadings.js";
 
 const at = 1_000_000;
 const said = (reading, later = 0, served = true) => deviceReadings({ reading, receivedAt: at }, served, at + later);
@@ -130,5 +130,16 @@ describe("a machine reading in words", () => {
   it("writes ages and sizes in the largest unit that reads", () => {
     expect([59_000, 60_000, 3_600_000, 86_400_000].map(agoText)).toEqual(["59s ago", "1 min ago", "1h ago", "1d ago"]);
     expect([4.25e9, 90e9, 2e12].map(driveSizeText)).toEqual(["4.3 GB", "90 GB", "2 TB"]);
+  });
+});
+
+describe("cached menu readings", () => {
+  it.each([
+    [300_000, null], [300_001, "No updates for 5 minutes"], [360_000, "No updates for 6 minutes"],
+    [3600_000, "No updates for 1 hour"], [10800_000, "No updates for 3 hours"],
+    [86400_000, "No updates for 1 day"], [172800_000, "No updates for 2 days"],
+  ])("uses the newest sample age of %i ms even after a bridge downgrade", (age, message) => {
+    // All samples were already a second old on arrival.
+    expect(menuReadings({ reading: partial, receivedAt: at }, false, at + age - 1000).message).toBe(message);
   });
 });

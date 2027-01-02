@@ -12,8 +12,10 @@ const tasks = [
   progressTask(568, "Project badge for a project's own agent", {
     blockers: progressOf({ done: 5 }), subtasks: progressOf({ done: 3, open: 1 }), dependents: progressOf({ open: 1 }) }),
   progressTask(610, "Rebuild the relay", {
-    blockers: progressOf({ done: 4, in_progress: 3, open: 9 }), subtasks: progressOf({ done: 26, in_progress: 3, open: 34 }),
+    blockers: progressOf({ done: 4, in_progress: 3, open: 9 }), subtasks: progressOf({ in_progress: 3, open: 34, done: 26 }),
     dependents: progressOf({ done: 6, in_review: 3, open: 9, not_a_status: 2 }) }),
+  progressTask(1069, "58 of 60 done", { subtasks: progressOf({ in_progress: 2, done: 58 }) }),
+  progressTask(1070, "Too long for a desktop", { subtasks: progressOf({ in_progress: 12, open: 33, done: 190 }) }),
 ];
 const session = await openLayoutSession({ plugins: [deviceShim] });
 try {
@@ -26,7 +28,7 @@ try {
         const path = resolve(output, `dashboard-${width}-${theme}${motion === "reduce" ? "-reduced-motion" : ""}.png`);
         await page.screenshot({ path });
         console.log(path);
-      }, { width, height: 520, deviceScaleFactor: 2 });
+      }, { width, height: 680, deviceScaleFactor: 2 });
     }
   }
 } finally {

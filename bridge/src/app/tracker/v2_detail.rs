@@ -4,8 +4,14 @@ use super::{
     read::{TaskReadContext, TaskReadFence},
     secret_detail, views,
 };
-use crate::api::v2::{tasks::TaskHistory, Error};
-use crate::store::ReadTransaction;
+use crate::api::v2::{
+    tasks::{HistoryStart, TaskHistory},
+    Error,
+};
+use crate::store::{
+    sync::{HeadResult, Scope, Stream},
+    ReadTransaction,
+};
 use serde_json::{json, Value};
 
 impl TaskReadContext {
@@ -80,6 +86,27 @@ impl TaskReadContext {
         });
         if let Some(row) = row {
             payload["task"] = row;
+            if matches!(request.start, HistoryStart::Newest) {
+                let scope = Scope::wire_bound(
+                    Stream::task(&task.id),
+                    json!([task.id]),
+                    Some(&task.project_path),
+                );
+                let head = read
+                    .sync_head(
+                        &scope,
+                        None,
+                        crate::bridge_epoch::current(),
+                        crate::store::sync::now_ms(),
+                    )
+                    .map_err(|_| Error::Unavailable)?;
+                let HeadResult::Ready(head) = head else {
+                    return Err(Error::Unavailable);
+                };
+                payload["sync_cursor"] = json!(read
+                    .sync_cursor(&scope, head.head)
+                    .map_err(|_| Error::Unavailable)?);
+            }
         } else {
             payload["identities"] = json!(task.identities);
         }

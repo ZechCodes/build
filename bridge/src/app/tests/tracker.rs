@@ -269,6 +269,136 @@ fn long_task_open_meets_latency_budget() {
     );
 }
 
+#[test]
+#[ignore = "timing: run on the timing lane without a build in progress"]
+fn v2_task_history_measures_long_open_queries_rows_bytes_and_latency() {
+    use crate::api::v2::match_request;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(dir.path());
+    let task = task_id(&filed(&mut app, &project, "long history"));
+    let store = app.tracker_store().unwrap();
+    let comments = (0..4096)
+        .map(|_| {
+            serde_json::from_value::<crate::tracker::TaskComment>(json!({
+                "id": crate::tracker::new_comment_id(), "task_id": task,
+                "author": {"kind":"agent","agent_id":"fixture-agent"},
+                "body": "synthetic timeline body ".repeat(16), "created_at": "2026-11-01T00:00:00Z",
+            }))
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    seed_long_task_history(store, &task, &comments);
+    let pool = store.read_pool();
+    let reads = app.read_service();
+    let v2 = |target: &str, connection| {
+        let matched = match_request("GET", target).unwrap();
+        (matched.operation.handle)(&reads, matched.input, Some(connection)).unwrap()
+    };
+
+    let history = format!("/v2/tasks/{task}/timeline?include=task&limit=50");
+    let mut first = Value::Null;
+    for (name, paged) in [("v1 full", false), ("v1 paged", true)] {
+        let reply = observe_history_read(&pool, name, |connection| {
+            reads.call(
+                req("tasks.get", json!({"task_id":task,"timeline_paged":paged})),
+                Some(connection),
+            )
+        });
+        assert_eq!(reply["ok"], true, "{reply}");
+        if paged {
+            first = reply["result"]["timeline"].clone();
+        }
+        let length = reply["result"]["timeline"].as_array().unwrap().len();
+        if paged {
+            assert_eq!(length, 50);
+        } else {
+            assert!(length >= comments.len());
+        }
+    }
+    let page = observe_history_read(&pool, "v2 timeline first", |connection| {
+        v2(&history, connection)
+    });
+    assert_eq!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .map(|row| &row["id"])
+            .collect::<Vec<_>>(),
+        first
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["id"])
+            .collect::<Vec<_>>()
+    );
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let second = observe_history_read(&pool, "v2 timeline older", |connection| {
+        v2(&format!("{history}&cursor={cursor}"), connection)
+    });
+    assert_eq!(second["items"].as_array().unwrap().len(), 50);
+    let comments_page = observe_history_read(&pool, "v2 comments", |connection| {
+        v2(&format!("/v2/tasks/{task}/comments?limit=50"), connection)
+    });
+    assert_eq!(comments_page["items"].as_array().unwrap().len(), 50);
+    let detail = observe_history_read(&pool, "v2 current record", |connection| {
+        v2(&format!("/v2/tasks/{task}"), connection)
+    });
+    assert_eq!(detail["id"], task);
+}
+
+fn observe_history_read(
+    pool: &crate::store::ReadPool,
+    name: &str,
+    operation: impl FnOnce(crate::store::ReadConnection) -> Value,
+) -> Value {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::cell::Cell;
+    thread_local! {
+        static COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+    fn trace(event: TraceEvent<'_>) {
+        let (statement, query, row) = match event {
+            TraceEvent::Profile(statement, _) => (statement, 1, 0),
+            TraceEvent::Row(statement) => (statement, 0, 1),
+            _ => return,
+        };
+        let sql = statement.sql();
+        if sql.trim_start().starts_with("SELECT") || sql.trim_start().starts_with("WITH") {
+            let (queries, rows) = COUNTS.get();
+            COUNTS.set((queries + query, rows + row));
+        }
+    }
+    let mut connection = pool.try_acquire().unwrap();
+    connection
+        .read(|read| {
+            read.connection().trace_v2(
+                TraceEventCodes::SQLITE_TRACE_PROFILE | TraceEventCodes::SQLITE_TRACE_ROW,
+                Some(trace),
+            );
+        })
+        .unwrap();
+    COUNTS.set((0, 0));
+    let started = std::time::Instant::now();
+    let answer = operation(connection);
+    let bytes = serde_json::to_vec(&answer).unwrap().len();
+    let micros = started.elapsed().as_micros();
+    let (queries, rows) = COUNTS.get();
+    pool.try_acquire()
+        .unwrap()
+        .read(|read| {
+            read.connection().trace_v2(TraceEventCodes::empty(), None);
+        })
+        .unwrap();
+    eprintln!("{name}: {queries} SQL queries, {rows} result rows, {bytes} bytes, {micros} us");
+    if name.starts_with("v2 ") || name == "v1 paged" {
+        assert!(rows < 300, "bounded read returned {rows} rows from SQLite");
+    }
+    answer
+}
+
 fn long_task_open_with_history() -> std::time::Duration {
     let dir = tempfile::tempdir().unwrap();
     let (_repo, mut app, project_id) = tracked(dir.path());

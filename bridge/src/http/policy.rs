@@ -21,7 +21,7 @@ const RESOURCE_METHODS: [Method; 5] = [
     Method::DELETE,
 ];
 
-const REQUEST_HEADERS: [&str; 13] = [
+const REQUEST_HEADERS: [&str; 14] = [
     "authorization",
     "content-type",
     "accept",
@@ -35,6 +35,7 @@ const REQUEST_HEADERS: [&str; 13] = [
     assets::LOCATOR,
     "range",
     "if-match",
+    "if-none-match",
 ];
 
 #[derive(Clone)]

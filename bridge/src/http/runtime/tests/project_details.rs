@@ -658,6 +658,10 @@ async fn v2_task_history_continues_within_the_first_page_after_an_append() {
         .unwrap();
 
     let timeline = format!("/v2/tasks/{task_id}/timeline");
+    let forbidden = fixture
+        .v2_answer("GET", &format!("{timeline}?include=secret_refs"), true, 403)
+        .await;
+    assert_eq!(forbidden["code"], "forbidden");
     let page = fixture
         .v2_answer(
             "GET",
@@ -667,7 +671,13 @@ async fn v2_task_history_continues_within_the_first_page_after_an_append() {
         )
         .await;
     assert_eq!(page["task"]["id"], task_id);
+    assert!(page["sync_cursor"].is_string());
     assert_eq!(page["items"][0]["id"], comments[309].id);
+    let saved = page["next_cursor"].as_str().unwrap();
+    let mismatch = fixture
+        .v2_answer("GET", &format!("{timeline}?cursor={saved}"), true, 400)
+        .await;
+    assert_eq!(mismatch["code"], "invalid_cursor");
     let mut cursor = page["next_cursor"].as_str().map(str::to_owned);
     let task = store.load_tracker_task(&task_id).unwrap().unwrap();
     let inserted = comment(200);
@@ -731,6 +741,23 @@ async fn v2_task_history_continues_within_the_first_page_after_an_append() {
         ids(&forward),
         [comments[7].id.clone(), comments[6].id.clone()]
     );
+
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE meta SET value='retired-fixture-incarnation' WHERE key='sync_incarnation'",
+            [],
+        )
+        .unwrap();
+    let expired = fixture
+        .v2_answer(
+            "GET",
+            &format!("{timeline}?include=task&limit=40&cursor={saved}"),
+            true,
+            410,
+        )
+        .await;
+    assert_eq!(expired["code"], "cursor_expired");
 }
 
 #[tokio::test]

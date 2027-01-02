@@ -229,13 +229,20 @@ def test_docs_publish_current_host_and_harness_status():
     for copy in (
         "The bridge runs on Apple silicon and Intel Macs and on Linux (x86-64 or ARM64).",
         "The optional desktop app runs on Apple silicon Macs and on Linux (x86-64 or ARM64).",
-        "Claude Code",
-        "Codex",
-        "Pi",
-        "OpenCode",
-        "Not currently available",
     ):
         assert copy in html
+    for name, detail in (
+        ("Claude Code", "Mac and Linux"),
+        ("Codex", "Mac and Linux"),
+        ("Pi", "Mac and Linux, stable 1.x from 1.4.0"),
+        ("OpenCode", "Mac and Linux, stable 2.x from 2.6.7"),
+    ):
+        assert (
+            f'<strong>{name}</strong><span class="status status--available">available</span>'
+            f'</div><p>{detail}</p>'
+        ) in html
+    assert "Not currently available" not in html
+    assert "terminal mode" not in html.lower()
     assert escape(releases.install_command(public_base_url)) in html
     assert escape(
         releases.install_command(public_base_url, desktop=True)

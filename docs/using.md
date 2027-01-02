@@ -112,19 +112,22 @@ look for **Who can read this connection?** to see the privacy details.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. During the invite-only alpha, each account can use up to three Build tunnels. This limit applies to the alpha only and may change. Pairing a new device does not create a tunnel.
 
-Today WebRTC is the default. **Add by URL** lets you use a personal address
-after Build verifies the bridge. When hosted tunnels are available, the
-[hosted tunnels plan](<../planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-describes how Build will choose a path for each device.
+In **App settings → Devices & keys**, open the computer’s **Settings…**
+and choose **Connection**. To reserve a tunnel slot for a bridge on Linux,
+choose **Set up Build HTTPS tunnel** and confirm. Macs can use WebRTC,
+Tailscale or a personal tunnel.
 
-| Policy at the issuer | Client behavior for a new connection |
-| --- | --- |
-| No tunnel entitlement | The default is WebRTC. A user can select their own verified HTTPS address with the existing terminal compatibility rules. |
-| Entitled, personal origin configured | Use the registered personal HTTPS address. Show any setup error and keep the personal selection. |
-| Entitled, hosted setup pending | Use WebRTC only if the issuer permits it with `rtc_allowed=true`. Otherwise show cached work and the setup or update reason. |
-| Entitled, hosted ready once | Use hosted HTTPS for REST, SSE and terminal WSS. During outage or replacement, keep cached work visible and retry HTTPS. |
+**Automatic** is the default. It tries eligible Direct HTTPS addresses
+first, then a ready Build tunnel, then WebRTC if allowed. It never creates
+a tunnel. Choose personal tunnels and addresses added with **Add by URL**
+explicitly. Turn on **Only use end-to-end encrypted connections** to
+restrict Automatic to WebRTC.
+
+The first time you connect after this upgrade, saved choices reset to
+Automatic once. Select a preferred address again to use only that route.
+If it fails, Build keeps your choice until you change it.
 
 ## Device project folders
 

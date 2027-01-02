@@ -143,6 +143,10 @@ export function timelineCounterTask(task, detail) {
   return newest && newest === task?.read_through && newest !== held.read_through ? task : held;
 }
 
+/** The newest entry this browser knows the task has. */
+export const newestTimelineMark = (detail) => (detail?.timeline || [])
+  .reduce((mark, row) => latestTaskMark(mark, row.id), latestTaskMark(null, detail?.timeline_read_through));
+
 function timelineReadFloor(task, detail) {
   const read = latestTaskMark(task?.read_through, detail?.task?.read_through);
   const baseline = latestTaskMark(task?.watch_started_after, detail?.task?.watch_started_after);

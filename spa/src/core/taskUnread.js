@@ -58,8 +58,15 @@ function storedUnread(task, detail) {
   return timelineIsCurrent || listed === null ? timelineUnread(task, detail) : listed;
 }
 
+/** Watch was pressed on and has still to be answered, so no count is known. */
+export const startingWatch = (task) => task?.watched === true && Boolean(task.__task_watch_intent);
+
+// A cached page holds everything that came after a watch started here.
+const timelineCoversUnread = (task, detail) => detail?.has_more !== true
+  || (startingWatch(task) && Boolean(task.watch_started_after));
+
 const summarizedTimelineUnread = (task, detail) => partialTimelineCount(task, detail, "unread_count")
-  ?? listedCount(task) ?? (detail?.has_more === true ? 0 : timelineUnread(task, detail));
+  ?? listedCount(task) ?? (timelineCoversUnread(task, detail) ? timelineUnread(task, detail) : 0);
 
 /** Per-task display only. Totals and rail arithmetic retain taskUnreadCount. */
 export function taskUnreadDisplayCount(task, detail, { unknown = false, previous } = {}) {

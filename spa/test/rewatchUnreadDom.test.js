@@ -38,7 +38,7 @@ const calls = (method) => bridge.call.mock.calls.filter(([name]) => name === met
 
 /** The computer: its one task, answered as `tasks.get` and the verbs do. */
 function createBridge() {
-  const state = { refuse: null, hold: null, timeline: ["tc-16", "tc-17", "tc-18"].map(said),
+  const state = { refuse: null, hold: null, page: {}, timeline: ["tc-16", "tc-17", "tc-18"].map(said),
     task: wireTask({ id: taskId, project_id: scope.projectId, number: 35, title: "Watched again", status: "ready",
       assignee: { kind: "user" }, watched: true, read_through: "tc-10", watch_started_after: "te-15",
       unread_count: 3, unread_mentions: 0, unread_agent_comments: 3, attachments: [], updated_at: "2026-10-30T12:00:00Z" }) };
@@ -59,7 +59,7 @@ function createBridge() {
     if (state.refuse === method) throw new Error("the bridge said no");
     if (state.hold === method) await new Promise((resolve) => { held = resolve; });
     verbs[method](params);
-    return { task: state.task, timeline: state.timeline };
+    return { task: state.task, timeline: state.timeline, ...state.page };
   });
   return state;
 }
@@ -106,7 +106,7 @@ afterEach(() => {
 async function publish({ detail = bridge.task } = {}) {
   const { deviceId, projectId } = scope;
   const detailRead = await content.captureTaskContentRead(tracker.taskAddress(deviceId, projectId, taskId), { revalidate: "full" });
-  await tracker.writeTaskRecord(deviceId, projectId, taskId, tracker.taskRecord(detail, bridge.timeline), { contentRead: detailRead });
+  await tracker.writeTaskRecord(deviceId, projectId, taskId, { ...tracker.taskRecord(detail, bridge.timeline), ...bridge.page }, { contentRead: detailRead });
   const listRead = await content.captureTaskContentRead(tracker.tasksAddress(deviceId, projectId), { revalidate: "full" });
   await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord([bridge.task], columns(), listRead.readOrder), { contentRead: listRead });
 }
@@ -185,6 +185,15 @@ async function readOnPage() {
   await settled();
 }
 
+/** An agent comments, and a sync brings it. */
+async function hear(id) {
+  bridge.timeline = [...bridge.timeline, said(id)];
+  const counted = bridge.task.watched ? bridge.timeline.filter((one) => one.id > "tc-90").length : undefined;
+  bridge.task = { ...bridge.task, updated_at: `2026-10-30T12:${id.slice(-2) % 60}:00Z`,
+    ...(counted === undefined ? {} : { unread_count: counted, unread_agent_comments: counted }) };
+  await publish();
+}
+
 const waitingPreviews = (consumer) => previews.filter((one) => one.consumer === consumer && one.waiting);
 async function paintedWhileWaiting(expected) {
   await vi.waitFor(() => {
@@ -219,19 +228,51 @@ it.each([
   expect({ list: shown.list(), inbox: shown.inbox(), line: unreadLine() }).toEqual({ list: 0, inbox: 0, line });
 });
 
-it("counts a comment that came while the task was not watched", async () => {
+it.each([
+  ["a whole timeline", false],
+  ["only the newest page of a timeline", true],
+])("counts only comments that come after the press, with %s cached", async (_name, has_more) => {
+  bridge.page = { has_more };
+  await publish();
+  await showThreeUnread();
+  await bridge.call("tasks.read_through", { event_id: "tc-18" });
+  await bridge.call("tasks.unwatch");
+  await publish();
+  await hear("tc-30");
+  const watch = await import("../src/core/taskWatchAuthority.js");
+  const owner = await watch.beginTaskWatchMutation(scope, taskId, { paintReplicas: true });
+  const contentRead = await content.captureTaskContentRead(scope);
+  await paintedWhileWaiting(0);
+  expect([shown.list(), shown.inbox()]).toEqual([0, 0]);
+  await bridge.call("tasks.watch", { task_id: taskId });
+  await hear("tc-95");
+  await paintedWhileWaiting(1);
+  await vi.waitFor(() => expect([shown.list(), shown.inbox()]).toEqual([1, 1]), WAIT);
+  previews.length = 0;
+  await watch.settleTaskWatchMutation(owner, { answer: await bridge.call("tasks.get"), contentRead });
+  await publish();
+  await vi.waitFor(() => expect(previews.at(-1)?.waiting).toBe(false), WAIT);
+  expect(previews.filter((one) => one.total !== 1)).toEqual([]);
+  expect([shown.list(), shown.inbox()]).toEqual([1, 1]);
+});
+
+it("leaves a comment from before the press uncounted once Watch is answered", async () => {
   await publish();
   await showThreeUnread();
   await unwatchElsewhere();
   await readOnPage();
   leave("page");
-  bridge.timeline = [...bridge.timeline, said("tc-30")];
-  bridge.task = { ...bridge.task, updated_at: "2026-10-30T12:05:00Z" };
-  await publish();
+  await hear("tc-30");
+  previews.length = 0;
   const watch = await import("../src/core/taskWatchAuthority.js");
-  expect(await watch.beginTaskWatchMutation(scope, taskId, { paintReplicas: true })).not.toBeNull();
-  await paintedWhileWaiting(1);
-  await vi.waitFor(() => expect([shown.list(), shown.inbox()]).toEqual([1, 1]), WAIT);
+  const owner = await watch.beginTaskWatchMutation(scope, taskId, { paintReplicas: true });
+  const contentRead = await content.captureTaskContentRead(scope);
+  await paintedWhileWaiting(0);
+  await watch.settleTaskWatchMutation(owner, { answer: await bridge.call("tasks.watch", { task_id: taskId }), contentRead });
+  await publish();
+  await vi.waitFor(() => expect(previews.at(-1)?.waiting).toBe(false), WAIT);
+  expect(previews.filter((one) => one.total !== 0)).toEqual([]);
+  expect([shown.list(), shown.inbox()]).toEqual([0, 0]);
 });
 
 it("puts the count back when neither pressing Watch off nor on again was saved", async () => {

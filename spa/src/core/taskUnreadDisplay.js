@@ -4,7 +4,7 @@ import { readCachedMany, mergeCachedRecordsTogether, recordWriteOf, subscribeCac
 import { taskWatchIntentAddress, TASK_CONTENT_GENERATION_ADDRESS, taskContentScopeAddress,
   taskWatchControlAddress, TASK_READS_KIND } from "./taskReadOrder.js";
 import { randomToken } from "./idbRecords.js";
-import { taskSpeaksUp, taskUnreadCount, taskUnreadDisplayCount } from "./taskUnread.js";
+import { startingWatch, taskSpeaksUp, taskUnreadCount, taskUnreadDisplayCount } from "./taskUnread.js";
 import { timelineNeedsCounters } from "./taskTimelineWindow.js";
 import { changedSince } from "./trackerModel.js";
 import { TASK_FAMILY_CACHE, TASK_WATCH_CACHE, hasTaskWatchSnapshot } from "./taskWatchFacts.js";
@@ -33,10 +33,6 @@ const validLifetime = (context) => lifetime(context).every(nonempty);
 const reportFailure = (error) => console.info("Task unread display persistence unavailable", error);
 const familyAvailable = (task) => Boolean(task?.[TASK_FAMILY_CACHE]?.total || task?.[TASK_FAMILY_CACHE]?.paint?.total);
 const familyUnknown = (task) => Boolean(task?.[TASK_FAMILY_CACHE]?.unknown?.total);
-// Watching a task starts its count again. Until the press is answered, what the
-// previous watch left unread is no stand-in for the missing count, but is kept:
-// a refused press can put that watch back.
-const startingWatch = (task) => task?.watched === true && Boolean(task.__task_watch_intent);
 const timelineCurrent = (task, detail) => !timelineNeedsCounters(detail) && !changedSince(task, detail);
 
 function unknownTotal(task, detail, previous) {
@@ -126,6 +122,8 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
 
   const usable = () => !disposed && active();
   const previousOf = (task) => {
+    // What the previous watch left unread is no stand-in for a new watch's
+    // missing count, but is kept: a refused press can put that watch back.
     if (startingWatch(task)) return undefined;
     const previous = states.get(task.id);
     if (endedAssociation(previous, task, context, scope)) return undefined;

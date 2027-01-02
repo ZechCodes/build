@@ -91,7 +91,9 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
       timeline.find((row) => row.id === "tc-08").body += "\n\n```js\n" + "const value = 1;\n".repeat(42) + "```";
     }
     timeline.push({ ...comment(index), ...(body ? { body } : {}), ...(own ? { author: { kind: "user" } } : {}) });
-    await tracker.writeTaskRecord(deviceId, projectId, taskId, { task, timeline });
+    // A sync leaves the watch of a press still waiting for its answer alone.
+    const held = unwatched && (await cache.readCached(tracker.taskAddress(deviceId, projectId, taskId))).value.task;
+    await tracker.writeTaskRecord(deviceId, projectId, taskId, { task: held || task, timeline });
   };
 }
 
@@ -822,7 +824,7 @@ it("changes one jump button in place when an agent comment arrives below the rea
   }, phone);
 }, 30_000);
 
-it("counts nothing as unread while Watch on a read task waits for its answer", async () => {
+it("counts only comments from after the press while Watch waits for its answer", async () => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
@@ -833,13 +835,15 @@ it("counts nothing as unread while Watch on a read task waits for its answer", a
     await frames(page);
     await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop -= 600; });
     await page.getByRole("button", { name: "Jump to bottom" }).waitFor();
+    await page.evaluate(() => window.__publishTaskRows(41, false));
+    await page.locator(row(41)).waitFor({ state: "attached" });
     await page.locator("#task-pane .rail-watch").evaluate((button) => button.click());
     await page.locator('#task-pane .rail-watch[aria-pressed="true"]').waitFor({ state: "attached" });
     await frames(page);
     expect(await page.getByRole("button", { name: /Jump to unread/ }).count()).toBe(0);
-    expect(await page.locator("#task-pane .task-unread-line").count()).toBe(0);
-    await page.evaluate(() => window.__publishTaskRows(41, false));
+    await page.evaluate(() => window.__publishTaskRows(42, false));
     await page.getByRole("button", { name: "Jump to unread (1)" }).waitFor();
+    expect((await readingPosition(page, 42)).next).toBe("comment-tc-42");
   }, phone);
 }, 30_000);
 

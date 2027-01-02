@@ -58,13 +58,14 @@ export function installHotPathMetrics(checkOnly) {
   for (const method of ["getItem", "setItem", "removeItem"]) {
     wrap(Storage.prototype, method, (_result, start) => record(`webStorage.${method}`, start));
   }
-  function arm(endpoint, startAtNavigation) {
+  function arm(endpoint, startAtNavigation, inputType) {
     const armedAt = performance.now();
     const observation = { armedAt };
     pending = observation;
     const check = () => {
       if (pending !== observation) return;
-      if (!observeEndpoint(endpoint)) return requestAnimationFrame(check);
+      const inputArrived = !inputType || inputEvents.some((event) => event.at >= armedAt && event.type === inputType);
+      if (!inputArrived || !observeEndpoint(endpoint)) return requestAnimationFrame(check);
       observation.endpointAt = performance.now();
       // The first callback observes the state before a paint. The next
       // callback is an upper bound on the intervening paint opportunity.
@@ -154,7 +155,8 @@ export async function openProbe(page, cpuRate) {
     if (!navigation) {
       const already = await page.evaluate((expected) => window.__hotPath.observe(expected), endpoint);
       if (already) throw new Error("Endpoint was visible before action");
-      await page.evaluate((expected) => window.__hotPath.arm(expected, false), endpoint);
+      await page.evaluate(({ expected, inputType }) => window.__hotPath.arm(expected, false, inputType),
+        { expected: endpoint, inputType: input });
     }
     try {
       await action();

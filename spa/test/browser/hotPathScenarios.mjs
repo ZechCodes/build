@@ -291,7 +291,7 @@ async function browseSurfaces(page, probe, collect) {
   const toggle = page.getByRole("button", { name: "Show files", exact: true });
   if (await toggle.isVisible()) {
     await collect("open_file_tree", "Files drawer button → synthetic file row visible", () =>
-      measureClick(probe, endpoint(fileRow), toggle));
+      measureClick(probe, endpoint(`.files.drawer-open ${fileRow}`), toggle));
   }
   await collect("open_file", "File double-click → synthetic file content visible", () =>
     probe.measure(byText(".fpbody", "Synthetic file line 0."),

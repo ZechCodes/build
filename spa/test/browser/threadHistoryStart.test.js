@@ -20,8 +20,8 @@ const NONE_STORED = "No earlier messages are stored.";
 /** The record holds `held` (inclusive) and says nothing is above it. The
  *  bridge stores `stored` and reports `boundary` when it has one. Sequences in
  *  `folded` (inclusive) are task notices, which fold into one row. */
-async function seedCutChat({ held, stored, boundary = null, recordBoundary = boundary, folded = [0, -1], failing = 0 }) {
-  const { app: { App }, rail: { mountAgentRail }, cache: { writeCached }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
+async function seedCutChat({ held, stored, boundary = null, recordBoundary = boundary, folded = [0, -1], failing = 0, olderItemsRemain = false }) {
+  const { app: { App }, rail: { mountAgentRail }, cache: { writeCached }, conversation: { cacheDismissedPost }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
   const deviceId = "cut-device", entityId = "cut-run", projectId = "cut-project", agentId = "cut-agent";
   const notice = (sequence) => ({ role: "user", from_build: true, body: `Notice ${sequence}`,
     from_task: { task_id: `task-${sequence}`, number: sequence, title: `Fixture task ${sequence}` },
@@ -29,7 +29,8 @@ async function seedCutChat({ held, stored, boundary = null, recordBoundary = bou
   const itemsBetween = ([from, through]) => Array.from({ length: through - from + 1 }, (_, index) => from + index)
     .map((sequence) => ({ type: "message", data: { id: `m-${sequence}`, sequence,
       ...(sequence >= folded[0] && sequence <= folded[1] ? notice(sequence) : { role: "agent", body: `Reply ${sequence}` }) } }));
-  const history = itemsBetween(stored), last = stored[1];
+  const history = itemsBetween(stored);
+  let last = stored[1];
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
   App.selectedDeviceId = deviceId;
   await greetBridge(async () => ({ api_version: "3.24.0", capabilities: ["threads.leanActivity"], push_events: false }), { deviceId });
@@ -39,12 +40,20 @@ async function seedCutChat({ held, stored, boundary = null, recordBoundary = bou
       unread_count: 0, read_through_sequence: last }],
   });
   await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: "Build fixture" }]);
-  await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
-    items: itemsBetween(held), deliveredSequence: held[1], olderItemsRemain: false, knownTotalItems: null, activityDigests: [],
+  window.__threadTarget = { deviceId, entityId, kind: "thread", sub: agentId };
+  await writeCached(window.__threadTarget, {
+    items: itemsBetween(held), deliveredSequence: held[1], olderItemsRemain, knownTotalItems: null, activityDigests: [],
     ...(recordBoundary && { historyStartSequence: recordBoundary }),
   });
   await startFeed();
   window.__older = [];
+  window.__dismissOlderMessage = async (sequence) => {
+    const index = history.findIndex((row) => row.data.sequence === sequence);
+    const item = { type: "message", data: { id: `m-${sequence}`, sequence, updated_sequence: ++last,
+      role: "user", delivery_status: "dismissed" } };
+    history[index] = item;
+    return cacheDismissedPost(window.__threadTarget, item);
+  };
   mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method, params) => {
@@ -55,7 +64,9 @@ async function seedCutChat({ held, stored, boundary = null, recordBoundary = bou
       if (before !== Infinity && window.__older.length <= failing) throw new Error("fixture read failed");
       const eligible = history.filter(({ data }) => data.sequence < before && data.sequence > after);
       const items = eligible.slice(-limit);
-      return { items, thread_last_sequence: last, thread_total: history.length, oldest_sequence: items[0]?.data.sequence,
+      return { items: items.filter(({ data }) => data.delivery_status !== "dismissed"),
+        dismissed_items: items.filter(({ data }) => data.delivery_status === "dismissed"),
+        thread_last_sequence: last, thread_total: history.length, oldest_sequence: items[0]?.data.sequence,
         has_more: eligible.length > items.length, activity_digests: [], ...(boundary && { history_start_sequence: boundary }) };
     },
   });
@@ -66,7 +77,7 @@ const inCutChat = ({ size }, seed, check) => session.withPage(async ({ page, bas
   await mountLayout(page, shellHtml(), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
     app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
-    events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", ...hostedLayoutModule,
+    events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", conversation: "src/core/conversationCache.js", ...hostedLayoutModule,
   }, basePath);
   await page.evaluate(standHostedLayout);
   await page.evaluate(seedCutChat, seed);
@@ -122,6 +133,46 @@ it.each(LAYOUTS)("recovers stored messages above a silent cutoff on $layout, onl
     expect(await showButton(page).count()).toBe(1);
   });
 }, 60_000);
+
+it("keeps the phone reader anchored and pages every older message once after a late dismissal", async () => {
+  await inCutChat(LAYOUTS[0], { held: [178, 227], stored: [1, 227], olderItemsRemain: true }, async (page) => {
+    await page.locator("#rail-body").evaluate((body) => { body.onscroll = null; });
+    await toTop(page);
+    const anchor = page.locator('#rail-body .thread-items > [data-sequence="178"]');
+    const before = (await anchor.boundingBox()).y;
+    expect(await page.evaluate(() => window.__dismissOlderMessage(13))).toBe(true);
+    await pause(page);
+    expect(Math.abs((await anchor.boundingBox()).y - before)).toBeLessThan(2);
+
+    const loadOlder = showButton(page);
+    await loadOlder.click();
+    await page.waitForFunction(() => window.__older.length === 1);
+    expect(await olderReads(page)).toEqual([178]);
+    await page.waitForSelector('#rail-body .thread-items > [data-sequence="158"]', { state: "attached" });
+    expect(Math.abs((await anchor.boundingBox()).y - before)).toBeLessThan(2);
+
+    let floor = 158;
+    while (floor > 1) {
+      await page.locator("#rail-body").evaluate((body) => {
+        body.onscroll = null;
+        body.scrollTop = 0;
+      });
+      await loadOlder.click({ timeout: 5000 });
+      floor = Math.max(1, floor - 20);
+      await page.waitForFunction(async (first) => {
+        const { value } = await window.__layoutModules.cache.readCached(window.__threadTarget);
+        return value.items[0]?.data.sequence === first;
+      }, floor);
+    }
+    expect(await olderReads(page)).toEqual([178, 158, 138, 118, 98, 78, 58, 38, 18]);
+    const rows = await page.evaluate(async () => {
+      const { value } = await window.__layoutModules.cache.readCached(window.__threadTarget);
+      return value.items.map(({ data }) => ({ sequence: data.sequence, status: data.delivery_status }));
+    });
+    expect(rows.map(({ sequence }) => sequence)).toEqual(Array.from({ length: 227 }, (_, index) => index + 1));
+    expect(rows[12].status).toBe("dismissed");
+  });
+}, 75_000);
 
 it.each(LAYOUTS)("says once on $layout that a check found nothing, without claiming removal", async (at) => {
   await inCutChat(at, { held: [401, 440], stored: [401, 440] }, async (page) => {

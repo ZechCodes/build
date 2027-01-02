@@ -663,7 +663,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["f79b2a57", "a37b524c", "51d799a4", "39f692cd", "e7db3fed", "897e7673", "e7569c78", "b74a0cff"],
+  "core/cacheSync.js": ["e10ac597", "3355ffab", "e542c093", "74dc4fd3", "fbe7ff2f", "ead6a704", "815b0b80", "95357a02"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["3d8ed7bc", "b3bcc45f", "1950aa40", "ad7abb36", "c06a51a3", "350452e1", "65fbf7e4", "a24bbca7"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -1017,7 +1017,7 @@ const sourceFingerprintParts = {
   "core/threadAttachmentPages.js": ["4dd513b4", "4f9f2d2d", "e3b0a486", "1316f6b8", "eb8f1a23", "445f6ca2", "02397fab", "aa6edcd3"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
-  "core/threadSync.js": ["c3a9ae1c", "bab21c4b", "49db92ed", "6e37843d", "7a44bdd3", "5047ffef", "8381114e", "a812dbb7"],
+  "core/threadSync.js": ["8888be0f", "0663e7dd", "998fc22b", "f60736bd", "65ffe1c1", "01751b06", "ca666c42", "7d05b606"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -1168,7 +1168,7 @@ const sourceFingerprintParts = {
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["8a9e1627", "7b10d228", "4999c136", "5f9b4a06", "01146cf1", "36c46357", "d8b559a5", "73fee020"],
   "core/writeOperationIntent.js": ["f91893fa", "a8a72805", "d4edc518", "cf01ddd6", "d1b2fb80", "2db8d877", "af171ff4", "cd082a67"],
-  "core/writeOperationRefresh.js": ["cc32ed96", "760bc66e", "7cd0dfca", "6bf091fb", "05de7390", "1290568d", "a497f8b4", "6330376b"],
+  "core/writeOperationRefresh.js": ["f02abc01", "147cae14", "90072895", "fedabc7c", "89ad4001", "afe5859c", "7dfbb4bf", "351ce24f"],
   // #1201 exposes the existing initialization promise to cache boot.
   "core/writeOperations.js": ["6297a8a9", "43309bb5", "6e8d3fde", "cb344d78", "75c929d9", "a6f62a14", "ebf4000b", "2a7a543b"],
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],

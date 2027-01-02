@@ -292,6 +292,19 @@ export function mergeThreadItems(held = [], arriving = []) {
   return [...byKey.values()].sort((one, other) => orderingSequence(one) - orderingSequence(other));
 }
 
+/** A dismissal replaces a held copy. Later paging will find dismissals
+ *  outside the window as part of the page that covers them. */
+export function mergeHeldDismissals(window, dismissals) {
+  const held = window.items;
+  if (!dismissals?.length) return held;
+  const floor = threadWindowFloor(window);
+  const keys = new Set(held.map(threadItemKey));
+  const standIns = held.filter(isProvisionalItem);
+  const matching = dismissals.filter((item) => isDismissedPost(item) && item.data.sequence >= floor
+    && (keys.has(threadItemKey(item)) || standIns.some((post) => standsInFor(post, item))));
+  return matching.length ? mergeThreadItems(held, matching) : held;
+}
+
 /** The items without one operation's stand-in — a send the bridge refused. The
  *  list itself where it holds none, so a caller can tell nothing happened. */
 export function withoutProvisionalItem(items = [], operationId, { keepRetired = false } = {}) {
@@ -423,6 +436,12 @@ export function threadPageFloor(items = [], digests = []) {
   const digest = first?.type === "event" && activityMetaOf(first.data)
     ? digestCovering(digests, sequence) : null;
   return digest ? digest.from_sequence : sequence;
+}
+
+/** The oldest wire coverage. A local stand-in does not establish it. */
+export function threadWindowFloor(window) {
+  const first = window?.items?.find((item) => !isProvisionalItem(item));
+  return first ? threadPageFloor([first], window.activityDigests) : 0;
 }
 
 /** A bare thread payload (a first page fetched out of band, with no cache in

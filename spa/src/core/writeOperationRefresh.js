@@ -2,7 +2,7 @@ import { cachedAddresses, readCanonicalCached, recordWriteOf } from "./localCach
 import { captureTaskDetailRead, taskAddress, TRACKER_TASK_KIND } from "./trackerCache.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { threadCacheAddress } from "./conversationCache.js";
-import { threadDismissalsParam, threadPageWithDismissals, threadWindow } from "./threadSync.js";
+import { refreshThreadWindow, threadDismissalsParam } from "./threadSync.js";
 import { recordKey } from "./idbRecords.js";
 
 const paramsOf = (record) => record.request?.params || {};
@@ -17,7 +17,7 @@ const assertActive = (authority) => {
 const threadParams = (record) => {
   const params = paramsOf(record);
   const names = ["entity_id", "agent_id", "conversation_id", "thread_id", "thread_generation_revision"];
-  return { ...Object.fromEntries(names.filter((name) => params[name] !== undefined).map((name) => [name, params[name]])), newest: true, limit: 100 };
+  return { ...Object.fromEntries(names.filter((name) => params[name] !== undefined).map((name) => [name, params[name]])), limit: 100 };
 };
 
 function assertThreadGeneration(params, page) {
@@ -36,10 +36,12 @@ const READERS = {
   },
   thread: async (address, record, authority, previous) => {
     const params = { ...threadParams(record), ...threadDismissalsParam(address.deviceId) };
-    const page = await authority.call("thread.page", params);
-    if (!Array.isArray(page?.items)) throw new Error("Conversation refresh is incomplete");
-    assertThreadGeneration(params, page);
-    const window = threadWindow(previous?.value, threadPageWithDismissals(page), { newest: true });
+    const window = await refreshThreadWindow(previous?.value, async (selection) => {
+      const page = await authority.call("thread.page", { ...params, ...selection });
+      if (!Array.isArray(page?.items)) throw new Error("Conversation refresh is incomplete");
+      assertThreadGeneration(params, page);
+      return page;
+    });
     if (!window) throw new Error("Conversation generation changed during refresh");
     return window;
   },

@@ -2701,7 +2701,7 @@ async function writeThreadTipBody(context, entityId, tip, sub) {
     if (!context.active() || tipGenerationMismatch(tip, current)) return null;
     gap = !canAppendThreadTip(tip, current);
     const trimmed = trimmedThreadTip(current, tip);
-    return gap ? trimmed : threadWindow(trimmed, page);
+    return gap ? trimmed : threadWindow(trimmed, page, { carried: true });
   });
   if (gap) await deferThreadCatchup(context, entityId, tip, sub, held);
 }

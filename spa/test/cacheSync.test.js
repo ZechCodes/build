@@ -2598,6 +2598,34 @@ describe("push queue lifetime ownership", () => {
   });
 });
 
+it.each([false, true])("keeps carried edits behind the paging floor (with a new reply: %s)", async (withReply) => {
+  await boot([branchItem()]);
+  const { createThreadCache } = await import("../src/core/thread.js");
+  const sub = "gap-chat";
+  const target = { deviceId: "dev-1", entityId: "run-1", kind: "thread", sub };
+  const item = (sequence, body = `message ${sequence}`) => ({ type: "message", data: { id: `m-${sequence}`, role: "agent", sequence, body } });
+  const items = Array.from({ length: 50 }, (_, index) => item(178 + index));
+  await cache.writeCached(target, { items, olderItemsRemain: true, deliveredSequence: 227, thread_id: "gap-thread", thread_generation_revision: 1 });
+  const edited = (sequence, updated_sequence) => ({
+    type: "message", data: { ...item(sequence, `edited ${sequence}`).data, updated_sequence },
+  });
+  const visibleEdit = edited(180, 229);
+  const carried = [edited(13, 228), ...(withReply ? [visibleEdit, item(230)] : [])];
+  const last = withReply ? 230 : 228;
+  const tip = { conversation_id: sub, thread_id: "gap-thread", thread_generation_revision: 1,
+    since_sequence: 227, last_sequence: last, items: carried };
+  await registeredWatchers.find((watcher) => watcher.id === "s-inbox").onChanges([{ entity_id: "run-1", thread: [tip] }]);
+
+  const held = (await cache.readCached(target)).value;
+  const pager = createThreadCache();
+  pager.seedWindow(held);
+  expect(pager.olderPageParam()).toEqual({ before_sequence: 178 });
+  expect(pager.windowFloorSequence()).toBe(178);
+  expect(held.deliveredSequence).toBe(last);
+  if (withReply) expect(held.items).toContainEqual(visibleEdit);
+  expect(held.items.map(({ data }) => data.sequence)).toEqual([...items.map(({ data }) => data.sequence), ...(withReply ? [230] : [])]);
+});
+
 it("writes the mounted conversation before sibling tips in the same entity", async () => {
   await boot([branchItem()]);
   for (const sub of ["cold", "open"]) await cache.writeCached({ deviceId: "dev-1", entityId: "run-1", kind: "thread", sub },

@@ -233,6 +233,18 @@ it.each([2240, 87, 6103])("keeps the v1 window through shuffled event takeovers 
     expect(held.pending).toBeUndefined();
   }, { timeout: 3000 });
   const operations = [
+    async () => {
+      const prior = (await current()).deliveredSequence;
+      const row = history[12];
+      row.version = ++head;
+      row.body = "Legacy edit below the visible floor";
+      await flush([{ entity_id: identity.entityId, thread: [{ agent_id: identity.agentId, conversation_id: identity.conversationId,
+        ...shape, since_sequence: prior, last_sequence: head, items: [message(row)],
+      }] }], "s-thread");
+      expect((await current()).deliveredSequence).toBe(head);
+      await assertWindow();
+      await changed();
+    },
     async () => { const prior = (await current()).v2Messages.cursor; const item = reply();
       await changed({ before: prior, after: expected(), data: { items: [wire(item)] } }); },
     async () => { const row = history[random(11) + 12]; row.version = ++head; row.body = "Edited below the visible floor"; await changed(); },
@@ -255,7 +267,7 @@ it.each([2240, 87, 6103])("keeps the v1 window through shuffled event takeovers 
       await assertWindow();
     }
     expect(refused).toBeGreaterThan(0);
-    expect(reported).toHaveLength(10);
+    expect(reported.every(({ floor }) => floor === 25)).toBe(true);
     expect(readPosition).toBe(12);
   } finally {
     view.dispose();

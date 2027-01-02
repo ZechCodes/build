@@ -1,3 +1,4 @@
+import { cacheCreatedProjectConversation } from "../core/createdProjectConversation.js";
 import { newProjectFields, spaceDraftKey, subscribeSpaceView } from "../core/spaceView.js";
 import { inferredSourceName, uniqueSourceName, sourceDraftError, sourceDraftParams } from "../core/sourceDraft.js";
 import { $ } from "../dom.js";
@@ -127,6 +128,7 @@ export function openNewRepo(onDone, { callRpc, deviceName, deviceId = null, devi
       // settled sheet while these independent stores finish writing.
       await Promise.all([
         writeProjectSetting(target.id, project),
+        cacheCreatedProjectConversation(target.id, project),
         draftRecord?.write({ name: "", nameAutomatic: true, sources: [], selectedDeviceId }),
       ]);
       const stored = (await readCached(projectSettingsAddress(target.id, project.project_id)))?.value;

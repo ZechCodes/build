@@ -17,7 +17,7 @@ export function visibleProjects(projects, deviceId) {
     const id = projectSpace(deviceId, row.id || row.project_id);
     if (id) return id === openId;
     if (row.space_id) return projectSpaceId(row) === openId;
-    return !supportsSpaces(deviceId) && openId === "default";
+    return defaultOnly();
   });
 }
 export const newProjectFields = deviceId => supportsSpaces(deviceId) ? { space_id: readSpaces().openId } : {};
@@ -46,12 +46,31 @@ export function workspaceProject(deviceId, workspaceId) {
   return rows?.find(row => (row.workspace_id || row.id) === workspaceId)?.project_id;
 }
 
-// Never infer Default from a missing owner on a bridge with space support.
-// Older bridges can supply board rows before their project list.
+export const projectsListed = deviceId => devices.get(deviceId)?.listed === true;
+
+// A successful creation can navigate as soon as its transaction commits,
+// before the paced feed reader has seen the new project list.
+export function projectListChanging(deviceId) {
+  const prior = devices.get(deviceId);
+  if (prior) prior.listed = false;
+}
+
+const hasOtherSpaces = ({ spaces }) => spaces?.some(space => space.id !== "default") ?? false;
+
+// Old history can outlive the project that owned it. It has only one
+// possible home until another space or an unknown assignment exists.
+export function defaultOnly() {
+  const state = readSpaces();
+  if (state.openId !== "default" || hasOtherSpaces(state)) return false;
+  for (const device of devices.values()) {
+    if (device.outside) return false;
+  }
+  return true;
+}
+
 export function projectVisible(deviceId, projectId) {
   const id = projectSpace(deviceId, projectId);
-  if (id) return id === readSpaces().openId;
-  return !supportsSpaces(deviceId) && readSpaces().openId === "default";
+  return id ? id === readSpaces().openId : defaultOnly();
 }
 
 export function projectKeyVisible(key) {
@@ -92,35 +111,41 @@ function publish(event) {
 
 export function watchSpaceSelection(redraw) {
   let current = readSpaces().openId;
-  return subscribeSpaces(({ openId }) => {
-    if (openId === current) return;
-    current = openId;
-    publish({ switched: true, removed: false });
+  let others = hasOtherSpaces(readSpaces());
+  return subscribeSpaces(state => {
+    const switched = current !== state.openId;
+    if (!switched && others === hasOtherSpaces(state)) return;
+    current = state.openId;
+    others = hasOtherSpaces(state);
+    publish({ switched, removed: false });
     redraw?.();
   });
 }
 
 // Refresh the index before anyone can receive the new snapshot. A move away
 // has to dismiss retained views too, even if this window made no selection.
-export function registerSpaceProjects(deviceId, projects, workspaces = [], rows = []) {
+export function registerSpaceProjects(deviceId, projects, workspaces = [], rows = [], listed = true) {
   const prior = devices.get(deviceId);
   if (!prior && !projects) return;
+  const only = defaultOnly();
   const membership = new Map((projects || []).map(row => [row.id || row.project_id, projectSpaceId(row)]));
-  if (projects) devices.set(deviceId, { projects, membership, workspaces, rows });
+  const outside = [...membership.values()].some(id => id !== "default");
+  if (projects) devices.set(deviceId, { projects, membership, workspaces, rows, listed, outside });
   else devices.delete(deviceId);
-  if (sameMembership(prior?.membership, membership)) return;
-  const removed = Boolean(projects && lostVisibleProject(prior, membership));
-  publish({ switched: false, removed, deviceId });
+  if (unchangedList(prior, listed, membership)) return;
+  const removed = lostVisibleProject(prior, membership);
+  publish({ switched: false, removed, deviceId: only === defaultOnly() ? deviceId : undefined });
 }
 
-function sameMembership(before, after) {
-  return before?.size === after.size && [...after].every(([key, space]) => before.get(key) === space);
+function unchangedList(prior, listed, membership) {
+  return prior?.listed === listed && prior.membership.size === membership.size
+    && [...membership].every(([key, space]) => prior.membership.get(key) === space);
 }
 
 function lostVisibleProject(prior, membership) {
   if (!prior) return false;
   const { openId } = readSpaces();
-  return [...prior.membership].some(([key, space]) => space === openId && membership.get(key) !== space);
+  return [...prior.membership].some(([key, space]) => space === openId && membership.has(key) && membership.get(key) !== space);
 }
 
 // Resolve against the visible index first. For a miss, use only the keys

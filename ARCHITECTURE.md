@@ -12439,18 +12439,27 @@ locates a link's owner without rendering any results. The privacy check needs
 to know about assignments that the current window cannot see. Independent
 readers such as alert delivery, creation, settings, archive, device activity,
 environment membership and source pickers use the same visibility rules.
-When a bridge supports spaces, an orphan row waits for its owner. A known
-project with no assignment belongs to Default. An assignment absent from the
-settings document gets a locked icon and keeps its separate identity.
+A known project with no assignment belongs to Default. An assignment absent
+from the settings document gets a locked icon and keeps its separate identity.
+History with no owner stays visible while Default is the only space known
+from either the document or assignments across all devices. An empty space
+also counts. Deleting or hiding a project leaves unrelated chats, notices,
+drafts and voice sessions alone.
 
 `app.js` checks a link's owner before mounting its page. A deliberate link
-opens that space in this window. Switching with the bar or moving a project
+opens that space in this window. On a capable device the router waits for
+the project list, then treats a missing project the same as a deletion in
+browser history. Switching with the bar or moving a project
 from another window closes work that no longer belongs here and replaces its
 address with Inbox. A switch releases the mounted page, console, kept chat,
 dialogs and search results and starts a fresh Inbox frame synchronously.
 Ordinary Inbox row transitions keep copies of departing rows, so using them
 across spaces would expose the old content. The persistent bar and the project
 General select follow the cached settings and project index independently.
+A switch stops recording immediately. Unsent audio and New task uploads
+stay in memory with the originating composer in that tab. A late transcript
+rejoins its own draft. A successful reply upload that finishes after the
+view closes appends its attachment to that task's draft.
 Creation supplies the selected space on capable devices, both on the legacy
 project sheet and in environment creation. The Inbox has no assignment action.
 

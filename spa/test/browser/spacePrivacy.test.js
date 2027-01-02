@@ -7,6 +7,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 
 const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const modules = {
+  notices: "src/core/notify.js", noticeScope: "src/core/spaceNotices.js",
   popover: "src/core/composerPopover.js", app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
   settings: "src/core/settingsRecords.js", store: "src/core/spaces.js", alerts: "src/core/alertCache.js",
   alertStore: "src/core/alertStore.js", theme: "src/core/theme.js", view: "src/core/spaceView.js",
@@ -315,6 +316,86 @@ it("does not mount a workspace under another project's URL", async () => {
     await page.evaluate(() => { location.hash = "#/device/computer/project/p0/workspace/wp1/changes"; });
     await page.waitForFunction(() => location.hash === "#/inbox");
     expect(await openId(page)).toBe("default");
+    await clean(page);
+  });
+},30_000);
+
+it("leaves another project's chat, draft and notices in place when a project is deleted", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await boot(page,basePath,true);
+    await page.evaluate(async () => {
+      const {cache} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      await cache.writeCached(address,[...projects,{id:"gone",project_id:"gone",name:"Going away"}]);
+    });
+    await page.waitForFunction(() => window.__layoutModules.view.projectSpace("computer","gone"));
+    await groupInboxBy(page,"projects");
+    await page.locator(inboxTaskSelector("taskp0")).first().click();
+    const draft = page.locator("[data-task-composer] textarea");
+    await draft.fill("Keep this unsent reply");
+    await page.evaluate(async () => {
+      const {cache,notices,noticeScope} = window.__layoutModules;
+      notices.notifyError("Keep this notice");
+      window.afterDelete = noticeScope.spaceErrorNotice();
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      await cache.writeCached(address,projects.filter(project => project.id !== "gone"));
+    });
+    await page.waitForFunction(() => !window.__layoutModules.view.projectSpace("computer","gone"));
+    await page.evaluate(() => window.afterDelete("Refresh failed"));
+    expect(await draft.count()).toBe(1);
+    expect(await draft.inputValue()).toBe("Keep this unsent reply");
+    expect(await page.locator("#notices").innerText()).toContain("Keep this notice");
+    expect(await page.locator("#notices").innerText()).toContain("Refresh failed");
+  },{width:1440,height:900});
+},30_000);
+
+it("leaves missing projects on direct links, Back and Forward without opening stale settings", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await boot(page,basePath,true);
+    const missing = "#/device/computer/project/p1/settings/general";
+    await page.evaluate(async missing => {
+      const {cache} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      await cache.writeCached(address,projects.slice(0,1));
+      history.replaceState(null,"",missing);
+      history.pushState(null,"","#/account/settings/appearance");
+    },missing);
+    await page.waitForFunction(() => !window.__layoutModules.view.projectSpace("computer","p1"));
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    await clean(page);
+    await page.evaluate(missing => {
+      history.pushState(null,"","#/account/settings/appearance");
+      history.pushState(null,"",missing);
+      history.back();
+    },missing);
+    await page.waitForFunction(() => location.hash === "#/account/settings/appearance");
+    await page.evaluate(() => history.forward());
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    await clean(page);
+    await page.evaluate(missing => {location.hash=missing;},missing);
+    await page.waitForFunction(() => location.hash === "#/inbox");
+    expect(await openId(page)).toBe("default");
+    await clean(page);
+  },{width:1440,height:900});
+},30_000);
+
+it("opens a newly cached project even before the feed delivers its new list", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await boot(page,basePath,true);
+    await page.evaluate(async work => {
+      const {cache,app} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      const project = { ...projects[1],id:"fresh",project_id:"fresh",projectKey:"computer/fresh",space_id:work };
+      await cache.writeCached(address,[...projects,project]);
+      await app.go({ name:"project", deviceId:"computer", projectId:"fresh" });
+    },work);
+    await expect.poll(() => openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toContain("/project/fresh");
     await clean(page);
   });
 },30_000);

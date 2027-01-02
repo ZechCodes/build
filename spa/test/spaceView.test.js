@@ -82,3 +82,19 @@ it("repaints written links when a hidden workspace becomes known", async () => {
   expect(referenceIndexVersion()).toBeGreaterThan(prior);
   expect(plainReferences("@workspace:HiddenFolder",referenceResolver())).toBe("Private reference");
 });
+
+it("keeps missing owners visible only when the account has no other known space", async () => {
+  const {readSpaces} = await import("../src/core/spaces.js");
+  for (const id of ["d","other","old","links","late"]) registerSpaceProjects(id,null);
+  const state = readSpaces();
+  state.spaces = [{id:"default"}];
+  openSpace("default");
+  registerSpaceProjects("new",[]);
+  expect(projectVisible("new","gone")).toBe(true);
+  registerSpaceProjects("elsewhere",[{id:"q",space_id:"unreadable"}]);
+  expect(projectVisible("new","gone")).toBe(false);
+  expect(projectVisible("old","gone")).toBe(false);
+  registerSpaceProjects("elsewhere",null);
+  state.spaces.push({id:"empty"});
+  expect(projectVisible("new","gone")).toBe(false);
+});

@@ -46,7 +46,7 @@ import {
   leaveProjectSettings, projectSettingsOrigin, rememberProjectSettingsRail,
   restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
-import { projectKeyVisible, projectSpace, subscribeSpaceView, workspaceProject } from "./core/spaceView.js";
+import { projectKeyVisible, projectSpace, projectsListed, subscribeSpaceView, workspaceProject } from "./core/spaceView.js";
 import { openSpace, readSpaces, supportsSpaces } from "./core/spaces.js";
 import { clearConversation } from "./core/conversationHost.js";
 import { closeSpaceModals } from "./core/modal.js";
@@ -523,6 +523,18 @@ function linkProjectKey() {
   return dialog || page;
 }
 
+function missingSpaceProject(deviceId) {
+  if (!projectsListed(deviceId)) {
+    pendingSpaceRoute = App.route;
+    return false;
+  }
+  // A real list, including an empty list, settles a missing link. Use the
+  // same fallback as Back or Forward after a local deletion.
+  forgetDeviceDialog();
+  history.replaceState(null, "", standOn(withoutProject(App.route)));
+  return true;
+}
+
 function followSpaceLink() {
   const key = linkProjectKey();
   pendingSpaceRoute = null;
@@ -534,10 +546,7 @@ function followSpaceLink() {
     return true;
   }
   const id = projectSpace(deviceId, projectId);
-  if (!id && supportsSpaces(deviceId)) {
-    pendingSpaceRoute = App.route;
-    return false;
-  }
+  if (!id && supportsSpaces(deviceId)) return missingSpaceProject(deviceId);
   const desired = id || "default";
   if (desired !== readSpaces().openId) {
     followingLink = true;
@@ -573,15 +582,18 @@ function spaceChanged({ switched, removed }) {
     if (pendingSpaceRoute === App.route) render();
     return;
   }
+  // The rail can already be painted while a deep link waits for its
+  // project list or during cold boot, even though no page is mounted.
+  if (followingLink) return clearSpaceContent();
   if (!mountedRoute && !pendingSpaceRoute) return;
-  if (!followingLink && leavingSpacePage(switched)) {
+  if (leavingSpacePage(switched)) {
     routeAttempt += 1;
     acceptedHash = null;
     forgetDeviceDialog();
     history.replaceState(null, "", standOn({ name: "inbox" }));
   }
   clearSpaceContent();
-  if (!followingLink && mayRender()) render();
+  if (mayRender()) render();
 }
 
 export function initRouter() {

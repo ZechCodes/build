@@ -495,6 +495,7 @@ it("includes the current space on the selected capable device", async () => {
   vi.spyOn(store, "readSpaces").mockReturnValue({ openId: "studio" });
   const done = vi.fn();
   const calls = openSelectableSheet(done, "lap");
+  calls.lap.mockImplementation(async method => method === "project.create" ? {project_id:"lap-project",space_id:"studio"} : {});
   document.querySelector("#nraddremote").click();
   const remote = document.querySelector("[data-source-value]");
   remote.value = "https://example.com/new.git";
@@ -503,6 +504,9 @@ it("includes the current space on the selected capable device", async () => {
   document.querySelector("#nrdo").click();
   await vi.waitFor(() => expect(calls.lap).toHaveBeenCalledWith("project.create", expect.objectContaining({ space_id: "studio" })));
   await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  const {readCached} = await import("../src/core/localCache.js");
+  const list = await readCached({deviceId:"lap", entityId:"", kind:"projects"});
+  expect(list?.value).toMatchObject([{project_id:"lap-project",space_id:"studio"}]);
 });
 
 it("disposes the old sheet before a draft can arrive from another space", async () => {

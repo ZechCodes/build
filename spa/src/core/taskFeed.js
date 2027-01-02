@@ -25,7 +25,7 @@ import { App } from "../appState.js";
 import { liveContexts } from "./deviceContexts.js";
 import { createFeedCacheReader } from "./feedCacheReader.js";
 import { entityIdOf } from "./entityId.js";
-import { registerSpaceProjects, spaceFeed, watchSpaceSelection } from "./spaceView.js";
+import { projectListChanging, registerSpaceProjects, spaceFeed, watchSpaceSelection } from "./spaceView.js";
 import { mergeFeeds, withoutProject } from "./feedMerge.js";
 import { onAlertsChanged } from "./alertStore.js";
 import { syncDevice } from "./cacheSync.js";
@@ -187,10 +187,14 @@ async function readDeviceOnce(deviceId, state) {
   const isKnown = alreadyDelivered(deviceId, state, snapshot, namesMakers);
   byDevice.set(deviceId, snapshot);
   lineageSupport.set(deviceId, namesMakers);
-  registerSpaceProjects(deviceId, snapshot.projects, snapshot.workspaces, [...snapshot.items, ...snapshot.runs]);
+  registerAssignments(deviceId, snapshot);
   if (isKnown) return;
   state.delivered = true;
   deliverFeed();
+}
+
+function registerAssignments(deviceId, { projects, workspaces, items, runs, listKnowledge }) {
+  registerSpaceProjects(deviceId, projects, workspaces, [...items, ...runs], listKnowledge.projects.present);
 }
 
 /** The one reader of a device's records. The cache keeps count of which moved,
@@ -239,6 +243,7 @@ function watchDevice(deviceId) {
   watchers.set(
     deviceId,
     subscribeCache({ deviceId }, (address) => {
+      if (address.kind === "projects") projectListChanging(deviceId);
       if (movesTheFeed(address)) hearWrite(deviceId);
     }),
   );
@@ -330,7 +335,7 @@ export function dropFeedProject(deviceId, projectKey) {
   if (!view || !projectKey) return null;
   const next = withoutProject(view, projectKey);
   byDevice.set(deviceId, next);
-  registerSpaceProjects(deviceId, next.projects, next.workspaces, [...next.items, ...next.runs]);
+  registerAssignments(deviceId, next);
   deliverFeed();
   return view;
 }

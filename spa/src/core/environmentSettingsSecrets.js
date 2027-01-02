@@ -1,6 +1,6 @@
 // Settings manages metadata only. Add secret navigates to the existing
 // composer; it never uploads a value or sends a message.
-import { projectVisible, visibleProjects } from "./spaceView.js";
+import { projectVisible, spaceChoices, visibleProjects } from "./spaceView.js";
 import { go } from "../app.js";
 import { readCached, writeCached, subscribeCache } from "./localCache.js";
 import { readEnvironmentSupport } from "./environmentSupport.js";
@@ -39,8 +39,10 @@ function auditTimeHtml(occurredAt) {
 
 function auditHtml(audit, deviceId) {
   if (!audit) return "";
+  const privateActors = spaceChoices().length > 1;
+  const actor = row => privateActors && !row.project_id ? "Build" : row.agent_id || row.creator || "Build";
   const rows = audit.events.filter(row => !row.project_id || projectVisible(deviceId, row.project_id))
-    .map(row => `<li data-patch-key="${esc(row.sequence)}">${esc(row.outcome)} · ${esc(row.agent_id || row.creator || "Build")}${auditTimeHtml(row.occurred_at)}</li>`).join("");
+    .map(row => `<li data-patch-key="${esc(row.sequence)}">${esc(row.outcome)} · ${esc(actor(row))}${auditTimeHtml(row.occurred_at)}</li>`).join("");
   return `<div data-secret-audit-results><h5>Audit</h5>${rows ? `<ol>${rows}</ol>` : '<p class="dim">No audit events yet.</p>'}
     ${audit.next === null ? "" : '<button class="btn" data-secret-audit-more>More audit events</button>'}</div>`;
 }

@@ -7,6 +7,7 @@
 // `origin`, which the bridge reads back from the checkout for every row, so a
 // card paints what the checkout holds, not what was typed into it once.
 
+import { projectVisible } from "../core/spaceView.js";
 import { esc } from "../core/text.js";
 import { readCached } from "../core/localCache.js";
 import { workspaceDisplayName } from "../core/workspaceModel.js";
@@ -203,19 +204,20 @@ export function restoreSourceEdits(sheet, project, edits = {}, pending, writesLo
 /** What a save says once it lands: how many existing workspace checkouts
  *  followed the remote, when any did, and — apart, as a warning — which
  *  workspaces Git could not move and so still use the old one. A workspace
- *  this device's cache knows is named; one it does not is named by its path. */
-export function savedNotice(changed, workspaces = []) {
+ *  in another space gets no name or path. */
+export function savedNotice(changed, workspaces = [], deviceId) {
   const moved = Number(changed?.checkouts_updated) || 0;
   const status = moved
     ? `Saved. ${moved} existing workspace checkout${moved === 1 ? "" : "s"} now use${moved === 1 ? "s" : ""} the new remote.`
     : "Saved.";
-  return { status, warning: leftBehindWarning(changed?.checkouts_failed, workspaces) };
+  return { status, warning: leftBehindWarning(changed?.checkouts_failed, workspaces, deviceId) };
 }
 
-function leftBehindWarning(failed, workspaces) {
+function leftBehindWarning(failed, workspaces, deviceId) {
   if (!Array.isArray(failed) || !failed.length) return "";
   const nameOf = (left) => {
     const workspace = workspaces.find((candidate) => (candidate?.workspace_id || candidate?.id) === left.workspace_id);
+    if (!projectVisible(deviceId, workspace?.project_id)) return "a workspace";
     return workspace ? workspaceDisplayName(workspace, left.path) : left.path;
   };
   const count = failed.length === 1 ? "1 existing workspace still uses" : `${failed.length} existing workspaces still use`;
@@ -278,7 +280,7 @@ async function saveCard(card, source, { editing, callRpc, deviceId, project, wri
     error,
     async (changed) => {
       settleSavedFields(card, changed, submitted);
-      onSaved(source.id, savedNotice(changed, await cachedWorkspaces(deviceId)));
+      onSaved(source.id, savedNotice(changed, await cachedWorkspaces(deviceId), deviceId));
     },
   );
 }

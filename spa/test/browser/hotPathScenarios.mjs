@@ -70,8 +70,11 @@ async function extendFlow(shape) {
   const threadAddress = { deviceId: device, entityId: entity, kind: "thread", sub: agent.conversation_id };
   const thread = () => ({ items: messages, thread_id: agent.thread_id, thread_generation_revision: 1,
     deliveredSequence: messages.length, thread_total: messages.length, has_more: false });
-  await tracker.writeTasksRecord(device, project, tracker.tasksRecord(tasks, []));
-  await tracker.writeTaskRecord(device, project, tasks[0].id, details);
+  if (window.__seedTaskBoard) await window.__seedTaskBoard(tasks, device, project);
+  else {
+    await tracker.writeTasksRecord(device, project, tracker.tasksRecord(tasks, []));
+    await tracker.writeTaskRecord(device, project, tasks[0].id, details);
+  }
   await cache.writeCached(threadAddress, thread());
   await cache.writeCached({ deviceId: device, entityId: entity, kind: "project-agents" }, held.roster);
   const projectRow = { kind: "project", entity_id: entity, project_id: project, agents };
@@ -198,7 +201,7 @@ async function extendFlow(shape) {
     window.__hotPath.record("stream.receipt", start, start);
     await watcher.onChanges(batch);
   };
-  window.history.replaceState(null, "", router.hashFromRoute({ ...app.App.route, tab: "tasks" }));
+  window.history.replaceState(null, "", router.hashFromRoute({ ...app.App.route, tab: shape.tab || "tasks" }));
   app.App.viewDispose?.();
   app.App.viewDispose = null;
   app.initRouter();
@@ -236,11 +239,12 @@ function checkProbe(page) {
   };
 }
 
-export async function runInteractions(page, basePath, cpuRate, shape, collect, { checkOnly = false } = {}) {
-  const probe = checkOnly ? checkProbe(page) : await openProbe(page, cpuRate);
+export async function runInteractions(page, basePath, cpuRate, shape, collect, { checkOnly = false, prepare, timeout = 4000 } = {}) {
+  const probe = checkOnly ? checkProbe(page) : await openProbe(page, cpuRate, timeout);
   await mountProjectFlow(page, basePath, { modules });
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(timeout);
   await page.evaluate(installHotPathMetrics, checkOnly);
+  if (prepare) await prepare();
   await page.evaluate(extendFlow, shape);
   await standToolbar(page);
   await collect("conversation_open", "Select agent → cached last history message visible", async () => {

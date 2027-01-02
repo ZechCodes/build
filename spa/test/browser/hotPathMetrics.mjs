@@ -143,7 +143,7 @@ export function summarize(samples) {
   };
 }
 
-export async function openProbe(page, cpuRate) {
+export async function openProbe(page, cpuRate, timeout = 4000) {
   const client = await page.context().newCDPSession(page);
   await client.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
   await client.send("Performance.enable");
@@ -160,7 +160,7 @@ export async function openProbe(page, cpuRate) {
     }
     try {
       await action();
-      await page.waitForFunction(() => window.__hotPath?.ready(), null, { timeout: navigation ? 12_000 : 4_000 });
+      await page.waitForFunction(() => window.__hotPath?.ready(), null, { timeout: navigation ? 12_000 : timeout });
       // Let the buffered long-task observer run after the terminal frame.
       const sample = await page.evaluate(async ({ input, startLabel }) => {
         await new Promise((resolve) => setTimeout(resolve, 0));

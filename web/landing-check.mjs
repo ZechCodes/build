@@ -389,7 +389,7 @@ async function checkTheme(width, mode) {
       return img.complete && img.naturalWidth && img.currentSrc.includes("/app/dark/") === dark
         && (!link || link.href === img.currentSrc);
     }), { dark, file });
-    if (mode === "motion" && !dark) {
+    if (mode === "motion") {
       await page.waitForFunction(file => {
         const video = document.querySelector("video");
         return !video.hidden && !video.paused && video.currentSrc.includes("/" + file + ".");
@@ -405,7 +405,7 @@ async function checkTheme(width, mode) {
   await page.emulateMedia({ colorScheme: "dark" });
   await expectTheme(true);
   if (mode === "motion") {
-    assert.ok(await page.locator(".day button").isHidden());
+    await page.getByRole("button", { name: "Pause film" }).click();
     await checkJourney(page, width);
     await checkVoice(page, width);
     await checkStory(page);

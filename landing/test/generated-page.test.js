@@ -128,6 +128,7 @@ it("ships only the current homepage and fingerprints each film and poster", () =
     "day-phone.webp": 70000, "day.webp": 100000,
     "day-phone.mp4": 8000000, "day.mp4": 12000000,
     "evening-phone.webp": 70000, "evening.webp": 100000,
+    "evening-phone.mp4": 8000000, "evening.mp4": 12000000,
   })) {
     const [stem, ext] = name.split(".");
     const asset = html.match(new RegExp(`/landing/generated/(_astro/${stem}\\.[a-zA-Z0-9_-]{8}\\.${ext})"`));

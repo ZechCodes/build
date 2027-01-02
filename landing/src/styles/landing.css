@@ -97,8 +97,7 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
   .day {
     --film-height: clamp(420px, 100svh - var(--header-height), var(--hero-width) * 9 / 16);
     height: var(--film-height);
-    --film-width: min(var(--hero-width) * .7, var(--film-height) * 16 / 9);
-    width: var(--film-width);
+    width: min(70%, var(--film-height) * 16 / 9);
   }
   .day img, .day video { object-position: 95% center; }
 }
@@ -407,6 +406,7 @@ footer .brand { font-size: 22px; }
   .signin { border-color: #64707e; }
   .cta, .steps label:has(:checked) { color: var(--page); }
   .cta:hover { color: var(--page); background: var(--green); }
+  .day { --film-width: min(var(--hero-width) * .7, var(--film-height) * 16 / 9); }
   .day button { background: #14191fe8; }
   .day button:hover { background: var(--surface); }
   .frames {

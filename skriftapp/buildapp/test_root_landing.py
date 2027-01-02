@@ -370,7 +370,7 @@ def test_deploy_smoke_checks_the_homepage_and_critical_assets():
     workflow = CI_WORKFLOW_PATH.read_text()
     for expected in (
         "Build — Your agents. Your machines. Your life.",
-        "for stem in day day-phone",
+        "for stem in day day-phone evening evening-phone",
         "for ext in mp4 webp",
         "/landing/generated/_astro/",
         "--range 0-1",

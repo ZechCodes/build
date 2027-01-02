@@ -34,9 +34,9 @@ function updateFilm() {
       video.load();
     }
   }
-  if (!file || posterOnly() || !visible || paused) {
+  if (posterOnly() || !visible || paused) {
     video.pause();
-    button.hidden = !file || Boolean(video.error);
+    button.hidden = Boolean(video.error);
     showPlayback(false);
     return;
   }

@@ -366,6 +366,7 @@
   }
   .composer { background: var(--chat) url("/landing/generated/app/dark/composer.webp") top / 100% auto no-repeat; }
   .draft { background: #212121; color: #eee; }
+  .active-count { --pulse-ink: #141815; }
   .task-list, .active-count:not([hidden]) { background: var(--tasks); color: #aaa; }
   .task-list div { background-image: url("/landing/generated/app/dark/dashboard.webp"); }
 }

@@ -1,4 +1,6 @@
 ---
+import evening from "../media/evening.mp4?url";
+import eveningPhone from "../media/evening-phone.mp4?url";
 import eveningPoster from "../media/evening.webp?url";
 import eveningPhonePoster from "../media/evening-phone.webp?url";
 import film from "../media/day.mp4?url";
@@ -15,6 +17,7 @@ import phonePoster from "../media/day-phone.webp?url";
       <img src={poster} width="1440" height="810" alt="" fetchpriority="high" />
     </picture>
     <video hidden muted playsinline loop preload="none" aria-hidden="true"
+      data-evening-phone-film={eveningPhone} data-evening-film={evening}
       data-phone-film={phoneFilm} data-film={film}></video>
   </div>
   <button type="button" hidden aria-label="Play film">

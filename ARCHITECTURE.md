@@ -2980,7 +2980,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.95.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.96.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.96.0 adds optional `spaces.v1` with `space.key_get`, `space.key_install`,
+  `project.set_space` and `project.space_changed` for [Inbox spaces](#inbox-spaces-1049).
   3.95.0 adds optional `icons.v1` with `icon.list`, `icon.read`, `icon.set`
   and `icons.changed` for project and agent icons (#950).
   3.94.0 adds `agent.rename` for user-chosen agent names (#949). Its HTTPS
@@ -3769,6 +3771,50 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Inbox spaces (#1049)
+
+A project belongs to one space. The bridge keeps its opaque `space_id` in
+the project configuration, both project list paths and the device registry.
+An old project with no field belongs to `default`. An unknown ID stays
+separate, including while the app cannot read the account document. A
+space is a display filter. It grants no new project access.
+
+- API 3.96 supports `space_id` in `project.create`,
+  `environment.create_project` and the first project of `environment.create`.
+  The creating mutation publishes the assignment with the project.
+  `project.set_space` commits the configuration before invalidating project
+  lists and pushing `project.space_changed`. Refresh the whole list on that
+  signal because consecutive invalidations can coalesce. Older bridges omit
+  `spaces.v1`. An HTTPS opening must also offer all three optional routes.
+- The signed-in app gets the account key over a verified bridge connection
+  with `space.key_get`. The first `space.key_install` wins on that device.
+  The vault slot belongs to the configured issuer, approved user and device.
+  The bridge obtains the owner from the pairing service. Both methods require
+  write authority and stay out of the durable operation journal.
+- `GET /api/spaces` returns revision zero and null ciphertext until first
+  save. The app creates a 32-byte random candidate only after this answer,
+  keeps it on one bridge before saving, and copies the winning key to empty
+  bridges. Existing keys survive conflicts. AES-GCM authenticates the account
+  and resulting revision. `PUT /api/spaces` takes the expected revision and
+  base64 ciphertext. One conditional insert or update wins, others get 409.
+  The server never needs the key, names, icons or project membership.
+- `spa/src/core/spaces.js` paints synchronously from account-scoped local
+  storage. Each window keeps its own selection in session storage, using
+  the browser's last selection only at first open. `spacesSync.js` refreshes
+  on boot, greeting, return and visible periodic checks. A storage event
+  adopts newer settings without following another window's selection.
+  The encrypted document carries deleted IDs. After a successful save and on
+  reconnect, conditional moves to Default compare `if_space_id` to avoid
+  overwriting a subsequent choice.
+- Sealed push plaintext v2 includes account and space IDs. Earlier workers
+  reject the unfamiliar version. The new worker asks every app window and
+  requires agreement. With none open it reads the last choice from the
+  push database. Unknown scope gets generic wording except for legacy pushes
+  when the last known account has only Default and no unresolved moves.
+
+See [Inbox spaces security checklist](<planning/v2/Inbox Spaces Security Checklist.md>)
+for key conflicts, local data, hosted tunnel trust and replay limits.
 
 ### Inbox pins (#948)
 

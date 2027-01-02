@@ -23,6 +23,7 @@ const store = {
       export const subscribeSpaces = fn => { listeners.add(fn); return () => listeners.delete(fn); };
       window.update = patch => { Object.assign(window.state, patch); listeners.forEach(fn => fn()); };
       export const subscribeSpaceView = subscribeSpaces;
+      export const followProjectMove = () => () => {};
       export const requestSpace = openId => window.update({ openId });
       export async function saveSpace(space, revision) {
         if (window.missingKey) throw Error("Reconnect to a bridge that supports spaces.");

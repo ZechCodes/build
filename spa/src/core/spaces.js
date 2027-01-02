@@ -1,5 +1,6 @@
 // Synchronous first paint. Only the document and last choice cross windows.
 // An existing window never follows another window's selection.
+import { notifyEach } from "./notifyEach.js";
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { checkedDocument, initialSpaces } from "./spacesCrypto.js";
 import { deletePushKey, rememberPushSpace } from "../pushKeys.js";
@@ -64,7 +65,7 @@ export const projectSpaceId = project => project?.space_id ?? "default";
 export const supportsSpaces = device => get("localStorage", supportKey(spaceState().account, device)) === "1";
 
 function announce() {
-  for (const listener of listeners) listener(readSpaces());
+  notifyEach(listeners, readSpaces());
 }
 
 export function rememberSpaceSupport(device, supported) {

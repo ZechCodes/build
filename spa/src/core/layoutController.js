@@ -20,6 +20,7 @@ import {
   initialLayout, isLayout, pageCovered, panelFillsScreen, paneVisibility, phonePanel,
   withFace, withOpen, withPreference, withWidth,
 } from "./layoutModel.js";
+import { notifyEach } from "./notifyEach.js";
 
 /** The requested layout, independent of the space currently available. */
 export const LAYOUT_ADDRESS = uiAddress({ view: "inbox", kind: "layout", sub: "mode" });
@@ -123,7 +124,7 @@ function commit(next, { still = false } = {}) {
   const moveFocus = hidesFocusedChatControl(next);
   state = next;
   if (mount) (still ? publishStill : publish)();
-  for (const listener of [...subscribers]) listener(state, previous, { still });
+  notifyEach(subscribers, state, previous, { still });
   if (moveFocus) mount.faces.list?.querySelector("[data-layout-menu]")?.focus({ preventScroll: true });
 }
 

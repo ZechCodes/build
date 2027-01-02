@@ -1,9 +1,10 @@
 // The General page of a project's settings: its name, and the facts about it.
 import { App } from "../app.js";
 import { projectIsArchived } from "../core/archivedProjectModel.js";
+import { isOnDeviceDialog } from "../core/deviceDialogHistory.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
 import { projectSpaceId, readSpaces, setProjectSpace, subscribeSpaces, supportsSpaces } from "../core/spaces.js";
-import { projectSpace, spaceChoices, subscribeSpaceView } from "../core/spaceView.js";
+import { followProjectMove, projectSpace, spaceChoices, subscribeSpaceView } from "../core/spaceView.js";
 import { esc, messageOf } from "../core/text.js";
 import { projectNameHtml, renameProject } from "../sheets/projectGeneral.js";
 
@@ -85,6 +86,7 @@ function assignmentHtml(id, disabled, error) {
  * A refused move restores the cached selection without touching a name draft. */
 export function mountProjectSpace(host, { deviceId, projectId }, project) {
   const retain = retainMarkup(host);
+  let cancelMove;
   let pending = false;
   let error = "";
   const repaint = () => {
@@ -103,9 +105,14 @@ export function mountProjectSpace(host, { deviceId, projectId }, project) {
     pending = true;
     error = "";
     repaint();
+    const route = App.route;
+    // Choosing another chat rewrites the address but keeps this route.
+    cancelMove = followProjectMove(deviceId, projectId, target,
+      () => host.isConnected && App.route === route && !isOnDeviceDialog());
     try {
       await setProjectSpace(deviceId, projectId, target);
     } catch (reason) {
+      cancelMove();
       error = messageOf(reason);
     } finally {
       pending = false;
@@ -114,6 +121,6 @@ export function mountProjectSpace(host, { deviceId, projectId }, project) {
   };
   return {
     repaint,
-    dispose() { unwatch(); unwatchView(); host.onchange = null; },
+    dispose() { cancelMove?.(); unwatch(); unwatchView(); host.onchange = null; },
   };
 }

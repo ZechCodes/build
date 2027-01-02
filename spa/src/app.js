@@ -19,7 +19,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell, stopShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, chosenChat, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell, stopShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeSpaces } from "./core/spaces.js";
 import { wipeCache } from "./core/localCache.js";
@@ -49,9 +49,10 @@ import {
 } from "./core/projectSettingsHistory.js";
 import { projectKeyVisible, projectSpace, projectsListed, subscribeSpaceView, workspaceProject } from "./core/spaceView.js";
 import { openSpace, readSpaces, supportsSpaces } from "./core/spaces.js";
-import { clearConversation } from "./core/conversationHost.js";
+import { clearConversation, selectedTask } from "./core/conversationHost.js";
 import { closeSpaceModals } from "./core/modal.js";
 import { closeCompose } from "./core/composeView.js";
+import { notifyEach } from "./core/notifyEach.js";
 import { resetSpaceInbox } from "./core/inboxView.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
@@ -562,20 +563,28 @@ function followSpaceLink() {
   return true;
 }
 
-function clearSpaceContent() {
-  notifyNavigationCommitted();
-  unmountView();
-  stopShell();
-  clearConversation();
+function clearSpaceOverlays() {
   closeSpaceModals();
   closeCompose();
   // The composer fades file details out in a body-level popover.
   document.querySelectorAll(".composer-popover").forEach(node => node.remove());
   $("#scrim")?.classList.remove("show");
-  for (const id of ["sheet", "root", "dir-rail", "agent-rail", "task-chat", "console-region"]) {
+  $("#sheet")?.replaceChildren();
+}
+
+function emptyShellRegions() {
+  for (const id of ["root", "dir-rail", "agent-rail", "task-chat", "console-region"]) {
     document.getElementById(id)?.replaceChildren();
   }
-  resetSpaceInbox();
+}
+
+// A step that throws is reported, and the rest still run: the page is drawn
+// again after this, and nothing of the last space may stay behind it.
+// The steps are read here, not at load, because this module sits in import cycles.
+function clearSpaceContent() {
+  notifyEach(new Set([
+    notifyNavigationCommitted, unmountView, stopShell, clearConversation, clearSpaceOverlays, emptyShellRegions, resetSpaceInbox,
+  ]));
 }
 
 function leavingSpacePage(switched) {
@@ -583,12 +592,32 @@ function leavingSpacePage(switched) {
   return [dashboardProjectKey(), openProjectKey(App.route)].some(key => key && (switched || !projectKeyVisible(key)));
 }
 
-function spaceChanged({ switched, removed }) {
+// General stays mounted with its unsaved name. The chat beside it can
+// belong to another project, in particular inside Device settings.
+function keepMovedProject(key) {
+  const agent = chosenChat();
+  const task = selectedTask();
+  const agentLeaves = agent && routeProjectKey(agent.route) !== key;
+  if (agentLeaves) {
+    stopShell();
+    $("#agent-rail")?.replaceChildren();
+  }
+  if (agentLeaves || (task && task.projectKey !== key)) {
+    clearConversation();
+    $("#task-chat")?.replaceChildren();
+  }
+  if (agentLeaves) standShell(App.route);
+  clearSpaceOverlays();
+  resetSpaceInbox();
+}
+
+function spaceChanged({ switched, removed, movedProject }) {
   if (!switched && !removed) return resumeSpaceRoute();
   // The rail can already be painted while a deep link waits for its
   // project list or during cold boot, even though no page is mounted.
   if (followingLink) return clearSpaceContent();
   if (!mountedRoute && !pendingSpaceRoute) return;
+  if (movedProject && movedProject === openProjectKey(App.route)) return keepMovedProject(movedProject);
   if (leavingSpacePage(switched)) {
     routeAttempt += 1;
     acceptedHash = null;

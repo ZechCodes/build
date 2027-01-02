@@ -501,10 +501,12 @@ const stagedConsumerExclusions = {};
 // The project and environment creation paths add space_id to existing payloads.
 // #1056: Retrying a waiting route and scoping upload trays to a device context
 // change local state only. The dispatch methods and payloads are unchanged.
+// #1060: Window selection, panel visibility and observer delivery stay local.
+// The project.set_space call, its payload and its refresh are unchanged.
 const sourceFingerprintParts = {
   "core/spacesSync.js": ["3bf95eaa", "bf68b645", "f3b3e4da", "d663ff88", "e578b4a8", "274c217a", "c9d02d2d", "bfcf73f5"],
   "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
-  "core/spaces.js": ["ec63170c", "5447fffb", "5feb0941", "4254aad2", "53ba6f59", "915eb8fc", "286db2da", "106a2c03"],
+  "core/spaces.js": ["7156dc94", "496bd781", "2728dfd3", "f5d407bb", "37348f4d", "5b1d9111", "d57d4def", "6e108b2c"],
   "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],
   "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
@@ -561,7 +563,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["e5e8a9b3", "3161b825", "a7d55ecb", "85d7cd2c", "74836e3a", "71820f3e", "e80f9e64", "b1b97a75"],
+  "app.js": ["c0cd8f2e", "61b51eb9", "a866d4c8", "6ac5b2eb", "f8add68d", "f9e97b5f", "e5ef3a32", "cebb0d22"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -907,7 +909,7 @@ const sourceFingerprintParts = {
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
   // #2023: voice asks how much of the page the console takes, read from the page; no RPC, alias or producer edge changes.
-  "core/shell.js": ["89fe73cd", "24242cb4", "8e2d4088", "8e42e2d5", "16000579", "c90d586b", "6181c3c5", "1bdd3757"],
+  "core/shell.js": ["e68211cf", "fe6d6779", "5c14bef0", "a4b2a13b", "6db08f5f", "6f545086", "e234d417", "4233c236"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
@@ -935,7 +937,7 @@ const sourceFingerprintParts = {
   // #2023: says which device, task or agent the open chat is, from what it already holds; no RPC, alias or producer edge changes.
   // #790: reveal an open task or follow the alert link through existing navigation. No RPC or producer changes.
   // #829 opens a sub-task alert in the existing task chat. No RPC, alias or producer changes.
-  "core/conversationHost.js": ["cf408e3b", "9b5a1d96", "a78d0ef4", "73c489b7", "6d1fd8bc", "cf641c37", "557f2b64", "e08d1be9"],
+  "core/conversationHost.js": ["b3149c11", "f6d72dc1", "f7fa9348", "e74ada18", "158b3559", "9124d1ee", "e431f8c4", "12293597"],
   "core/inboxMarkAllRead.js": ["fe3254e2", "56b1f288", "7c76d810", "8a0f691c", "6e0993e8", "95fa64fe", "eaa6ae38", "9948ee57"],
   "core/inboxReadBounds.js": ["7b923198", "f362236d", "10b0a5cc", "980fc7ca", "1c53047f", "9348067a", "a01dfe0d", "d8758ae4"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.

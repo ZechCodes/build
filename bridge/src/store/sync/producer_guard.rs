@@ -564,7 +564,15 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ),
         (
             "writer.rs::try_transaction",
+            &["transaction_on_admitted"][..],
+        ),
+        (
+            "writer.rs::transaction_on_admitted",
             &["transaction_with_connection"][..],
+        ),
+        (
+            "writer.rs::transaction_then",
+            &["transaction_with_durability"][..],
         ),
     ] {
         assert_hooks(&hooks, owner, required);

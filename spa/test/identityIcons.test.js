@@ -236,3 +236,22 @@ it("resolves a project author through the live roster when the harness has chang
     expect(taskAvatarHtml(actor, context)).toContain('data-harness-icon="pi"');
   }
 });
+
+it("keeps the same icon on prior messages in both directions after renaming or clearing", async () => {
+  const { threadHtml } = await import("../src/core/thread.js");
+  const other = { id: "agent-9", name: "Old", topic: "Retry path", owner: { kind: "workspace", id: "ws", name: "Wire" } };
+  const place = { deviceId, projectId: "p", projectBadge: badge() };
+  await refresh([{ ...emoji, agent_id: other.id }]);
+  await vi.waitFor(() => expect(agent(other.id)).toContain(emoji.emoji));
+  for (const name of ["Scout", undefined]) {
+    const agentModels = { [other.id]: { id: other.id, name } };
+    const messages = [{ role: "user", from_agent: other }, { role: "agent", sent_to: other }];
+    const items = messages.map((data, i) => ({ type: "message", data: { id: "m" + i, sequence: i + 1, body: "Hi", ...data } }));
+    document.body.innerHTML = threadHtml({ id: "thread", items }, { place, agentModels });
+    for (const selector of [".from-agent", ".thread-sent"]) {
+      const row = document.querySelector(selector);
+      expect(row.textContent).toContain(name || other.topic);
+      expect(row.querySelector(".identity-emoji")?.dataset.glyph).toBe(emoji.emoji);
+    }
+  }
+});

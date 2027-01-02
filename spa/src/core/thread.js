@@ -1,6 +1,8 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { drawsAlert } from "./alertsDrawn.js";
 import { answerRowHtml, interleaveAnswers, threadAnswers } from "./alertReplies.js";
+import { agentIconHtml } from "./harnessIcon.js";
+import { projectBadgeIdentity } from "./environmentIdentity.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { replyExcerpt } from "./replyComposer.js";
@@ -823,15 +825,21 @@ const speakingAt = (speakers, agentLabel, place, now) => ({
   now: now ?? Date.now(),
 });
 
-/// The face of an agent that wrote in from elsewhere: its name's initial,
-/// squared off when it stands in the project.
-function senderAvatarHtml(sender, { place, agentModels }) {
-  const agent = agentModels?.[sender.id];
-  const project = sender.owner?.kind === "project";
-  const speaker = { deviceId: place?.deviceId, projectId: project ? sender.owner.id : place?.projectId,
-    projectBadge: place?.projectBadge, provider: agent?.provider, agentId: sender.id,
-    isProjectAgent: agent?.project_role === "coordinator" };
-  return chatAvatarHtml({ kind: project ? "project" : "initial", initial: topicLabel(sender, agent), speaker });
+// Sender snapshots can predate an agent rename. The current roster supplies
+// the provider, while the durable ID identifies both ends of a hand-off.
+function correspondent(sender, { place, agentModels }) {
+  const agent = agentModels?.[sender.id] || {};
+  const owner = sender.owner || {};
+  const { deviceId, projectId: current, projectBadge: badge } = place || {};
+  const projectId = owner.kind === "project" ? owner.id : current;
+  const projectBadge = projectId === current ? badge : projectBadgeIdentity({ deviceId, id: projectId, name: owner.name });
+  return { deviceId, projectId, projectBadge, provider: agent.provider, agentId: sender.id,
+    isProjectAgent: agent.project_role === "coordinator" };
+}
+
+function senderAvatarHtml(sender, context) {
+  return chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial",
+    initial: topicLabel(sender, context.agentModels?.[sender.id]), speaker: correspondent(sender, context) });
 }
 
 /// What a conversation nobody has named is called, so the second half of a
@@ -1101,7 +1109,7 @@ function sentMessageHtml(message, context) {
   const open = compact || threadState.sentIsOpen(key);
   const body = String(message.body || "");
   const destination = `<div class="thread-sent-head">
-    <span class="thread-sent-label">Sent a message to ${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
+    <span class="thread-sent-label">Sent a message to ${agentIconHtml(correspondent(message.sent_to, context), "empty")}${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
     ${timeHtml(message.created_at)}
   </div>`;
   // markdownHtml escapes all input before adding its fixed safe tag set.

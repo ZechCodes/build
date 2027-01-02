@@ -38,7 +38,7 @@ async function expectFace(node, kind, pixels) {
   expect(await face.getAttribute("aria-hidden")).toBe("true");
 }
 
-it.each([390, 1280].flatMap(width => ["light", "dark"].map(theme => ({ width, theme }))))(
+it.each([320, 390, 1280].flatMap(width => ["light", "dark"].map(theme => ({ width, theme }))))(
   "renders custom project icons in place at $width in $theme", async ({ width, theme }) => {
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);

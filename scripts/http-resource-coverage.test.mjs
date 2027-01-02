@@ -719,7 +719,7 @@ const sourceFingerprintParts = {
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
   // #963 keeps the existing session PATCH and resource routes through issuer outages.
-  "core/httpBrowserEndpoint.js": ["7483823b", "7e647e76", "d8fed4c6", "72df2097", "ba3b01a4", "712fc3f0", "47613c37", "96797545"],
+  "core/httpBrowserEndpoint.js": ["23d200a8", "db892efc", "443f4fae", "a1173fe9", "4d683142", "985cd2ed", "5df60024", "22d62c46"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -987,7 +987,7 @@ const sourceFingerprintParts = {
   // #2172: a whole preview comes over one asset GET where the session has it; thread.attachment pages are unchanged.
   "core/threadAttachmentPages.js": ["2f4afeab", "159dd05a", "6e6322f9", "3ae2fe5b", "b1fd3988", "d89eb264", "7ebc263e", "90dff6a4"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
-  "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
+  "core/threadSync.js": ["c31c8fc1", "db6b1166", "8bf2ec50", "6061c1f1", "37fb4287", "efa2e5c5", "3461f107", "93d6c237"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -1260,7 +1260,7 @@ const sourceFingerprintParts = {
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
   "core/liveProjectedView.js": ["6c26c552", "a4a11973", "bf5b1bbc", "6762e061", "e3377e7e", "eedf70f1", "9b4d93ec", "0b66a17e"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["531f83d7", "f33a8338", "0366f72c", "86a47ccd", "170671e7", "8396b1db", "daa4a462", "074fe005"],
+  "core/liveThreadWatch.js": ["a21eeaaa", "1079571c", "4a621bd0", "68d04e01", "33356b2c", "83d43663", "c353db9a", "8ab44c84"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)

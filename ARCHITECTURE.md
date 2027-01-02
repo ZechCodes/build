@@ -2084,6 +2084,8 @@ handoff. Two pending changes for one watch and resource coalesce to a link.
 Recovery reads the thread change index by `updated_sequence`, independently
 of history pages by message position. The app merges carried data and the
 after cursor in one cache transaction when its saved cursor matches before.
+A fresh message tail restores its paging bounds and keeps pending drafts.
+The full thread read recovers activity and establishes its own delivery cursor.
 
 ### HTTP ingress admission
 

@@ -400,9 +400,10 @@ export function threadWindow(held, page, { newest = false, lean = false } = {}) 
 
 /** What the record knows about the conversation above its window, which a page
  *  replacing the window does not make untrue. */
-const carriedBeyondTheWindow = ({ historyStartSequence, userMarks }) => ({
+const carriedBeyondTheWindow = ({ historyStartSequence, userMarks, v2Messages }) => ({
   ...(historyStartSequence ? { historyStartSequence } : {}),
   ...(userMarks ? { userMarks } : {}),
+  ...(v2Messages ? { v2Messages } : {}),
 });
 
 /** A newest message-budget cut starts at a message. A leading folded run

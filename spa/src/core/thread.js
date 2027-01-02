@@ -403,7 +403,7 @@ export function createThreadCache() {
       }
       accumulatedItems = [...saved.items];
       olderItemsRemain = !!saved.olderItemsRemain;
-      deliveredSequence = saved.deliveredSequence || highestCursorSequence(accumulatedItems);
+      deliveredSequence = saved.deliveredSequence ?? highestCursorSequence(accumulatedItems);
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,

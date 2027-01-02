@@ -1,9 +1,10 @@
 import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
 import { followThreadEvents } from "../src/core/liveThreadWatch.js";
-import { deleteCached, readCached, writeCached } from "../src/core/localCache.js";
+import { deleteCached, mergeCachedAtomically, readCached, writeCached } from "../src/core/localCache.js";
 import { followProjectedView } from "../src/core/liveProjectedView.js";
 import { createThreadCache, provisionalThreadItem } from "../src/core/thread.js";
+import { syncThreadWindow, threadWindow } from "../src/core/threadSync.js";
 
 function fixture(read, initial = null, databaseId = "db") {
   let saved = initial;
@@ -179,6 +180,64 @@ it.each(["expiry", "database change"])("can page older messages after %s replace
   expect(ui.hasOlderItems()).toBe(true);
   expect(ui.olderPageParam()).toEqual({ before_sequence: 2 });
   result.live.dispose();
+});
+
+it("keeps bounds from an empty tail on the first carried message", async () => {
+  const result = fixture(async (_path, method) => method === "PUT"
+    ? { read: "/v2/threads/thread:a/messages" }
+    : { items: [], change_cursor: "start", history_start_sequence: 4, thread_generation_revision: 2 });
+  expect(await result.live.ready).toBe(true);
+  await result.emit("start", "first", [message("first", 5)]);
+  expect(result.saved()).toMatchObject({ historyStartSequence: 4, thread_generation_revision: 2, deliveredSequence: 0 });
+  result.live.dispose();
+});
+
+it("seeds paging bounds when the cache only holds a local draft", async () => {
+  const result = fixture(async (_path, method) => method === "PUT"
+    ? { read: "/v2/threads/thread:a/messages" }
+    : { items: [message("existing", 5)], change_cursor: "head", next_cursor: "older", history_start_sequence: 3, thread_generation_revision: 2 },
+  { items: [provisionalThreadItem({ operationId: "unsent", message: { body: "Pending" } })] });
+  expect(await result.live.ready).toBe(true);
+  expect(result.saved()).toMatchObject({ olderItemsRemain: true, historyStartSequence: 3, thread_generation_revision: 2, deliveredSequence: 0 });
+  expect(result.saved().items.at(-1).data).toMatchObject({ operation_id: "unsent" });
+  result.live.dispose();
+});
+
+it("recovers activity before forward paging claims coverage after a message-only tail", async () => {
+  const address = { deviceId: "activity-fixture", entityId: "owner", kind: "thread", sub: "a" };
+  const resource = "/v2/threads/a/messages";
+  await writeCached(address, { thread_id: "a", deliveredSequence: 9,
+    v2Messages: { databaseId: "db", resource, cursor: "expired" } });
+  const request = async (path, method) => {
+    if (method === "PUT") return { read: resource };
+    if (method !== "GET") return null;
+    if (path.includes("changed_since=")) throw Object.assign(new Error("expired"), { httpStatus: 410 });
+    return { items: [message("ten", 10), message("twelve", 12)], change_cursor: "messages", thread_generation_revision: 1 };
+  };
+  const legacyMessage = (sequence) => ({ type: "message", data: { sequence, role: "agent", body: `Message ${sequence}` } });
+  const activity = { type: "event", data: { sequence: 11, event: "tool_use", summary: "Activity between the messages" } };
+  const page = { thread_id: "a", thread_generation_revision: 1, thread_last_sequence: 12, items: [legacyMessage(10), activity, legacyMessage(12)] };
+  const call = vi.fn(async () => page);
+  const sync = () => syncThreadWindow({ deviceId: address.deviceId, entityId: address.entityId, agentId: address.sub, threadId: "a", call });
+  const view = followProjectedView({
+    session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
+    address, threadId: "a", active: () => true, bootstrap: sync,
+  });
+  try {
+    expect(await view.ready).toBe(true);
+    expect(call.mock.calls[0][1]).not.toHaveProperty("after_sequence");
+    const held = (await readCached(address)).value;
+    expect(held.items.some(({ data }) => data.sequence === 11)).toBe(true);
+    expect(held).toMatchObject({ deliveredSequence: 12, v2Messages: { cursor: "messages" } });
+    await mergeCachedAtomically(address, (current) => threadWindow(current, { ...page, thread_last_sequence: 13, items: [legacyMessage(13)] }));
+    call.mockResolvedValue({ ...page, thread_last_sequence: 14, items: [legacyMessage(14)] });
+    await sync();
+    expect(call.mock.calls.at(-1)[1].after_sequence).toBe(13);
+    expect((await readCached(address)).value.items.some(({ data }) => data.sequence === 11)).toBe(true);
+  } finally {
+    view.dispose();
+    await deleteCached([address]);
+  }
 });
 
 it.each(["task", "agent"])("commits an exact %s view delta without requesting its resource again", async (topic) => {

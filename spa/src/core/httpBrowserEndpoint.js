@@ -95,6 +95,7 @@ export function createBrowserHttpEndpoint({
       else streamLost();
     });
   };
+  const reportStreamLoss = (error) => afterRenewalRefusal(() => lose(atStage(error, "stream")));
   const endOpening = () => {
     lose(atStage(httpFailure("scope_ended"), "grant"));
     throw httpFailure("scope_ended");
@@ -249,7 +250,7 @@ export function createBrowserHttpEndpoint({
       }, watch.activity, signal);
       throw httpFailure("stream_reset");
     };
-    void read().catch((error) => { rejectReady(error); if (active()) lose(atStage(httpFailure("stream_reset"), "stream")); });
+    void read().catch((error) => { rejectReady(error); if (!signal.aborted && active()) reportStreamLoss(httpFailure("stream_reset")); });
     try {
       await httpRequest(() => ready, { signal, timeoutMs: OPEN_TIMEOUT_MS, isCurrent: active });
       watch.watchWake();
@@ -284,7 +285,7 @@ export function createBrowserHttpEndpoint({
       stream = await httpRequest((signal) => openApplicationSocket({
         url, ticket, createWebSocket, signal, current: active,
         accept: (data) => consume({ event: applicationEventKind(data), data }),
-        lost: (error) => afterRenewalRefusal(() => lose(atStage(error, "stream"))),
+        lost: reportStreamLoss,
         onHello: (frame) => consume({ event: "hello", data: {
           durable: false, recovery: "current_state_refresh", opening_generation: opening.opening_generation,
           bridge_epoch: opening.greeting.bridge_epoch, database_id: frame.database_id,

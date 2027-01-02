@@ -14,7 +14,7 @@ class ThreadWatch {
   constructor({ watch, threadId, active, bootstrap, subscribe, current, write, clear, definition, apply, onFailure }) {
     this.watch = watch;
     this.definition = definition || threadDefinition(threadId);
-    this.apply = apply || ((held, data, _cursor, _databaseId, replace) => threadPatch(held, data, threadId, replace));
+    this.apply = apply || ((held, data, _cursor, _databaseId, replace, snapshot) => threadPatch(held, data, threadId, replace, snapshot));
     this.active = active;
     this.bootstrap = bootstrap;
     this.current = current;
@@ -40,8 +40,6 @@ class ThreadWatch {
       const held = await this.watch.request(this.route, "PUT", this.definition.target, { ...this.options, createOnly: true });
       if (!this.stands()) { this.remove(); return false; }
       if (!threadResourceMatches(held?.read, this.resource)) throw new Error("Unexpected thread resource");
-      const saved = await this.current();
-      if (!saved) await this.bootstrap();
       await this.drain();
       return this.stands();
     } catch (error) {
@@ -93,6 +91,7 @@ class ThreadWatch {
       if (this.storedCursor(await this.current()) === before) throw new Error("Could not save the application view");
       this.dirty = true;
     }
+    if (applied && data.tail && this.stands()) await this.bootstrap();
   }
 
   storedCursor(held) {
@@ -129,7 +128,7 @@ class ThreadWatch {
       data.items.push(...page.items);
       data.removed.push(...(page.removed || []));
       if (isCursor(page.change_cursor)) {
-        return { data: before ? data : { ...data, ...tailBounds(page) }, cursor: page.change_cursor };
+        return { data: before ? data : { ...data, tail: tailBounds(page) }, cursor: page.change_cursor };
       }
       if (!isCursor(page.next_cursor)) throw new Error("Missing message continuation");
       query = `cursor=${encodeURIComponent(page.next_cursor)}`;
@@ -179,19 +178,19 @@ const tailBounds = (page) => ({
   thread_generation_revision: Number(page.thread_generation_revision) || 0,
 });
 
-function replaceThreadBounds(data) {
+function replaceThreadBounds(bounds) {
   return {
-    olderItemsRemain: data.olderItemsRemain === true,
-    historyStartSequence: data.historyStartSequence,
-    thread_generation_revision: data.thread_generation_revision || 0,
-    activityDigests: [], deliveredSequence: highestMessageCursor(data.items), knownTotalItems: null,
+    ...bounds,
+    // History paging and activity still belong to the full thread. The
+    // message-only tail does not certify its delivery watermark.
+    activityDigests: [], deliveredSequence: 0, knownTotalItems: null,
     historyCheckedFrom: undefined, userMarks: undefined, repairThrough: 0,
   };
 }
 
-const highestMessageCursor = (items) => items.reduce((head, item) => Math.max(head, sequence(item.updated_position || item.position)), 0);
+const heldThreadWindow = (items) => items.some((item) => !isProvisionalItem(item));
 
-function threadPatch(held, data, threadId, replace) {
+function threadPatch(held, data, threadId, replace, snapshot) {
   if (held?.thread_id && held.thread_id !== threadId) return null;
   const previous = held?.items || [];
   const removed = new Set(data.removed || []);
@@ -200,8 +199,12 @@ function threadPatch(held, data, threadId, replace) {
   const messages = data.items.filter((item) => !removed.has(item.id)).map((item) => liveMessage(item, existing.get(item.id)));
   return {
     ...held, thread_id: threadId, items: mergeThreadItems(kept, messages),
-    ...(replace || !previous.length ? replaceThreadBounds(data) : {}),
+    ...threadTailMetadata(data, previous, replace, snapshot),
   };
+}
+
+function threadTailMetadata(data, previous, replace, snapshot) {
+  return snapshot && data.tail && (replace || !heldThreadWindow(previous)) ? replaceThreadBounds(data.tail) : {};
 }
 
 const keepItem = (item, removed, replace) => isProvisionalItem(item) || !replace && !removed.has(item.data?.id);

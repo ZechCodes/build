@@ -1,3 +1,4 @@
+import { projectKeyVisible, spaceDraftKey, spaceStillCurrent } from "./spaceView.js";
 // The inbox's create modal: a new agent or a new task, in a project chosen
 // here, or a project made here on the way.
 //
@@ -48,7 +49,7 @@ const NEW_PROJECT = "__new__";
 const START_OVER_UNSAVED = "Build couldn’t start over because it couldn’t save the change. Your draft is still here. Try again.";
 const OTHER_DRAFT_KEPT = "Started over. This newer draft was saved in another tab.";
 
-const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", sub: kind });
+const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", sub: spaceDraftKey(kind) });
 
 const newCreationId = () => globalThis.crypto.randomUUID();
 
@@ -161,6 +162,7 @@ export function openInboxCreate(kind, options = {}) {
   const spec = KINDS[kind];
   if (!spec) throw new Error(`Unknown create kind: ${kind}`);
   const navigate = options.navigate || goFromInbox;
+  const current = spaceStillCurrent();
   const opener = options.anchor || document.activeElement;
   const state = { choices: projectChoices(options.projects, options.devices), projectKey: "", panel: null, away: null, done: false,
     madeWorkspaces: [] };
@@ -172,7 +174,7 @@ export function openInboxCreate(kind, options = {}) {
     fitKeyboard: true,
     initialFocus: "[data-create-project]",
     trap: true,
-    onClose: teardown,
+    onClosing: teardown,
     restoreFocus: () => opener,
   });
   const dialog = modal.body;
@@ -195,7 +197,7 @@ export function openInboxCreate(kind, options = {}) {
     if (modal.isClosing()) return;
     state.done = true;
     void modal.close().then(() => {
-      if (route && location.hash === page) navigate(route);
+      if (route && current() && location.hash === page) navigate(route);
     });
   }
 
@@ -342,7 +344,7 @@ export function openInboxCreate(kind, options = {}) {
   const preferredProject = () => (record.recovered || record.workspaceRequest
     ? record.projectKey : options.projectKey || record.projectKey) || "";
 
-  const ready = slot.ready.then((value) => spec.opening(value, lists)).then((value) => {
+  const ready = slot.ready.then((value) => spec.opening(projectKeyVisible(value?.projectKey) ? value : null, lists)).then((value) => {
     if (state.done) return;
     take(value);
     const preferred = preferredProject();

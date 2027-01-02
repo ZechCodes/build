@@ -6,7 +6,7 @@ import { bytesOfBase64 } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
 import { mediaBodySize } from "./mediaBlob.js";
 import { streamDownload } from "./streamDownload.js";
-import { notifyError } from "./notify.js";
+import { spaceErrorNotice } from "./spaceNotices.js";
 import { saveMediaBody } from "./saveMediaBody.js";
 
 export { saveMediaBody };
@@ -116,6 +116,7 @@ export function wireDownloadChip(chip, options) {
   chip.onclick = async () => {
     const { attachmentPath: path, attachmentName: name = "attachment" } = chip.dataset;
     if (!path || downloading.has(chip)) return;
+    const notifyError = spaceErrorNotice();
     downloading.add(chip);
     markBusy(chip, true);
     try {
@@ -144,6 +145,7 @@ const NO_DOWNLOAD = Object.freeze({ showing() {}, landed() {}, landedPart() {}, 
  * A preview without the button gets one that does nothing.
  */
 export function wirePreviewDownload(button, reload) {
+  const notifyError = spaceErrorNotice();
   if (!button) return NO_DOWNLOAD;
   let fileName;
   let body;

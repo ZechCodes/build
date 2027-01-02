@@ -216,3 +216,69 @@ async fn an_icon_written_over_https_is_read_and_retired_over_webrtc() {
     let stale = entries.http.answer("icon.read", params, PROMPT).await;
     assert_eq!(stale["error_code"], "not_found", "{stale}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spaces_verified_openings_share_a_key_but_internal_calls_cannot_read_it() {
+    use crate::execution::CallContext;
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = super::tracker::tracked(root.path());
+    let mut app = app.with_secret_vault(root.path(), "device").unwrap();
+    app.test_space_owner("device", "owner");
+    assert!(app.route("space.key_get", &json!({}), None).is_err());
+    let anonymous = CallContext::detached("s");
+    assert!(app
+        .route("space.key_get", &json!({}), Some(&anonymous))
+        .is_err());
+    let stranger = anonymous
+        .clone()
+        .with_verified_relay_device(Some("other".into()));
+    assert!(app
+        .route("space.key_get", &json!({}), Some(&stranger))
+        .is_err());
+    let state = app.shared();
+    let mut entries = Entries::open(&state).await;
+    state
+        .lock()
+        .unwrap()
+        .test_space_owner("device", "new-owner");
+    let refused = entries
+        .http
+        .answer("space.key_get", json!({}), PROMPT)
+        .await;
+    assert_eq!(refused["ok"], false);
+    state.lock().unwrap().test_space_owner("device", "owner");
+    let install = crate::api::v1::testing::fixture("space.key_install");
+    let mut params = install["params"].clone();
+    params["account_id"] = json!("owner");
+    let result = entries
+        .http
+        .answer("space.key_install", params.clone(), PROMPT)
+        .await;
+    assert_eq!(result["ok"], true, "{}", result["error"]);
+    let caller = anonymous.with_verified_relay_device(Some("device".into()));
+    let reply = state
+        .lock()
+        .unwrap()
+        .route("space.key_get", &json!({}), Some(&caller))
+        .unwrap();
+    let Ok(crate::app::DeferredWork::External(work)) = reply.into_work() else {
+        panic!("missing key read");
+    };
+    let read = work().unwrap();
+    assert!(read == params);
+    let private = uuid::Uuid::new_v4().to_string();
+    let assigned = entries
+        .http
+        .answer(
+            "project.set_space",
+            json!({"project_id":project,"space_id":private}),
+            PROMPT,
+        )
+        .await;
+    assert_eq!(assigned["result"]["space_id"], private, "{assigned}");
+    let listed = entries
+        .rtc
+        .answer(&entries.intake, "project.list", json!({}))
+        .await;
+    assert_eq!(listed["result"]["projects"][0]["space_id"], private);
+}

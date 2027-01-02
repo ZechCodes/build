@@ -17088,6 +17088,208 @@
         }
       }
     },
+    "/v1/projects/{project_id}/space": {
+      "put": {
+        "operationId": "project_set_space",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to project.set_space. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "project.set_space",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/spaces.rs",
+          "params": "Assignment",
+          "result": "ProjectRow",
+          "fixture": "fixtures/api/v1/project.set_space.json"
+        },
+        "x-build-request-max-bytes": 1024,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "space_id": "591a5536-bcab-4444-81d2-6ebeb96b462e"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "project_id": "proj-1",
+                        "name": "build",
+                        "path": "/home/ada/code/build",
+                        "base_branch": "main",
+                        "is_git": true,
+                        "remote": "git@github.com:ada/build.git",
+                        "isolation": "worktree",
+                        "isolation_default": "worktree",
+                        "isolation_effective": "worktree",
+                        "isolation_available": {
+                          "rift": false,
+                          "reason": "rift is not installed on this device"
+                        },
+                        "compaction_thresholds": {},
+                        "compaction": {
+                          "inherited": {
+                            "claude": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "claude_adk": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex_app_server": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "pi": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            }
+                          },
+                          "effective": {
+                            "claude": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "claude_adk": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "codex_app_server": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            },
+                            "pi": {
+                              "tokens": 200000,
+                              "source": {
+                                "kind": "device"
+                              }
+                            }
+                          }
+                        },
+                        "space_id": "591a5536-bcab-4444-81d2-6ebeb96b462e"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/projects/{project_id}/task-stall-thresholds": {
       "put": {
         "operationId": "project_set_task_stall_thresholds",
@@ -20094,7 +20296,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.96.0",
+                        "api_version": "3.97.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -20258,6 +20460,7 @@
                           "project.set_compaction",
                           "project.set_isolation",
                           "project.set_remote",
+                          "project.set_space",
                           "project.set_task_stall_thresholds",
                           "project.sync_source",
                           "project.update_source",
@@ -20303,6 +20506,9 @@
                           "settings.workspaceLifecycle",
                           "sources.syncBase",
                           "sources.syncBasePath",
+                          "space.key_get",
+                          "space.key_install",
+                          "spaces.v1",
                           "sync.changes",
                           "sync.device",
                           "sync.head",
@@ -20481,6 +20687,7 @@
                           "compaction.changed",
                           "harnesses.changed",
                           "icons.changed",
+                          "project.space_changed",
                           "models.changed",
                           "rtc.diagnostics",
                           "secrets.changed",
@@ -21035,6 +21242,216 @@
                             }
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/space-key": {
+      "get": {
+        "operationId": "space_key_get",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to space.key_get. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "space.key_get",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/spaces.rs",
+          "params": "NoParams",
+          "result": "KeyReply",
+          "fixture": "fixtures/api/v1/space.key_get.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "account_id": "591a5536-bcab-4444-81d2-6ebeb96b462e",
+                        "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      },
+      "put": {
+        "operationId": "space_key_install",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to space.key_install. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "space.key_install",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/spaces.rs",
+          "params": "Install",
+          "result": "KeyReply",
+          "fixture": "fixtures/api/v1/space.key_install.json"
+        },
+        "x-build-request-max-bytes": 1024,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "account_id": "591a5536-bcab-4444-81d2-6ebeb96b462e",
+                "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "account_id": "591a5536-bcab-4444-81d2-6ebeb96b462e",
+                        "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
                       }
                     }
                   }

@@ -25,6 +25,7 @@ const notifyError = vi.fn();
 vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(...args), notifySuccess: () => {} }));
 
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
+const { openSpace } = await import("../src/core/spaces.js");
 const { createChatRepository } = await import("../src/core/chatRepository.js");
 const { provisionalThreadItem } = await import("../src/core/thread.js");
 const { wipeCache, writeCached } = await import("../src/core/localCache.js");
@@ -44,11 +45,11 @@ const branchRow = (agentOver = {}) => ({
   run: { run_id: "run-3", thread: { items: [], sessions: [] } },
 });
 
-let rail, repository, calls, postReply;
+let rail, repository, calls, postReply, upload;
 const call = async (method, params) => {
   calls.push({ method, params });
   if (method === "models.list") return CATALOG;
-  if (method === "thread.attach") return VOICE;
+  if (method === "thread.attach") return upload || VOICE;
   if (method === "thread.post") return { ...postReply, operation_id: params.operation_id };
   return {};
 };
@@ -58,10 +59,10 @@ const send = () => document.querySelector("#railsend");
 const recorder = () => recorders.at(-1);
 const type = (text) => { composer().value = text; composer().dispatchEvent(new Event("input", { bubbles: true })); };
 
-const mount = async () => {
+const mount = async (deviceId = "dev-1", chatRepository = repository) => {
   rail = mountAgentRail(document.getElementById("agent-rail"), {
-    kind: "branch", deviceId: "dev-1", projectId: "p1", branch: "build/login",
-    cacheScope: scopeFor("dev-1"), chatRepository: repository, call,
+    kind: "branch", deviceId, projectId: "p1", branch: "build/login",
+    cacheScope: scopeFor(deviceId), chatRepository, call,
   });
   await vi.waitFor(() => expect(recorders.length).toBeGreaterThan(0));
 };
@@ -83,6 +84,7 @@ beforeEach(async () => {
   mockVoiceBrowser();
   recorders.length = 0;
   calls = [];
+  upload = null;
   postReply = { posted_sequence: 7 };
   notifyError.mockClear();
   repository = createChatRepository({ scope: scopeFor("dev-1"), call });
@@ -150,6 +152,44 @@ describe("a voice message in the conversation", () => {
     // Only the first recorder was ever given a recording to play. The view that
     // left let go of it; the new one and the recording's text listen.
     expect(first.listeners.size).toBe(2);
+  });
+
+  it("keeps the microphone draft and a late upload out of the next space's chat", async () => {
+    await open();
+    const first = recorder();
+    const pending = Promise.withResolvers();
+    upload = pending.promise;
+    const file = new File(["private"], "notes.txt", { type: "text/plain" });
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
+    composer().dispatchEvent(drop);
+    await vi.waitFor(() => expect(calls.some(row => row.method === "thread.attach")).toBe(true));
+    first.move(RECORDING);
+    openSpace("other");
+    rail.dispose();
+    expect(first.stop).toHaveBeenCalledOnce();
+    const other = createChatRepository({ scope: scopeFor("dev-2"), call });
+    try {
+      document.body.innerHTML = bodyHtml;
+      await writeCached(deviceModelsAddress("dev-2"), CATALOG);
+      await writeRailWorkItem(branchRow(), { deviceId: "dev-2" });
+      await mount("dev-2", other);
+      await agentsComposer();
+      first.move(READY);
+      pending.resolve({ name: file.name, path: "/store/notes.txt", mime: file.type, size: file.size });
+      await pending.promise;
+      expect(document.querySelector("#rail-composer [data-voice=play], #rail-composer .composer-chip")).toBeNull();
+      expect(recorder().state().phase).toBe("idle");
+    } finally {
+      openSpace("default");
+      rail.dispose();
+      other.dispose();
+    }
+    document.body.innerHTML = bodyHtml;
+    await mount();
+    await vi.waitFor(() => expect(document.querySelector("#rail-composer .composer-chip.ready")?.getAttribute("aria-label")).toContain(file.name));
+    expect(document.querySelector("#rail-composer [data-voice=play]")).toBeTruthy();
+    expect(posts()).toHaveLength(0);
   });
 
   it("refuses to bring a failed message back while a recording stands in the box", async () => {

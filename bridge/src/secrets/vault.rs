@@ -569,3 +569,67 @@ fn io<T>(result: rustix::io::Result<T>) -> Result<T> {
 #[cfg(test)]
 #[path = "vault_tests.rs"]
 mod tests;
+
+/// A separate, immutable account key inside the private directory. Its name
+/// is outside the blob sweeper's namespace. Publish with the same fsync and
+/// NOREPLACE semantics as vault.key, then return the actual winner.
+pub(crate) fn space_key(
+    state_root: &Path,
+    issuer: &str,
+    account: &str,
+    device: &str,
+    proposed: Option<&[u8; 32]>,
+) -> Result<Option<zeroize::Zeroizing<[u8; 32]>>> {
+    let root = open_state_root(state_root)?;
+    let (directory, _) = open_directory(&root, true)?;
+    let scope = serde_json::to_vec(&(issuer, account, device)).map_err(|_| SecretError::Invalid)?;
+    let name = format!("spaces-{:x}.key", Sha256::digest(scope));
+    if let Some(key) = proposed {
+        match publish(&directory, &name, key) {
+            Ok(()) | Err(SecretError::Conflict) => (),
+            Err(error) => return Err(error),
+        }
+    }
+    let mut file = match private_file(&directory, &name) {
+        Err(SecretError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound && proposed.is_none() =>
+        {
+            return Ok(None)
+        }
+        other => other?,
+    };
+    if io(fs::fstat(&file))?.st_size != 32 {
+        return Err(SecretError::Unavailable);
+    }
+    let mut key = zeroize::Zeroizing::new([0; 32]);
+    file.read_exact(&mut key[..])?;
+    Ok(Some(key))
+}
+
+#[cfg(test)]
+#[test]
+fn spaces_first_install_wins_and_repairing_never_exports_the_other_account_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::open(dir.path(), false).unwrap();
+    let get = |account, device, key| space_key(dir.path(), "issuer", account, device, key).unwrap();
+    assert!(get("a", "one", None).is_none());
+    std::thread::scope(|scope| {
+        let one = scope.spawn(|| get("a", "one", Some(&[1; 32])).unwrap());
+        let two = scope.spawn(|| get("a", "one", Some(&[2; 32])).unwrap());
+        let key = one.join().unwrap();
+        assert!(*key == *two.join().unwrap());
+        assert!(*get("a", "one", None).unwrap() == *key);
+    });
+    assert!(get("b", "one", None).is_none());
+    assert!(get("a", "two", None).is_none());
+    assert!(vault.entries().unwrap().is_empty());
+    let file = std::fs::read_dir(dir.path().join("secrets"))
+        .unwrap()
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("spaces-"))
+        .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(space_key(dir.path(), "issuer", "a", "one", None).is_err());
+}

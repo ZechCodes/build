@@ -9,6 +9,12 @@ export function modalDialogHtml(innerHtml, { className = "", labelledBy = "" } =
 }
 
 const openScrims = new Set();
+const dismissals = new Map();
+
+// A space change must detach even a closing modal before the next frame.
+export function closeSpaceModals() {
+  for (const dismiss of [...dismissals.values()]) dismiss();
+}
 const focusables = 'a[href], button, input, select, textarea, summary, [tabindex]';
 const isFoldedAway = (node) => Boolean(node.closest("details:not([open])")) && !node.matches("summary");
 
@@ -78,6 +84,7 @@ export function openModal({
     closing = Promise.all([hide(dialog, { axis: dialogAxis }), hide(scrim, { axis: "opacity" })]).then(() => {
       scrim.remove();
       openScrims.delete(scrim);
+      dismissals.delete(scrim);
       if (onClose) onClose();
       const origin = restoreFocus?.();
       if (origin?.isConnected) origin.focus({ preventScroll: true });
@@ -135,5 +142,9 @@ export function openModal({
       element.hidden = false;
     }
   };
+  dismissals.set(scrim, () => {
+    setVisible(false);
+    void close();
+  });
   return { body: dialog, close, setVisible, admitFocus, isClosing: () => closing !== null };
 }

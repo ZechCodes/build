@@ -17,7 +17,7 @@ import { watchTimeUpdates } from "./timeUpdates.js";
 import { refreshChatTimes } from "./chatPresentation.js";
 import { watchArrivals } from "./chatArrival.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
+import { chatStopsShort, followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { mountChatUnreadPill } from "./newMessagesPill.js";
 import { keepEndInView } from "./keepEndInView.js";
@@ -173,6 +173,8 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     reachable: files.reachable,
     /** Whether the transcript is still finding where it opens. */
     landing: () => opening.waiting(),
+    needsFoldedHistory: () => opening.holding() && chatStopsShort(scroller)
+      && !!list.querySelector("[data-folded-opening]"),
     dispose() {
       clocks.dispose();
       pill.dispose();

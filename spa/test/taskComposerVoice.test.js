@@ -182,3 +182,49 @@ it("keeps a recording with its own project and machine", async () => {
   expect(recorders.byKey.size).toBe(2);
   expect(panel().hidden).toBe(true);
 });
+
+it("returns a late upload to its own new task after a space switch", async () => {
+  const { openSpace } = await import("../src/core/spaces.js");
+  const upload = Promise.withResolvers();
+  const file = new File(["sound"], "private.webm", { type: "audio/webm" });
+  callRpc.mockReturnValueOnce(upload.promise);
+  await open();
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
+  $(".task-compose-body").dispatchEvent(event);
+  await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("tasks.attach", expect.objectContaining({ filename: file.name })));
+  openSpace("other");
+  form.close();
+  await open({ deviceId: "dev-2" });
+  upload.resolve({ name: file.name, path: "/store/file", size: file.size, mime: file.type });
+  await settled();
+  expect($(".composer-chip")).toBeNull();
+  openSpace("default");
+  form.close();
+  await open();
+  expect($(".composer-chip.ready")?.getAttribute("aria-label")).toContain(file.name);
+  $("[data-compose-cancel]").click();
+  await vi.waitFor(() => expect(form.isOpen()).toBe(false));
+  await open();
+  expect($(".composer-chip")).toBeNull();
+});
+
+it("applies a late transcription only when its own project reopens", async () => {
+  const { openSpace } = await import("../src/core/spaces.js");
+  const transcription = Promise.withResolvers();
+  answers = [transcription.promise];
+  await open();
+  recorder().move(READY);
+  await vi.waitFor(() => expect(machine.rpc.mock.calls.some(([method]) => method === "transcription.start")).toBe(true));
+  openSpace("other");
+  form.close();
+  await open({ projectId: "different" });
+  transcription.resolve(DONE);
+  await settled();
+  expect($("#task-new-body").value).toBe("");
+  openSpace("default");
+  form.close();
+  await open();
+  await reads("Cancel leaves the row.");
+  expect(callRpc).not.toHaveBeenCalled();
+});

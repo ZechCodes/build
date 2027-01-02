@@ -586,3 +586,34 @@ fn opening_a_just_published_project_does_not_replace_its_requested_agent() {
     assert_eq!(pin.creation_id.as_deref(), Some(id.as_str()));
     assert_eq!(pin.creation_choice.as_ref(), Some(&pin.choice));
 }
+
+#[test]
+fn spaces_are_part_of_both_durable_creation_intents() {
+    let private = operation(1049);
+    for method in ["environment.create", "environment.create_project"] {
+        let f = Fixture::new();
+        let mut params = if method == "environment.create" {
+            environment_params(json!({"path": f._root.path().join("home")}))
+        } else {
+            json!({"environment_id":"env-1","name":"Private project"})
+        };
+        let row = if method == "environment.create" {
+            &mut params["project"]
+        } else {
+            &mut params
+        };
+        row["space_id"] = json!(private);
+        let id = operation(1059109);
+        submit(&f, method, params.clone(), &id).unwrap();
+        f.run(&id);
+        let saved = successful_project_only(&f, &id);
+        assert_eq!(
+            saved.outcome.as_ref().unwrap()["result"]["project"]["space_id"],
+            private
+        );
+        assert_eq!(
+            submit(&f, method, params, &id).unwrap().outcome,
+            saved.outcome
+        );
+    }
+}

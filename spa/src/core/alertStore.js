@@ -8,6 +8,7 @@ import { followAlertStanding } from "./alertStanding.js";
 import { createDeviceRecordMirror } from "./deviceRecordMirror.js";
 import { snoozeActive } from "./snooze.js";
 import { createSnoozeClock } from "./snoozeClock.js";
+import { projectVisible, subscribeSpaceView } from "./spaceView.js";
 import { subscribeCache } from "./localCache.js";
 
 const mirror = createDeviceRecordMirror({
@@ -26,6 +27,16 @@ const standings = followAlertStanding(announce);
 const clocks = new Map();
 const picks = new Map();
 const views = new Map(); // deviceId → what `viewOf` last derived
+
+// Drop all derived collections before any reader can ask for a badge again.
+// Notify after the shell has released readers that belonged to the old space.
+subscribeSpaceView(({ deviceId }) => {
+  const changed = [...views.keys()].filter(id => !deviceId || id === deviceId);
+  for (const id of changed) views.delete(id);
+  queueMicrotask(() => changed.forEach(announce));
+});
+
+const visibleAlert = (deviceId, alert) => projectVisible(deviceId, alert.place?.project_id);
 
 // Keep an unconfirmed choice in this tab only. Never hide a newer revision
 // (another device may have answered while the request was in flight).
@@ -64,13 +75,14 @@ function viewOf(deviceId) {
   const record = mirror.get(deviceId);
   const held = views.get(deviceId);
   if (held?.record === record) return held;
-  const open = openAlerts(record).filter(heldByUser).map((alert) => shown(deviceId, alert));
+  const alerts = Object.fromEntries(Object.entries(record.alerts).filter(([, alert]) => visibleAlert(deviceId, alert)));
+  const open = openAlerts({ alerts, pending: record.pending }).filter(heldByUser).map((alert) => shown(deviceId, alert));
   const { muted } = standings.of(deviceId);
   const snoozed = rowSnoozes(deviceId);
   const attention = attentionAlerts(open, snoozed);
   const active = new Set(attention);
   const quiet = open.filter((alert) => !active.has(alert));
-  const view = { record, open, quiet, attention, snoozed, bubble: attention.filter((alert) => countsInBubbles(alert, muted)) };
+  const view = { record, alerts, open, quiet, attention, snoozed, bubble: attention.filter((alert) => countsInBubbles(alert, muted)) };
   views.set(deviceId, view);
   return view;
 }
@@ -145,10 +157,10 @@ export const isPassedUpOn = (deviceId, kind, id) =>
   bubbleAlertsOn(deviceId).some((alert) => wasPassedUp(alert) && placeKey(alert) === `${kind}:${id}`);
 
 /** Cached sources can outlive the page of history they were attached to. */
-export const cachedAlerts = (deviceId) => mirror.get(deviceId).alerts;
+export const cachedAlerts = (deviceId) => viewOf(deviceId).alerts;
 
 /** One alert as last heard, resolved or not. */
-export const heldAlert = (deviceId, alertId) => mirror.get(deviceId).alerts[alertId] || null;
+export const heldAlert = (deviceId, alertId) => cachedAlerts(deviceId)[alertId] || null;
 
 /** Whether this browser's own answer or clear is still to be heard back on. */
 export const isResolving = (deviceId, alertId) => Boolean(mirror.get(deviceId).pending[alertId]);
@@ -156,10 +168,12 @@ export const isResolving = (deviceId, alertId) => Boolean(mirror.get(deviceId).p
 /** The alert a cached message or comment carries, as it stands now: the record
  *  holds it as it was when read, and the reader's own answer shows at once. */
 export function currentAlert(deviceId, alert) {
+  if (!alert) return null;
   const { alerts, pending } = mirror.get(deviceId);
   // A shared task mutation can omit the reader's snooze at the same revision.
   const cached = alerts[alert.id];
   const newest = cached?.revision >= alert.revision ? cached : alert;
+  if (!visibleAlert(deviceId, newest)) return null;
   const write = pending[alert.id];
   return write && isOpen(newest) ? endedByWrite(newest, write) : shown(deviceId, newest);
 }

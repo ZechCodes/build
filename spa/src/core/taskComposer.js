@@ -42,6 +42,7 @@
 // workspace in one press is the thing this tracker has that GitHub's does not,
 // and a pick-one-of-a-list cannot say it.
 
+import { App } from "../appState.js";
 import { esc, messageOf } from "./text.js";
 import {
   composerPartIds, composerPreviewsHtml, autoGrow, mountComposerAttachments, voiceControlHtml, voicePanelHtml,
@@ -66,10 +67,20 @@ import { levelFieldHtml, levelParam, mountLevelField, startingLevelOr } from "./
 import { fieldTraits } from "./fieldTraits.js";
 import { uploadedTaskFiles } from "./taskAttachments.js";
 import { uploadTaskFile } from "./attachmentUpload.js";
-import { contextFor } from "./deviceContexts.js";
+import { contextFor, deviceContextIdentity } from "./deviceContexts.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
 import { taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { mountVoiceMessage } from "./voiceMessage.js";
+
+// A file can still be uploading when the reader switches spaces. Keep the
+// live entries in this tab, alongside the recording, outside the text store.
+const filingTrays = new Map();
+
+function takeFilingTray(key) {
+  const files = filingTrays.get(key) || [];
+  filingTrays.delete(key);
+  return files;
+}
 
 const PREFIX = "task-new";
 const INPUT_ID = `${PREFIX}-body`;
@@ -325,7 +336,8 @@ export function openTaskComposer(host, {
       onAccepted: (_answer, attempt, current) => clearAcceptedFilingDraft({ deviceId, projectId, starting }, attempt, current) });
   }
   const secrets = secretForm || makeSecrets();
-  let lastChips = "", files = [], restoredAttempt = null;
+  const trayKey = JSON.stringify([App.accountEpoch, deviceContextIdentity(deviceId), draftAddress]);
+  let lastChips = "", files = takeFilingTray(trayKey), restoredAttempt = null;
 
   function restoreFiles() {
     const attempt = secrets.refused();
@@ -358,6 +370,7 @@ export function openTaskComposer(host, {
     projectOnlySecrets: true, onSecret: secrets.open, extraChipsHtml: secrets.chipsHtml, wireExtraChips: secrets.wireChips,
     hasExtra: secrets.hasContent,
     onChange: () => {
+      if (state.closed) return;
       if (errorLine.textContent === FAILED_ATTACHMENT_NOTE && !attachments?.hasFailed()) say("");
       paintPress();
     },
@@ -541,10 +554,16 @@ export function openTaskComposer(host, {
     else secrets.closeModal();
   }
 
-  function close({ filed = false } = {}) {
+  function leaveTray(filed, discarded) {
+    attachments.dispose();
+    if (discarded) attachments.clear();
+    else if (!filed && !state.busy && !secrets.pending() && files.length) filingTrays.set(trayKey, files);
+  }
+
+  function close({ filed = false, discarded = false } = {}) {
     if (state.closed) return;
     state.closed = true;
-    if (attachments && (attachments.busy() || attachments.hasFailed())) attachments.clear();
+    leaveTray(filed, discarded);
     stopCatalog?.();
     voice?.dispose();
     closeSecrets();
@@ -598,7 +617,7 @@ export function openTaskComposer(host, {
     }
     voice?.discard();
     await draftRecord.write(emptyFilingDraft());
-    close();
+    close({ discarded: true });
   }
 
   // ---- the keyboard --------------------------------------------------------

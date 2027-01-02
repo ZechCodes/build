@@ -224,6 +224,14 @@ denials or newly granted tunnels. Older binaries cannot enforce those
 denials or recognize new-only reservations. Before activation the prior
 image can be restored directly with the expanded schema.
 
+### Inbox spaces rollout
+
+Run `skrift db upgrade heads` before serving the spaces API. Migration
+`492ab576ea01` follows the independent grants migration `ce359d17a944`.
+It adds an empty `space_settings` table while the previous app continues
+serving. On application rollback, leave the table in place and keep
+`BUILD_MIGRATE_ON_START=0`. The downgrade refuses to drop a populated table.
+
 ### Hosted tunnel worker
 
 Run `python -m buildapp.hosted_tunnel_worker` from `skriftapp/` as a separate

@@ -19,6 +19,7 @@ import { wipeCache } from "../src/core/localCache.js";
 import { readUiRecord, wipeUiRecords, writeUiRecord } from "../src/core/localUiStore.js";
 import { reviewActionDraftAddress } from "../src/core/taskReviewDrafts.js";
 import { rememberReviewSupport } from "../src/core/taskReviewSupport.js";
+import { registerSpaceProjects } from "../src/core/spaceView.js";
 import { writeReviewReply } from "../src/core/taskReviewCache.js";
 import { openReviewPushForm } from "../src/core/workspaceReviewForm.js";
 import opened from "../../fixtures/api/v1/tasks.review.open.json";
@@ -40,6 +41,14 @@ beforeEach(async () => {
   await writeReviewReply(scope, opened.result, 1);
 });
 afterEach(async () => { race.beforeWriteReturns = null; await modal?.close(); });
+
+it("does not reveal a push destination after its project moved to another space", async ({ onTestFinished }) => {
+  onTestFinished(() => registerSpaceProjects(scope.deviceId, null));
+  registerSpaceProjects(scope.deviceId, [{ id: scope.projectId, space_id: "private" }]);
+  modal = await openReviewPushForm({ ...scope, callRpc: vi.fn() }, opened.result.review, fact);
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(modal).toBeNull();
+});
 
 async function replaceWithPeerDraft() {
   await writeUiRecord(address, peerDraft);

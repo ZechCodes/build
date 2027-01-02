@@ -314,7 +314,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.55.json", import.meta.url)));
   assert.equal(prior.api_version, "3.55.0");
   assert.ok(!prior.capabilities.includes("inbox.messageFacts"));
-  assert.equal(greeting.api_version, "3.96.0");
+  assert.equal(greeting.api_version, "3.97.0");
   assert.ok(greeting.capabilities.includes("icons.v1"));
   const icons = ["icon_list", "icon_read", "icon_set"];
   assert.ok(greeting.capabilities.includes("inbox.pin"));
@@ -358,7 +358,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     [current.operations, current.transport.operation_ids.filter(id => !icons.includes(id)),
       JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.94.json", import.meta.url)))],
     [current.operations, current.transport.operation_ids,
-      JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.95.json", import.meta.url)))],
+      JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.96.json", import.meta.url)))],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],

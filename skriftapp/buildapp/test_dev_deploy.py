@@ -372,7 +372,9 @@ def test_prod_publishes_commit_sha_then_promotes_the_built_digest(tier):
 
     publisher = jobs[f"publish-{tier}-latest"]
     assert set(publisher["needs"]) == {build_name, "validation"}
-    assert "if" not in publisher  # Implicit success() requires both jobs to succeed.
+    assert "!cancelled()" in publisher["if"]
+    assert "needs.validation.result == 'success'" in publisher["if"]
+    assert f"needs['{build_name}'].result == 'success'" in publisher["if"]
     assert publisher["permissions"] == {"packages": "write"}
     retag, = [step for step in publisher["steps"] if "run" in step]
     assert retag["env"]["IMAGE_DIGEST"] == f"${{{{ needs.{build_name}.outputs.digest }}}}"
@@ -384,7 +386,7 @@ def test_prod_publishes_commit_sha_then_promotes_the_built_digest(tier):
 
 def test_prod_deploys_require_all_test_jobs_and_main_ref():
     flow = production_workflow()
-    assert flow.get("on", flow.get(True))["push"] == {"branches": ["main"]}
+    assert flow.get("on", flow.get(True)) == {"push": {"branches": ["main"]}, "workflow_dispatch": None}
     jobs = flow["jobs"]
     non_tests = {
         "changes", "validation", "build-app", "build-relay",
@@ -405,23 +407,174 @@ def test_prod_deploys_require_all_test_jobs_and_main_ref():
             assert f'sed "s|:latest|:${{{{ github.sha }}}}|" deploy/k8s/{manifest}.yaml' in commands
 
 
-@pytest.mark.parametrize("result,allowed", [
-    ("success", True), ("skipped", True), ("failure", False), ("cancelled", False),
-])
-def test_prod_validation_accepts_filtered_skips_and_rejects_failed_suites(result, allowed):
-    job = production_workflow()["jobs"]["validation"]
+LINUX_SUITES = {
+    "bridge", "bridge-http-runtime", "interop", "transport", "web", "web-e2e", "spa",
+    "landing", "scripts", "skriftapp", "skriftapp-postgres", "shell", "buildctl",
+}
+PROD_CHECKS = LINUX_SUITES | {"local-tests", "changes", "secrets", "bridge-macos", "desktop"}
+
+
+def test_prod_status_gate_uses_latest_exact_context_and_sha(tmp_path):
+    job = production_workflow()["jobs"]["local-tests"]
+    assert job["name"] == "Local full tests"
+    assert job["permissions"] == {"statuses": "read"}
+    assert job["timeout-minutes"] <= 5
+    assert job["if"] == "${{ github.event_name == 'push' }}"
+    assert job["outputs"] == {"mode": "${{ steps.status.outputs.mode }}"}
     step, = job["steps"]
-    assert step["env"] == {"JOB_RESULTS": "${{ toJSON(needs) }}"}
-    for name in job["needs"]:
-        outcomes = {key: {"result": "success"} for key in job["needs"]}
-        outcomes[name]["result"] = result
+    assert step["id"] == "status"
+    assert step["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    sha = "a" * 40
+    api = tmp_path / "gh"
+    api.write_text(
+        '#!/bin/sh\n'
+        f'[ "$*" = "api --paginate repos/owner/repo/commits/{sha}/status?per_page=100" ] || exit 2\n'
+        'printf "%s\\n" "$PAGES"\nexit "$API_EXIT"\n'
+    )
+    api.chmod(0o700)
+    output = tmp_path / "output"
+
+    def check(pages, mode=None, api_exit=0):
+        output.unlink(missing_ok=True)
         run = subprocess.run(
-            ["/bin/bash", "-eo", "pipefail", "-c", step["run"]],
-            env={"PATH": "/usr/bin:/bin", "JOB_RESULTS": json.dumps(outcomes)},
+            ["/bin/bash", "-e", "-c", step["run"]],
+            env={"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_SHA": sha,
+                 "GITHUB_REPOSITORY": "owner/repo", "GITHUB_OUTPUT": str(output),
+                 "PAGES": pages, "API_EXIT": str(api_exit)},
             capture_output=True, text=True, check=False,
         )
-        expected = allowed and not (name == "changes" and result == "skipped")
-        assert (run.returncode == 0) == expected, (name, result, run.stderr)
+        assert (run.returncode == 0) == bool(mode), (pages, run.stderr)
+        assert (output.read_text() if output.exists() else "") == (f"mode={mode}\n" if mode else "")
+
+    def page(*statuses):
+        return json.dumps({"sha": sha, "statuses": statuses})
+
+    linux = {"context": "build/local-tests", "state": "success", "description": "Linux passed"}
+    both = dict(linux, description="Linux and macOS passed")
+    other = dict(linux, context="build/local-tests-extra")
+    check(page(linux), "linux")
+    check(page(linux, both), "linux")
+    check(page(dict(other, state="failure"), both), "linux-macos")
+    check(page(other) + "\n" + page(both), "linux-macos")
+    check(page())
+    check(page(other, dict(linux, context="Build/local-tests")))
+    check(page(linux).replace(sha, "b" * 40))
+    check(page(linux).replace(sha, "b" * 40) + "\n" + page(linux))
+    check(json.dumps({"statuses": [linux]}))
+    check(page(dict(linux, sha="b" * 40)))
+    check(page(linux), api_exit=1)
+    check("not json")
+    check("")
+    for state in ("pending", "failure", "error", "unknown", None):
+        check(page(dict(linux, state=state), both))
+    for description in ("linux passed", "Linux passed\n", "Linux passed ", "Linux + macOS passed", None):
+        check(page(dict(linux, description=description), both))
+
+
+@pytest.mark.parametrize("event,mode,platforms", [
+    ("push", "linux", {"windows-latest", "macos-15"}),
+    ("push", "linux-macos", {"windows-latest"}),
+    ("workflow_dispatch", "", {"windows-latest", "macos-15", "ubuntu-latest"}),
+])
+def test_prod_schedules_and_records_each_required_desktop(event, mode, platforms, tmp_path):
+    jobs = production_workflow()["jobs"]
+    evaluate = runpy.run_path(str(ROOT / ".github/test-transport-workflow.py"))["evaluate_condition"]
+    context = {"github": {"event_name": event}, "needs": {"local-tests": {"outputs": {"mode": mode}}}}
+    desktop = jobs["desktop"]
+    for job in (desktop, jobs["bridge-macos"]):
+        assert job["needs"] == ["local-tests"]
+        assert "!cancelled()" in job["if"]  # The status job is skipped on dispatch.
+        assert evaluate(job["if"][3:-2].strip(), context) == (job is desktop or "macos-15" in platforms)
+    assert desktop["strategy"]["fail-fast"] is False
+    assert desktop["runs-on"] == "${{ matrix.os }}"
+    matrix = desktop["strategy"]["matrix"]
+    assert set(matrix) == {"os"}
+    assert set(evaluate(matrix["os"][3:-2].strip(), context)) == platforms
+    build, test, record = desktop["steps"][-3:]
+    assert build["run"] == "node scripts/build-desktop.mjs --dir"
+    assert test["run"] == "npm test"
+    assert record["name"] == "Record desktop success"
+    assert record["shell"] == "bash"
+    outcomes = {step["id"]: {"outcome": "success"} for step in (build, test)}
+    condition = record["if"][3:-2].strip()
+    assert evaluate(condition, {"steps": outcomes})
+    for step_id in outcomes:
+        for outcome in ("skipped", "failure", "cancelled"):
+            steps = {**outcomes, step_id: {"outcome": outcome}}
+            assert not evaluate(condition, {"steps": steps})
+    for system in ("Windows", "macOS", "Linux"):
+        output = tmp_path / system
+        subprocess.run(["/bin/bash", "-e", "-c", record["run"]], check=True,
+                       env={"RUNNER_OS": system, "GITHUB_OUTPUT": str(output)})
+        assert output.read_text() == f"{system}=success\n"
+        assert desktop["outputs"][system] == f"${{{{ steps.{record['id']}.outputs.{system} }}}}"
+
+
+def test_prod_scripts_runs_runner_contracts_with_pinned_uv():
+    jobs = production_workflow()["jobs"]
+    steps = jobs["scripts"]["steps"]
+    uv = next(step for step in jobs["buildctl"]["steps"] if "setup-uv@" in step.get("uses", ""))
+    contract = {"name": "Local runner contracts", "run": "scripts/test-full-tests.sh"}
+    assert steps.index(uv) < steps.index(contract)
+
+
+def validation_needs(mode):
+    skipped = {"local-tests"} if not mode else set(LINUX_SUITES)
+    platforms = {"Windows", "macOS", "Linux"} if not mode else {"Windows", "macOS"}
+    if mode == "linux-macos":
+        skipped.add("bridge-macos")
+        platforms.remove("macOS")
+    jobs = {key: {"result": "skipped" if key in skipped else "success"} for key in PROD_CHECKS}
+    jobs["local-tests"]["outputs"] = {"mode": mode}
+    jobs["desktop"]["outputs"] = dict.fromkeys(platforms, "success")
+    return jobs
+
+
+def assert_validation(step, event, outcomes, allowed):
+    run = subprocess.run(
+        ["/bin/bash", "-eo", "pipefail", "-c", step["run"]],
+        env={"PATH": "/usr/bin:/bin", "GITHUB_EVENT_NAME": event, "JOB_RESULTS": json.dumps(outcomes)},
+        capture_output=True, text=True, check=False,
+    )
+    assert (run.returncode == 0) == allowed, (event, outcomes, run.stderr)
+
+
+@pytest.mark.parametrize("mode", ["linux", "linux-macos", ""])
+def test_prod_validation_requires_all_expected_jobs_and_platforms(mode):
+    jobs = production_workflow()["jobs"]
+    job = jobs["validation"]
+    assert set(job["needs"]) == PROD_CHECKS
+    for name in ("changes", "secrets"):
+        assert "if" not in jobs[name] and "needs" not in jobs[name]
+    step, = job["steps"]
+    assert step["env"] == {"JOB_RESULTS": "${{ toJSON(needs) }}"}
+    event = "push" if mode else "workflow_dispatch"
+    outcomes = validation_needs(mode)
+    assert_validation(step, event, outcomes, True)
+    for name, data in outcomes.items():
+        for result in ("failure", "cancelled", "error", "", None, "skipped"):
+            changed = {**outcomes, name: dict(data, result=result)}
+            assert_validation(step, event, changed, result == data["result"])
+        missing_result = deepcopy(outcomes)
+        del missing_result[name]["result"]
+        assert_validation(step, event, missing_result, False)
+        assert_validation(step, event, {k: v for k, v in outcomes.items() if k != name}, False)
+    assert_validation(step, event, dict(outcomes, extra={"result": "success"}), False)
+    for system in outcomes["desktop"]["outputs"]:
+        changed = deepcopy(outcomes)
+        del changed["desktop"]["outputs"][system]
+        assert_validation(step, event, changed, False)
+        changed["desktop"]["outputs"][system] = "skipped"
+        assert_validation(step, event, changed, False)
+
+
+def test_prod_validation_rejects_missing_or_unrecognized_mode():
+    step, = production_workflow()["jobs"]["validation"]["steps"]
+    jobs = validation_needs("linux-macos")
+    for mode in ("", "unknown", "linux", None):
+        jobs["local-tests"]["outputs"]["mode"] = mode
+        assert_validation(step, "push", jobs, False)
+    assert_validation(step, "pull_request", validation_needs(""), False)
 
 
 def test_relay_image_still_compiles_both_binaries_before_publishing():

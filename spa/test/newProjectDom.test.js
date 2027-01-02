@@ -488,3 +488,33 @@ it("a draft from before nameAutomatic keeps the name it holds as typed", async (
   submitSheet();
   await vi.waitFor(() => expect(createCall(calls)).toEqual({ name: "Legacy", sources: [{ remote: "git@github.com:ZechCodes/other.git", name: "other" }] }));
 });
+
+it("includes the current space on the selected capable device", async () => {
+  const store = await import("../src/core/spaces.js");
+  vi.spyOn(store, "supportsSpaces").mockImplementation(id => id === "lap");
+  vi.spyOn(store, "readSpaces").mockReturnValue({ openId: "studio" });
+  const done = vi.fn();
+  const calls = openSelectableSheet(done, "lap");
+  calls.lap.mockImplementation(async method => method === "project.create" ? {project_id:"lap-project",space_id:"studio"} : {});
+  document.querySelector("#nraddremote").click();
+  const remote = document.querySelector("[data-source-value]");
+  remote.value = "https://example.com/new.git";
+  remote.dispatchEvent(new Event("input"));
+  document.querySelector("#nrproject").value = "Docs";
+  document.querySelector("#nrdo").click();
+  await vi.waitFor(() => expect(calls.lap).toHaveBeenCalledWith("project.create", expect.objectContaining({ space_id: "studio" })));
+  await vi.waitFor(() => expect(done).toHaveBeenCalled());
+  const {readCached} = await import("../src/core/localCache.js");
+  const list = await readCached({deviceId:"lap", entityId:"", kind:"projects"});
+  expect(list?.value).toMatchObject([{project_id:"lap-project",space_id:"studio"}]);
+});
+
+it("disposes the old sheet before a draft can arrive from another space", async () => {
+  const { watchSpaceSelection } = await import("../src/core/spaceView.js");
+  const { openSpace } = await import("../src/core/spaces.js");
+  const stop = watchSpaceSelection();
+  openSelectableSheet(undefined, "desk");
+  openSpace("studio");
+  expect(document.querySelector("#scrim").classList.contains("show")).toBe(false);
+  stop();
+});

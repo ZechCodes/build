@@ -285,6 +285,7 @@ fn validate_creation(method: &str, params: &Value) -> Result<(), ApiError> {
         params
     };
     let workspace = if method != "workspace.create" {
+        super::spaces::requested_space(project).map_err(ApiError::invalid_params)?;
         validate_project_name(project)?;
         &project["workspace"]
     } else {

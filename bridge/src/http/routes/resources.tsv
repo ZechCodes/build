@@ -1,4 +1,4 @@
-# Wire 3.96.0. 232 explicit operations.
+# Wire 3.97.0. 235 explicit operations.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -80,6 +80,8 @@ harnesses.refresh	POST	/v1/harness-refreshes
 icon.list	GET	/v1/icons
 icon.read	POST	/v1/icon-queries
 icon.set	PUT	/v1/icons
+space.key_get	GET	/v1/space-key
+space.key_install	PUT	/v1/space-key
 models.list	GET	/v1/models
 ping	GET	/v1/health
 project.activity	POST	/v1/projects/{project_id}/activity-queries
@@ -102,6 +104,7 @@ project.page	GET	/v1/projects/{project_id}/pages/{page_id}
 project.remove_source	DELETE	/v1/projects/{project_id}/sources/{source_id}
 project.set_compaction	PUT	/v1/projects/{project_id}/compaction-policy
 project.set_isolation	PUT	/v1/projects/{project_id}/isolation
+project.set_space	PUT	/v1/projects/{project_id}/space
 project.set_task_stall_thresholds	PUT	/v1/projects/{project_id}/task-stall-thresholds
 project.set_remote	PUT	/v1/projects/{project_id}/remote
 project.sync_source	POST	/v1/projects/{project_id}/sources/{source_id}/synchronizations

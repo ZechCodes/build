@@ -1,7 +1,10 @@
 // The General page of a project's settings: its name, and the facts about it.
 import { App } from "../app.js";
 import { projectIsArchived } from "../core/archivedProjectModel.js";
-import { esc } from "../core/text.js";
+import { retainMarkup } from "../core/retainedMarkup.js";
+import { projectSpaceId, readSpaces, setProjectSpace, subscribeSpaces, supportsSpaces } from "../core/spaces.js";
+import { projectSpace, spaceChoices, subscribeSpaceView } from "../core/spaceView.js";
+import { esc, messageOf } from "../core/text.js";
 import { projectNameHtml, renameProject } from "../sheets/projectGeneral.js";
 
 function environmentHtml(project, environments) {
@@ -18,6 +21,7 @@ export function projectGeneralHtml(project, state, rename) {
     <p role="status" class="warn">${esc(rename.conflict(project) || "")}</p>
     <div class="adderr" id="psrenameerr" role="alert">${esc(rename.error)}</div>
     <div data-settings-icon></div>
+    <div data-settings-space></div>
     <dl>
       ${environmentHtml(project, state.environments)}
       <div><dt>Device</dt><dd>${esc(label)}</dd></div>
@@ -65,4 +69,51 @@ export function manageProjectName(host, { context, state, project, paint, curren
     }
   }
   return rename;
+}
+
+function assignmentHtml(id, disabled, error) {
+  const choices = spaceChoices().map(space =>
+    `<option value="${esc(space.id)}"${space.locked ? " disabled" : ""}${space.id === id ? " selected" : ""}>${esc(space.name)}</option>`);
+  return `<div class="field">
+    <label for="project-space">Space</label>
+    <select id="project-space"${disabled ? " disabled" : ""}>${choices.join("")}</select>
+    <div class="adderr" role="alert">${esc(error)}</div>
+  </div>`;
+}
+
+/** Shared by the project's own General page and its page inside Device settings.
+ * A refused move restores the cached selection without touching a name draft. */
+export function mountProjectSpace(host, { deviceId, projectId }, project) {
+  const retain = retainMarkup(host);
+  let pending = false;
+  let error = "";
+  const repaint = () => {
+    if (!supportsSpaces(deviceId)) return retain("");
+    const id = projectSpace(deviceId, projectId) ?? projectSpaceId(project());
+    const locked = readSpaces().locked || projectIsArchived(project());
+    retain(assignmentHtml(id, pending || locked, error));
+    if (!pending) host.querySelector("select").value = id;
+  };
+  const unwatch = subscribeSpaces(repaint);
+  const unwatchView = subscribeSpaceView(repaint);
+  host.onchange = async event => {
+    const select = event.target;
+    if (pending || select.disabled || !select.matches("#project-space")) return;
+    const target = select.value;
+    pending = true;
+    error = "";
+    repaint();
+    try {
+      await setProjectSpace(deviceId, projectId, target);
+    } catch (reason) {
+      error = messageOf(reason);
+    } finally {
+      pending = false;
+      if (host.isConnected) repaint();
+    }
+  };
+  return {
+    repaint,
+    dispose() { unwatch(); unwatchView(); host.onchange = null; },
+  };
 }

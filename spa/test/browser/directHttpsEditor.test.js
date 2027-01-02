@@ -48,6 +48,11 @@ async function openSettings(page, basePath, theme, supported = true) {
     await cache.writeCached(cache.DEVICES_ADDRESS, [device, other]);
     if (supported) await window.__layoutModules.support.rememberDeviceMethodSupport(device.id, ["connections.setup"]);
     app.App.devices = [device, other];
+    // Opening the picker starts presence checks. Give the workstation its
+    // session first so a failed background dial can't displace it before Disable.
+    if (supported) window.__layoutModules.contexts.adoptDeviceConnection({
+      deviceId: device.id, transport: "http", transportOrigin: device.http_endpoints[0].origin, call: async () => ({}),
+    });
     app.App.gated = false;
     const used = { label: "Studio certificate", bind: "192.168.1.12:8443", id: "studio", used_by: [device.http_endpoints[1].option_id] };
     const replacement = { ...used, label: "Replacement certificate", id: "replacement" };
@@ -116,11 +121,6 @@ it.each(layouts)(
       await capture("add");
       await editor.getByRole("button", { name: "Save", exact: true }).click();
       await editor.waitFor({ state: "hidden" });
-      await page.evaluate((origin) => {
-        window.__layoutModules.contexts.adoptDeviceConnection({
-          deviceId: "workstation", transport: "http", transportOrigin: origin, call: async () => ({}),
-        });
-      }, addresses[0].origin);
       await page.getByRole("button", { name: "Manage addresses" }).click();
       const manage = page.getByRole("dialog", { name: "Manage HTTPS addresses" });
       await manage.getByText(addresses[0].origin, { exact: true }).waitFor();

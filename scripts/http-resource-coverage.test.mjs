@@ -12,7 +12,7 @@ const root = new URL("../", import.meta.url);
 const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
-const eventTypesFingerprint = ["ed065696", "5a0c7dbb", "78f08c47", "2d8f5432", "01984acf", "287f5ffa", "5088d320", "a93b26cc"].join("");
+const eventTypesFingerprint = ["eb6986c4", "fb511ddf", "c30616e0", "16b8fa2e", "3dd4414c", "afc2453c", "4522de5b", "e321df4c"].join("");
 // #949 adds the mapped agent.rename method beside projectWorkerSurfaces.
 const baseCapabilitiesFingerprint = ["12b6d95d", "e3f1107e", "6752101c", "1f954d29", "71f90ab8", "e8e2d545", "b444a259", "b5217770"].join("");
 
@@ -23,6 +23,14 @@ const baseCapabilitiesFingerprint = ["12b6d95d", "e3f1107e", "6752101c", "1f954d
 // #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
+  // #1049: local worker query or AES-GCM context label.
+  "core/spacesCrypto.js": [
+    ["build.spaces.v1","stringify ( [ [\"build.spaces.v1\"] , account ,",["76982f17", "02ebd641", "89a4ef4b", "0e0e9809", "10fd80a5", "f6d7d4cb", "5aa090c8", "03a89a96"].join("")],
+  ],
+  // #1049: local worker query or AES-GCM context label.
+  "core/spaces.js": [
+    ["build.spaces.query","?. type === [\"build.spaces.query\"] ) event .",["4a56a6d2", "095a190f", "e080fc8d", "6cacca77", "aa27102d", "c9c07a71", "2f8aaabb", "a57aaa33"].join("")],
+  ],
   // #965: Vite's Mermaid chunk name, used only to locate the same-origin retry.
   "core/mermaidRenderer.js": [
     ["mermaid.core",'= defineChunk ( ["mermaid.core"] , ( )',"82b5f48f117a87fd0f02246458fa0e6e0dd913c5a6683d2d6f5e04160251fbca"],
@@ -129,8 +137,9 @@ const metadataUses = {
     ["term.closed",", \"term.reset\" , [\"term.closed\"] , \"rtc.ice\" ,",eventTypesFingerprint],
     ["rtc.diagnostics",", \"rtc.ice\" , [\"rtc.diagnostics\"] , \"bridge.update_status\" ,",eventTypesFingerprint],
     ["models.changed",", \"bridge.update_status\" , [\"models.changed\"] , \"icons.changed\" ,",eventTypesFingerprint],
-    ["icons.changed",", \"models.changed\" , [\"icons.changed\"] , \"harnesses.changed\" ,",eventTypesFingerprint],
-    ["harnesses.changed",", \"icons.changed\" , [\"harnesses.changed\"] , \"compaction.changed\" ,",eventTypesFingerprint],
+    ["icons.changed",", \"models.changed\" , [\"icons.changed\"] , \"project.space_changed\" ,",eventTypesFingerprint],
+    ["project.space_changed",", \"icons.changed\" , [\"project.space_changed\"] , \"harnesses.changed\" ,",eventTypesFingerprint],
+    ["harnesses.changed",", \"project.space_changed\" , [\"harnesses.changed\"] , \"compaction.changed\" ,",eventTypesFingerprint],
     ["compaction.changed",", \"harnesses.changed\" , [\"compaction.changed\"] , \"secrets.changed\" ,",eventTypesFingerprint],
     ["secrets.changed",", \"compaction.changed\" , [\"secrets.changed\"] , \"writes.confirmed\" ,",eventTypesFingerprint],
     ["writes.confirmed",", \"secrets.changed\" , [\"writes.confirmed\"] , \"writes.progress\" ,",eventTypesFingerprint],
@@ -162,6 +171,8 @@ const metadataUses = {
     // #179: one capability lookup; it offers the Rift install and produces no method.
     ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     // #950: the icon capability and invalidation gate the three mapped resources.
+    ["spaces.v1",") && [ [\"spaces.v1\"] , \"space.key_get\" ,",["f92a0de5", "94a3a397", "baf81ca0", "beb76622", "587d02ca", "754e911e", "8f1871ee", "50cda849"].join("")],
+    ["project.space_changed",". includes ( [\"project.space_changed\"] ) ; }",["f92a0de5", "94a3a397", "baf81ca0", "beb76622", "587d02ca", "754e911e", "8f1871ee", "50cda849"].join("")],
     ["icons.v1","; return [ [\"icons.v1\"] , \"icon.list\" ,",["28568759", "8b0c21fe", "148afdf6", "6262edee", "516135fc", "d0aba712", "0982cfcb", "0feffb22"].join("")],
     ["icons.changed",". includes ( [\"icons.changed\"] ) ; }",["28568759", "8b0c21fe", "148afdf6", "6262edee", "516135fc", "d0aba712", "0982cfcb", "0feffb22"].join("")],
     // #748: the existing alert event gate also checks both single-alert verbs.
@@ -290,6 +301,7 @@ const metadataUses = {
     ["writes.confirmed","( [ [ [\"writes.confirmed\"] , dispatchWriteConfirmation ]","06d4c42e09cfd3e624d0ea7aaa97f7753fe7b0cbbfa181303be348210ace0719"],
     ["writes.progress","] , [ [\"writes.progress\"] , dispatchWriteConfirmation ]","06d4c42e09cfd3e624d0ea7aaa97f7753fe7b0cbbfa181303be348210ace0719"],
     // #950: the icon directory listens for this invalidation.
+    ["project.space_changed","] , [ [\"project.space_changed\"] , ( _payload",["ae71aa1d", "717c25a1", "56d5476f", "66fa5407", "d0aae432", "8cbaf993", "22b176bf", "0b3fa4fd"].join("")],
     ["icons.changed","] , [ [\"icons.changed\"] , ( _payload",["aa0ed33d", "63c3197c", "f2643aad", "d06a1478", "68dd67f6", "79ed7dca", "7ab7d1ee", "5cab9dec"].join("")],
     ["models.changed","] , [ [\"models.changed\"] , ( _payload","33ace9748a13b4576ffe10b64014d642396cfb0f1a542e1a4b41fd9e51122e9c"],
     ["harnesses.changed","] , [ [\"harnesses.changed\"] , ( {","33ace9748a13b4576ffe10b64014d642396cfb0f1a542e1a4b41fd9e51122e9c"],
@@ -485,7 +497,14 @@ const stagedConsumerExclusions = {};
 // The Inbox, settings and project page still delegate creation to the wizard.
 // #965: Only module loading can retry. Callers still dispatch the same
 // RPC methods and payloads once the module arrives.
+// #1050: Space filters, navigation, draft retention and notices keep existing dispatch.
+// The project and environment creation paths add space_id to existing payloads.
+// #1056: Retrying a waiting route and scoping upload trays to a device context
+// change local state only. The dispatch methods and payloads are unchanged.
 const sourceFingerprintParts = {
+  "core/spacesSync.js": ["3bf95eaa", "bf68b645", "f3b3e4da", "d663ff88", "e578b4a8", "274c217a", "c9d02d2d", "bfcf73f5"],
+  "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
+  "core/spaces.js": ["ec63170c", "5447fffb", "5feb0941", "4254aad2", "53ba6f59", "915eb8fc", "286db2da", "106a2c03"],
   "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],
   "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
@@ -500,7 +519,7 @@ const sourceFingerprintParts = {
   // #717: cached coordinator labels in the rail and task list. Project rename
   // confirms the roster through the existing fenced agent.list reader.
   // #425: conversation.set_level and tasks.set_level, by their literal names.
-  "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
+  "core/levelChanges.js": ["bd162760", "deb8423b", "6f2f7e92", "367aa38b", "413e3564", "0595769e", "4bb4d11f", "1aae7d1c"],
   // #425: alerts.list, by its literal name.
   "core/alertSync.js": ["90cc4f50", "3c29a5d0", "95dca9ea", "2c6c0893", "6f29144a", "a8e61786", "b7c8261e", "21483961"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
@@ -508,10 +527,10 @@ const sourceFingerprintParts = {
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
   "core/alertActions.js": ["410f2fe0", "49fdb65a", "3c2950e2", "f3f87fda", "692450af", "5fcd8633", "7fab0bbf", "8216ccc9"],
   // #748: literal alerts.snooze and alerts.unsnooze; source snoozes reuse inboxRowActions.
-  "core/alertSnooze.js": ["70f7d897", "9413cace", "0ad12b9d", "9fc90741", "3f0f7d77", "0e03da9b", "ed94aed2", "36021494"],
+  "core/alertSnooze.js": ["fa762d01", "7ce17473", "26a5a4cf", "b0d7a076", "6c5af448", "7d9d6db2", "48dabcf4", "4bf97f77"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
-  "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],
+  "core/environmentSettingsSecrets.js": ["d246b59f", "d6803814", "5a973020", "9db3f42b", "1c7e6ab1", "a05b66f8", "d34ecb3d", "3544878e"],
   // #1098: reviewed badge-only edits in theme, settings rows, and creation
   // progress. Cached identity/paint changed; RPC calls, methods, dynamic sites,
   // metadata exemptions, and assignment edges to dispatch are unchanged.
@@ -530,7 +549,7 @@ const sourceFingerprintParts = {
   "core/archivedProjectView.js": ["7b874512", "db2c1d67", "428ca5d7", "457710a2", "f1f9fba6", "7a60bdaf", "40ccaca8", "ffedb6b0"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
-  "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
+  "sheets/environmentSettings.js": ["d3931e55", "c306c9da", "f3955b97", "83b61b55", "03650588", "3be56307", "0749e11f", "c050974a"],
   "sheets/projectGeneral.js": ["87b45958", "1142f2ad", "7dd97fe0", "07005964", "3820e248", "1d9ce567", "c506d495", "621d39ce"],
   // #1065: cached eligibility is separate from current-greeting dispatch; epoch and genuine no-epoch legacy paths wrap existing source calls.
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
@@ -542,7 +561,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["743373f2", "0229340e", "36f4db15", "6c2d5e2d", "13c9d2e9", "2a712dcb", "bbf7853f", "43563245"],
+  "app.js": ["e5e8a9b3", "3161b825", "a7d55ecb", "85d7cd2c", "74836e3a", "71820f3e", "e80f9e64", "b1b97a75"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -598,7 +617,7 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["34048d22", "e1680c50", "650fa0ff", "5f16c150", "db5b0ab4", "67f64d34", "ba99a147", "ae8914d7"],
+  "core/agentRail.js": ["268cae14", "b067c4af", "ecf5e4dc", "34d5d930", "6ac7235f", "7db66e9c", "5768af0d", "0983b8d9"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -618,9 +637,9 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["c884b785", "a5d7b76a", "baee0e4a", "87296ac3", "8977cbc8", "6d1c7cf4", "4a3d73a9", "b73c4b2b"],
+  "core/bridgeApi/v1/index.js": ["565b5188", "28f9a1b8", "15fefddc", "a8140bea", "26388b7c", "39cb5ab1", "6ce035f6", "f3a71e0c"],
   // #689: transcription is excluded from durable writes.
-  "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
+  "core/bridgeApi/v1/writeMethods.js": ["f9487202", "2dba46f0", "6d28fb82", "33b5380e", "a1b35892", "b75da9ac", "f0f457a0", "ffa105fe"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
   "core/bridgeUpdates.js": ["7ab4b32a", "b965bb61", "7ab35b90", "8c80845d", "6416862f", "75d5876a", "6706dcc5", "79c06beb"],
@@ -637,7 +656,7 @@ const sourceFingerprintParts = {
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
   "core/cacheSync.js": ["a23b2090", "74a8bb97", "31e307ab", "1183c298", "1b78e82a", "bf3e0cb6", "7e3a586f", "2067dddc"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
-  "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
+  "core/captureDecisionView.js": ["3d8ed7bc", "b3bcc45f", "1950aa40", "ad7abb36", "c06a51a3", "350452e1", "65fbf7e4", "a24bbca7"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
   // #1065: concrete hello gates cached capability evidence; greeting refusal still disarms. RPC edges are unchanged.
   // #1099: Default environment secret flag is false; event dispatch is unchanged.
@@ -654,8 +673,8 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["20be0040", "a019a923", "61facaaf", "075b214b", "75c3ea13", "a8533566", "ca315e8a", "c02b6f98"],
-  "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
+  "core/changeEvents.js": ["2ab6ace3", "09344f07", "ea2adaf3", "3495cf33", "afc2f6f6", "c63a2e24", "25d921e3", "9c46bb0f"],
+  "core/changesComments.js": ["c72eb5a2", "95c0ad60", "5b62d33f", "136e37ee", "31336097", "16f707e2", "41524d14", "0248b8db"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
   "core/chatChoiceController.js": ["1c505eec", "38114b55", "d7083e7c", "37362954", "b469ed8b", "5cb0e8b0", "e535e7fb", "6a7f99b2"],
@@ -673,7 +692,7 @@ const sourceFingerprintParts = {
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
   "core/compose.js": ["04ba4233", "c03d8a65", "2fb7e1a0", "33dd7876", "b9eebdbe", "8f295ce8", "d3407278", "65247a74"],
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
-  "core/composeView.js": ["3b5db587", "91b7594f", "7358ad31", "14193435", "dfcb825f", "be1e785c", "de39f1be", "a131c07b"],
+  "core/composeView.js": ["3108ed41", "67fa3fa4", "dbda24f5", "bc81dd30", "772f2d1e", "5e0169fc", "293f6eba", "aae27b24"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   // #956 The ring reads the pinned route and retry reason from the local context.
@@ -707,8 +726,8 @@ const sourceFingerprintParts = {
   "core/fileDownload.js": ["e50b93a9", "d7db375f", "69947bcc", "5b820b25", "3f7ca205", "07e95ce1", "73793019", "28936a8a"],
   // #860 routes panel drops into the existing scoped upload queue. Folder
   // creation still calls NEW_ENTRIES[kind].method using the same root scope.
-  "core/filesUploadActions.js": ["e4e6d539", "55603a72", "83a9482b", "ee5dd2e9", "f5892820", "7732cb28", "e016ae63", "57e2f0c4"],
-  "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
+  "core/filesUploadActions.js": ["5de35213", "7fcf9b6a", "9b2f6f96", "7486ebdd", "6011faac", "7f873da2", "7294c2ed", "c10ed4b6"],
+  "core/filesUploads.js": ["8ecd507d", "ad8f18a5", "38d6c2aa", "e24d93e4", "002fe019", "9641705b", "bdc37659", "3daf8f02"],
   "core/fileUploadRpc.js": ["f1b933eb", "85c8ad14", "e04eee51", "2944a94e", "8cb30c6d", "49fcc384", "486f46ac", "ebd3b036"],
   "core/fileUploads.js": ["34419876", "90fef159", "91d12ab0", "170e50c4", "c2e606ca", "6548c037", "4f7bfa48", "5b0d53f9"],
   "core/fileUploadsModel.js": ["7da52819", "80d79279", "675bcd7a", "631c8d99", "231cf8cc", "0d97a7c4", "6083ff04", "eee89c4b"],
@@ -743,7 +762,7 @@ const sourceFingerprintParts = {
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
-  "core/httpSession.js": ["63775ead", "630f04e2", "e7e9c97e", "a422bdcd", "0e8a981f", "40a3cafb", "cba27e6c", "e8ecf4de"],
+  "core/httpSession.js": ["81b7ad5a", "42fc9293", "6e2a963e", "84cee963", "e3b8e711", "8c6cb145", "44a5278d", "807fcdb2"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #967 and #968 retain per-card disclosures and the encryption switch.
   // #956 Pinned failure text reads the local selection. Cached connections.setup support gates the editor.
@@ -754,7 +773,7 @@ const sourceFingerprintParts = {
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
   // #952: Picker rendering only. Creation still uses the selected device.
-  "core/inboxCreate.js": ["6510cd20", "b65d291c", "24c060de", "6ba27764", "5eea0dad", "945e2e43", "8e3bb520", "da1923ca"],
+  "core/inboxCreate.js": ["2e369874", "c1af7386", "6035574a", "e496c649", "88de8bec", "8bbb0d72", "6c37a472", "7cf9bec3"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
@@ -772,11 +791,11 @@ const sourceFingerprintParts = {
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
   // #948: the device-scoped pin setter calls conversation.set_inbox_pin or tasks.set_inbox_pin.
-  "core/inboxPin.js": ["68149406", "5e28eec2", "64914add", "722d656b", "8668e787", "fd76f620", "40363799", "fab9310f"],
-  "core/inboxRowActions.js": ["f0b67683", "f2d35bc4", "3bd4680b", "d5fc63ee", "dbd57987", "6a981e1e", "2b62e140", "f4f291b1"],
+  "core/inboxPin.js": ["e676b540", "6e3f96f1", "037cdf57", "0de66b39", "1db24f15", "0ef8cb04", "83223842", "0ef0db28"],
+  "core/inboxRowActions.js": ["f2e93577", "5bc6730a", "d46e296c", "8baa6390", "d39aa79c", "1998daa9", "77ad6828", "9051d38c"],
   "core/inboxSeen.js": ["efce0d4c", "1c99ac46", "4b81c265", "b7f8c61d", "88d28728", "21b450b3", "d22ecf60", "0e8a5456"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
-  "core/inboxTaskWatch.js": ["69faaeac", "8c84ee49", "851a986d", "9e8e82e6", "f32d8318", "41adf110", "04af8193", "677c1cb5"],
+  "core/inboxTaskWatch.js": ["89d40db7", "a56234cb", "629491bc", "e809ae7c", "7789c6ed", "837e47c2", "ef65748e", "f9ea06b8"],
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.
   // #1051: cached environment identity and wizard entry points; existing RPC methods, producers and assignment edges are unchanged.
   // #1205: Keep focus on project controls when blocks move.
@@ -792,7 +811,7 @@ const sourceFingerprintParts = {
   // #647 inboxView.js: openProjectPage goes to the project's own page through the toolbar's projectReturnTarget; no RPC or mutation dispatch.
   // #2033: updates nobody asked for are drawn together through updatePace; no RPC or mutation dispatch.
   // #728: only the grouping control's location in a comment changed.
-  "core/inboxView.js": ["eb7d1be8", "47eda092", "ff13980a", "573e6488", "c2b8b717", "24d86d69", "254462d8", "505db1dd"],
+  "core/inboxView.js": ["db70925e", "ed206c1d", "3d423eae", "79a017ab", "5eb3582f", "a8101453", "9f4734fb", "9f2a226f"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
@@ -801,7 +820,7 @@ const sourceFingerprintParts = {
   "core/modelCatalog.js": ["a8b9c3e3", "50f978e0", "e654da56", "a5ca6fcb", "c1afd40f", "f4edd8a3", "ce0f5a36", "c4472171"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
   "core/navigationVisits.js": ["e822648f", "e5473bed", "0039a13f", "090ddad5", "8e6a878a", "23ca508c", "e5bf3278", "169a455a"],
-  "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],
+  "core/optimistic.js": ["4dd39069", "f4e37b0b", "7c86f0b6", "60e92772", "8ab66d0d", "02ca7402", "274ed3ae", "4e46b59e"],
   "core/pathProbe.js": ["1518fd69", "692eec10", "f8018014", "c81c6ee1", "4edda84e", "efee05d6", "472437de", "73c96fea"],
   "core/peerIceQueue.js": ["0cd05f87", "5def0e05", "b95fd35a", "3498571e", "7a93f83e", "8da1d594", "8022f75f", "0870be3b"],
   // #1909: a lazy voice DataChannel outside the RPC carriers; signaling calls are unchanged.
@@ -816,7 +835,7 @@ const sourceFingerprintParts = {
   "core/projectAgentSetting.js": ["6499356e", "869804f2", "299a10b9", "761a6a63", "8e681351", "4096beca", "f10e5b57", "6a3be397"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
-  "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],
+  "core/projectConsole.js": ["bc3850f7", "9bdb85d7", "e1170937", "cfb606b6", "b8e4ba7b", "77f8b6de", "26fe2c87", "7c8836a0"],
   // #697 reads project.delete_preview or the legacy workspace.list. The saved project.delete stays in settingsDeletion.
   "core/projectDeletion.js": ["90479e83", "b4b14277", "92c088df", "0bab5f30", "e23ed0aa", "7c404c5d", "38ea0112", "2e85346b"],
   // #277: calls the reading function its view hands it; names no method.
@@ -919,7 +938,7 @@ const sourceFingerprintParts = {
   // #2023: says which device, task or agent the open chat is, from what it already holds; no RPC, alias or producer edge changes.
   // #790: reveal an open task or follow the alert link through existing navigation. No RPC or producer changes.
   // #829 opens a sub-task alert in the existing task chat. No RPC, alias or producer changes.
-  "core/conversationHost.js": ["7f0bf736", "d08e6b33", "2076a7d8", "2097fb67", "97e412fe", "b70a8e0d", "2794ad05", "a987805c"],
+  "core/conversationHost.js": ["cf408e3b", "9b5a1d96", "a78d0ef4", "73c489b7", "6d1fd8bc", "cf641c37", "557f2b64", "e08d1be9"],
   "core/inboxMarkAllRead.js": ["fe3254e2", "56b1f288", "7c76d810", "8a0f691c", "6e0993e8", "95fa64fe", "eaa6ae38", "9948ee57"],
   "core/inboxReadBounds.js": ["7b923198", "f362236d", "10b0a5cc", "980fc7ca", "1c53047f", "9348067a", "a01dfe0d", "d8758ae4"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
@@ -929,7 +948,7 @@ const sourceFingerprintParts = {
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
   // #701: Chat shares the status notice. Attach and comment calls are unchanged.
-  "core/taskChatComposer.js": ["3fdb570e", "1cfebf8e", "af3f6ca4", "0a390a26", "a8691e3b", "041b64c4", "82a07606", "043ec6d8"],
+  "core/taskChatComposer.js": ["aa6673ff", "9a845e54", "eadaa390", "74bda361", "0a13470f", "14beeb59", "1b0998c1", "6eb07dbd"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -941,7 +960,7 @@ const sourceFingerprintParts = {
   // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
   // #568: compares the project's badge before repainting; RPC calls are unchanged.
   // #692: interleave cached answers for display. The only forwarded call is still tasks.attachment.
-  "core/taskChatTranscript.js": ["df8f6760", "eddc2f82", "b88b27d8", "1d175940", "e970afb7", "02291236", "80d1a0ea", "af0297ce"],
+  "core/taskChatTranscript.js": ["704d0062", "a8f84efd", "eae96460", "1dfad90a", "1b0d4f96", "81fddbe2", "ed84f2f8", "8a75a22c"],
   // #701: Reopen uses the existing versioned review repository. Status opens Task info.
   "core/taskCommentStatus.js": ["b1333806", "dcadba97", "97cdfaf3", "ebc6d9b5", "a2ac287c", "12e7e05b", "a23efb2e", "899dcca4"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
@@ -954,7 +973,7 @@ const sourceFingerprintParts = {
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
   // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
-  "core/taskComposer.js": ["37d239f9", "69698f7a", "cd5cb075", "108ce684", "43f01cbb", "82cb2723", "4eb64ef9", "015045f8"],
+  "core/taskComposer.js": ["19728fdf", "c7cccc37", "7cdd0cf9", "51a21e37", "d9ddf033", "a8b605e6", "3e11344b", "05031a74"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
@@ -984,7 +1003,7 @@ const sourceFingerprintParts = {
   // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create); a refusal re-reads the cached lists and summary (no RPC).
   "core/taskSubtaskActions.js": ["9641ccf3", "f14e04d5", "761f38dc", "cbe7912b", "6e3ba3e1", "6c0f0a1c", "f21a404d", "5e09c264"],
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
-  "core/taskView.js": ["2fab5d41", "33a542ce", "feb2cb7b", "e02b0faf", "c677d037", "17dcf628", "7568a10f", "69fc60b6"],
+  "core/taskView.js": ["4fd3e244", "f2bfcaab", "db8f8451", "c5e0abdb", "ffb514fe", "7fb09d91", "21aa6d62", "f3ac87da"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
@@ -1011,7 +1030,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
   // #906 refreshes cached secret times on the page clock. RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["6c7e9abc", "05365576", "5a7eb151", "4fa69347", "25ce355d", "7ee7dc7a", "203163c2", "d9e82406"],
+  "core/trackerTaskPage.js": ["4e6467ef", "bfd83ea1", "4d2ee2ff", "1b94fa5f", "117eb326", "9926d6ad", "a80d1bdb", "4c24a506"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.
@@ -1021,7 +1040,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
   // #739: result text and Later are local. No board move calls. Queue uses the existing placement action.
-  "core/trackerTasksPane.js": ["5dc1d876", "cef1aaa1", "8c8483e1", "9c809abb", "e57b68db", "d3c8c49b", "e5a300b8", "347bff8f"],
+  "core/trackerTasksPane.js": ["8f875edb", "62adf313", "73294a64", "d4f33f52", "35ec0607", "86fb4f24", "c14836f1", "c739008d"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
@@ -1076,7 +1095,7 @@ const sourceFingerprintParts = {
   "core/voiceAgent/dataReads.js": ["154422cf", "c807dd56", "73e452fd", "cdd6e06a", "9df3b10b", "25b87975", "6a522c82", "a25b6e5f"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
   // #705: Preview uses the task composer fields. Filing still uses tasks.file.
-  "core/voiceAgent/filing.js": ["24a0d4b6", "0ba0f686", "362c3167", "2f074942", "b0d26fdb", "3262f885", "7a8f62d4", "0a22c819"],
+  "core/voiceAgent/filing.js": ["f85a702f", "a33c1cef", "40936794", "3e4a8b0c", "1516c142", "0962377d", "cea0e339", "32352798"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
   // #1950: request pages come from one held list; RPC call sites are unchanged.
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
@@ -1130,10 +1149,10 @@ const sourceFingerprintParts = {
   // #982: the daily check time opts out of autocomplete and autocapitalization. The settings calls are unchanged.
   "core/workspaceLifecycleSetting.js": ["afd7e85c", "d84fb456", "35399fdf", "a280c8c0", "d982e12c", "5c42ae90", "929c660f", "9926896a"],
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
-  "core/workspaceLock.js": ["d053ab98", "74f37928", "e5ed56c9", "f5fe2290", "7b426b04", "39ebac35", "69b318a2", "d968810f"],
+  "core/workspaceLock.js": ["c3a8eed8", "7f57c080", "a1e76a48", "385d6c19", "1677f774", "2097d15d", "9ed187fa", "0883b5c7"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
   "core/workspaceReviewEntry.js": ["8e00749f", "50a69c93", "0220dbd5", "6bb14f0c", "865cb452", "51185ce8", "ad9f0c69", "cba9c7fd"],
-  "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
+  "core/workspaceReviewForm.js": ["fb9ce6ab", "2ce7d12e", "67a419c2", "17482932", "41a0039b", "413b26f3", "b5450d4a", "7e00b59e"],
   "core/workspaceReviewTasks.js": ["1593fa54", "1d31fe52", "f848eb1b", "2c7acad5", "fdf8ddb6", "4b803284", "4912e596", "cfda317a"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
@@ -1148,8 +1167,8 @@ const sourceFingerprintParts = {
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],
   // #1065: browser teardown follows its containing overlay or page host; filesystem RPC edges are unchanged.
   // #1488: Opt-in Cancel markup for the wizard leaves filesystem methods and arguments unchanged.
-  "sheets/browser.js": ["a3fd845b", "a85db68a", "8d83cb17", "b6a9ee03", "0f792797", "b464fc95", "d48effd7", "fb9f4759"],
-  "sheets/newRepo.js": ["2aa62eb9", "1256b93f", "6d69e55c", "9aadf051", "0ca4505a", "35eb191a", "7c08d8f9", "f4a68f66"],
+  "sheets/browser.js": ["748672e6", "3eb0e86d", "3fbc7a3f", "faa3bf03", "92eebfd7", "ff605d66", "60f58f3c", "3cc29cb9"],
+  "sheets/newRepo.js": ["ace50377", "2d7dbcbf", "22b6a91e", "85826e91", "efd20a3e", "98610887", "0e2bac49", "f8991159"],
   // #997 projectSettings.js:232: the existing project.list loader delegates to owned device recovery.
   // #1065: positive ownership evidence gates both card rendering and editing.save.
   // Source replies use the shared identity-preserving writer; project-scoped methods/selectors and project.list refresh are unchanged.
@@ -1158,20 +1177,20 @@ const sourceFingerprintParts = {
   // Retired-frame picker cleanup and committed navigation release only the project settings opening.
   // #1100 review: confirmation follows the saved delete mode and offers only available archive guidance.
   // #1100 gate follow-up: retain Danger zone for archive-only devices while keeping delete hidden.
-  "sheets/projectSettings.js": ["57f06f6f", "9c42b56f", "1da9bb08", "bbc3e70d", "bd44c7ea", "ef6bfbf7", "000c9920", "4443ad70"],
+  "sheets/projectSettings.js": ["86760ce5", "d301f717", "9e659e40", "e288a714", "8c90f2bc", "c65f018e", "5348f7e8", "4cfdb217"],
   // #1316 moves the existing project.add_source and settings.get calls into shared source controls.
-  "sheets/projectSourceControls.js": ["4d2dbaa0", "111b980b", "ef78d764", "451dd802", "b21c5647", "a9402cc4", "1bcdbdcb", "8596177c"],
-  "sheets/projectSources.js": ["0d1c599e", "bcc3aeb3", "aab5709c", "5392f7a5", "e3dbf3b9", "d0854abf", "605e190c", "7cbdedce"],
+  "sheets/projectSourceControls.js": ["20a027e0", "d98f37f4", "047941d3", "e9c30e4c", "9f4f2396", "efa38ca1", "1536fd3d", "fd0c5a23"],
+  "sheets/projectSources.js": ["0b7c09ab", "24c22c9c", "65575e97", "3160e9dd", "51cf8d97", "40da021e", "f840b5a1", "495b5437"],
   // #1065: sheet-owned in-flight state blocks duplicate Sync requests; the accepted callback, RPC method and selectors are unchanged.
   "sheets/sourceSyncControls.js": ["8f215033", "417602bf", "3912d17f", "203c35ff", "25b65bcb", "29ee8bd5", "fbb9c91d", "6b1c51fe"],
   // #997 workspaceSettings.js:292: the existing project.list catalog loader delegates to owned device recovery.
-  "sheets/workspaceSettings.js": ["c4ac8e29", "66726ef9", "15b8ac67", "635ce96c", "1ed7db7a", "f0f803d0", "4e7d25fe", "9fdfe0b2"],
+  "sheets/workspaceSettings.js": ["65b0d6c1", "6a9af2b1", "a049dcaf", "cf3e330b", "75dcafb0", "17fc49a8", "02fbc991", "0c981150"],
   "terminal/manager.js": ["7a1131c9", "bcdc852d", "85b2e194", "bfafdea3", "f7860398", "5791771b", "7cd93d1f", "75544a65"],
   "terminal/paneSession.js": ["a94889d2", "8b930957", "1441340d", "a24769b2", "36bb050f", "cbfb2350", "76340436", "76442c39"],
   "terminal/session.js": ["9243910d", "807bb2d7", "f42ae6b3", "8d16a483", "056ccbea", "7717cf1b", "1211a1f7", "2a85b224"],
   "terminal/webSocketBinding.js": ["9ea70ee5", "2a1734a9", "204d8419", "652c5d0b", "65e14904", "efd0c921", "81227336", "41f6f0c8"],
   "terminal/webSocketSession.js": ["2bb220c6", "ced6a010", "128fd83b", "98f9a6a4", "5aeb7a00", "454c5fdb", "33f217a0", "02068d44"],
-  "views/archive.js": ["86d361e2", "f7fb72a6", "71626aa2", "63d00470", "5c805a9b", "2891f7cb", "ab291fb2", "ea4af442"],
+  "views/archive.js": ["f9ecc75b", "34a1dbe8", "f36c7036", "c028dd00", "93f1e7c1", "9b6a10ae", "33fb3389", "981e1df7"],
   // #402: leaving hands the navigation back through releaseDirectoryRail. RPC call sites and params are unchanged.
   "views/branchView.js": ["73e47f00", "a2738d06", "bba40e1b", "bb49714c", "e25b8037", "c4c13f37", "a222d8d0", "749697f2"],
   // #277: names project.activity only to look up support; reads go through core/projectDetails/records.js.
@@ -1182,11 +1201,11 @@ const sourceFingerprintParts = {
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
   "views/deviceDashboard/page.js": ["b8043d5f", "70ca9a3b", "e7da5de0", "2cff67e8", "69e9dcfb", "61dae176", "23a9894a", "bcaecbff"],
   // #277: names project.measure_disk only to look up support; the walk starts from the reader's press, through core/projectDetails/records.js.
-  "views/deviceDashboard/projectDisk.js": ["877119aa", "b69bef74", "2d7d5ea7", "5873c1d6", "1fa3c439", "b8f3df49", "1aa922ca", "892885b8"],
+  "views/deviceDashboard/projectDisk.js": ["cdfd1004", "2329b604", "d651cbe7", "629503c7", "166c0134", "4a7c4303", "a7d86acb", "3963e133"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
   // #672: rows are links and an unread list says so; project.list and the create paths are unchanged.
-  "views/deviceProjects.js": ["7293ad31", "c47b4d53", "8f4d6a0e", "6d3a93bb", "f01c55a7", "abad7dc0", "4e01d2cb", "7dcbce15"],
+  "views/deviceProjects.js": ["c6e31b18", "c3868f36", "c5083524", "a84f6194", "b36f7e7b", "7af8197f", "1427982f", "da0a1cf0"],
   // #179: passes the device's name for the install confirmation; calls are unchanged.
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
   // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.
@@ -1202,7 +1221,7 @@ const sourceFingerprintParts = {
   // #1960: The opening waits for a machine that cannot answer yet; what is forwarded is unchanged.
   "views/deviceSettings/settingsConnection.js": ["2a8639b1", "9e9d3f43", "c452a8db", "ddaa300a", "636f1f8f", "83b71084", "5932e72e", "9516cf70"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
-  "views/environmentsSettings.js": ["c75f5124", "da3671ff", "f95a1de8", "0e7ac11f", "d253bf81", "6bfcc8d9", "4e21f2bb", "c7fe7bef"],
+  "views/environmentsSettings.js": ["19a7f382", "773325b7", "df99498a", "0f50b4cd", "b1a05abc", "7169ebad", "1e35f3c1", "fc6dd4ac"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
   // #2172: a picture, sound or video is read over one asset GET where the session has it; fs.read is unchanged.
   "views/files.js": ["2ba15f09", "0dba4d2b", "6f83f88a", "a2f910cc", "2989fbbe", "90c971ff", "7d2ded87", "34e9cdab"],
@@ -1224,12 +1243,12 @@ const sourceFingerprintParts = {
   // #672: only the empty text changed.
   // #724: The workspace name line displays the existing cached unread total. No RPC or producer changes.
   "views/projectWorkspaces.js": ["a594e2cc", "2446866c", "1941c783", "2dd5af90", "40b62feb", "1431ae70", "4e4a3289", "1f8187d9"],
-  "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
+  "views/taskReview.js": ["112d1f1f", "7309356c", "fd20c242", "7e09ce78", "1e19776e", "b7934d61", "d516dcb8", "f8d23229"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],
   // #402: only the header comment changed.
   "views/workspaceView.js": ["1f9336c2", "b8e3257a", "b9b29118", "4132136e", "bb9b3603", "b5d87186", "636ed9e2", "e9b936f8"],
-  "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
+  "views/worktreeReview.js": ["cd63da82", "cf0778d2", "a7815d51", "86bc00f9", "4c20e33d", "69efd1e5", "99a466cf", "78b540b8"],
   "core/directoryPages.js": ["a87298bf", "b36f86bb", "b403663e", "60443133", "f44faa0c", "08785226", "0bf03555", "f97b82e2"],
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
@@ -1242,7 +1261,7 @@ const sourceFingerprintParts = {
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.
   // #1088: project/workspace names are separate and blank workspace names are omitted; RPC methods and target dispatch edges remain unchanged.
-  "core/createWorkspaceTargets.js": ["dab3d718", "b224932a", "b391d9a5", "2ce0827e", "ad6d5179", "5f55a715", "cdbf4cc0", "ec38ffc5"],
+  "core/createWorkspaceTargets.js": ["b8ac2447", "5fc3f3b6", "d944398f", "73374fd9", "cb93576e", "766e488f", "92dcf3e8", "73b467f0"],
   "core/writeOperationProgress.js": ["b9b772a7", "5a3414ab", "0d62e1e9", "72ec36ed", "053bbb26", "28063cd4", "1c1e1f88", "b8300944"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   // #960 orders cached environments by recency for New project. No change to method selection.
@@ -1267,6 +1286,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // from literal collection. New/changed dynamic sites must be reviewed rather
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
+  // #1049: only space.key_get, space.key_install, project.list and project.set_space.
+  "core/spacesSync.js": ["adapter . call ( method )"],
   // #746 selects tasks.attach or thread.attach. fileUploadRpc sends the same four Files upload methods.
   "core/attachmentUpload.js": ["call ( method )", "fileUploadRpc ( context )"],
   // #556: machineCall binds one device; its callers name literal transcription methods.
@@ -1331,6 +1352,7 @@ const dynamicSites = {
   "core/bridgeApi/v1/writeMethods.js": [
     "producer \"changes.\"",
     "producer \"rtc.\"",
+    "producer \"space.\"",
     "producer \"transcription.\""
   ],
   "core/bridgeUpdatePanel.js": [
@@ -2251,7 +2273,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /232 explicit resource routes; generated artifacts current/);
+  assert.match(output, /235 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2278,7 +2300,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 232);
+  assert.equal(manifest.operations.length, 235);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

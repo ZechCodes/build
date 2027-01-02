@@ -38,6 +38,7 @@ vi.mock("../src/core/agentCanvas.js", () => ({
   }),
 }));
 
+const { registerSpaceProjects } = await import("../src/core/spaceView.js");
 const { resetApplication } = await import("../src/app.js");
 const { adoptDeviceSession, contextFor } = await import("../src/core/deviceContexts.js");
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
@@ -221,6 +222,19 @@ describe("a message to the project's agent from a workspace rail", () => {
 
     expect(tray().textContent).toContain("from wire-facade");
     expect(tray().querySelector("button")).toBeNull();
+  });
+
+  it("does not learn a workspace name from a hidden project's cached list", async () => {
+    registerSpaceProjects(DEVICE_ID, [{ id: PROJECT_ID, space_id: "private" }]);
+    try {
+      await mountWorkspaceRail();
+      projectBubble().click();
+      expect(host().querySelector("#railinputcontext")?.textContent || "").not.toContain("wire-facade");
+      await flush();
+      expect(tray().textContent).not.toContain("wire-facade");
+    } finally {
+      registerSpaceProjects(DEVICE_ID, null);
+    }
   });
 
   it("wears it on the message once it is sent", async () => {

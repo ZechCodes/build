@@ -216,7 +216,52 @@ function restoreReadingAnchor(scroller, held) {
 // for this landing. A live arrival uses the natural end instead.
 export const chatOpeningTop = (scroller, line) => unreadLineTop(scroller, line, true);
 
-export function unreadLineTop(scroller, line, opening = false) {
+const ACTION_RUN = ":is(.thread-activity-run, .task-chat-actions)";
+const FOLDED_BOUNDARY = `${ACTION_RUN} + *, ${ACTION_RUN} + [data-chat-day] + *, :has(~ ${ACTION_RUN})`;
+
+const historySpace = list => parseFloat(list.style.getPropertyValue("--history-space")) || 0;
+
+export function chatStopsShort(scroller) {
+  if (!scroller?.clientHeight) return false;
+  const line = scroller.querySelector("[data-folded-opening]");
+  if (!line) return scroller.scrollHeight === scroller.clientHeight;
+  return scroller.scrollHeight - historySpace(line.parentElement) <= scroller.clientHeight;
+}
+
+// Measure from the divider to the end of the rows. The phone reserves
+// composer clearance in a separate spacer, the desktop in bottom padding.
+function foldedTailHeight(scroller, line, scale) {
+  const style = getComputedStyle(scroller);
+  const clearance = parseFloat(style.scrollPaddingBottom) || 0;
+  const padding = Math.max(0, parseFloat(style.paddingBottom) - clearance);
+  const height = line.parentElement.getBoundingClientRect().bottom - line.getBoundingClientRect().top;
+  return height / scale + padding;
+}
+
+// A whole unread page can fold into a single run and a reply. In that
+// case extra scroll range would hide the run and stop the older-page fill.
+// Keep the original distance to the composer as history and replies arrive.
+export function createChatOpeningTop() {
+  let folded;
+  let tailHeight;
+  return (scroller, line) => {
+    // Choose once. A run added by a later paint must not change the landing.
+    folded ??= line.matches(FOLDED_BOUNDARY);
+    if (!folded) return chatOpeningTop(scroller, line);
+    line.toggleAttribute("data-folded-opening", true);
+    const { position, insetTop, bottom, scale } = linePosition(scroller, line);
+    const list = line.parentElement;
+    tailHeight ??= foldedTailHeight(scroller, line, scale);
+    const offset = Math.max(insetTop, bottom - tailHeight);
+    // Reserve the missing context *above* the rows. The space shrinks as
+    // history arrives, even if a new reply has already overflowed the pane.
+    const wanted = position - historySpace(list) - offset;
+    list.style.setProperty("--history-space", `${Math.max(0, Math.round(-wanted))}px`);
+    return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
+  };
+}
+
+function linePosition(scroller, line) {
   const viewport = scroller.getBoundingClientRect();
   // The rail can scale while it opens. Convert viewport coordinates back to
   // layout pixels before adding the distance to scrollTop.
@@ -224,9 +269,15 @@ export function unreadLineTop(scroller, line, opening = false) {
   const scale = layoutHeight && viewport.height ? viewport.height / layoutHeight : 1;
   const above = (line.getBoundingClientRect().top - viewport.top) / scale;
   const inset = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
-  const clearance = Math.max(inset, (readingViewport(scroller).top - viewport.top) / scale);
-  const insetTop = clearance + LINE_HEADROOM_PX;
-  const wanted = scroller.scrollTop + above - insetTop;
+  const reading = readingViewport(scroller);
+  const clearance = Math.max(inset, (reading.top - viewport.top) / scale);
+  const bottom = (reading.bottom - viewport.top) / scale;
+  return { position: scroller.scrollTop + above, insetTop: clearance + LINE_HEADROOM_PX, bottom, scale };
+}
+
+export function unreadLineTop(scroller, line, opening = false) {
+  const { position, insetTop } = linePosition(scroller, line);
+  const wanted = position - insetTop;
   if (opening) {
     // An expanded activity panel can reach beyond the first row. The
     // margin shrinks again as earlier history is added or the panel closes.

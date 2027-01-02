@@ -518,6 +518,22 @@ describe("making an agent", () => {
 });
 
 describe("filing a task", () => {
+  it("stops recording synchronously when a space change closes the modal", async () => {
+    const { voiceRecorderFor } = await import("../src/core/voiceRecordings.js");
+    const { closeSpaceModals } = await import("../src/core/modal.js");
+    const { fakeRecorder, RECORDING, mockVoiceBrowser } = await import("./voiceRecorderFake.js");
+    mockVoiceBrowser();
+    const recorder = voiceRecorderFor(JSON.stringify(["task-new", "dev-1", "proj-2", ""]), fakeRecorder);
+    await open("task", { projectKey: "dev-1/proj-2" });
+    try {
+      recorder.move(RECORDING);
+      closeSpaceModals();
+      expect(recorder.stop).toHaveBeenCalledOnce();
+    } finally {
+      recorder.discard();
+    }
+  });
+
   it("mounts the task composer for the project and files through tasks.create", async () => {
     const onTaskFiled = vi.fn();
     await open("task", { projectKey: "dev-1/proj-2", onTaskFiled });

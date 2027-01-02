@@ -2980,9 +2980,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.96.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.96.0 extends sealed `connections.setup` with published HTTPS addresses,
+  `3.97.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.97.0 extends sealed `connections.setup` with published HTTPS addresses,
   owner-approved Tailscale setup and opt-in diagnostics (#956).
+  3.96.0 adds optional `spaces.v1` with `space.key_get`, `space.key_install`,
+  `project.set_space` and `project.space_changed` for [Inbox spaces](#inbox-spaces-1049).
   3.95.0 adds optional `icons.v1` with `icon.list`, `icon.read`, `icon.set`
   and `icons.changed` for project and agent icons (#950).
   3.94.0 adds `agent.rename` for user-chosen agent names (#949). Its HTTPS
@@ -3771,6 +3773,56 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Inbox spaces (#1049)
+
+A project belongs to one space. The bridge keeps its opaque `space_id` in
+the project configuration, both project list paths and the device registry.
+An old project with no field belongs to `default`. An unknown ID stays
+separate, including while the app cannot read the account document. A
+space is a display filter. It grants no new project access.
+
+- API 3.96 supports `space_id` in `project.create`,
+  `environment.create_project` and the first project of `environment.create`.
+  The creating mutation publishes the assignment with the project.
+  `project.set_space` commits the configuration before invalidating project
+  lists and pushing `project.space_changed`. Refresh the whole list on that
+  signal because consecutive invalidations can coalesce. Older bridges omit
+  `spaces.v1`. An HTTPS opening must also offer all three optional routes.
+- The signed-in app gets the account key over a verified bridge connection
+  with `space.key_get`. The first `space.key_install` wins on that device.
+  The vault slot belongs to the configured issuer, approved user and device.
+  The bridge obtains the owner from the pairing service. Both methods require
+  write authority and stay out of the durable operation journal.
+- `GET /api/spaces` returns revision zero and null ciphertext until first
+  save. The app creates a 32-byte random candidate only after this answer,
+  keeps it on one bridge before saving, and copies the winning key to empty
+  bridges. Existing keys survive conflicts. AES-GCM authenticates the account
+  and resulting revision. `PUT /api/spaces` takes the expected revision and
+  base64 ciphertext. One conditional insert or update wins, others get 409.
+  The server never needs the key, names, icons or project membership.
+- `spa/src/core/spaces.js` paints synchronously from account-scoped local
+  storage. Each window keeps its own selection in session storage, using
+  the browser's last selection only at first open. `spacesSync.js` refreshes
+  on boot, greeting, return and visible periodic checks. Idle checks send
+  `X-Build-Spaces-Revision`. An unchanged reply omits ciphertext and costs
+  no bridge key read. Greetings and edits fetch the full record. Only a
+  failed repair on a still-connected bridge triggers a periodic repair retry.
+  Offline bridges wait for their next greeting. Bridges without `spaces.v1`
+  need no repair. A storage event adopts newer settings without following
+  another window's selection.
+  The encrypted document carries deleted IDs. After a successful save and on
+  reconnect, conditional moves to Default compare `if_space_id` to avoid
+  overwriting a subsequent choice.
+- Sealed push plaintext v2 includes account and space IDs. Earlier workers
+  reject the unfamiliar version. The new worker asks every app window and
+  requires agreement. Silent visible windows suppress wording. A frozen
+  hidden window or no open windows use the last choice from the
+  push database. Unknown scope gets generic wording except for legacy pushes
+  when the last known account has only Default and no unresolved moves.
+
+See [Inbox spaces security checklist](<planning/v2/Inbox Spaces Security Checklist.md>)
+for key conflicts, local data, hosted tunnel trust and replay limits.
 
 ### Inbox pins (#948)
 
@@ -9568,10 +9620,11 @@ to `build-dev`. Trusted dev pushers control that workflow and dev-only
 credentials; no main-owned signal workflow or CI checks precede dev builds.
 Rollout groups never cancel, and each rechecks the dev tip before applying
 immutable image digests. The `development` environment must allow the `dev` ref.
-After validation on the dev stack, `dev` is promoted to `main` by fast-forward.
-Main's `CI and deploy` retains the full test graph; both production rollouts
-require its validation aggregate, which accepts path-filtered skips but rejects
-failed or cancelled suites. `buildctl app deploy` still fast-forwards `dev`.
+After validation on the dev stack, [full local checks](docs/full-tests.md)
+record a status on the exact commit before promotion by fast-forward. Main's
+`CI and deploy` checks that status and the remaining hosted gates before either
+image builds. A manual dispatch runs the full graph on GitHub. Both rollouts
+require successful validation. `buildctl app deploy` still fast-forwards `dev`.
 
 Bridge deployment builds a resolved commit (default `origin/dev`) in a temporary
 worktree under `nice -n 10`, stages immutable binaries in
@@ -11754,7 +11807,12 @@ Agent and project chats, task chats and task timelines share a visit's
 opening position (`spa/src/core/openingPosition.js`). The first paint places
 Unread below the visible header and activity panel, leaving 12 pixels of
 context in chat. A short last reply gets enough scroll range to land there
-on opening or an explicit jump. A read chat opens at the end.
+on opening or an explicit jump. When actions fold at the divider or in
+the unread rows, a short opening instead keeps the reply above the composer
+and fills the space above it with earlier history. The rail finishes forward
+paging before it asks for context. Task chat uses the same landing and
+its existing history cursor. Both cap automatic context reads at ten pages.
+A read chat opens at the end.
 A cached window missing its read boundary shows its start without a guessed
 line. Once history reaches the boundary the view lands there unless the
 reader took over. The read cursor can be a number or a device journal decimal
@@ -12466,6 +12524,53 @@ decides what is routine, and it logs out every held token in all other cases.
   under the model select: "Update Claude Code to 2.1.284+ for Claude Sonnet
   5.5." A saved model the CLI is too old for stays selected, named with the
   version it needs. A bridge before 2.2.0 sends neither, and nothing is drawn.
+
+### Spaces in a window (#1050)
+
+A space is a display choice for a window. It does not change the account's
+access, evict records, or stop sync. `core/spaceView.js` indexes each cached
+project by device and project ID. `taskFeed.js` keeps its input intact and
+projects every collection, including each device's copy, **before** computing
+agent rollups. Inbox, search, navigation, task followers, references and voice
+consume that projection. Only the legacy URL resolver and the push notification
+privacy check ask for the full feed with `{ allSpaces: true }`. The resolver
+locates a link's owner without rendering any results. The privacy check needs
+to know about assignments that the current window cannot see. Independent
+readers such as alert delivery, creation, settings, archive, device activity,
+environment membership and source pickers use the same visibility rules.
+A known project with no assignment belongs to Default. An assignment absent
+from the settings document gets a locked icon and keeps its separate identity.
+History with no owner stays visible while Default is the only space known
+from either the document or assignments across all devices. An empty space
+also counts. Deleting or hiding a project leaves unrelated chats, notices,
+drafts and voice sessions alone.
+
+`app.js` checks a link's owner before mounting its page. A deliberate link
+opens that space in this window. On a capable device the router waits for
+the project list, then treats a missing project the same as a deletion in
+browser history. A pending cache read delays a miss until the feed catches
+up with a newly created project. An unchanged list resumes only a waiting
+link, leaving the Inbox alone. Switching with the bar or moving a project
+from another window closes work that no longer belongs here and replaces its
+address with Inbox. A switch releases the mounted page, console, kept chat,
+dialogs and search results and starts a fresh Inbox frame synchronously.
+Ordinary Inbox row transitions keep copies of departing rows, so using them
+across spaces would expose the old content. The persistent bar and the project
+General select follow the cached settings and project index independently.
+A verified, unchanged document stays readable without its key. Save and
+Delete show rejected writes in the open dialog. Retrying keeps the draft and
+the opening revision so a concurrent change still triggers a stale error.
+A switch stops recording immediately. Unsent audio and New task uploads
+stay in memory with the originating composer in that tab. A replacement
+device context cannot inherit the previous upload tray. A late transcript
+rejoins its own draft. A successful reply upload that finishes after the
+view closes appends its attachment to that task's draft.
+Creation supplies the selected space on capable devices, both on the legacy
+project sheet and in environment creation. The Inbox has no assignment action.
+
+`test/browser/spacePrivacy.test.js` exercises cached boot, two tabs, deep links,
+incoming updates, switching and reassignment at phone and desktop widths.
+Set `BUILD_LAYOUT_SCREENSHOTS` to a directory to capture both themes.
 
 ### Surfaces
 

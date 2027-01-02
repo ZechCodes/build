@@ -32,7 +32,7 @@
     "capabilities": ["inbox.pin"]
   },
   "result": {
-    "api_version": "3.96.0",
+    "api_version": "3.97.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -196,6 +196,7 @@
       "project.set_compaction",
       "project.set_isolation",
       "project.set_remote",
+      "project.set_space",
       "project.set_task_stall_thresholds",
       "project.sync_source",
       "project.update_source",
@@ -241,6 +242,9 @@
       "settings.workspaceLifecycle",
       "sources.syncBase",
       "sources.syncBasePath",
+      "space.key_get",
+      "space.key_install",
+      "spaces.v1",
       "sync.changes",
       "sync.device",
       "sync.head",
@@ -419,6 +423,7 @@
       "compaction.changed",
       "harnesses.changed",
       "icons.changed",
+      "project.space_changed",
       "models.changed",
       "rtc.diagnostics",
       "secrets.changed",

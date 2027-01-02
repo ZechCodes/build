@@ -134,6 +134,7 @@ impl ProjectConfiguration {
 struct ProjectConfigurationRecord {
     name: String,
     archived_at: Option<u64>,
+    space_id: String,
     task_stall_thresholds: TaskStallThresholds,
     base_branch: String,
     is_git: bool,
@@ -148,6 +149,7 @@ impl ProjectConfigurationRecord {
         Self {
             name: project.name.clone(),
             archived_at: project.archived_at,
+            space_id: project.space_id.clone(),
             task_stall_thresholds: project.task_stall_thresholds,
             base_branch: project.base_branch.clone(),
             is_git: project.is_git,
@@ -166,6 +168,7 @@ impl ProjectConfigurationRecord {
             .find(|project| project.id == id)
             .expect("staged project remains registered under the app lock");
         std::mem::swap(&mut self.name, &mut project.name);
+        std::mem::swap(&mut self.space_id, &mut project.space_id);
         std::mem::swap(&mut self.archived_at, &mut project.archived_at);
         std::mem::swap(
             &mut self.task_stall_thresholds,
@@ -209,6 +212,10 @@ impl ProjectCandidate {
     pub(super) fn set_test_identity(&mut self, environment_id: String, key: String) {
         self.project.environment_id = environment_id;
         self.project.project_key = key;
+    }
+
+    pub(super) fn set_space(&mut self, space: String) {
+        self.project.space_id = space;
     }
 
     pub(super) fn set_environment(&mut self, id: &str) {
@@ -563,6 +570,15 @@ impl ProjectRegistry {
             .find(|p| p.id == id)
             .expect("resolved project");
         project.archived_at = archived_at;
+    }
+
+    pub(super) fn set_space(&mut self, id: &str, space: &str) {
+        self.observation_projects.mark(id);
+        self.projects
+            .iter_mut()
+            .find(|p| p.id == id)
+            .expect("resolved project")
+            .space_id = space.into();
     }
 
     pub(super) fn set_task_stall_thresholds(&mut self, id: &str, thresholds: TaskStallThresholds) {
@@ -1270,6 +1286,9 @@ impl ProjectRegistry {
             project.name = name.to_string();
         }
         project.archived_at = entry.get("archived_at").and_then(serde_json::Value::as_u64);
+        // Only absence denotes a legacy project. A damaged assignment stays locked.
+        project.space_id =
+            crate::app::spaces::requested_space(entry).unwrap_or_else(|_| "locked".into());
         project.task_stall_thresholds = task_stall_thresholds(entry);
         project.isolation = crate::app::config::configured_isolation(entry, "project isolation");
         project.added_sources = added_sources;

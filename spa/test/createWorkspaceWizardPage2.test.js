@@ -292,3 +292,18 @@ it('does not send hidden extra sources after switching to an older bridge', asyn
  await vi.waitFor(()=>expect(mocks.submit).toHaveBeenCalledOnce());
  expect(mocks.submit.mock.calls[0][0].addedSources).toEqual([]);
 });
+
+it("does not open a previous space's wizard when its cached targets arrive late", async () => {
+  const {watchSpaceSelection} = await import("../src/core/spaceView.js");
+  const {openSpace} = await import("../src/core/spaces.js");
+  const stop = watchSpaceSelection();
+  try {
+    const opening = open({newEnvironment:true, deviceId:"d1"});
+    openSpace("studio");
+    await opening;
+    expect(query("#create-scrim")).toBeNull();
+  } finally {
+    openSpace("default");
+    stop();
+  }
+});

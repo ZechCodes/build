@@ -435,3 +435,25 @@ fn archived_snapshot_refresh_preserves_finished_workspace_until_restore() {
         crate::workspace::WorkspaceStatus::Finished
     );
 }
+
+#[test]
+fn spaces_deletion_repairs_archived_assignments_without_restoring_the_project() {
+    let (_repo_home, repo) = init_repo();
+    let home = tempfile::tempdir().unwrap();
+    let mut app = super::project_coordinator::booted(home.path());
+    let id = super::project_agent::added_project(&mut app, &repo);
+    let private = uuid::Uuid::new_v4().to_string();
+    call(
+        &mut app,
+        "project.set_space",
+        json!({"project_id":id,"space_id":private}),
+    );
+    call(&mut app, "project.archive", json!({"project_id":id}));
+    let mut params = json!({"project_id":id, "space_id":"default"});
+    let refused = app.handle(req("project.set_space", params.clone()));
+    assert_eq!(refused["error_code"], "project_archived");
+    params["if_space_id"] = json!(private);
+    let row = call(&mut app, "project.set_space", params);
+    assert_eq!(row["space_id"], "default");
+    assert!(row["archived_at"].is_number());
+}

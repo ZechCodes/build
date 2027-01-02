@@ -1,3 +1,4 @@
+import { noticeInThisSpace } from "./spaceNotices.js";
 import { notifyError } from "./notify.js";
 
 export const PENDING_GRACE_MS = 30000;
@@ -146,6 +147,7 @@ export function createOptimisticStore({ provisionalPrefix = null, resetProvision
   };
 
   const runOptimistic = async ({ scope, records, call, failureSummary, onRevert = null, notify = true, operation = () => null }) => {
+    const report = noticeInThisSpace(notifyError);
     const held = records.map((record) => ({ scope: record.scope || scope, record: { ...record } }));
     const touched = new Set(held.map((entry) => entry.scope));
     for (const entry of held) {
@@ -217,7 +219,7 @@ export function createOptimisticStore({ provisionalPrefix = null, resetProvision
       for (const entry of held.filter((standing) => !standing.record.settledAt)) take(entry);
       announce(touched);
       if (onRevert) onRevert(error);
-      if (notify && !cachedActionFailure(saved)) notifyError(failureSummary, error.message);
+      if (notify && !cachedActionFailure(saved)) report(failureSummary, error.message);
       return false;
     };
     let answer;

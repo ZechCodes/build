@@ -34,7 +34,7 @@ export function answerRows(deviceId, place, embeddedAlerts) {
   const alerts = mergeAlerts(cachedAlerts(deviceId), embeddedAlerts);
   return Object.values(alerts).filter(alert => isAsk(alert) && belongsTo(alert, place))
     .map(alert => currentAlert(deviceId, alert))
-    .filter(alert => alert.state === "answered" && alert.resolution)
+    .filter(alert => alert?.state === "answered" && alert.resolution)
     .filter(alert => place.kind !== "agent" || alert.source.kind !== "task" || alert.resolution.by.kind === "user")
     .map(alert => answerRow(deviceId, alert))
     .sort((a, b) => a.time - b.time || a.key.localeCompare(b.key));

@@ -1,3 +1,5 @@
+import { cacheCreatedProjectConversation } from "../core/createdProjectConversation.js";
+import { newProjectFields, spaceDraftKey, subscribeSpaceView } from "../core/spaceView.js";
 import { inferredSourceName, uniqueSourceName, sourceDraftError, sourceDraftParams } from "../core/sourceDraft.js";
 import { $ } from "../dom.js";
 import { esc, messageOf } from "../core/text.js";
@@ -85,7 +87,10 @@ export function openNewRepo(onDone, { callRpc, deviceName, deviceId = null, devi
     repoAsks.set(target, refreshGithubRepos(target, selectedCall(), { wanted: () => active && pickerDeviceId() === target }));
   };
   const visible = (node) => active && node?.isConnected && scrim.classList.contains("show");
-  const close = () => { active = false; version += 1; repoAsks.forEach((ask) => ask.stop()); disposeRepoPickers(sheet); projectsDirRecord?.dispose(); draftRecord?.dispose(); scrim.classList.remove("show"); };
+  const unsubscribe = subscribeSpaceView(({ switched, removed }) => {
+    if (switched || removed) close();
+  });
+  const close = () => { unsubscribe(); active = false; version += 1; repoAsks.forEach((ask) => ask.stop()); disposeRepoPickers(sheet); projectsDirRecord?.dispose(); draftRecord?.dispose(); scrim.classList.remove("show"); };
   const finish = (project, target) => {
     close();
     if (selectable) onDone?.(project, target);
@@ -123,6 +128,7 @@ export function openNewRepo(onDone, { callRpc, deviceName, deviceId = null, devi
       // settled sheet while these independent stores finish writing.
       await Promise.all([
         writeProjectSetting(target.id, project),
+        cacheCreatedProjectConversation(target.id, project),
         draftRecord?.write({ name: "", nameAutomatic: true, sources: [], selectedDeviceId }),
       ]);
       const stored = (await readCached(projectSettingsAddress(target.id, project.project_id)))?.value;
@@ -143,7 +149,7 @@ export function openNewRepo(onDone, { callRpc, deviceName, deviceId = null, devi
     creationView = mountNewRepoProgress(sheet, params, { onBack: backToForm, onClose: close, deviceName: target.name });
     const progress = creationView;
     try {
-      const project = await targetCall("project.create", params);
+      const project = await targetCall("project.create", { ...params, ...newProjectFields(target.id) });
       if (!visible(progress.root)) return;
       progress.done();
       await openCreatedProject(project, target, progress);
@@ -334,7 +340,7 @@ export function openNewRepo(onDone, { callRpc, deviceName, deviceId = null, devi
   }
   scrim.classList.add("show"); paint(); askForRepos();
   draftRecord = watchUiState(
-    uiAddress({ deviceId: selectable ? "" : deviceId || "", view: "new-project", kind: "draft" }),
+    uiAddress({ deviceId: selectable ? "" : deviceId || "", view: "new-project", kind: "draft", sub: spaceDraftKey() }),
     (saved) => {
       if (!active || creationView || !saved || typeof saved.name !== "string") return;
       if (JSON.stringify(saved) === JSON.stringify(draftSnapshot())) return;

@@ -2409,6 +2409,9 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-divider-unread { color:var(--accent); font-weight:650; }
 .chat-divider-unread::before { background:currentColor; opacity:.55; }
 .chat-divider-unread::after { display:none; }
+/* Keep a short folded tail against the composer while earlier pages fill
+   the space above it. Once the history overflows, it scrolls normally. */
+:is(.thread-items, .task-chat-transcript):has(> [data-folded-opening]) { margin-top:var(--history-space, 0px); }
 /* The scroll range belongs to the divider. As more replies fill that
    space the end grows naturally, with no padding left after the last one. */
 :is(.chat-divider-unread, .task-chat-unread) { position:relative; }

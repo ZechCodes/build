@@ -102,3 +102,17 @@ it("carries the first message of a new agent once", async () => {
     expect((await rowMotions(page)).map((motion) => motion.kind)).toEqual(["send"]);
   });
 }, 30_000);
+
+it.each(["desktop", "phone"])("returns a reader in history to their own send on %s", async (size) => {
+  await onSender(size, async (page) => {
+    const scroller = page.locator("#rail-body");
+    await scroller.evaluate(el => { el.scrollTop = 200; });
+    await settled(page);
+    const gap = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+    expect(await gap()).toBeGreaterThan(100);
+    await pressSend(page, "Continue from here");
+    await page.locator(".thread-items .user .thread-body").getByText("Continue from here", { exact: true }).waitFor();
+    await quiet(page);
+    expect(await gap()).toBeLessThanOrEqual(1);
+  });
+}, 30_000);

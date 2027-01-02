@@ -64,7 +64,7 @@
 .task-chat-identity-agent > span:last-child { overflow-wrap: anywhere; }
 
 /* Related tasks (core/taskChatRelations.js) */
-.floating-panels + .task-chat-scroll::before { content: ""; display: block; height: var(--activity-bar-height, 0px); }
+.floating-panels + .task-chat-scroll::before { content: ""; display: block; height: var(--activity-bar-height, 0px); transition-property: none; }
 .task-relations { list-style: none; margin: 0; padding: 0; }
 .task-relation { display: flex; align-items: center; gap: 12px; min-height: 36px; }
 .task-relation-link {
@@ -100,6 +100,7 @@
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: var(--task-chat-scroll-top) var(--task-chat-side) 16px;
 }
+.task-chat-scroll.task-opening-position { overflow-anchor: none; }
 .task-chat-empty { margin: 24px 0; color: var(--secondary, var(--dim)); font-size: 13px; text-align: center; }
 .task-chat-earlier { display: block; margin: 0 auto 8px; }
 .task-chat-transcript { list-style: none; margin: 0; padding: 0; }

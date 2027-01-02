@@ -19,6 +19,7 @@ import { watchArrivals } from "./chatArrival.js";
 import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
+import { mountChatUnreadPill } from "./newMessagesPill.js";
 import { keepEndInView } from "./keepEndInView.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { withTaskAnswers } from "./taskAnswerRows.js";
@@ -79,26 +80,36 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     deviceId: state.deviceId, taskId: state.taskId, call: (...args) => state.callRpc(...args), root: () => content,
   });
   const clocks = watchTimeUpdates(() => refreshChatTimes(content));
-  const visibilityChanged = () => clocks.setVisible(shown());
-  visibilityChanged();
+  clocks.setVisible(shown());
   wireReaderMotion(scroller);
-  const opening = createOpeningPosition(() => onSettled(), () => paint());
+  // A late relations bar changes the spacer above the first message.
+  // While we hold a line, only the landing should compensate for that.
+  const syncAnchor = () => scroller.classList.toggle("task-opening-position", opening.holding());
+  const opening = createOpeningPosition(() => { syncAnchor(); onSettled(); }, () => paint());
+  const pill = mountChatUnreadPill(scroller, {
+    content: () => content, count: visit.count,
+    jump(line) { opening.jumpToUnread(line); syncAnchor(); },
+  });
   const reading = createTaskChatPlace(scroller, { session, state, visit, landed: () => !opening.waiting() });
   // An opening keeps its own landing as the pane settles. Everything fitting for
   // a moment, before the header has its controls, is not a reader at the end.
   const stopKeepingEnd = keepEndInView(scroller, () => !opening.waiting() && !opening.holding());
 
-  /** A reader's first visit, or a task nobody has answered, opens on what the
-   *  task says; any other at the Unread line, or at the end. */
-  const opensAt = () => (message.shown() && (visit.first() || !painted.size) ? AT_TASK_MESSAGE : AT_UNREAD_LINE);
+  // A saved place is only an opening target. A reply arriving at the
+  // end follows the new line, even after a return to this task.
+  function opensAt(landing) {
+    if (landing.arrival) return AT_UNREAD_LINE;
+    if (visit.pending()) return AT_TASK_MESSAGE;
+    return reading.opensAt(message.shown() && (visit.first() || !painted.size) ? AT_TASK_MESSAGE : AT_UNREAD_LINE);
+  }
 
   function place(repaint, olderItemsPrepended, hasItems) {
     const landing = opening.prepare(scroller, {
-      hasItems, target: visit.boundary(), waitingForHistory: visit.pending() && !visit.first(),
+      hasItems, target: visit.boundary(), followUnread: true, waitingForHistory: visit.pending() && !visit.first(),
     });
     if (landing.opening) {
       paintKeepingPlace(scroller, repaint, {
-        opening: () => true, policy: followConversation({ ...landing, ...reading.opensAt(opensAt()) }),
+        opening: () => true, policy: followConversation({ ...landing, ...opensAt(landing) }),
       });
     } else {
       paintKeepingPlace(scroller, repaint, {
@@ -106,6 +117,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
       });
     }
     opening.painted(content);
+    syncAnchor();
   }
 
   const hasContent = () => painted.size > 0 || message.shown();
@@ -149,21 +161,25 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     empty.hidden = !state.task || hasContent();
     earlier.hidden = !state.cursor;
     if (filesChanged) files.wire();
+    pill.sync();
   }
 
   return {
     scroller,
     paint,
-    visibilityChanged,
+    visibilityChanged() { clocks.setVisible(shown()); pill.sync(); },
+    toEnd() { opening.toEnd(); syncAnchor(); },
     /** The computer answered, so files that were waiting for it can be read. */
     reachable: files.reachable,
     /** Whether the transcript is still finding where it opens. */
     landing: () => opening.waiting(),
     dispose() {
       clocks.dispose();
+      pill.dispose();
       stopKeepingEnd();
       reading.dispose(); // while the opening can still say whether it landed
       opening.dispose();
+      syncAnchor();
       files.dispose();
     },
   };

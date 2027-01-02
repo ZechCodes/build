@@ -1,5 +1,7 @@
 // How a floating panel's height moves when what it holds changes, and how much
 // room the conversation leaves it. Opening and closing are the stylesheet's.
+import { restoreConversationLanding } from "./openingPosition.js";
+import { whenReaderSettles, writeScrollTop } from "./paintKeepingPlace.js";
 import { motionTiming } from "./motionTokens.js";
 
 const HEIGHT_ANIMATION = "floating-panel-height";
@@ -46,19 +48,28 @@ export function trackPanelEdge(host, scroller, onEdge) {
     if (width) onEdge(Math.max(top, layer.getBoundingClientRect().bottom));
   };
   let height = 0;
-  const observer = new ResizeObserver(entries => {
-    // A panel opening with the side rail can still be scaled. The sticky
-    // offsets are layout lengths, independent of the entrance transform.
+  let cancelSpacer;
+  const applySpacer = () => {
+    // Measure in layout pixels even when the panel is scaling in.
     const next = bar.offsetHeight;
-    if (next !== height) {
-      const top = scroller.scrollTop;
-      scroller.style.setProperty("--activity-bar-height", `${next}px`);
-      // The agent transcript opts out of browser scroll anchoring.
-      if (top > 0 && scroller.matches(".rail-body")) scroller.scrollTop = top + next - height;
-      height = next;
+    const delta = next - height;
+    const top = scroller.scrollTop;
+    if (delta) scroller.style.setProperty("--activity-bar-height", `${next}px`);
+    height = next;
+    // The rail opts out of native scroll anchoring. Outside a held
+    // landing keep the same text in view across a change to the spacer.
+    if (!restoreConversationLanding(scroller) && delta && top > 0 && scroller.matches(".rail-body")) {
+      writeScrollTop(scroller, top + delta);
     }
+    sync();
+  };
+  const observer = new ResizeObserver(entries => {
     const activity = entries.find(entry => entry.target === layer);
     if (activity) scroller.style.setProperty("--activity-height", `${activity.contentRect.height}px`);
+    if (activity || bar.offsetHeight !== height) {
+      cancelSpacer?.();
+      cancelSpacer = whenReaderSettles(scroller, applySpacer);
+    }
     sync();
   });
   observer.observe(layer);
@@ -69,6 +80,7 @@ export function trackPanelEdge(host, scroller, onEdge) {
   return {
     sync,
     dispose() {
+      cancelSpacer?.();
       observer.disconnect();
       scroller.removeEventListener("scroll", sync);
       scroller.style.removeProperty("--activity-height");

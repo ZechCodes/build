@@ -563,7 +563,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["0964b21a", "f8bc2671", "b83b7024", "610c1ee9", "f0c4504a", "6589d9e0", "f19d52ac", "41235aa6"],
+  "app.js": ["c5dc2197", "0866035c", "6d97b8dc", "5fc24c38", "46a740aa", "a5ba21c4", "d2e59294", "5a45b3dd"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -909,7 +909,7 @@ const sourceFingerprintParts = {
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
   // #448: the overview place is gone, an awaited chat may be the page's usual one, and the rail says whether an agent is open. No RPC, alias or producer edge changes.
   // #2023: voice asks how much of the page the console takes, read from the page; no RPC, alias or producer edge changes.
-  "core/shell.js": ["89fe73cd", "24242cb4", "8e2d4088", "8e42e2d5", "16000579", "c90d586b", "6181c3c5", "1bdd3757"],
+  "core/shell.js": ["e68211cf", "fe6d6779", "5c14bef0", "a4b2a13b", "6db08f5f", "6f545086", "e234d417", "4233c236"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.

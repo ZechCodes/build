@@ -1015,8 +1015,9 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const text = fileViewerModes(file).length ? decodeBase64Text(file.content_b64) : "";
     viewerState = createFileViewerState({ file, text });
     viewerState.choose(mode);
-    if (selection) viewerState.edit(text, {
-      start: Math.min(selection.start, text.length), end: Math.min(selection.end, text.length),
+    const { value } = viewerState.snapshot();
+    if (selection) viewerState.edit(value, {
+      start: Math.min(selection.start, value.length), end: Math.min(selection.end, value.length),
     });
     paintViewer(path);
   };

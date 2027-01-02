@@ -21,11 +21,13 @@ const LARGE_PICTURE = Buffer.concat([picture, Buffer.alloc(3 * MIB)]);
 let session;
 let read;
 let fileRanges;
+let writes;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [downloadWorker, server.plugin] }); });
 afterAll(async () => { await session?.close(); });
 beforeEach(() => {
   read = [];
   fileRanges = [];
+  writes = [];
   server.requests.length = 0;
   server.files.clear();
   server.files.set("clip.webm", { bytes: LARGE, etag: '"v1"', mime: "video/webm" });
@@ -63,8 +65,17 @@ const countBodyBytes = (page) => page.evaluate((deviceId) => {
 
 const withFiles = ({ worker = true, streams = true, pushes = false } = {}, check) => session.withPage(async ({ page, basePath }) => {
   page.setDefaultTimeout(10_000);
-  await page.exposeFunction("diskRpc", async (method, { path, range }) => {
+  await page.exposeFunction("diskRpc", async (method, { path, range, content_b64, expected_revision }) => {
     if (method === "fs.tree") return { path, entries: [...server.files.keys()].map((name) => ({ name, kind: "file" })) };
+    if (method === "fs.write") {
+      const file = server.files.get(path);
+      expect(expected_revision).toBe(createHash("sha256").update(file.bytes).digest("hex"));
+      file.bytes = Buffer.from(content_b64, "base64");
+      file.revision = createHash("sha256").update(file.bytes).digest("hex");
+      writes.push({ path, bytes: file.bytes });
+      return { path, mime: file.mime, size: file.bytes.length, revision: file.revision, content_b64,
+        editable: true, encoding: "utf-8" };
+    }
     if (method !== "fs.read") throw new Error(`Unexpected RPC ${method}`);
     read.push(path);
     fileRanges.push({ path, range });
@@ -236,6 +247,58 @@ const textVersion = (name, text, options = {}) => {
   const etag = `"${createHash("sha256").update(rpcVersion).digest("hex")}"`;
   return { bytes: Buffer.from(text), mime: "text/plain", rpcVersion, etag, ...options };
 };
+
+it.each([
+  { name: "streamed CRLF and BOM", before: "\ufefffirst\r\nsecond café\r\nlast\r\n", after: "\ufefffirst\r\nsecond café!\r\nlast\r\n" },
+  { name: "JSON CRLF and BOM", before: "\ufefffirst\r\nsecond café\r\nlast\r\n", after: "\ufefffirst\r\nsecond café!\r\nlast\r\n", streams: false },
+  { name: "mixed endings", before: "first\r\nsecond café\nlast\r\n", after: "first\r\nsecond café!\nlast\r\n" },
+  { name: "plain LF without a trailing newline", before: "first\nsecond café\nlast", after: "first\nsecond café!\nlast" },
+])("saves the exact file bytes after one edit ($name)", async ({ before, after, streams = true }) => {
+  const path = "endings.txt";
+  const revision = createHash("sha256").update(before).digest("hex");
+  server.files.set(path, textVersion("endings", before, { revision }));
+  await withFiles({ streams, worker: false }, async (page) => {
+    await openFile(page, path);
+    await page.getByRole("tab", { name: "Edit", exact: true }).click();
+    const edit = page.locator(".file-editor");
+    const initial = before.replace(/^\ufeff/, "").replaceAll("\r\n", "\n");
+    expect(await edit.inputValue()).toBe(initial);
+    const end = initial.indexOf("café") + "café".length;
+    await edit.evaluate((field, end) => field.setSelectionRange(end, end), end);
+    await page.keyboard.insertText("!");
+    await page.locator(".file-save").click();
+    await page.locator(".file-dirty").waitFor({ state: "hidden" });
+    expect(writes).toEqual([{ path, bytes: Buffer.from(after) }]);
+  });
+});
+
+it("keeps mixed endings attached to the surviving lines across two saves", async () => {
+  const path = "mixed.txt";
+  server.files.set(path, textVersion("mixed", "start\r\nsame\nsame\r\nfinish"));
+  await withFiles({ worker: false }, async (page) => {
+    await openFile(page, path);
+    await page.getByRole("tab", { name: "Edit", exact: true }).click();
+    const editor = page.locator(".file-editor");
+    // Delete the first of two identical lines. The one left has CRLF.
+    await editor.evaluate((field) => field.setSelectionRange(6, 11));
+    await page.keyboard.press("Delete");
+    await page.locator(".file-save").click();
+    await page.locator(".file-dirty").waitFor({ state: "hidden" });
+    expect(writes[0]?.bytes).toEqual(Buffer.from("start\r\nsame\r\nfinish"));
+
+    // Save took the focus.
+    await editor.focus();
+    await editor.evaluate((field) => field.setSelectionRange(field.value.length, field.value.length));
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("added");
+    await page.locator(".file-save").click();
+    await page.locator(".file-dirty").waitFor({ state: "hidden" });
+    expect(writes.map(({ bytes }) => bytes)).toEqual([
+      Buffer.from("start\r\nsame\r\nfinish"),
+      Buffer.from("start\r\nsame\r\nfinish\r\nadded"),
+    ]);
+  });
+});
 
 it("checks the version again when a text file changes before the stream opens", async () => {
   const path = "moved.txt";

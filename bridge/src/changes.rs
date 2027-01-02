@@ -2379,6 +2379,7 @@ impl ChangeBus {
         let revision = self.board_revision();
         let mut dead: Vec<SessionSender> = Vec::new();
         let mut frames = 0;
+        let mut views = crate::application_events::rtc::BatchViews::default();
         for (frame, payload) in due.frames.iter().flat_map(|frame| {
             frame
                 .payloads(&by_entity, revision)
@@ -2387,7 +2388,7 @@ impl ChangeBus {
         }) {
             let carries_changes = payload["type"] == CHANGES_EVENT;
             let payload = match &frame.application {
-                Some(application) => match application.prepare(&payload) {
+                Some(application) => match application.prepare(&payload, &mut views) {
                     Some(payload) => payload,
                     None => continue,
                 },

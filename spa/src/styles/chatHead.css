@@ -32,7 +32,7 @@
   flex:none; display:flex; align-items:center; gap:4px; }
 :is(.chat-head-actions, .task-chat-header-actions) { margin-inline-start:auto; }
 
-:is(.chat-head-back, .task-chat-back, .task-chat-open) {
+:is(.chat-head-back, .task-chat-back) {
   flex:none; display:inline-flex; align-items:center; gap:4px; height:var(--chat-head-row); padding:0 6px;
   border:0; border-radius:8px; background:none; color:var(--secondary, var(--ink2)); font:inherit; font-size:13px;
   cursor:pointer; -webkit-tap-highlight-color:transparent;
@@ -41,11 +41,11 @@
 :is(.chat-head-bar, .task-chat-bar) > :is(.chat-head-back, .task-chat-back) {
   width:var(--corner-slot); padding:0; justify-content:center;
   margin-left:calc(var(--corner-inset) - var(--chat-head-side)); }
-:is(.chat-head-back, .task-chat-back, .task-chat-open):hover {
+:is(.chat-head-back, .task-chat-back):hover {
   background:var(--hover, var(--row-hover)); color:var(--text, var(--ink)); }
-:is(.chat-head-back, .task-chat-back, .task-chat-open, .chat-head-project, .chat-head-scope):focus-visible {
+:is(.chat-head-back, .task-chat-back, .task-chat-crumb-number, .chat-head-project, .chat-head-scope):focus-visible {
   outline:2px solid var(--accent); outline-offset:1px; }
-:is(.chat-head-back, .task-chat-back, .task-chat-open) svg { flex:none; width:16px; height:16px; }
+:is(.chat-head-back, .task-chat-back) svg { flex:none; width:16px; height:16px; }
 
 /* Only the space beside the actions contracts on narrow bars. */
 :is(.chat-head-bar, .task-chat-bar) > :is(.chat-head-crumbs, .task-chat-crumb) {
@@ -86,8 +86,8 @@
   display:block !important; width:var(--chat-head-row); visibility:hidden; }
 /* A finger gets the bar's whole height and half of each gap. */
 @media (pointer:coarse) {
-  :is(.chat-head-bar, .task-chat-bar) :is(.chat-head-back, .task-chat-back, .task-chat-open, .iconbtn) { position:relative; }
-  :is(.chat-head-bar, .task-chat-bar) :is(.chat-head-back, .task-chat-back, .task-chat-open, .iconbtn)::after {
+  .task-chat-crumb-number, :is(.chat-head-bar, .task-chat-bar) :is(.chat-head-back, .task-chat-back, .iconbtn) { position:relative; }
+  .task-chat-crumb-number::after, :is(.chat-head-bar, .task-chat-bar) :is(.chat-head-back, .task-chat-back, .iconbtn)::after {
     content:""; position:absolute; inset:-8px -2px; }
 }
 

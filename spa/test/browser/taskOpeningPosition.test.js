@@ -232,12 +232,14 @@ async function openInboxTask(page) {
   expect(await task.count()).toBe(1);
   const origin = await page.evaluate(() => location.hash);
   await task.locator(".conversation-name").click();
-  // The inbox opens a discussion in place. Only Open in project changes the route.
+  // The inbox opens a discussion in place. The task number changes the route.
   const chat = page.locator("#task-chat");
   await chat.locator("[data-task-chat-title]").filter({ hasText: "Cached task" }).waitFor();
   expect(await page.evaluate(() => location.hash)).toBe(origin);
   expect(await page.locator("#task-pane").count()).toBe(0);
-  await chat.locator("[data-task-chat-open]").click();
+  const number = chat.getByRole("link", { name: "Open #1200 in project" });
+  expect(await number.getAttribute("href")).toBe(taskHash);
+  await number.click();
 }
 
 it.each([

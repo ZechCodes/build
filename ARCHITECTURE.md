@@ -12619,7 +12619,7 @@ The badge still counts attention across the whole Inbox.
 
 `conversationHost.js` opens a task or an agent from cached records.
 Back restores focus to the list and keeps the conversation mounted.
-**Open in project** navigates the page. At send time, `contextShare.js`
+The task number links to the task in its project. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
 
 When the open chat is not of the open project or workspace, the side the reader

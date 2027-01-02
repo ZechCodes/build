@@ -10,6 +10,7 @@ protocol versions; see
 
 ### Changed
 
+- Select the task number in a chat header to open the task in its project.
 - The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
 
 ### Fixed

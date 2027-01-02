@@ -54,6 +54,7 @@ import { columnsOf } from "./trackerModel.js";
 import { projectBadgeAt } from "./environmentIdentity.js";
 import { agentLabels, agentProviders, assignableAgents, projectName } from "./trackerAssignee.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
+import { isPlainClick } from "./plainClick.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { watchTaskOpeningPreview } from "./taskOpeningPreview.js";
 import { createTaskOpeningHistory, taskHistorySelection } from "./taskOpeningHistory.js";
@@ -62,7 +63,7 @@ import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK } from "./taskActionDispatch.js";
 import { matchesTaskRecord } from "./trackerTimeline.js";
 import { taskChatTimeline } from "./taskChatModel.js";
-import { taskChatBranchHtml, taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
+import { taskChatBranchHtml, taskChatCrumbHtml, taskChatFrameHtml, taskChatRoute, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
 import { mountTaskChatRelations } from "./taskChatRelations.js";
 import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
@@ -95,23 +96,22 @@ function createHeader(host, view) {
   const parts = { back: part("back-label"), title: part("title"), crumb: part("crumb"), identity: part("identity") };
   const singleOnly = [...host.querySelectorAll("[data-task-chat-single]")];
 
-  function paintTask(task, context, identity) {
+  function paintTask(task, identity) {
     setText(parts.title, String(task.title || ""));
-    patchInnerHtml(parts.crumb, taskChatCrumbHtml(task, context));
     patchInnerHtml(parts.identity, identity);
     parts.identity.hidden = !identity;
   }
 
   return (task, context, preview) => {
     host.dataset.header = view.header;
+    patchInnerHtml(parts.crumb, taskChatCrumbHtml(task ?? preview, context));
     singleOnly.forEach((element) => { element.hidden = view.header === "compact"; });
     if (parts.back) setText(parts.back, view.backLabel);
     // The record brings the controls, which say the status and the assignee.
-    if (task) paintTask(task, context, taskChatBranchHtml(task));
-    else if (preview) paintTask(preview, context, taskChatIdentityHtml(preview, context));
+    if (task) paintTask(task, taskChatBranchHtml(task));
+    else if (preview) paintTask(preview, taskChatIdentityHtml(preview, context));
     else {
       setText(parts.title, "");
-      patchInnerHtml(parts.crumb, "");
       patchInnerHtml(parts.identity, "");
       parts.identity.hidden = true;
     }
@@ -151,7 +151,7 @@ export function mountTaskChat(host, options) {
     const feed = state.feed();
     const groups = assignableAgents(feed, state.projectKey);
     return {
-      deviceId: state.deviceId, projectId: state.projectId, domId,
+      deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId, domId,
       projectName: projectName(feed, state.projectKey), projectBadge: projectBadgeAt(feed, state.projectKey),
       deviceName: projectDeviceName(state, App.devices),
       agentGroups: groups, agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
@@ -331,19 +331,24 @@ export function mountTaskChat(host, options) {
     }
   }
 
-  const route = () => ({ name: "trackerTask", deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId });
+  function openTask(event) {
+    if (!isPlainClick(event) || !options.onOpenInProject) return;
+    event.preventDefault();
+    options.onOpenInProject(taskChatRoute(state));
+  }
+
   const PRESSES = [
     ["[data-reply-to]", (pressed) => composer.selectReply(pressed.dataset.replyTo, { ...context(), rows: state.rows })],
     ["[data-task-chat-run]", (pressed) => toggleRun(pressed.dataset.taskChatRun)],
     ["[data-task-chat-dismiss]", (pressed) => void dismissAsk(pressed.dataset.taskChatDismiss)],
     ["[data-task-chat-earlier]", () => void reads.readOlder(state.cursor)],
     ["[data-task-chat-back]", () => options.onBack?.()],
-    ["[data-task-chat-open]", () => options.onOpenInProject?.(route())],
+    ["[data-task-chat-open]", (_, event) => openTask(event)],
   ];
   const onClick = (event) => {
     for (const [selector, act] of PRESSES) {
       const pressed = event.target.closest(selector);
-      if (pressed) return void act(pressed);
+      if (pressed) return void act(pressed, event);
     }
   };
   host.addEventListener("click", onClick);

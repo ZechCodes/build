@@ -55,7 +55,9 @@ def test_tailscale_guide_starts_with_the_connection_check_before_optional_https(
         assert "--bind 100.101.102.103:9443" in html
         assert "--origin https://bridge.tailNNNN.ts.net:9443" in html
         assert "Add by URL" in html
-        assert "Remove HTTPS address" in html
+        assert "Build WebRTC" in html
+        assert "Remove saved HTTPS address" in html
+        assert "Views and actions" not in html
         assert TUNNEL_DISCLOSURE in " ".join(html.split())
 
 
@@ -78,14 +80,19 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         assert "connections disable ID --confirm-last-route" in html
         assert "install-service" not in html
         assert "--direct-termination --accept-direct" not in html
-        assert "Automatic skips" in html
+        assert "Automatic skips personal tunnels" in text
+        assert "up to three" in text
+        assert "Set up Build HTTPS tunnel" in text
+        assert "Automatic can use a ready Build tunnel" in text
         assert "--bind 127.0.0.1:9443" in html
         assert "--origin https://bridge.example.com" in html
         assert "--ca " in html
         assert "connections edit ID --ca" in html
         assert "keeps serving" in html
         assert "root.pem" in html
-        assert "Remove HTTPS address" in html
+        assert "Build WebRTC" in html
+        assert "Remove saved HTTPS address" in html
+        assert "Views and actions" not in html
         assert "Add by URL" in html
 
 
@@ -97,6 +104,7 @@ def test_server_guide_is_public_and_covers_headless_service_setup():
         assert "<h1>Run Build on a server</h1>" in html
         assert 'href="/docs#how-to"' in html
         assert "curl -fsSL https://getbuild.ing/install.sh | sh" in html
+        assert 'href="https://github.com/ZechCodes/build/blob/main/docs/using.md#pi-and-opencode-on-linux-and-macos"' in html
         assert "ca-certificates" in html
         assert "0.2.17" in html
         text = " ".join(html.split())

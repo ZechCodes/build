@@ -9548,10 +9548,11 @@ to `build-dev`. Trusted dev pushers control that workflow and dev-only
 credentials; no main-owned signal workflow or CI checks precede dev builds.
 Rollout groups never cancel, and each rechecks the dev tip before applying
 immutable image digests. The `development` environment must allow the `dev` ref.
-After validation on the dev stack, `dev` is promoted to `main` by fast-forward.
-Main's `CI and deploy` retains the full test graph; both production rollouts
-require its validation aggregate, which accepts path-filtered skips but rejects
-failed or cancelled suites. `buildctl app deploy` still fast-forwards `dev`.
+After validation on the dev stack, [full local checks](docs/full-tests.md)
+record a status on the exact commit before promotion by fast-forward. Main's
+`CI and deploy` checks that status and the remaining hosted gates before either
+image builds. A manual dispatch runs the full graph on GitHub. Both rollouts
+require successful validation. `buildctl app deploy` still fast-forwards `dev`.
 
 Bridge deployment builds a resolved commit (default `origin/dev`) in a temporary
 worktree under `nice -n 10`, stages immutable binaries in

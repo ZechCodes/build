@@ -1406,7 +1406,7 @@ impl DoneServer {
         let status = json!({
             "type": "string",
             "enum": ["backlog", "ready", "in_progress", "in_review", "done", "closed"],
-            "description": "The task status. Done means completed. Closed means discarded."
+            "description": "The task status. Done means completed, not released. Closed means discarded."
         });
         // Every write carries it, so following a task is never a second
         // call. `create_task` describes its own default, which is the other

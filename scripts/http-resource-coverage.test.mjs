@@ -987,7 +987,7 @@ const sourceFingerprintParts = {
   // #2172: a whole preview comes over one asset GET where the session has it; thread.attachment pages are unchanged.
   "core/threadAttachmentPages.js": ["2f4afeab", "159dd05a", "6e6322f9", "3ae2fe5b", "b1fd3988", "d89eb264", "7ebc263e", "90dff6a4"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
-  "core/threadSync.js": ["c31c8fc1", "db6b1166", "8bf2ec50", "6061c1f1", "37fb4287", "efa2e5c5", "3461f107", "93d6c237"],
+  "core/threadSync.js": ["7935aa48", "493d4f4e", "d9edbf77", "592319d6", "5e1a6f9c", "3d895370", "c6f7ec28", "cbb39b99"],
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.

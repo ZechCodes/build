@@ -203,7 +203,11 @@ it("seeds paging bounds when the cache only holds a local draft", async () => {
   result.live.dispose();
 });
 
-it.each([false, true])("retries full history after a message-only tail even with a saved cursor (%s)", async (reopened) => {
+it.each([
+  { reopened: false, failure: "network" },
+  { reopened: true, failure: "network" },
+  { reopened: false, failure: "quota" },
+])("retries full history after a $failure failure (reopened $reopened)", async ({ reopened, failure }) => {
   const address = { deviceId: "activity-fixture", entityId: "owner", kind: "thread", sub: "a" };
   const resource = "/v2/threads/a/messages";
   await writeCached(address, { thread_id: "a", deliveredSequence: reopened ? 0 : 9,
@@ -219,7 +223,17 @@ it.each([false, true])("retries full history after a message-only tail even with
   const legacyMessage = (sequence) => ({ type: "message", data: { sequence, role: "agent", body: `Message ${sequence}` } });
   const activity = { type: "event", data: { sequence: 11, event: "tool_use", summary: "Activity between the messages" } };
   const page = { thread_id: "a", thread_generation_revision: 1, thread_last_sequence: 12, items: [legacyMessage(10), activity, legacyMessage(12)] };
-  const call = vi.fn(async () => page).mockResolvedValueOnce(null);
+  const call = vi.fn(async () => page);
+  if (failure === "network") call.mockResolvedValueOnce(null);
+  const put = IDBObjectStore.prototype.put;
+  let refused = false;
+  const fault = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(record, key) {
+    if (failure === "quota" && !refused && record?.value?.items?.some(({ data }) => data.sequence === 11)) {
+      refused = true;
+      throw new DOMException("Refused the full thread write", "QuotaExceededError");
+    }
+    return put.call(this, record, key);
+  });
   const sync = () => syncThreadWindow({ deviceId: address.deviceId, entityId: address.entityId, agentId: address.sub, threadId: "a", call });
   const view = followProjectedView({
     session: { onPush: () => () => {}, watchStream: { binding: "b", databaseId: "db", carriedData: true, request } },
@@ -228,7 +242,10 @@ it.each([false, true])("retries full history after a message-only tail even with
   try {
     expect(await view.ready).toBe(true);
     expect(call.mock.calls[0][1]).not.toHaveProperty("after_sequence");
-    expect((await readCached(address)).value.v2Messages).toMatchObject({ cursor: "messages", pendingTail: "messages" });
+    const pending = (await readCached(address)).value;
+    expect(pending.v2Messages).toMatchObject({ cursor: "messages", pendingTail: "messages" });
+    expect(pending.items.some(({ data }) => data.sequence === 11)).toBe(false);
+    expect(refused).toBe(failure === "quota");
     await vi.waitFor(async () => {
       const ready = (await readCached(address)).value;
       expect(ready.v2Messages.pendingTail).toBeUndefined();
@@ -244,6 +261,7 @@ it.each([false, true])("retries full history after a message-only tail even with
     expect((await readCached(address)).value.items.some(({ data }) => data.sequence === 11)).toBe(true);
   } finally {
     view.dispose();
+    fault.mockRestore();
     await deleteCached([address]);
   }
 });

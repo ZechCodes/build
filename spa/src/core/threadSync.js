@@ -122,8 +122,11 @@ async function commitForwardPage(request, target, held, after, { page, lean }) {
   if (!requestIsActive(request) || !repairGenerationMatches(request, held, page)) return false;
   if (after > 0 && page.dismissals_truncated === true) return refreshTruncatedDismissals(request, target, page);
   const owed = changedUnderCursor(page, after, lean) ? Number(page.thread_last_sequence) : 0;
-  await mergeCachedAtomically(target, (current) =>
-    mergedThreadPage(request, current, page, after, owed, lean));
+  // Full-thread recovery clears its debt only after a page is stored.
+  const committed = await mergeCachedAtomically(target, (current) => mergedThreadPage(request, current, page, after, owed, lean), {
+    reportCommit: !held?.v2Messages?.pendingTail,
+  });
+  if (!committed) return false;
   await repairRecentItems(request, target);
   return true;
 }

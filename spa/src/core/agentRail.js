@@ -238,6 +238,8 @@ import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { ICON_AGENT, ICON_ELLIPSIS } from "./icons.js";
 import { newIcon } from "./newIcon.js";
+import { canRenameAgent, openAgentEditor } from "./editAgent.js";
+import { onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
@@ -282,6 +284,7 @@ const HEAD_MENUS_SELECTOR = "[data-chat-head-menus]";
 const SURFACE_MENU_LABEL = "⋯";
 /// The …'s conversation verbs, by the id their rows carry.
 const SECRETS_OPTION = "conversation:secrets";
+const RENAME_OPTION = "conversation:rename";
 const CLEAR_OPTION = "conversation:clear";
 const SURFACE_MENU_TITLE = "Conversation menu";
 const AGENT_NOT_YET_BORN = "ghost";
@@ -1343,6 +1346,10 @@ function mountRailOnContext(host, context, swap) {
   };
   const unwatchResetSupport = subscribeCache(resetSupportAddress, () => void readResetSupport());
   void readResetSupport();
+  const unwatchMethods = onDeviceMethodSupportChanged((deviceId) => {
+    if (deviceId === context.deviceId) paintSurfaceMenu();
+  });
+  void readDeviceMethodSupport(context.deviceId);
   let threadAgentId = null; // whose conversation the cache holds
   let loadingOlderItems = false; // a walk of older pages is in flight
   let openingVisit = { fillAsked: false }; // one stay in a conversation: whether it has read to fill a short timeline
@@ -3519,12 +3526,13 @@ function mountRailOnContext(host, context, swap) {
     return agentLabelsOf(assignableAgents(feedView, deviceKey(place.deviceId, place.projectId)));
   };
 
-  /** Current cached models for message attribution. The fingerprint below
-   *  includes only their rendered badges, independent of roster activity. */
+  /** Current cached names and models for message attribution. */
   const conversationAgentModels = () => {
     const place = conversationPlace();
     return agentModelsFromFeed(feedView, deviceKey(place.deviceId, place.projectId));
   };
+
+  const speakerName = (agent) => agent?.name || isProjectPin(agent) ? headWho(agent) : providerShortName(agent?.provider);
 
   const agentLabelsSignature = () =>
     Object.entries(conversationAgentLabels())
@@ -3543,7 +3551,7 @@ function mountRailOnContext(host, context, swap) {
       openRunKeys: openRuns,
       fetchedRunKeys: conversationRuns().readyStarts(),
       selectedAgentId: selectedId,
-      agentLabel,
+      agentLabel: JSON.stringify([agentLabel, speakerName(agentOf(selectedId))]),
       unreadFrom,
       detail: conversationDetail(),
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}:${projectBadgeSignature(standingProjectBadge())}`,
@@ -3621,7 +3629,7 @@ function mountRailOnContext(host, context, swap) {
       canDismissFailed: controller.canDismissFailed(),
       canReply: controller.canReply(),
       unreadFrom,
-      speakers: { agent: { agentId: selectedId, name: providerShortName(provider), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
+      speakers: { agent: { agentId: selectedId, name: speakerName(agentOf(selectedId)), provider, isProjectAgent: isProjectPin(agentOf(selectedId)) } },
       place: { ...conversationPlace(), agentId: selectedId, entityId: controller.identity.entityId },
       workspaces: (feedView?.workspaces || []).filter((workspace) =>
         workspace.projectKey === deviceKey(conversationPlace().deviceId, conversationPlace().projectId)),
@@ -4015,8 +4023,7 @@ function mountRailOnContext(host, context, swap) {
     if (message.from_build) return "Build";
     const sender = message.from_agent;
     if (sender) return conversationAgentLabels()[sender.id] || sender.name || "Agent";
-    const agent = agentOf(selectedId);
-    return message.role === "user" ? "You" : agent?.name || providerShortName(agent?.provider);
+    return message.role === "user" ? "You" : speakerName(agentOf(selectedId));
   }
 
   function pressedReply(target) {
@@ -4322,8 +4329,22 @@ function mountRailOnContext(host, context, swap) {
   /** The conversation's own verbs, in the order they are reached for: what the
    *  agent may use, and starting over. */
   const conversationMenuGroup = () => {
-    const options = [secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
+    const options = [renameAgentMenuOption(), secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
     return options.length ? { id: "conversation", label: "Conversation", options } : null;
+  };
+
+  const renameAgentMenuOption = () => settledAgentInFocus() && entity.entityId && canRenameAgent(context.deviceId) && ({
+    id: RENAME_OPTION, label: "Rename", description: "Change this agent’s name",
+  });
+
+  const editAgentInFocus = () => {
+    const agent = settledAgentInFocus();
+    if (!agent || !entity.entityId) return;
+    openAgentEditor({ ...rosterOwner(), agentId: agent.id, name: headWho(agent) }, {
+      capture: records.rowWrite,
+      call: (method, params) => chatRepository.currentCall()(method, params),
+      restoreFocus: () => host.querySelector(`${SURFACE_MENU_SELECTOR} .caret`),
+    });
   };
 
   const secretsMenuOption = () => grantsCanOpen() && ({
@@ -4337,6 +4358,7 @@ function mountRailOnContext(host, context, swap) {
 
   /** The menu's fixed verbs, by the id their row carries. */
   const conversationVerbs = {
+    [RENAME_OPTION]: editAgentInFocus,
     [SECRETS_OPTION]: () => openGrants(),
     [CLEAR_OPTION]: () => void beginConversationReset(),
   };
@@ -5605,6 +5627,7 @@ function mountRailOnContext(host, context, swap) {
       window.removeEventListener("hashchange", dismissOnNavigation);
       window.removeEventListener("resize", cancelPanelMotion);
       unwatchResetSupport();
+      unwatchMethods();
       chatOwnership.dispose();
       if (ownsChatRepository) chatRepository.dispose();
       host.classList.remove(POPOVER_CLASS, COLLAPSED_CLASS, "rail-unpinned");

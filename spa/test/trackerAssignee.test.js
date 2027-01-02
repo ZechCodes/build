@@ -81,6 +81,12 @@ describe("who this project's agents are", () => {
     });
   });
 
+  it("names unwatched workspace agents from the cached runs roster", () => {
+    const runs = [conversation("ws-1", [{ id: "agent-1", name: "Scout", watched: false }])];
+    const groups = workspaceAgents({ ...feed, items: [], runs }, PROJECT_KEY);
+    expect(agentLabels(groups)["agent-1"]).toBe("wire-facade · Scout");
+  });
+
   it("names a workspace agent once when it shares the workspace's name", () => {
     const groups = workspaceAgents({
       workspaces: [workspace("ws-1", "Alert snooze")],

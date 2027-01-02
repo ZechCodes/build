@@ -33,6 +33,14 @@ const setText = (node, text) => {
   if (node && node.textContent !== text) node.textContent = text;
 };
 
+/** A save refusal uses the same live region until the next edit. */
+export function showAgentNameError(input, message) {
+  const verdict = input.getRootNode().querySelector(`#${verdictId(input.id)}`);
+  input.setAttribute("aria-invalid", "true");
+  verdict.parentElement.dataset.refused = "true";
+  setText(verdict, message);
+}
+
 function paintNote({ currentTarget: input }) {
   const within = input.getRootNode();
   input.setAttribute("aria-invalid", isRefused(input.value));

@@ -132,7 +132,8 @@ use std::collections::BTreeSet;
 /// 3.91.0 adds workspace suspension and resume (#2196).
 /// 3.92.0 adds Inbox pins on agents and tasks (#948).
 /// 3.93.0 adds per-workspace automatic suspension settings (#2213).
-pub const API_VERSION: &str = "3.93.0";
+/// 3.94.0 lets the user choose an agent's name (#949).
+pub const API_VERSION: &str = "3.94.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.

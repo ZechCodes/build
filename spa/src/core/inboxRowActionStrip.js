@@ -5,6 +5,7 @@
 import { esc } from "./text.js";
 
 const WORDS = Object.freeze({
+  rename: (name) => `Rename ${name}`,
   notifications: (name) => `Notifications for ${name}`,
   watch: (name) => `Watch ${name}`,
   unwatch: (name) => `Stop watching ${name}`,

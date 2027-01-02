@@ -510,3 +510,16 @@ it("names a cached project sender only when its roster identifies the coordinato
   expect(label("coordinator", "Scout")).toBe("Scout");
   expect(label("worker")).toBe(PROJECT_SENDER.topic);
 });
+
+it("shows current names on prior messages in both directions, even after clearing a name", () => {
+  const other = { ...WORKSPACE_SENDER, name: "Old" };
+  const options = { agentModels: { [other.id]: { id: other.id, name: "Scout" } } };
+  document.body.innerHTML = threadWith({ role: "user", body: "Hello", from_agent: other }, options);
+  expect(document.querySelector(".thread-from-topic").textContent).toBe("Scout");
+  expect(document.querySelector(".thread-avatar").textContent).toBe("S");
+  document.body.innerHTML = sent(other, SENT_BODY, options);
+  expect(document.querySelector(".thread-sent-topic").textContent).toBe("Scout");
+  delete options.agentModels[other.id].name;
+  document.body.innerHTML = sent(other, SENT_BODY, options);
+  expect(document.querySelector(".thread-sent-topic").textContent).toBe(other.topic);
+});

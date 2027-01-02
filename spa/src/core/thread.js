@@ -831,7 +831,7 @@ function senderAvatarHtml(sender, { place, agentModels }) {
   const speaker = { deviceId: place?.deviceId, projectId: project ? sender.owner.id : place?.projectId,
     projectBadge: place?.projectBadge, provider: agent?.provider, agentId: sender.id,
     isProjectAgent: agent?.project_role === "coordinator" };
-  return chatAvatarHtml({ kind: project ? "project" : "initial", initial: topicLabel(sender), speaker });
+  return chatAvatarHtml({ kind: project ? "project" : "initial", initial: topicLabel(sender, agent), speaker });
 }
 
 /// What a conversation nobody has named is called, so the second half of a
@@ -843,7 +843,10 @@ const UNTITLED_CONVERSATION = "Untitled conversation";
 /// tells them what that agent is on, and the name is the better answer to "who
 /// is this".
 function topicLabel(reference, agent) {
-  if (agentName(reference)) return agentName(reference);
+  // A roster can explicitly clear a name. Only an absent agent needs the
+  // sender or recipient snapshot captured with the message.
+  const name = agentName(agent || reference);
+  if (name) return name;
   if (agent?.project_role === "coordinator") return projectAgentName(reference.owner?.name, agent);
   return String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
 }
@@ -1060,7 +1063,8 @@ const agentMessageSequenceAttribute = (message, { compact }) => compact ? "" : s
 function compactMessagePreview(message, { agentLabels, agentModels, place }) {
   const other = message.sent_to || message.from_agent;
   const direction = message.sent_to ? "To" : "From";
-  const name = agentName(other) || agentLabels[other.id] || topicLabel(other, agentModels[other.id]);
+  const agent = agentModels[other.id];
+  const name = agentName(agent || other) || agentLabels[other.id] || topicLabel(other, agent);
   const preview = message.body || message.attachments?.length
     ? replyExcerpt(firstLine(message.body), message.attachments, place, undefined, message.secrets)
     : secretSummary(message.secrets);

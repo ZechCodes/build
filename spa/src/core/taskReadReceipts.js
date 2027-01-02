@@ -1,5 +1,5 @@
-// Read receipts belong to the recorded comment. A later roster cannot tell
-// who could read it, or name an agent that has since left.
+// A recorded audience keeps its membership and read times. A current roster
+// can rename a reader, while departed readers keep their recorded names.
 import { esc } from "./text.js";
 
 const stamp = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -25,9 +25,10 @@ function receiptHtml(readers, id) {
 
 // A recorded but empty audience may still gain a reader. Reserve the space
 // even before there is a label so the time and actions never move.
-export function commentStampHtml({ readers, key }, time, surface = "task") {
+export function commentStampHtml({ readers, key }, time, { domId = "task", agentLabels = {} } = {}) {
   if (!readers) return time;
-  const receipt = receiptHtml(readers, `${surface}-readers-${key}`);
+  const named = readers.map(reader => ({ ...reader, name: agentLabels[reader.agent_id] || reader.name }));
+  const receipt = receiptHtml(named, `${domId}-readers-${key}`);
   return `<div class="task-comment-stamp">${time}<div class="task-receipt-slot" data-capacity="${readers.length}">${receipt}</div></div>`;
 }
 

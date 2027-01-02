@@ -654,6 +654,23 @@ fn user_rename_survives_restart_and_reset_without_recording_activity() {
     state.set_agent_name(&owner, &id, "Again").unwrap();
 }
 
+fn assert_rename_refused(
+    state: &mut AppState,
+    owner: &str,
+    agent: &str,
+    name: &str,
+    message: &str,
+) {
+    let original = state.agent_name(owner, agent);
+    let refused = rename(state, owner, agent, name);
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains(message),
+        "{refused}"
+    );
+    assert_eq!(state.agent_name(owner, agent), original);
+}
+
 #[test]
 fn user_rename_on_project_agents_checks_both_chosen_and_derived_names() {
     let tmp = tempfile::tempdir().unwrap();
@@ -671,21 +688,16 @@ fn user_rename_on_project_agents_checks_both_chosen_and_derived_names() {
         json!({"project_id":project, "name":"Example"}),
     ));
     assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(
+        state.agent_name(&owner, &worker).as_deref(),
+        Some("Original")
+    );
     for (name, message) in [
         ("Example  BUILDER", "already called"),
         (" x ", "at least 2"),
         ("abcdefghijklmnopqrstuvwxyz", "at most 24"),
     ] {
-        let refused = rename(&mut state, &owner, &worker, name);
-        assert_eq!(refused["ok"], false, "{refused}");
-        assert!(
-            refused["error"].as_str().unwrap().contains(message),
-            "{refused}"
-        );
-        assert_eq!(
-            state.agent_name(&owner, &worker).as_deref(),
-            Some("Original")
-        );
+        assert_rename_refused(&mut state, &owner, &worker, name, message);
     }
     assert_eq!(
         rename(&mut state, &owner, &worker, "Test worker")["ok"],

@@ -3,6 +3,7 @@ import { isProvisionalItem, latestItemSequence, mergeThreadItems } from "./threa
 const isCursor = (value) => typeof value === "string" && value.length > 0 && value.length <= 1024;
 const sequence = (value) => Number(value);
 const MAX_RECOVERY_PAGES = 128;
+const HISTORY_RETRY_MS = 750;
 
 /** One active thread view owns a saved message cursor in the same cache
  * record as its rows. The old watch remains until the caller retires it. */
@@ -91,18 +92,54 @@ class ThreadWatch {
       if (this.storedCursor(await this.current()) === before) throw new Error("Could not save the application view");
       this.dirty = true;
     }
-    if (applied && data.tail && this.stands()) await this.bootstrap();
+    if (applied && this.definition.changedSince) await this.repairFullHistory();
   }
 
   storedCursor(held) {
+    return this.savedView(held)?.cursor ?? null;
+  }
+
+  savedView(held) {
     const saved = held?.[this.definition.field];
-    return saved?.databaseId === this.watch.databaseId && saved.resource === this.resource ? saved.cursor : null;
+    return saved?.databaseId === this.watch.databaseId && saved.resource === this.resource ? saved : null;
+  }
+
+  async repairFullHistory() {
+    if (!this.stands()) return;
+    if (this.historyReading) { this.retryFullHistory(); return; }
+    this.historyReading = true;
+    try {
+      const pending = this.savedView(await this.current())?.pendingTail;
+      if (!pending || !this.stands()) return;
+      if (!await this.bootstrap() || !await this.clearHistoryRepair(pending)) this.retryFullHistory();
+    } finally {
+      this.historyReading = false;
+    }
+  }
+
+  clearHistoryRepair(pending) {
+    return this.write((held) => {
+      const view = this.savedView(held);
+      if (!this.stands() || view?.pendingTail !== pending) return null;
+      const { pendingTail: _pending, ...ready } = view;
+      return { ...held, [this.definition.field]: ready };
+    });
+  }
+
+  retryFullHistory() {
+    if (!this.stands() || this.historyTimer) return;
+    this.historyTimer = setTimeout(() => {
+      this.historyTimer = undefined;
+      void this.repairFullHistory().catch((error) => this.fail(error));
+    }, HISTORY_RETRY_MS);
   }
 
   patch(held, data, cursor, replace, snapshot) {
     const next = this.apply(held, data, cursor, this.watch.databaseId, replace, snapshot);
     if (!next) return null;
-    return { ...next, [this.definition.field]: { databaseId: this.watch.databaseId, resource: this.resource, cursor } };
+    const pendingTail = snapshot && data.tail ? cursor : this.savedView(held)?.pendingTail;
+    return { ...next, [this.definition.field]: { databaseId: this.watch.databaseId, resource: this.resource, cursor,
+      ...(pendingTail && { pendingTail }) } };
   }
 
   async readRecovery(before) {
@@ -151,6 +188,7 @@ class ThreadWatch {
   dispose() {
     if (this.abort.signal.aborted) return;
     this.abort.abort();
+    clearTimeout(this.historyTimer);
     this.unlisten();
     this.remove();
   }

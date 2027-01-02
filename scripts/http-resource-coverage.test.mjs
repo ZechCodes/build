@@ -1258,9 +1258,9 @@ const sourceFingerprintParts = {
   // #2240 binds negotiated event delivery and catch-up to named v2 resources.
   "core/httpApplicationSocket.js": ["eb7bd6c5", "03dfa579", "7ab7fbd8", "28a03838", "ec9ba0c3", "e81c3fc5", "f7b0bb30", "541fee33"],
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
-  "core/liveProjectedView.js": ["6c26c552", "a4a11973", "bf5b1bbc", "6762e061", "e3377e7e", "eedf70f1", "9b4d93ec", "0b66a17e"],
+  "core/liveProjectedView.js": ["0ccee63b", "215bcece", "a64e8a29", "bbdb28a6", "19247c73", "fa263c0b", "3cc7c4f3", "c40b54c9"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["a21eeaaa", "1079571c", "4a621bd0", "68d04e01", "33356b2c", "83d43663", "c353db9a", "8ab44c84"],
+  "core/liveThreadWatch.js": ["67648a97", "54693a98", "945b50cc", "074ec6e2", "a22f37c7", "c6d72e92", "e8041e25", "7a0a703b"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)

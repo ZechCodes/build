@@ -2,7 +2,7 @@
 import "fake-indexeddb/auto";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { registerSpaceProjects, watchSpaceSelection } from "../src/core/spaceView.js";
-import { openSpace } from "../src/core/spaces.js";
+import { openSpace, rememberSpaceSupport } from "../src/core/spaces.js";
 import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
 import { writeAlerts, readAlertRecord } from "../src/core/alertCache.js";
 import { alertOutcomeHtml } from "../src/core/alertOutcome.js";
@@ -18,9 +18,12 @@ import { runOptimistic } from "../src/core/optimistic.js";
 import { mountTaskCompletionToast } from "../src/core/taskCompletionToast.js";
 import { dismissAllNotices, notifyError } from "../src/core/notify.js";
 
-for (const id of ["device", "alerts-on-two-projects"]) {
-  registerSpaceProjects(id, [{ id: "public" }, { id: "private", space_id: "studio" }]);
+function setProjects(otherSpace) {
+  for (const id of ["device", "alerts-on-two-projects"]) {
+    registerSpaceProjects(id, [{ id: "public" }, { id: "private", space_id: otherSpace }]);
+  }
 }
+setProjects("studio");
 const stop = watchSpaceSelection();
 afterAll(stop);
 
@@ -124,4 +127,28 @@ it("drops attachment names and details from a failed download after a switch", a
   read.reject(new Error("Private directory"));
   await saving;
   expect(document.body.innerHTML).not.toContain("Private");
+});
+
+it("shows an ask missing its project id only while Default is the sole space", async () => {
+  const device = "incomplete-alert";
+  const ask = alertOf({ place: { agent_id: "agent-1" }, text: "Unattributed question" });
+  await writeAlerts(device, [ask]);
+  await cacheAlertSupport(device);
+  try {
+    rememberSpaceSupport(device, true);
+    setProjects("default");
+    expect(openAlertsOn(device)).toEqual([ask]);
+    expect(alertsOnDevices([device]).asks).toBe(1);
+    setProjects("studio");
+    expect(openAlertsOn(device)).toEqual([]);
+    expect(alertsOnDevices([device]).asks).toBe(0);
+    expect(alertOutcomeHtml(device, ask)).toBe("");
+    switchProject("private");
+    expect(openAlertsOn(device)).toEqual([]);
+    expect((await alertsFor([device])).asks).toEqual([]);
+    expect((await readAlertRecord(device)).alerts[ask.id]).toEqual(ask);
+  } finally {
+    rememberSpaceSupport(device, false);
+    setProjects("studio");
+  }
 });

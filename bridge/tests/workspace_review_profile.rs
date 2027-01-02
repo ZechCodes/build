@@ -323,6 +323,14 @@ impl Case {
             merged["review"]["pull_request"]["status"], "merged",
             "{merged}"
         );
+        if self.remote_merge {
+            let published = rows(&merged["review"]["actions"])
+                .iter()
+                .flat_map(|action| rows(&action["steps"]))
+                .filter(|step| step["kind"] == "push" && step["status"] == "succeeded")
+                .count();
+            assert_eq!(published, self.git_count, "{merged}");
+        }
         if self.live {
             for _ in 0..2 {
                 bridge.ok(

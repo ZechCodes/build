@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn application_event_task_head_sends_a_link_when_the_oldest_row_moves() {
-        let make = |first, last, older: Option<&str>, cursor| {
+        let make = |first: u64, last: u64, older: Option<&str>, cursor: &str| {
             let timeline: Vec<_> = (first..=last)
                 .map(|row| json!({"id": row.to_string()}))
                 .collect();
@@ -150,10 +150,7 @@ mod tests {
             .unwrap()
         };
         for (before, after) in [
-            (
-                make(1u64, 50, None::<&str>, "t1"),
-                make(2, 51, Some("older-2"), "t2"),
-            ),
+            (make(1, 50, None, "t1"), make(2, 51, Some("older-2"), "t2")),
             (
                 make(2, 51, Some("older-2"), "t2"),
                 make(3, 52, Some("older-3"), "t3"),

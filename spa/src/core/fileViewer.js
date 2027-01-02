@@ -1,3 +1,5 @@
+import { commonEnding, editedEndings, editorText, endingsOf, withEndings } from "./lineEndings.js";
+
 const RENDERED_MIMES = new Set(["text/markdown", "text/html", "image/svg+xml"]);
 const MEDIA_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "mp3", "wav", "m4a", "aac", "flac", "mp4", "m4v", "webm", "mov"]);
 
@@ -54,6 +56,9 @@ export function fileViewerModes(file) {
 
 const REVISION_CONFLICT = "revision conflict";
 
+/** The UTF-8 byte-order mark, as the first characters of a base64 body. */
+const BOM_BASE64 = "77u/";
+
 /** Whether a record is the very file a baseline was read as. A paged file's
  *  record carries no body and no revision, so the version its pages are of
  *  is what tells two of them apart. */
@@ -72,6 +77,10 @@ export const sameFile = (a, b) =>
  * - `saving`: a save is out, and the buffer is what it sent.
  * - `saving-edited`: a save is out, and the buffer has moved on since. That
  *   includes moving back to the old baseline.
+ *
+ * The buffer is the text as the editor holds it, without the file's byte-order
+ * mark and with every line break as "\n". Those are kept beside it, and put
+ * back in the write `submit` answers.
  *
  * Beside the state it keeps:
  *
@@ -108,12 +117,18 @@ export const sameFile = (a, b) =>
  * A clean draft with a disk note left over (a save acknowledged under a newer
  * record) answers `snapshot().stale`: the view adopts the note.
  */
-export function createFileViewerState({ file, text }) {
+export function createFileViewerState({ file, text: source }) {
   const modes = fileViewerModes(file);
   let mode = modes[0] || "preview";
+  const mark = file.content_b64?.startsWith(BOM_BASE64) ? "\ufeff" : "";
+  let text = editorText(source);
+  let textEndings = endingsOf(source);
+  const common = commonEnding(textEndings);
+  const plain = textEndings.every((ending) => ending === "\n"); // nothing to keep track of
   let value = text;
+  let endings = textEndings;
   let selection = { start: 0, end: 0 };
-  let submitted = null; // { value, revision } while a save is out
+  let submitted = null; // { value, endings, revision } while a save is out
   let disk = null;
   let error = null;
 
@@ -127,25 +142,31 @@ export function createFileViewerState({ file, text }) {
       if (modes.includes(next)) mode = next;
     },
     edit(next, nextSelection = selection) {
+      // Back at the baseline, by undo or by hand, its own endings are back too.
+      if (next === text) endings = textEndings;
+      else if (!plain && next !== value) endings = editedEndings(endings, { before: value, after: next, caret: nextSelection.end, common });
       value = next;
       selection = nextSelection;
     },
     revert() {
       value = text;
+      endings = textEndings;
       submitted = null;
       disk = null;
       error = null;
     },
     submit() {
       if (submitted) return null;
-      submitted = { value, revision: file.revision };
+      submitted = { value, endings, revision: file.revision };
       error = null;
-      return { ...submitted };
+      return { value: mark + (plain ? value : withEndings(value, endings)), revision: file.revision };
     },
     saveSucceeded(written) {
       if (!submitted) return;
       file = written;
       text = submitted.value;
+      textEndings = submitted.endings;
+      if (value === text) endings = textEndings;
       submitted = null;
       error = null;
       if (disk && sameFile(disk, written)) disk = null;

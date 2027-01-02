@@ -134,6 +134,74 @@ describe("the draft's lifecycle", () => {
   });
 });
 
+describe("the file's own line endings", () => {
+  const open = (text, content_b64) => createFileViewerState({ file: file({ content_b64 }), text });
+  const at = (caret) => ({ start: caret, end: caret });
+  const saved = (state) => state.submit().value;
+
+  it("shows plain breaks and is clean until the text itself differs", () => {
+    const state = open("a\r\nb\rc\n");
+    expect(state.snapshot()).toMatchObject({ value: "a\nb\nc\n", status: "clean" });
+    state.edit("a\nb\nc!\n", at(5));
+    state.edit("a\nb\nc\n", at(5));
+    expect(state.snapshot().status).toBe("clean");
+    expect(saved(state)).toBe("a\r\nb\rc\n");
+  });
+
+  it("writes a byte-order mark back only where the file had one", () => {
+    expect(saved(open("a\n", "77u/YQo="))).toBe("\ufeffa\n");
+    expect(saved(open("a\n", "YQo="))).toBe("a\n");
+  });
+
+  it.each([
+    { name: "CRLF", text: "a\r\nb\nc\r\n", expected: "a\r\nb\nc\r\nd\r\n" },
+    { name: "LF", text: "a\nb\r\nc\n", expected: "a\nb\r\nc\nd\n" },
+    { name: "the first of equals", text: "a\r\nb\n", expected: "a\r\nb\nd\r\n" },
+    { name: "LF where there is none", text: "", expected: "d\n" },
+  ])("writes a new break as the file's most used ending ($name)", ({ text, expected }) => {
+    const state = open(text);
+    const next = `${state.snapshot().value}d\n`;
+    state.edit(next, at(next.length));
+    expect(saved(state)).toBe(expected);
+  });
+
+  it.each([
+    { name: "a new break", text: "a\rb\rc\n", next: "a\nb\nc\n\n", caret: 6, expected: "a\rb\rc\r\n\n" },
+    { name: "a removal", text: "a\rb\nc", next: "a\n\nc", caret: 2, expected: "a\r\n\nc" },
+  ])("keeps both breaks when a lone CR lands before an LF ($name)", ({ text, next, caret, expected }) => {
+    const state = open(text);
+    state.edit(next, at(caret));
+    expect(saved(state)).toBe(expected);
+  });
+
+  it("brings the original endings back when a removal is undone", () => {
+    const state = open("a\r\nb\nc\r\n");
+    state.edit("", at(0));
+    state.edit("a\nb\nc\n", { start: 0, end: 6 });
+    expect(saved(state)).toBe("a\r\nb\nc\r\n");
+  });
+
+  it("keeps the lines around an edit whose caret is elsewhere", () => {
+    const state = open("a\nb\r\nc\r\nd\n\n");
+    state.edit("a\nX\nc\nd\n\n", at(9));
+    expect(saved(state)).toBe("a\nX\r\nc\r\nd\n\n");
+    state.saveFailed();
+    state.edit("a\nY\nc\nd\n\n", at(0));
+    expect(saved(state)).toBe("a\nY\r\nc\r\nd\n\n");
+  });
+
+  it("returns to the endings that were sent when an edit during the save is undone", () => {
+    const state = open("a\nb\r\nc\r\n");
+    state.edit("a\nb\nc!\n", at(6));
+    state.submit();
+    state.edit("", at(0));
+    state.edit("a\nb\nc!\n", at(7));
+    state.saveSucceeded(file({ revision: "r2" }));
+    expect(state.snapshot().status).toBe("clean");
+    expect(saved(state)).toBe("a\nb\r\nc!\r\n");
+  });
+});
+
 describe("the native file editor", () => {
   it("reports edits and restores selection", () => {
     const host = document.createElement("div");

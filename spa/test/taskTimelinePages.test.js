@@ -117,6 +117,19 @@ it("rejects older replies after cursor replacement, removal or owner retirement"
   expect(await pages.prependTaskTimeline(address, "new", incoming)).toBe(false);
 });
 
+it("replaces a retired cursor without dropping or reordering the saved timeline", async () => {
+  await cache.writeCached(address, record(["b", "c", "d"], "v2:retired"));
+  expect(await pages.retireTaskTimelineCursor(address, "v2:stale-owner")).toBe(false);
+  expect(await pages.retireTaskTimelineCursor(address, "v2:retired")).toBe(true);
+  const held = (await cache.readCached(address)).value;
+  const reloaded = pages.mergeTaskTimeline(held, record(["d", "e"], "v2:fresh"));
+  expect(reloaded.timeline.map((row) => row.id)).toEqual(["b", "c", "d", "e"]);
+  expect(reloaded.next_cursor).toBe("v2:fresh");
+  await cache.writeCached(address, reloaded);
+  expect(await pages.prependTaskTimeline(address, "v2:fresh", record(["c"], "v2:older"))).toBe(true);
+  expect((await cache.readCached(address)).value.timeline.map((row) => row.id)).toEqual(["b", "c", "d", "e"]);
+});
+
 it("keeps held timeline pagination when a full read loses ordinary content authority", async () => {
   const { captureTaskContentRead } = await import("../src/core/taskContentAuthority.js");
   const { writeTaskRecord } = await import("../src/core/trackerCache.js");

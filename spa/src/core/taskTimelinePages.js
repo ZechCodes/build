@@ -21,8 +21,11 @@ export function taskTimelineAnchorReadParams(deviceId, taskId, anchor) {
   return params?.timeline_paged ? { ...params, timeline_anchor: anchor } : null;
 }
 
-export const isTaskTimelineCursorFence = (error) => (error?.code || error?.error_code) === "invalid_params"
-  && error?.details?.reason === "task_timeline_cursor_invalid";
+export function isTaskTimelineCursorFence(error) {
+  const code = error?.code || error?.error_code;
+  return code === "invalid_cursor" || code === "cursor_expired"
+    || (code === "invalid_params" && error?.details?.reason === "task_timeline_cursor_invalid");
+}
 
 export function taskDetailRecord(answer) {
   const record = { task: answer?.task || null, timeline: [], ...taskTimelineFields(answer) };
@@ -116,13 +119,30 @@ function pageComments(held, answer) {
   return preserveCommentReads(copyCommentSecrets(answer.timeline, cached), cached);
 }
 
+const historyKey = (entry) => `${entry.created_at || entry.at || ""}\0${entry.id}\0${entry.type}`;
+const compareHistory = (left, right) => {
+  const a = historyKey(left), b = historyKey(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
+export function retireTaskTimelineCursor(address, before, accept = () => true) {
+  return mergeCachedAtomically(address, (held) => {
+    if (!accept() || !held?.task || held.next_cursor !== before) return null;
+    return { ...held, next_cursor: null };
+  });
+}
+
 export function prependTaskTimeline(address, before, answer, accept = () => true) {
   return mergeCachedAtomically(address, (held) => {
     if (!accept() || !held?.task || held.next_cursor !== before || !validPage(address, answer) || !sameGeneration(held, answer)) return null;
     const older = pageComments(held, answer);
     const rows = new Map(older.map((row) => [`${row.type}:${row.id}`, row]));
     for (const row of copyCommentSecrets(held.timeline, answer.timeline)) rows.set(`${row.type}:${row.id}`, row);
-    const next = { ...held, timeline: [...rows.values()], has_more: answer.has_more === true, next_cursor: answer.next_cursor || null };
+    const timeline = [...rows.values()];
+    if (older.length && held.timeline?.length && compareHistory(older.at(-1), held.timeline[0]) >= 0) {
+      timeline.sort(compareHistory);
+    }
+    const next = { ...held, timeline, has_more: answer.has_more === true, next_cursor: answer.next_cursor || null };
     next.timeline_identities = { ...answer.task.identities, ...answer.timeline_identities, ...held.timeline_identities, ...held.task.identities };
     return attachTaskTimelineAnchors(next, held.timeline_anchor_pages);
   });

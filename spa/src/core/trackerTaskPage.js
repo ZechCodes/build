@@ -111,7 +111,7 @@ import { createTaskSubtaskRegion } from "./taskSubtasksPage.js";
 import { taskWorkReviewHtml } from "./taskWorkReview.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
-import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, taskDetailRecord } from "./taskTimelinePages.js";
+import { isTaskTimelineCursorFence, keepTaskTimelineAnchor, prependTaskTimeline, requestTaskDetail, retireTaskTimelineCursor, taskDetailRecord } from "./taskTimelinePages.js";
 import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 import { timelineAskResolution } from "./taskTimelineWindow.js";
 import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK, matchingTaskAction, namesTask, refreshPushedTask } from "./taskActionDispatch.js";
@@ -1191,15 +1191,20 @@ export function mountTaskPage(host, options) {
   function readOlderHistory({ quiet = false } = {}) {
     if (olderHistoryRead) return olderHistoryRead;
     if (state.disposed || !state.timelineCursor) return Promise.resolve(false);
-    olderHistoryRead = readHistoryPage({ before: state.timelineCursor }).catch((error) => olderHistoryFailure(error, quiet))
+    const before = state.timelineCursor;
+    const owner = captureTaskAction(state);
+    olderHistoryRead = readHistoryPage({ before }).catch((error) => olderHistoryFailure(error, quiet, before, owner))
       .finally(() => { olderHistoryRead = null; });
     return olderHistoryRead;
   }
 
-  function olderHistoryFailure(error, quiet) {
-    if (state.disposed) return false;
+  async function olderHistoryFailure(error, quiet, before, owner) {
+    if (state.disposed || !owner.accept()) return false;
     if (isTaskTimelineCursorFence(error)) {
-      void Promise.resolve(refresh()).catch(() => {});
+      const address = taskAddress(owner.deviceId, owner.projectId, owner.taskId);
+      if (await retireTaskTimelineCursor(address, before, () => owner.accept())) {
+        void Promise.resolve(refresh()).catch(() => {});
+      }
       return false;
     }
     if (!quiet) notifyError("Could not load older history", messageOf(error));

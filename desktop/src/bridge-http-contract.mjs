@@ -176,6 +176,12 @@ function extractModelOptIn(route, body) {
 }
 
 export const TASK_LIST_V2 = "v2.tasks.list";
+const taskHistoryV2Paths = new Map([
+  ["v2.tasks.detail", ""],
+  ["v2.tasks.timeline", "/timeline"],
+  ["v2.tasks.comments", "/comments"],
+]);
+const historyFields = new Set(["include", "limit", "cursor", "after", "anchor"]);
 const v2TaskFields = new Set([
   "number", "state", "status", "label", "assignee", "exclude_assignee", "watched", "blocked", "held",
   "undelivered", "unfinished", "attention_rule", "done_since", "workspace", "tracker", "review",
@@ -198,9 +204,28 @@ function taskListV2Route(params) {
   return { path, method: "GET", maxBytes: 1024 * 1024, maxBody: 0, requiresEvents: false, v2: true };
 }
 
+function taskHistoryV2Route(operationId, params) {
+  exact(params, ["task", "query"]);
+  const task = parameterSegment(params.task);
+  const suffix = taskHistoryV2Paths.get(operationId);
+  if (!Array.isArray(params.query) || params.query.length > (suffix ? historyFields.size : 0))
+    fail("invalid_params");
+  const fields = new URLSearchParams();
+  for (const pair of params.query) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !historyFields.has(pair[0]) || fields.has(pair[0])
+        || typeof pair[1] !== "string" || !pair[1].length || pair[1].length > 2048) fail("invalid_params");
+    fields.append(pair[0], pair[1]);
+  }
+  const search = fields.toString();
+  const path = `/v2/tasks/${task}${suffix}${search ? `?${search}` : ""}`;
+  if (path.length > 8192) fail("invalid_params");
+  return { path, method: "GET", maxBytes: 1024 * 1024, maxBody: 0, requiresEvents: false, v2: true };
+}
+
 export function buildRoute(manifest, operationId, params) {
   object(params);
   if (operationId === TASK_LIST_V2) return taskListV2Route(params);
+  if (taskHistoryV2Paths.has(operationId)) return taskHistoryV2Route(operationId, params);
   const route = manifest?.operations?.find(
     (value) => value.operationId === operationId,
   );

@@ -10,6 +10,9 @@
   },
   "scope": "#950 adds optional icon metadata, versioned image reads and updates.",
   "v2Operations": [
-    "v2.tasks.list"
+    "v2.tasks.list",
+    "v2.tasks.detail",
+    "v2.tasks.timeline",
+    "v2.tasks.comments"
   ]
 }

@@ -460,7 +460,12 @@ const metadataUses = {
 
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
-const v2TaskListOperation = "v2.tasks.list";
+const v2TaskRoutes = [
+  ["TASK_LIST_CAPABILITY", "v2.tasks.list", "/v2/projects/{project}/tasks"],
+  ["TASK_DETAIL_CAPABILITY", "v2.tasks.detail", "/v2/tasks/{task}"],
+  ["TASK_TIMELINE_CAPABILITY", "v2.tasks.timeline", "/v2/tasks/{task}/timeline"],
+  ["TASK_COMMENTS_CAPABILITY", "v2.tasks.comments", "/v2/tasks/{task}/comments"],
+];
 const v2FrameCapability = "v2.request";
 const stagedConsumerExclusions = {};
 
@@ -620,7 +625,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["c884b785", "a5d7b76a", "baee0e4a", "87296ac3", "8977cbc8", "6d1c7cf4", "4a3d73a9", "b73c4b2b"],
+  "core/bridgeApi/v1/index.js": ["5edebeb4", "65d5462e", "89164b96", "8f8ae6e1", "aceaa1a4", "e06b2e6a", "7a06653e", "c7bd28cc"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -718,7 +723,7 @@ const sourceFingerprintParts = {
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
   // #963 keeps the existing session PATCH and resource routes through issuer outages.
-  "core/httpBrowserEndpoint.js": ["bfc2e3f3", "0d1fdb51", "a335ea27", "67f38967", "da7a6004", "d3a98c09", "cf46a063", "6fc1523a"],
+  "core/httpBrowserEndpoint.js": ["4a9faaf7", "751b0cdf", "002b6ad6", "0635cc62", "f664cc39", "ed2e3106", "27db4aec", "664ad53f"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -740,7 +745,7 @@ const sourceFingerprintParts = {
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
-  "core/httpSession.js": ["c1b6f2cf", "68c612e7", "0147a9b5", "daf08373", "bf6a5486", "cecd22f0", "f573f62b", "f1298324"],
+  "core/httpSession.js": ["69b78e59", "c3a09185", "60da37a9", "f45cafd2", "3b432a7b", "95069cf3", "8f4846af", "97be67e2"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
@@ -881,7 +886,7 @@ const sourceFingerprintParts = {
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   // #2176: the accepted hello configures the asset lane without extra RPC calls.
   // #897: Reattaching signaling checks the negotiated renewal flag. RPC dispatch and the ping probe are unchanged.
-  "core/session.js": ["f71b1cdf", "72c14f13", "4ed0e071", "97b1dd58", "c770573c", "eedd206f", "6b20a289", "4d6c1aa4"],
+  "core/session.js": ["e4e1d1b7", "f716633e", "0256bd4d", "85486602", "254fa126", "f0e91ea0", "a8398df7", "2d7d1bfe"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
   "core/sessionRpc.js": ["3f72e848", "9df75228", "83e59eea", "34b94f1f", "454f8186", "aa4d5df6", "18938522", "7e1fc77d"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
@@ -933,7 +938,7 @@ const sourceFingerprintParts = {
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   // #538: a press that shares a quiet older read is told if it fails; the call is unchanged.
-  "core/taskChatReads.js": ["7131e18e", "c55a2093", "ba365a45", "ed229fa5", "3a06153a", "abd903e8", "b60d5f2e", "2d8ced18"],
+  "core/taskChatReads.js": ["e60cda45", "2d8ca1e3", "5e269342", "81877956", "d69cb8d6", "9cca3ff9", "2dcc32ea", "2f7edaa7"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
@@ -995,7 +1000,8 @@ const sourceFingerprintParts = {
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
-  "core/taskListV2.js": ["96c92362", "9e76d831", "e31932a7", "ffdfec35", "43000108", "26932473", "299aac47", "414f31ba"],
+  "core/taskHistoryV2.js": ["cf7d15bd", "7e481727", "28ed6679", "f374c829", "db593ec4", "b7c5f1d4", "8a5832a6", "3f5976b7"],
+  "core/taskListV2.js": ["085edbd5", "79577f79", "5354c001", "d22633e4", "7339b4c4", "e957f0ea", "5833ba68", "6fbd9e6e"],
   "core/taskMetadataEdits.js": ["5bc27b4d", "798754ad", "b208e678", "f87beb34", "da773e36", "47f2b0d3", "0ca44ca6", "503a4a0a"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
@@ -1011,7 +1017,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
   // #906 refreshes cached secret times on the page clock. RPC calls are unchanged.
-  "core/trackerTaskPage.js": ["6c7e9abc", "05365576", "5a7eb151", "4fa69347", "25ce355d", "7ee7dc7a", "203163c2", "d9e82406"],
+  "core/trackerTaskPage.js": ["caaa51cc", "0b564e2a", "d096ed29", "e80b9ab5", "619f1fef", "424be6a7", "47a52178", "816c43e8"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.
@@ -1098,7 +1104,7 @@ const sourceFingerprintParts = {
   "core/voiceAgent/toolFrames.js": ["9367a087", "8eee966a", "8f39dbaa", "7cc74ba8", "f586ec57", "7cefc26c", "7f4ade88", "f5914101"],
   // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
   // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
-  "core/voiceAgent/taskMoves.js": ["346600a4", "e5500967", "b2dc84c4", "29791977", "93fb14a5", "e3404246", "4d21808d", "b4ce214d"],
+  "core/voiceAgent/taskMoves.js": ["185465fa", "09f77ff0", "dd257f39", "11300b64", "48f695dd", "4084081d", "6bd7c580", "f2fb8783"],
   // #2127: assigning one task. Its one call is tasks.assign, on the device that has the task, after taskMoves.js reads the task there again.
   "core/voiceAgent/taskAssign.js": ["d9b1d942", "3323d104", "bbb48a91", "0369f152", "3a22afd2", "4a3fb2fe", "6a541db9", "440fe81e"],
   // #2040: reads a project's whole list through readWholeTaskList: tasks.columns and tasks.list only.
@@ -1234,7 +1240,7 @@ const sourceFingerprintParts = {
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
   // #1950: Voice reads the whole timeline with a plain tasks.get, the only form HTTPS carries; call sites are unchanged.
-  "core/taskTimelinePages.js": ["4b1c5ce2", "cfb4adb7", "ed71a3bc", "25707eb6", "e0fc5791", "54d172e8", "7b1e1236", "897f794d"],
+  "core/taskTimelinePages.js": ["540cdc51", "64d0bf10", "6bbb2be3", "8b9af435", "fdbf5f89", "08a7dea5", "3333c2ae", "b32617e5"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["d6ca750c", "966772f3", "3fe89904", "c1a2c70d", "0c85f80b", "ddfe75df", "6161caaa", "a717c9e9"],
@@ -2079,11 +2085,13 @@ test("every SPA resource reference is mapped or explicitly excluded", async () =
   const covered = new Set([...manifest.operations, ...manifest.exclusions].map((operation) => operation.method));
   const registry = await readFile(new URL("bridge/src/api/v2/tasks.rs", root), "utf8");
   const declarations = await readFile(new URL("bridge/src/api/v2/mod.rs", root), "utf8");
-  assert.ok(registry.includes('path: "/v2/projects/{project}/tasks"'));
-  assert.ok(registry.includes("id: TASK_LIST_CAPABILITY"));
-  assert.ok(declarations.includes(`TASK_LIST_CAPABILITY: &str = "${v2TaskListOperation}"`));
+  for (const [constant, id, path] of v2TaskRoutes) {
+    assert.ok(registry.includes(`path: "${path}"`));
+    assert.ok(registry.includes(`id: ${constant}`));
+    assert.ok(declarations.includes(`${constant}: &str = "${id}"`));
+  }
   assert.ok(declarations.includes(`REQUEST_FRAMING_CAPABILITY: &str = "${v2FrameCapability}"`));
-  assert.equal(manifest.operations.length + 1, 233);
+  assert.equal(manifest.operations.length + v2TaskRoutes.length, 236);
   for (const [file, exclusions] of Object.entries(stagedConsumerExclusions)) {
     const source = await readFile(new URL(`spa/src/${file}`, root), "utf8");
     const { methodUses } = consumers(source, file);
@@ -2097,7 +2105,8 @@ test("every SPA resource reference is mapped or explicitly excluded", async () =
   for (const { file, source } of await sources()) {
     const { methods, methodUses } = consumers(source, file);
     for (const method of methods) {
-      if (file === "core/taskListV2.js" && [v2TaskListOperation, v2FrameCapability].includes(method)) continue;
+      if (file === "core/taskListV2.js" && [v2TaskRoutes[0][1], v2FrameCapability].includes(method)) continue;
+      if (file === "core/taskHistoryV2.js" && v2TaskRoutes.slice(1).some(([, id]) => id === method)) continue;
       if (!covered.has(method) && !stagedConsumerCovered(file, method, methodUses)) missing.push(`${file}: ${method}`);
     }
   }

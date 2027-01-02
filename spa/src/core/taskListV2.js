@@ -55,6 +55,7 @@ export function taskListV2Request(method, params = {}, enabled) {
   const search = new URLSearchParams(query).toString();
   return {
     operationId: TASK_LIST_V2,
+    v2: true,
     method: "GET",
     path: `/v2/projects/${encodeURIComponent(project)}/tasks${search ? `?${search}` : ""}`,
     params: { project, query },

@@ -13,6 +13,7 @@
 import { managementCallSupported, usesSecretManagement } from "../../secretManagementSupport.js";
 import { needsTaskApprovalWait, TASK_APPROVAL_WAIT_UPDATE } from "../../taskApprovalWaits.js";
 import { usesTaskSecrets } from "../../taskSecretSupport.js";
+import { TASK_DETAIL_V2, TASK_TIMELINE_V2 } from "../../taskHistoryV2.js";
 import { satisfies } from "../semver.js";
 import { compactionWriteError } from "./compactionParams.js";
 import { ackConfirmMethods, submitWrite } from "./writeMethods.js";
@@ -196,7 +197,7 @@ const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true, iconRoutes,
+  taskSecretRoute = true, managementRoutes = true, iconRoutes, taskHistoryV2 = true, v1TimelinePaging = true,
 } = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
@@ -207,7 +208,9 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
   const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
-  return { ...base, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+  const timelinePaged = (v1TimelinePaging && base.tasks.timelinePaged) || (taskHistoryV2 && names.has(TASK_TIMELINE_V2));
+  const detailV2 = taskHistoryV2 && names.has(TASK_DETAIL_V2);
+  return { ...base, icons, rift, tasks: { ...base.tasks, timelinePaged, detailV2, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
 }
 
 function supportsIcons(names, greeting, version, mounted = true) {
@@ -382,10 +385,10 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes } = {}) {
+export function create(call, greeting, { writeOperations, ...availableRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes });
+  const capabilities = capabilitiesOf(greeting, version, availableRoutes);
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);

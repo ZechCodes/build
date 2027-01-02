@@ -57,8 +57,9 @@ const isFresh = ({ at }) => performance.now() - at <= FRESH_MS;
  * number gives the task with its timeline. */
 async function askForTask({ deviceId, projectId, taskId }, number, lifetime) {
   const rpc = voiceRpc({ deviceId }, lifetime, (effect) => effect());
-  const looksUp = bridgeCapabilities(deviceId).tasks.lookup;
-  const { task } = await (looksUp ? rpc("tasks.lookup", { project_id: projectId, number }) : rpc("tasks.get", { task_id: taskId }));
+  const { detailV2, lookup } = bridgeCapabilities(deviceId).tasks;
+  const looksUp = lookup && !detailV2;
+  const { task } = await (looksUp ? rpc("tasks.lookup", { project_id: projectId, number }) : rpc("tasks.get", { task_id: taskId }, { taskRecordOnly: true }));
   return task?.id === taskId && task.project_id === projectId ? task : null;
 }
 

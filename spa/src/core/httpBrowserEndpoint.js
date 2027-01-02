@@ -108,7 +108,7 @@ export function createBrowserHttpEndpoint({
     };
     check();
     const valid = resourceV2
-      ? /^\/v2\/projects\/[^/?#]+\/tasks(?:\?[^#]*)?$/u.test(path)
+      ? /^\/v2\/(?:projects\/[^/?#]+\/tasks|tasks\/[^/?#]+(?:\/(?:timeline|comments))?)(?:\?[^#]*)?$/u.test(path)
       : path.startsWith("/v1/") && !/[?#]/.test(path);
     if (!valid) throw httpFailure("protocol");
     const encoded = body === undefined ? undefined : JSON.stringify(body);
@@ -299,7 +299,7 @@ export function createBrowserHttpEndpoint({
       if (!sameOpening(heldOpening, opening)) throw httpFailure("scope_ended");
       const extra = resourceHeaders(opening, options);
       if (route.dynamicModels) extra.Accept = dynamicModelAccept(opening, route);
-      const v2 = route.operationId === TASK_LIST_V2;
+      const v2 = route.v2 || route.operationId === TASK_LIST_V2;
       return json(route.path, route.method, route.body, {
         ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES,
         ...(v2 && { resourceV2: true, read: (response, limit) => readResponse(response, limit, true) }),

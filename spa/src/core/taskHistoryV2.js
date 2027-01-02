@@ -1,0 +1,52 @@
+export const TASK_DETAIL_V2 = "v2.tasks.detail";
+export const TASK_TIMELINE_V2 = "v2.tasks.timeline";
+export const TASK_COMMENTS_V2 = "v2.tasks.comments";
+
+const prefix = "v2:";
+
+export function taskHistoryCursorRefusal() {
+  return Object.assign(new Error("Reopen the task to continue reading its history"), {
+    code: "invalid_cursor", error_code: "invalid_cursor", bridgeRefusal: true,
+  });
+}
+
+function route(operationId, task, suffix, query = []) {
+  const search = new URLSearchParams(query).toString();
+  return {
+    operationId, v2: true, method: "GET", params: { task, query },
+    path: `/v2/tasks/${encodeURIComponent(task)}${suffix}${search ? `?${search}` : ""}`,
+    responseMaxBytes: 1024 * 1024,
+  };
+}
+
+function readTimeline(page, taskId) {
+  if (page?.task?.id !== taskId || !Array.isArray(page.items)) throw new Error("Invalid task history response");
+  const { items, next_cursor, ...shared } = page;
+  return {
+    ...shared, timeline: items.toReversed(), has_more: typeof next_cursor === "string",
+    next_cursor: typeof next_cursor === "string" ? prefix + next_cursor : null,
+  };
+}
+
+export function taskHistoryV2(method, params, options, supports) {
+  const secret = method === "tasks.secretDetail";
+  if (!secret && method !== "tasks.get") return null;
+  if (!params.timeline_paged && !secret) {
+    if (!options.taskRecordOnly || !supports(TASK_DETAIL_V2)) return null;
+    return { route: route(TASK_DETAIL_V2, params.task_id, ""), result: (task) => ({ task }) };
+  }
+
+  const enabled = supports(TASK_TIMELINE_V2);
+  const before = params.before;
+  const v2Cursor = typeof before === "string" && before.startsWith(prefix);
+  if (v2Cursor && !enabled) throw taskHistoryCursorRefusal();
+  if (!enabled || (before && !v2Cursor)) return null;
+  const query = [["include", secret ? "task,secret_refs" : "task"]];
+  if (params.limit !== undefined) query.push(["limit", String(params.limit)]);
+  if (v2Cursor) query.push(["cursor", before.slice(prefix.length)]);
+  if (params.timeline_anchor) query.push(["anchor", params.timeline_anchor]);
+  return {
+    route: route(TASK_TIMELINE_V2, params.task_id, "/timeline", query),
+    result: (page) => readTimeline(page, params.task_id),
+  };
+}

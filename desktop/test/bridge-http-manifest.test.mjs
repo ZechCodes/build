@@ -38,6 +38,7 @@ const voiceServicesOperation = "voice_services_list";
 const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const expectedHash =
   "a73cf3badfcb4197d8bb9f0afa67e308f741feb5805d3e66e57f3908b5cbfe2c";
+const v2TaskOperations = ["v2.tasks.list", "v2.tasks.detail", "v2.tasks.timeline", "v2.tasks.comments"];
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -59,7 +60,7 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   });
   assert.equal(provenance.sourceTask, 950);
   assert.equal(provenance.sourceCommit, "52ddfd2c81caefe040cded3139bd41caa143363b");
-  assert.deepEqual(provenance.v2Operations, ["v2.tasks.list"]);
+  assert.deepEqual(provenance.v2Operations, v2TaskOperations);
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -335,8 +336,23 @@ test("the v2 task list adds an opt-in operation with bound project and query fie
   assert.equal(route.method, "GET");
   assert.equal(route.body, undefined);
   assert.equal(route.v2, true);
-  assert.equal(manifest().operations.length + 1, 233);
+  assert.equal(manifest().operations.length + v2TaskOperations.length, 236);
   assert.throws(() => buildRoute(manifest(), "v2.tasks.list", {
     project: "project", query: [["target", "https://other.example/"]],
   }), { code: "invalid_params" });
+});
+
+test("the v2 task history routes keep selectors in a bodyless GET", () => {
+  const current = manifest();
+  const query = [["limit", "10"], ["anchor", "older&sealed"]];
+  assert.equal(buildRoute(current, "v2.tasks.detail", { task: "task", query: [] }).path, "/v2/tasks/task");
+  for (const [operation, suffix] of [["v2.tasks.timeline", "timeline"], ["v2.tasks.comments", "comments"]]) {
+    const route = buildRoute(current, operation, { task: "task%", query });
+    assert.equal(route.path, `/v2/tasks/task%25/${suffix}?limit=10&anchor=older%26sealed`);
+    assert.equal(route.method, "GET");
+    assert.equal(route.body, undefined);
+  }
+  assert.throws(() => buildRoute(current, "v2.tasks.detail", { task: "task", query }), { code: "invalid_params" });
+  assert.throws(() => buildRoute(current, "v2.tasks.timeline", { task: "task", query: [["after", "a"], ["after", "b"]] }),
+    { code: "invalid_params" });
 });

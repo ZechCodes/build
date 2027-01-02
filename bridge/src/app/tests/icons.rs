@@ -176,7 +176,7 @@ fn icons_survive_reset_and_restart_and_disappear_with_the_owner() {
 }
 
 #[test]
-fn icons_scope_workspace_agents_to_their_project() {
+fn icons_scope_workspace_agents_to_their_project_and_survive_suspension() {
     let tmp = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(tmp.path());
     let (_other, path) = init_repo();
@@ -206,6 +206,20 @@ fn icons_scope_workspace_agents_to_their_project() {
     assert!(app
         .icon_set("missing", None, "default", None, None)
         .is_err());
+
+    let params = json!({"workspace_id": workspace});
+    let suspended = app.handle(req("workspace.suspend", params.clone()));
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    let refused = app.handle(req("workspace.delete", params.clone()));
+    assert_eq!(refused["error_code"], "locked", "{refused}");
+    app.icon_read(&project, Some(agent), revision).unwrap();
+    let resumed = app.handle(req("workspace.resume", params.clone()));
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    app.icon_read(&project, Some(agent), revision).unwrap();
+    let deleted = app.handle(req("workspace.delete", params));
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    assert!(app.icon_read(&project, Some(agent), revision).is_err());
+    assert_eq!(app.icon_list().unwrap(), json!({"icons":[]}));
 }
 
 #[test]
@@ -230,4 +244,59 @@ fn icons_do_not_advance_activity_or_override_archive_guards() {
     ));
     assert_eq!(image["ok"], true, "{image}");
     assert_eq!(app.icon_list().unwrap()["icons"], json!([descriptor]));
+}
+
+#[test]
+fn icons_upgrade_a_populated_database_without_changing_the_roster_or_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_repo, path) = init_repo();
+    let mut app = booted(tmp.path());
+    let project = added_project(&mut app, &path);
+    let (owner, pin) = project_agent(&mut app, &project);
+    let worker = add_worker(&mut app, &owner, json!({"name": "Reviewer"}));
+    let posted = app.handle(req(
+        "thread.post",
+        json!({"entity_id": owner, "agent_id": worker, "body": "Before icons"}),
+    ));
+    assert_eq!(posted["ok"], true, "{posted}");
+    drop(app);
+
+    // Recreate the immediately preceding schema. Its version and all existing
+    // tables are identical. Dropping the icon table also removes its index.
+    let db = rusqlite::Connection::open(tmp.path().join("store/build.db")).unwrap();
+    db.execute_batch("DROP TRIGGER identity_icons_retire_agent; DROP TABLE identity_icons;")
+        .unwrap();
+    assert!(db.prepare("SELECT 1 FROM identity_icons").is_err());
+    drop(db);
+
+    let mut app = booted(tmp.path());
+    assert_eq!(app.icon_list().unwrap(), json!({"icons":[]}));
+    let project_icon = app
+        .icon_set(&project, None, "emoji", Some("🌱"), None)
+        .unwrap();
+    app.icon_set(&project, Some(&worker), "project", None, None)
+        .unwrap();
+    let icons = app.icon_list().unwrap();
+    assert_eq!(icons["icons"].as_array().unwrap().len(), 2);
+    drop(app);
+
+    let mut app = booted(tmp.path());
+    assert_eq!(app.icon_list().unwrap(), icons);
+    assert_eq!(app.project_pin(&owner), Some(pin.as_str()));
+    let kept = app.entity_agents(&owner).unwrap().by_id(&worker).unwrap();
+    assert_eq!(kept.name.as_deref(), Some("Reviewer"));
+    assert!(app
+        .agent_conversation(&owner, Some(&worker))
+        .unwrap()
+        .first_user_line(40)
+        .is_some_and(|line| line.contains("Before icons")));
+    let remove = app.handle(req(
+        "agent.remove",
+        json!({"entity_id":owner,"agent_id":worker}),
+    ));
+    assert_eq!(remove["ok"], true, "{remove}");
+    assert_eq!(
+        app.icon_list().unwrap(),
+        json!({"icons":[project_icon["icon"]]})
+    );
 }

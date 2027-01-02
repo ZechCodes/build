@@ -59,6 +59,15 @@ describe("readThroughSequence", () => {
     expect(readThroughSequence(scroller)).toBe(7);
   });
 
+  it("does not read the reply behind the floating composer or alert", () => {
+    const scroller = timeline([messageRow(4, 160), messageRow(7, 110)]);
+    const footer = document.createElement("div");
+    footer.className = "rail-footer";
+    footer.getBoundingClientRect = () => ({ top: 210, height: 90 });
+    scroller.after(footer);
+    expect(readThroughSequence(scroller)).toBe(4);
+  });
+
   it("counts a message the reader has scrolled past", () => {
     const scroller = timeline([messageRow(4, 200), messageRow(7, 200), messageRow(9, 400)]);
     scroller.scrollTop = 400; // 4 and 7 are above the viewport now

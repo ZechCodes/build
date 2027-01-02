@@ -198,7 +198,7 @@ export function mountTaskChat(host, options) {
     ready: () => !transcript.landing(), shown,
   });
   const composer = mountTaskChatComposer(host, state, {
-    inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
+    inputId, session, toEnd: transcript.toEnd, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
     readOnly, openStatus: controls.openStatus, reviewSupport: controls.reviewSupport, onSecrets: () => paint({ ifChanged: true }),
   });
   // Replies on their way. It listens after the composer, so a box has let go

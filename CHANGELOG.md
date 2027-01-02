@@ -6,6 +6,12 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+### Fixed
+
+- The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
+
 ## [0.2.18] - 2027-01-02
 
 Wire 3.93.0.

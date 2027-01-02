@@ -378,3 +378,74 @@ for (const width of [560, 320]) for (const theme of ["light", "dark"]) {
     }, { width, height: 840, hasTouch: width === 320 });
   }, 40_000);
 }
+
+const taskScreens = [{ width: 1280, height: 800 }, { width: 390, height: 844, hasTouch: true }];
+const writeChat = (page, rows, fields = {}) => page.evaluate((next) => window.__writeTask(next),
+  { task: task({ watched: true, ...fields }), timeline: rows });
+
+it.each(taskScreens)("holds the beginning of a long task reply and offers a keyboard jump from history at $width", async (viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(4000);
+    const rows = timeline();
+    await openChat(page, basePath, { record: { task: task({ watched: true }), timeline: rows } });
+    const scroller = page.locator("[data-task-chat-scroll]");
+    const distance = () => scroller.evaluate((pane) => pane.scrollHeight - pane.clientHeight - pane.scrollTop);
+    expect(await distance()).toBeLessThanOrEqual(1);
+    rows.push(said(49, { author: AGENT, body: "Short answer." }));
+    await writeChat(page, rows);
+    await page.getByText("Short answer.", { exact: true }).waitFor();
+    expect(await distance()).toBeLessThanOrEqual(1);
+    const read = { read_through: id("tc", 49) };
+    await writeChat(page, rows, read);
+    rows.push(said(50, { author: AGENT, body: "The first paragraph.\n\n" + "The rest of the report.\n\n".repeat(80) }));
+    await writeChat(page, rows, { ...read, unread_count: 1 });
+    await page.getByText("The first paragraph.", { exact: true }).waitFor();
+    const divider = page.locator("[data-task-chat-unread]");
+    const offset = () => divider.evaluate((line) => {
+      const layer = document.querySelector(".floating-panels:not([hidden]) .floating-panels-layer");
+      const edge = layer?.getBoundingClientRect().bottom ?? document.querySelector("[data-task-chat-scroll]").getBoundingClientRect().top;
+      return Math.round(line.getBoundingClientRect().top - edge);
+    });
+    expect(await divider.count()).toBe(1);
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
+    expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("The first paragraph.");
+    const withRelations = { ...read, unread_count: 2, subtasks: { required: 1 } };
+    rows.push(said(51, { author: AGENT, body: "And a follow-up." }));
+    await writeChat(page, rows, withRelations);
+    await page.getByText("And a follow-up.", { exact: true }).waitFor();
+    await page.locator("[data-floating-panels-bar]").waitFor();
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
+    await scroller.evaluate((pane) => { pane.scrollTop = 0; });
+    const jump = page.locator("button[data-unread='2']");
+    await jump.waitFor();
+    expect(await scroller.evaluate((pane) => pane.scrollTop)).toBe(0);
+    expect((await jump.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await jump.press("Enter");
+    await expect.poll(async () => Math.abs(await offset() - 12)).toBeLessThanOrEqual(1);
+    expect(await jump.isVisible()).toBe(false);
+    await page.locator("[data-task-composer] textarea").fill("My reply from history.");
+    await page.locator("[data-task-chat-send]").click();
+    await page.getByText("My reply from history.", { exact: true }).waitFor();
+    await expect.poll(distance).toBeLessThanOrEqual(1);
+  }, viewport);
+}, 30_000);
+
+it.each(taskScreens)("keeps a partial task chat off the tail until its first unread comment is cached at $width", async (viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const rows = timeline(90);
+    const fields = { watched: true, read_through: id("tc", 48), unread_count: 33 };
+    await openChat(page, basePath, {
+      record: { task: task(fields), timeline: rows.slice(-30), has_more: true, next_cursor: "earlier" },
+    });
+    const first = await page.evaluate(boxes);
+    expect(first.scrollTop).toBe(0);
+    expect(first.unread).toBeNull();
+    await writeChat(page, rows, fields);
+    await page.locator("[data-task-chat-unread]").waitFor({ timeout: 4000 });
+    await expect.poll(async () => {
+      const seen = await page.evaluate(boxes);
+      return Math.abs(seen.unread.top - seen.scroll.top - 12);
+    }).toBeLessThanOrEqual(1);
+    expect(await page.locator("[data-task-chat-unread] + li").textContent()).toContain("Note 52.");
+  }, viewport);
+}, 30_000);

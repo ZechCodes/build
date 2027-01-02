@@ -48,7 +48,7 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
   if (forty) {
     task.title = "Prepare the rollout";
     if (!firstVisit) task.read_through = unread ? "tc-10" : "tc-40";
-    task.unread_count = firstVisit ? 40 : unread ? 30 : 0;
+    task.unread_count = unread ? (firstVisit ? 40 : 30) : 0;
   }
   if (review) task.review_summary = { status: "open", version: 1 };
   const author = { kind: "agent", agent_id: "task-opening-agent" };
@@ -84,12 +84,12 @@ async function seedTask({ unread, partial = false, review = false, firstVisit = 
     task.read_through = id;
     await tracker.writeTaskRecord(deviceId, projectId, taskId, { task, timeline });
   };
-  window.__publishTaskRows = async (index, prepend, own = false) => {
+  window.__publishTaskRows = async (index, prepend, own = false, body) => {
     if (prepend) {
       timeline.unshift(comment(forty ? 0 : 1));
       timeline.find((row) => row.id === "tc-08").body += "\n\n```js\n" + "const value = 1;\n".repeat(42) + "```";
     }
-    timeline.push({ ...comment(index), ...(own ? { author: { kind: "user" } } : {}) });
+    timeline.push({ ...comment(index), ...(body ? { body } : {}), ...(own ? { author: { kind: "user" } } : {}) });
     await tracker.writeTaskRecord(deviceId, projectId, taskId, { task, timeline });
   };
 }
@@ -274,7 +274,7 @@ it.each([
     expect(first.headerCollapsed, JSON.stringify(first)).toBe(true);
     expect(await page.evaluate(() => window.__layoutModules.contexts.liveContexts().length)).toBe(0);
     if (route === "inbox" && unread) {
-      await page.getByRole("button", { name: /^Jump to unread/ }).waitFor();
+      expect(await page.getByRole("button", { name: /^Jump to unread/ }).count()).toBe(0);
       await captureLayout(page, "task-unread-desktop.png");
     }
 
@@ -698,6 +698,7 @@ it("lands at comment 11 and only advances through comments shown above the float
       expect(dividerOffset).toBeGreaterThanOrEqual(-1);
       expect(dividerOffset).toBeLessThanOrEqual(8);
       expect(next).toBe("comment-tc-11");
+      expect(await page.locator(".task-unread-line span").textContent()).toBe("Unread");
       expect(await page.locator(".task-unread-line span").evaluate((label) =>
         parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(11);
       await page.waitForFunction(() => window.__taskReads.length > 0);
@@ -709,15 +710,8 @@ it("lands at comment 11 and only advances through comments shown above the float
       const below = await readingPosition(page, firstRead + 1);
       expect(visible.bottom).toBeLessThanOrEqual(visible.barTop + 2);
       expect(below.bottom).toBeGreaterThan(below.barTop);
-      const pill = await page.locator(".timeline-edge-pill").textContent();
-      expect(pill).toMatch(/^Jump to unread \(\d+\)$/);
-      const belowCount = await page.locator(".task-timeline > .task-comment").evaluateAll((comments, read) => {
-        const edge = document.querySelector("[data-task-comment-bar]").getBoundingClientRect().top;
-        return comments.filter((comment) => Number(comment.id.slice("comment-tc-".length)) > read &&
-          comment.getBoundingClientRect().top >= edge).length;
-      }, firstRead);
-      expect(Number(pill.match(/\d+/)[0])).toBe(belowCount);
-      expect(belowCount).toBeGreaterThan(0);
+      expect(await page.getByRole("button", { name: /^Jump to unread/ }).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Jump to bottom" }).count()).toBe(1);
       await captureLayout(page, "task-unread-phone.png");
       if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(1_200);
       await page.locator(".task-unread-line").evaluate((node) => { window.__originalDivider = node; });
@@ -811,10 +805,10 @@ it("changes one jump button in place when an agent comment arrives below the rea
       expect(await unread.evaluate((node) => node === window.__jump)).toBe(true);
       expect(await page.evaluate(() => window.__jumpVisibility.includes(true))).toBe(false);
       expect(await page.locator("#task-pane").evaluate((pane) => pane.scrollTop)).toBe(before);
-      expect(await page.locator(".task-unread-line").count()).toBe(0);
+      expect((await readingPosition(page, 42)).next).toBe("comment-tc-42");
       if (process.env.BUILD_TASK_OPENING_RECORDINGS) await page.waitForTimeout(800);
       await unread.click();
-      await expect.poll(async () => Math.abs((await readingPosition(page, 42)).offset)).toBeLessThanOrEqual(8);
+      await expect.poll(async () => Math.abs((await readingPosition(page, 42)).dividerOffset)).toBeLessThanOrEqual(8);
       expect(await page.getByRole("button", { name: /Jump to/ }).count()).toBe(0);
     });
     await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop -= 900; });
@@ -836,4 +830,39 @@ it.each([false, true])("gives a routed comment priority on a phone (review=%s)",
     expect((await readingPosition(page, 24)).offset).toBeGreaterThanOrEqual(0);
     expect((await readingPosition(page, 11)).offset).toBeLessThan(-200);
   }, phone);
+}, 30_000);
+
+it.each([phone, { width: 1280, height: 800 }])("stops at a tall live task comment, keeping later comments below it at $width", async (screen) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { forty: true });
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator(row(40)).waitFor();
+    await frames(page);
+    await page.evaluate(() => window.__publishTaskRows(41, false, false, "A long answer.\n\n".repeat(100)));
+    await page.locator(row(41)).waitFor();
+    await frames(page);
+    const first = await readingPosition(page, 41);
+    expect(first.next).toBe("comment-tc-41");
+    expect(first.dividerOffset).toBeGreaterThanOrEqual(0);
+    expect(first.dividerOffset).toBeLessThanOrEqual(16);
+    expect(first.bottom).toBeGreaterThan(first.barTop);
+    await page.evaluate(() => window.__publishTaskRows(42, true));
+    await page.locator(row(42)).waitFor();
+    await frames(page);
+    expect(Math.abs((await readingPosition(page, 41)).dividerOffset - first.dividerOffset)).toBeLessThanOrEqual(1);
+    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
+    const pill = page.getByRole("button", { name: "Jump to unread (2)" });
+    await pill.waitFor();
+    await pill.press("Enter");
+    await expect.poll(async () => Math.abs((await readingPosition(page, 41)).dividerOffset)).toBeLessThanOrEqual(8);
+    expect(await pill.isVisible()).toBe(false);
+    const input = page.locator("#task-pane [data-task-comment-bar] textarea");
+    await input.fill("My comment from history.");
+    await input.press("Control+Enter");
+    await page.locator(".task-timeline").getByText("My comment from history.", { exact: true }).waitFor();
+    await expect.poll(() => page.locator("#task-pane").evaluate((pane) =>
+      pane.scrollHeight - pane.clientHeight - pane.scrollTop)).toBeLessThanOrEqual(1);
+  }, screen);
 }, 30_000);

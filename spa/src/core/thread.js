@@ -14,7 +14,7 @@ import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
+import { followConversation, paintKeepingPlace, readerIsMoving, readingBottom, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
@@ -407,7 +407,7 @@ export function createThreadCache() {
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
-        userMarks: saved.userMarks };
+        userMarks: saved.userMarks, forwardFrom: saved.forwardFrom, catchingUpThrough: saved.catchingUpThrough };
       return true;
     },
   };
@@ -1713,7 +1713,7 @@ export function activityRunOpenKeysAt(scroller, runKey) {
 export function readThroughSequence(scroller) {
   const timeline = scroller && scroller.querySelector(".thread-items");
   if (!timeline) return 0;
-  const floor = scroller.getBoundingClientRect().bottom;
+  const floor = readingBottom(scroller);
   return [...timeline.children].reduce((read, row) => {
     const reaches = rowReachesSequence(row);
     if (!reaches || row.getBoundingClientRect().bottom > floor) return read;
@@ -2868,9 +2868,9 @@ function restoreActivityToggle(scroller, anchor) {
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
-export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false, activityChanged = true } = {}) {
+export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, unreadTop, fallbackToStart = false, activityChanged = true } = {}) {
   const opens = (element) => opening ?? !element.querySelector(".review-thread");
-  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
+  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, unreadTop, fallbackToStart });
   let motion;
   paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, () => paint(motion)), {
     opening: opens,

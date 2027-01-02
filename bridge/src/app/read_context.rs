@@ -953,49 +953,6 @@ impl ReadContext {
     }
 }
 
-#[cfg(test)]
-mod presence_tests {
-    use super::*;
-
-    fn fixture(root: &std::path::Path) -> AppState {
-        let app = AppState::new(root, root.join("worktrees"), "main", true, "/tmp/mcp.sock");
-        app.initialize_read_context();
-        app
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    #[should_panic(expected = "presence project IDs differ")]
-    fn presence_rejects_substituted_project_in_fresh_publication() {
-        let root = tempfile::tempdir().unwrap();
-        let app = fixture(root.path());
-        let project = app.projects.ids().next().unwrap();
-        app.update_read_context(|previous| {
-            let mut candidate = app.read_metadata_from(previous);
-            candidate.tasks.update_scope_project(project, None);
-            candidate
-                .tasks
-                .update_scope_project("wrong", Some("other".into()));
-            candidate
-        });
-    }
-
-    #[test]
-    fn presence_keeps_each_reader_on_its_own_project_revision() {
-        let root = tempfile::tempdir().unwrap();
-        let mut app = fixture(root.path());
-        let project = app.projects.at(0).id.clone();
-        let before = app.read_context.load_full().unwrap();
-        app.projects.remove(&project);
-        // A receipt update can carry the old paths until metadata catches up.
-        app.publish_read_operations();
-        app.publish_read_metadata_only();
-        let after = app.read_context.load_full().unwrap();
-        assert!(before.presence_projects().unwrap().eq([&project]));
-        assert_eq!(after.presence_projects().unwrap().count(), 0);
-    }
-}
-
 fn event_view(
     context: &ReadContextSlot,
     facts: Option<&crate::changes::FactsSource>,
@@ -1040,5 +997,48 @@ fn event_view(
             Snapshot::task(&response)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    fn fixture(root: &std::path::Path) -> AppState {
+        let app = AppState::new(root, root.join("worktrees"), "main", true, "/tmp/mcp.sock");
+        app.initialize_read_context();
+        app
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "presence project IDs differ")]
+    fn presence_rejects_substituted_project_in_fresh_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let app = fixture(root.path());
+        let project = app.projects.ids().next().unwrap();
+        app.update_read_context(|previous| {
+            let mut candidate = app.read_metadata_from(previous);
+            candidate.tasks.update_scope_project(project, None);
+            candidate
+                .tasks
+                .update_scope_project("wrong", Some("other".into()));
+            candidate
+        });
+    }
+
+    #[test]
+    fn presence_keeps_each_reader_on_its_own_project_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = fixture(root.path());
+        let project = app.projects.at(0).id.clone();
+        let before = app.read_context.load_full().unwrap();
+        app.projects.remove(&project);
+        // A receipt update can carry the old paths until metadata catches up.
+        app.publish_read_operations();
+        app.publish_read_metadata_only();
+        let after = app.read_context.load_full().unwrap();
+        assert!(before.presence_projects().unwrap().eq([&project]));
+        assert_eq!(after.presence_projects().unwrap().count(), 0);
     }
 }

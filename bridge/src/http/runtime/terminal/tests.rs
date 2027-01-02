@@ -1160,88 +1160,122 @@ async fn park_application_output(
     );
 }
 
-async fn overlapping_event_watches(sse: bool) {
-    use crate::app::{AppMutex, AppState};
+/// A server over a real project conversation, with the agent a client watches.
+struct WatchedAgent {
+    _root: tempfile::TempDir,
+    bus: Arc<crate::changes::ChangeBus>,
+    owner: String,
+    agent: String,
+    server: Server,
+}
 
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let repo = crate::git_fixture::init_repo_named(&root, "repo");
-    let context =
-        crate::harness::HarnessContext::resolved(root.join("mcp.sock"), root.clone()).unwrap();
-    let mut app = AppState::new_unrooted_configured(root.join("worktrees"), "main", true, context)
-        .with_task_store(root.join("store"))
-        .unwrap();
-    let project = app.add_project(repo, "main".into());
-    let conversation = app
-        .project_ensure_conversation(&json!({"project_id":project}))
-        .unwrap();
-    let owner = case_text(&conversation["entity_id"]);
-    let agents = app.agent_list(&json!({"entity_id":owner})).unwrap();
-    let agent = case_text(&agents["agents"][0]["id"]);
-    assert_ne!(owner, agent);
-    let bus = app.changes();
-    let server = Server::start(AppState::handler(Arc::new(AppMutex::new(app)))).await;
-    let opening = server.opening().await;
-    let session = case_text(&opening["session_id"]);
-    let (binding, mut stream) = TestEventStream::open(&server, session, sse).await;
+impl WatchedAgent {
+    async fn start() -> Self {
+        use crate::app::{AppMutex, AppState};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let repo = crate::git_fixture::init_repo_named(&root, "repo");
+        let context =
+            crate::harness::HarnessContext::resolved(root.join("mcp.sock"), root.clone()).unwrap();
+        let mut app =
+            AppState::new_unrooted_configured(root.join("worktrees"), "main", true, context)
+                .with_task_store(root.join("store"))
+                .unwrap();
+        let project = app.add_project(repo, "main".into());
+        let conversation = app
+            .project_ensure_conversation(&json!({"project_id":project}))
+            .unwrap();
+        let owner = case_text(&conversation["entity_id"]).to_owned();
+        let agents = app.agent_list(&json!({"entity_id":owner})).unwrap();
+        let agent = case_text(&agents["agents"][0]["id"]).to_owned();
+        assert_ne!(owner, agent);
+        let bus = app.changes();
+        let server = Server::start(AppState::handler(Arc::new(AppMutex::new(app)))).await;
+        Self {
+            _root: temp,
+            bus,
+            owner,
+            agent,
+            server,
+        }
+    }
+
+    async fn watch(&self, session: &str, binding: &str, id: &str) -> (u64, Value) {
+        self.server
+            .json_with_binding(
+                "PUT",
+                &format!("/v2/subscriptions/{id}"),
+                "writer",
+                session,
+                Some(binding),
+                json!({"topic":"agent","agent_id":self.agent}),
+            )
+            .await
+    }
+
+    fn note_state(&self) {
+        self.bus.note_kind(&self.owner, crate::changes::Kind::State);
+    }
+}
+
+async fn register_event_client(server: &Server, session: &str, binding: &str) {
     let (status, registered) = server
         .json_with_binding(
             "PUT",
             "/v2/session/client",
             "writer",
             session,
-            Some(&binding),
+            Some(binding),
             json!({}),
         )
         .await;
     assert_eq!(status, 200);
     assert_eq!(registered["binding"], binding);
+}
+
+/// Drive `answer` until `reached` fires. Answering first is the failure.
+async fn reached_before_answer(
+    reached: &tokio::sync::Notify,
+    answer: impl std::future::Future<Output = (u64, Value)> + Unpin,
+) {
+    tokio::select! {
+        result = timeout(TIMEOUT, reached.notified()) => result.unwrap(),
+        answer = answer => panic!("watch answered without holding the PUT: {answer:?}"),
+    }
+}
+
+async fn overlapping_event_watches(sse: bool) {
+    let watched = WatchedAgent::start().await;
+    let server = &watched.server;
+    let opening = server.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (binding, mut stream) = TestEventStream::open(server, session, sse).await;
+    register_event_client(server, session, &binding).await;
 
     let gate = Arc::new(crate::http::runtime::event_socket::WatchReplyGate::default());
     *server.state.event_watch_reply.lock().unwrap() = Some(gate.clone());
-    let first = server.json_with_binding(
-        "PUT",
-        "/v2/subscriptions/agent",
-        "writer",
-        session,
-        Some(&binding),
-        json!({"topic":"agent","agent_id":agent}),
-    );
+    let first = watched.watch(session, &binding, "agent");
     tokio::pin!(first);
-    let installed = timeout(TIMEOUT, gate.installed.notified());
-    tokio::select! {
-        result = installed => result.unwrap(),
-        answer = &mut first => panic!("watch answered without holding the PUT: {answer:?}"),
-    };
+    reached_before_answer(&gate.installed, first.as_mut()).await;
     timeout(TIMEOUT, gate.entering.notified()).await.unwrap();
-    bus.note_kind(owner, crate::changes::Kind::State);
-    bus.flush();
+    watched.note_state();
+    watched.bus.flush();
     assert_eq!(stream.change().await["subscription"], "agent");
 
-    let second = server.json_with_binding(
-        "PUT",
-        "/v2/subscriptions/successor",
-        "writer",
-        session,
-        Some(&binding),
-        json!({"topic":"agent","agent_id":agent}),
-    );
+    let second = watched.watch(session, &binding, "successor");
     tokio::pin!(second);
-    tokio::select! {
-        result = timeout(TIMEOUT, gate.entering.notified()) => result.unwrap(),
-        answer = &mut second => panic!("second watch answered before the first was released: {answer:?}"),
-    };
+    reached_before_answer(&gate.entering, second.as_mut()).await;
     server.state.event_watch_reply.lock().unwrap().take();
     gate.release.notify_one();
     let (first, second) = timeout(TIMEOUT, async { tokio::join!(first, second) })
         .await
         .unwrap();
-    assert_eq!(first.0, 201);
-    assert_eq!(second.0, 201);
+    assert_eq!((first.0, second.0), (201, 201));
 
-    bus.note_kind(owner, crate::changes::Kind::State);
-    tokio::time::sleep(bus.window()).await;
-    bus.flush();
+    watched.note_state();
+    tokio::time::sleep(watched.bus.window()).await;
+    watched.bus.flush();
     let first = stream.change().await;
     let second = stream.change().await;
     assert_eq!(

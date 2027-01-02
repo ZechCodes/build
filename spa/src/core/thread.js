@@ -2766,7 +2766,9 @@ function carryAcknowledgedRows(timeline, rows) {
 function paintTimelineRows(timeline, rows, motion) {
   carryAcknowledgedRows(timeline, rows);
   const arrivals = watchArrivals(timeline);
-  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html, onEnter: arrivals.onEnter });
+  const painted = patchList(timeline, rows, {
+    keyOf: (row) => row.key, render: (row) => row.html, signatureOf: (row) => row.html, onEnter: arrivals.onEnter,
+  });
   arrivals.settle();
   painted.forEach((element, index) => {
     const row = rows[index];

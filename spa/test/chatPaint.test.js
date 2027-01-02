@@ -6,7 +6,7 @@
 // that resolved the same conversation builds nothing at all, and a keyed list,
 // so the rows that did move are the only ones the document is asked to change.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   chatPaintFingerprint,
   createThreadState,
@@ -131,6 +131,21 @@ describe("painting the timeline as keyed rows", () => {
     expect(rows()).toHaveLength(3);
     expect(rows()[0]).toBe(first);
     expect(rows()[1]).toBe(second);
+  });
+
+  it("only parses row markup that changed", () => {
+    document.body.innerHTML = `<div id="host"></div>`;
+    paint([message(1, "Original first message"), message(2, "Earlier second message")]);
+    const [first, second] = rows();
+    const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
+    try {
+      paint([message(1, "Original first message"), message(2, "Updated second message")]);
+      expect(parse.mock.calls.flat()).not.toContainEqual(expect.stringContaining("Original first message"));
+      expect(rows()).toEqual([first, second]);
+      expect(second.textContent).toContain("Updated second message");
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("keys each row by the sequence it stands at", () => {

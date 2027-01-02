@@ -11,13 +11,13 @@ const folder = fileURLToPath(new URL("../src/styles/", import.meta.url));
 const sheets = readdirSync(folder).filter((name) => name.endsWith(".css"));
 
 /** Split at each separator that is outside brackets. */
-function splitOutside(text, separator) {
+function splitOutside(text, separator, keepSeparator = false) {
   const parts = [""];
   let depth = 0;
   for (const char of text) {
     if ("([".includes(char)) depth += 1;
     if (")]".includes(char)) depth -= 1;
-    if (depth === 0 && separator.test(char)) parts.push("");
+    if (depth === 0 && separator.test(char)) parts.push(keepSeparator ? char : "");
     else parts[parts.length - 1] += char;
   }
   return parts.map((part) => part.trim()).filter(Boolean);
@@ -30,8 +30,14 @@ const selectorsOf = (css) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/
 
 /** Whether a compound carries a class, id or attribute of its own: what
  *  `:not()` leaves out does not name it. */
-const isNamed = (compound) => splitOutside(compound.replace(/(?=:not\()/g, "\n"), /\n/)
-  .some((part) => !part.startsWith(":not(") && /[.#[]/.test(part));
+function isNamed(compound) {
+  return splitOutside(compound, /:/, true).some((part) => {
+    if (!part.startsWith(":")) return /[.#[]/.test(part);
+    const alternatives = /^:(?:is|where)\(([\s\S]*)\)$/.exec(part)?.[1];
+    return alternatives !== undefined && splitOutside(alternatives, /,/)
+      .every((selector) => isNamed(splitOutside(selector, /[\s>+~]/).at(-1)));
+  });
+}
 
 function stylesUnnamedBelowHas(selector) {
   const compounds = splitOutside(selector, /[\s>+~]/);
@@ -45,6 +51,8 @@ it.each([
   [".card:has(.menu:not([hidden])) > button", true],
   [".card:has(input) .mark", false],
   [".card:has(input) > :is(.btn, .chip)", false],
+  [".card:has(input) :is(.btn, .entry a)", true],
+  [".card:has(input) :where(.btn, .entry a[data-open])", false],
   [".card:has(input) .mark:not(.open)", false],
   [".card:has(input)", false],
   [".card svg", false],

@@ -185,7 +185,9 @@ export function createTaskUnreadDisplayOwner({ scope, consumer, active = () => t
     tasks.clear();
     for (const task of next || []) if (scopedTask(scope, task)) tasks.set(task.id, task);
     for (const entries of [states, notes, pending]) pruneTo(entries, tasks);
-    const ids = [...tasks.keys()];
+    // An unwatched row cannot show an unread count. Keep following any
+    // admitted count through an unwatch so its lineage can retire naturally.
+    const ids = [...tasks.values()].filter((task) => task.watched === true || states.has(task.id)).map((task) => task.id);
     try {
       const records = await readCachedMany([...lifetimeAddresses(scope), ...ids.map((id) => taskWatchIntentAddress(scope, id))]);
       acceptNotes(read, ids, records);

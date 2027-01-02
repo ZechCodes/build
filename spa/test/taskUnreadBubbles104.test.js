@@ -2,7 +2,7 @@
 // #104: every watched task with unread wears a bubble wherever tasks are
 // listed — search results and the dashboard — and an unwatched one never
 // does.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
 import { paintTaskDashboard } from "../src/core/trackerDashboardRender.js";
 import { columns, task } from "./trackerWireFixture.js";
@@ -16,8 +16,7 @@ const parse = (html) => {
 const watched = task({ id: "i-12", number: 12, watched: true, unread_count: 3 });
 const unwatched = task({ id: "i-13", number: 13, unread_count: 3 });
 
-function dashboard(one, over = {}) {
-  const body = document.createElement("div");
+function dashboard(one, over = {}, body = document.createElement("div")) {
   paintTaskDashboard(body, { needsYou: [{ task: one, reasonLabels: ["Assigned to you"] }] }, context({
     dashboardTab: "needsYou", onDashboardTab: () => {}, ...over,
   }));
@@ -53,5 +52,24 @@ describe("the dashboard", () => {
 
   it("says what the pane counted", () => {
     expect(dashboard(watched, { unreadOf: () => 5 }).querySelector(".task-unread").textContent).toBe("5");
+  });
+
+  it("keeps a focused row without parsing its markup again until the unread count changes", () => {
+    const body = dashboard(watched);
+    document.body.append(body);
+    const link = body.querySelector(".task-dashboard-link");
+    link.focus();
+    const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
+    try {
+      dashboard({ ...watched }, {}, body);
+      expect(parse.mock.calls.flat()).not.toContainEqual(expect.stringContaining('data-task="i-12"'));
+      dashboard(watched, { unreadOf: () => 5 }, body);
+      expect(body.querySelector(".task-dashboard-link")).toBe(link);
+      expect(document.activeElement).toBe(link);
+      expect(link.querySelector(".task-unread").textContent).toBe("5");
+    } finally {
+      parse.mockRestore();
+      body.remove();
+    }
   });
 });

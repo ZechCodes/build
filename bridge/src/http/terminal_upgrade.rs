@@ -35,7 +35,7 @@ pub(crate) const VOICE_PATH: &str = "/v1/voice";
 pub(crate) const EVENTS_PATH: &str = "/v2/events";
 pub(crate) const EVENTS_PROTOCOL: &str = "build.events.v2";
 const MAX_EVENT_CLIENT_BYTES: usize = 1024;
-const MAX_EVENT_MESSAGE_BYTES: usize = super::sse::MAX_QUEUED_BYTES;
+const MAX_EVENT_MESSAGE_BYTES: usize = crate::http::sse::MAX_QUEUED_BYTES;
 const MAX_VOICE_CLIENT_BYTES: usize = 16 * 1024;
 /// Buffered wire bytes, including frame headers. Keep half the allocation
 /// budget free for geometric growth of Tungstenite's retained write buffer.

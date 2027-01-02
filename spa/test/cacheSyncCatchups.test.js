@@ -264,3 +264,27 @@ it("never appends a carried live tip beyond a partial forward page", async () =>
   expect((await cache.readCached(target)).value).toMatchObject({ items: page(7).items, deliveredSequence: 7 });
   expect(calls("thread.page").map(([, params]) => params.after_sequence)).toEqual([2, 4, 6]);
 });
+
+it("rechecks the cursor inside a carried tip's transaction when an unread page replaced a cold tail", async () => {
+  const target = address("run-0", "thread", "c0");
+  await cache.writeCached(target, { thread_id: "thread:c0", items: page(6).items.slice(4), deliveredSequence: 6 });
+  const merge = cache.mergeCachedAtomically;
+  let replaced = false;
+  vi.spyOn(cache, "mergeCachedAtomically").mockImplementation(async (address, ...args) => {
+    if (!replaced && address.kind === "thread" && address.sub === "c0") {
+      replaced = true;
+      await cache.writeCached(target, { thread_id: "thread:c0", items: page(2).items, deliveredSequence: 2, catchingUpThrough: 6 });
+    }
+    return merge(address, ...args);
+  });
+  const previous = context.rpc.getMockImplementation();
+  context.rpc.mockClear();
+  context.rpc.mockImplementation((method, params) => method === "thread.page"
+    ? { ...page(7), items: page(7).items.slice(params.after_sequence) } : previous(method, params));
+  const event = tip(6, 7);
+  event.thread[0].items = page(7).items.slice(6);
+  await push([event]);
+  expect(replaced).toBe(true);
+  expect((await cache.readCached(target)).value.items).toEqual(page(7).items);
+  expect(calls("thread.page").map(([, params]) => params.after_sequence)).toEqual([2]);
+});

@@ -132,7 +132,7 @@ async function walkThreadPages(request, target, held) {
     const step = await nextThreadPage(request, held);
     if (!step) return false;
     const { page, progress } = step;
-    if (needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page);
+    if (!progress.more && needsDismissalRefresh(held, page)) return refreshTruncatedDismissals(request, target, page);
     const committed = await mergeCachedAtomically(target, (current) =>
       mergedThreadPage(request, current, page, progress), { reportCommit: true });
     if (!committed) return false;
@@ -176,13 +176,17 @@ async function refreshTruncatedDismissals(request, target, page) {
     if (!requestIsActive(request) || !current || differentThreadGeneration(current, page)) return null;
     if (Number(current.deliveredSequence || 0) > Number(page.thread_last_sequence || 0)) return null;
     dropped = true;
-    // Which of the user's messages were dismissed is what was not said, so
-    // their list is read again too (core/userMessageMarks.js).
-    const { repairThrough: _repair, userMarks: _marks, ...held } = current;
-    const items = held.items.filter((item) => isProvisionalItem(item) || latestItemSequence(item) > page.thread_last_sequence);
-    return { ...held, items, activityDigests: [], deliveredSequence: 0 };
+    return discardStaleWindow(current, page);
   }, { reportCommit: true });
   return committed && dropped && syncThreadWindow(request);
+}
+
+// A truncated delta cannot prove which cached posts (or user marks) were
+// dismissed. A partial answer can seed the replacement in the same commit.
+function discardStaleWindow(current, page) {
+  const { repairThrough: _repair, userMarks: _marks, ...held } = current;
+  const items = held.items.filter((item) => isProvisionalItem(item) || latestItemSequence(item) > page.thread_last_sequence);
+  return { ...held, items, activityDigests: [], deliveredSequence: 0 };
 }
 
 /** The window the forward merge leaves, with the repair it owes written into
@@ -527,18 +531,18 @@ function mergeLatestPage(current, page) {
 // A latest-only cold read may have won the race. If its tail is still
 // separated from the first unread page, rebuild from the latter instead of
 // permanently joining the two across a gap. Keep in-flight sends and fences.
-function forwardBase(current, through) {
+function forwardBase(current, page, { after, through, more }) {
+  if (more && needsDismissalRefresh(current, page) && delivered(current) === after) return discardStaleWindow(current, page);
   if (!through || through + 1 >= firstWireSequence(current)) return current;
   return { ...current, items: current.items.filter(isProvisionalItem), deliveredSequence: 0, activityDigests: [] };
 }
 
-function mergeForwardPage(current, page, { after, through, more }) {
-  const base = forwardBase(current, through);
-  if (holdsAWindow(base) && after > delivered(base)) return null;
+function mergeForwardPage(current, page, progress) {
+  const base = forwardBase(current, page, progress);
+  if (holdsAWindow(base) && progress.after > delivered(base)) return null;
   const merged = threadWindow(base, page);
-  const joined = retainNewerPageMetadata(base, merged, through);
-  if (!joined) return null;
-  return forwardCoverage(base, joined, page, { after, through, more });
+  const joined = retainNewerPageMetadata(base, merged, progress.through);
+  return joined && forwardCoverage(base, joined, page, progress);
 }
 
 function forwardCoverage(base, joined, page, { after, through, more }) {

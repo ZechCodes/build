@@ -2625,9 +2625,17 @@ async function writeThreadTipBody(context, entityId, tip, sub) {
   }
   // Retire old items (and their repair debt) before appending carried items,
   // inside one transaction so the floor and page publish together.
+  // A cold latest-only window can have been replaced with the first
+  // unread page since admission. Recheck adjacency at commit as well.
   const page = carriedThreadPage(tip, held, items);
-  await mergeCachedAtomically(address, (current) =>
-    context.active() ? threadWindow(trimmedThreadTip(current, tip), page) : null);
+  let gap = false;
+  await mergeCachedAtomically(address, (current) => {
+    if (!context.active() || tipGenerationMismatch(tip, current)) return null;
+    gap = !canAppendThreadTip(tip, current);
+    const trimmed = trimmedThreadTip(current, tip);
+    return gap ? trimmed : threadWindow(trimmed, page);
+  });
+  if (gap) await deferThreadCatchup(context, entityId, tip, sub, held);
 }
 
 // A trim can advance independently of the item counter.

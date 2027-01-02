@@ -656,3 +656,15 @@ describe("oldest unread first", () => {
     expect((await saved()).deliveredSequence).toBe(1);
   });
 });
+
+it("keeps walking after a large truncated dismissal delta instead of jumping to the latest page", async () => {
+  const existing = message(1, "cached");
+  await cache.writeCached(address, windowAt(existing));
+  const call = vi.fn()
+    .mockResolvedValueOnce({ items: [message(2)], has_more: true, thread_last_sequence: 5000, dismissals_truncated: true })
+    .mockResolvedValueOnce({ items: [message(3)], has_more: true, thread_last_sequence: 5000, dismissals_truncated: true });
+  await syncThreadWindow({ ...address, conversationId: address.sub, call });
+  expect(call.mock.calls.map(([, params]) => params.after_sequence)).toEqual([1, 2, 3]);
+  expect((await cache.readCached(address)).value).toMatchObject({ deliveredSequence: 3, catchingUpThrough: 5000,
+    items: [message(2), message(3)], olderItemsRemain: true });
+});

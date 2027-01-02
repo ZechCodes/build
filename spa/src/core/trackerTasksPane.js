@@ -472,7 +472,7 @@ export function mountTasksPane(host, options) {
   };
 
   const view = host.closest("#view");
-  const revealFeedPaint = view && new MutationObserver(() => {
+  const revealFeedPaint = new MutationObserver(() => {
     if (!view.hasAttribute("inert")) paintFeed();
   });
 
@@ -481,7 +481,7 @@ export function mountTasksPane(host, options) {
       revealFeedPaint.observe(view, { attributes: true, attributeFilter: ["inert"] });
       return;
     }
-    revealFeedPaint?.disconnect();
+    revealFeedPaint.disconnect();
     paint();
   }
 
@@ -1024,7 +1024,7 @@ export function mountTasksPane(host, options) {
     },
     dispose() {
       state.disposed = true;
-      revealFeedPaint?.disconnect();
+      revealFeedPaint.disconnect();
       releaseSyncQuery?.();
       uiRecord.dispose();
       watcher.dispose();

@@ -67,6 +67,11 @@ function admittedRecords(records, get, place, incarnation) {
   return [...newest.values()];
 }
 
+function sameRevisionValue(previous, current) {
+  return Boolean(previous) && previous.revision === current.revision && previous.incarnation === current.incarnation
+    && previous.deleted === current.deleted && previous.stale === current.stale;
+}
+
 function applyRows(addresses, held, records, options) {
   const get = (address) => held.get(keyOf(address));
   const selected = admittedRecords(records, get, options.place, options.response.incarnation);
@@ -82,10 +87,7 @@ function applyRows(addresses, held, records, options) {
     const revisionKey = keyOf(revisionAddress(options.place, record.key));
     const previous = held.get(revisionKey)?.value;
     const revision = revisionValue(record, options.response.incarnation);
-    if (!previous || previous.revision !== revision.revision || previous.incarnation !== revision.incarnation
-      || previous.deleted !== revision.deleted || previous.stale !== revision.stale) {
-      next.set(revisionKey, revision);
-    }
+    if (!sameRevisionValue(previous, revision)) next.set(revisionKey, revision);
     for (const address of [summaryAddress(options.place, record.key), taskAddress(options.place.deviceId, options.place.projectId, record.key)]) {
       next.set(keyOf(address), taskRecordValue(get(address), record, { ...options, address }));
     }

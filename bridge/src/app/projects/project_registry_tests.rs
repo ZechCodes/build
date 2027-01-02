@@ -224,6 +224,7 @@ fn project_fixture(id: ProjectId, path: &Path, base: &str) -> Project {
         home_path: path.to_path_buf(),
         added_sources: Vec::new(),
         archived_at: None,
+        space_id: "default".into(),
         task_stall_thresholds: Default::default(),
         name: path
             .file_name()

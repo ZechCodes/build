@@ -8,7 +8,7 @@ protocol versions; see
 
 ## [0.2.18] - 2027-01-02
 
-Wire 3.95.0.
+Wire 3.96.0.
 
 ### Before you update
 
@@ -78,6 +78,8 @@ Wire 3.95.0.
 
 ### Added
 
+- Inbox spaces keep each project in one space. Space names and icons sync
+  encrypted across devices. Keep a paired bridge with the key to recover them.
 - Choose **Suspend** in **Workspace settings** to see how much space
   you could free before confirming. You can suspend and resume a workspace
   manually even with automatic suspension off (#2196).

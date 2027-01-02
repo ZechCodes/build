@@ -267,3 +267,39 @@ fn cold_project_registration_keeps_owned_observation_before_publication() {
     assert_eq!(rows["projects"][0]["project_id"], id);
     assert_eq!(rows["projects"][0]["remote"], remote);
 }
+
+#[test]
+fn spaces_assignment_is_durable_and_conditional() {
+    let (directory, repository) = init_repo();
+    let mut state = configured_project(directory.path(), &repository);
+    let id = state.project_at(0).id.clone();
+    let private = "591a5536-bcab-4444-81d2-6ebeb96b462e";
+    let assign = json!({"project_id":id,"space_id":private});
+    let saved = state.handle(req("project.set_space", assign));
+    assert_eq!(saved["result"]["space_id"], private, "{saved}");
+    let stale = json!({"project_id":id,"space_id":"default","if_space_id":"default"});
+    state.handle(req("project.set_space", stale));
+    assert_eq!(state.project_list()["projects"][0]["space_id"], private);
+    state.config_persist_failure = Some(ConfigPersistStep::Rename);
+    let failed = state.handle(req(
+        "project.set_space",
+        json!({"project_id":id,"space_id":"default"}),
+    ));
+    assert_eq!(failed["ok"], false);
+    assert_eq!(state.project_list()["projects"][0]["space_id"], private);
+    drop(state);
+    let state = configured_project(directory.path(), &repository);
+    assert_eq!(state.project_list()["projects"][0]["space_id"], private);
+}
+
+#[test]
+fn spaces_direct_creation_publishes_the_assignment_with_the_first_project_row() {
+    let (directory, repository) = init_repo();
+    let mut state = crate::app::tests::project_agent::rooted(directory.path());
+    let private = uuid::Uuid::new_v4().to_string();
+    let mut params = open_folder(json!({"path":repository}));
+    params["space_id"] = json!(private);
+    let opened = state.handle(req("project.create", params));
+    assert_eq!(opened["result"]["space_id"], private, "{opened}");
+    assert_eq!(state.project_list()["projects"][0]["space_id"], private);
+}

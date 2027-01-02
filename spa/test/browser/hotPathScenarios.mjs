@@ -186,8 +186,15 @@ async function extendFlow(shape) {
     const batch = backgroundBatch();
     batch.push({ entity_id: entity, thread: [tip] });
     const start = performance.now();
-    window.__hotPath.watchCommit((record, key) => key === targetCacheKey && record.value?.deliveredSequence === received
-      ? () => window.__hotPath.record("stream.receiptToCache", start) : null);
+    let committed = false;
+    window.__hotPath.watchCommit((record, key) => {
+      if (key !== targetCacheKey || record.value?.deliveredSequence !== received) return null;
+      return () => {
+        if (committed) return;
+        committed = true;
+        window.__hotPath.record("stream.receiptToCache", start);
+      };
+    });
     window.__hotPath.record("stream.receipt", start, start);
     await watcher.onChanges(batch);
   };
@@ -216,7 +223,8 @@ async function prepareFace(page, name) {
 async function measureClick(probe, expected, locator) {
   await locator.waitFor({ state: "visible" });
   const touch = await locator.page().evaluate(() => navigator.maxTouchPoints > 0);
-  return probe.measure(expected, () => touch ? locator.tap() : locator.click(), { input: "click" });
+  return probe.measure(expected, () => touch ? locator.tap() : locator.click(),
+    { input: touch ? "pointerdown" : "click" });
 }
 
 function checkProbe(page) {

@@ -36,6 +36,8 @@ const report = {
   node: process.version, quantile: "nearest rank", cpuAffinityCount: availableParallelism(), repeats, devices, shapes,
   caveats: [
     "A frame is the next animation callback after the observed visible endpoint. It estimates a paint opportunity.",
+    "Touch actions start at trusted pointerdown. Pointer actions start at click and terminal typing starts at keydown.",
+    "Stream receipt-to-cache samples use the first committed write for the exact target sequence.",
     "Chromium layout, style and script counters bracket each measurement in the driver and include measurement overhead.",
     "IndexedDB request/transaction and mock intervals can overlap. Counts are completions within each action window.",
     "Interaction counts are controlled fixture frequencies. The phone is desktop Chromium with touch, a narrow viewport and 4x CPU slowdown.",

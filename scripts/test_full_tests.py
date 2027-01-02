@@ -79,6 +79,14 @@ class Workflow(unittest.TestCase):
                 runner.plan(self.workflow, mac=False)
 
 
+class Supervision(unittest.TestCase):
+    def test_command_exits_between_timeout_and_reaping(self):
+        with subprocess.Popen(["sh", "-c", "exit 37"]) as command:
+            os.waitid(os.P_PID, command.pid, os.WEXITED | os.WNOWAIT)
+            worker.reap_exited_orphans(command.pid)
+            self.assertEqual(command.wait(), 37)
+
+
 class EndToEnd(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
@@ -297,6 +305,28 @@ echo "$PWD $CARGO_TARGET_DIR $CARGO_INCREMENTAL $CARGO_PROFILE_DEV_DEBUG $CARGO_
         self.assertFalse((self.root / "ran").exists())
         self.assertIn("fixture", result.stderr)
         self.assertIn("GiB free", result.stderr)
+
+    def test_step_sees_orphan_finish_and_disappear(self):
+        # The command substitution exits, leaving its background child to
+        # the worker. The marker proves the worker let it finish normally.
+        self.change_job("spa", """
+pid=$( (sleep 0.15 && touch finished) >/dev/null & echo $! )
+for _ in {1..100}; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+        test -f finished
+        exit 0
+    fi
+    sleep 0.02
+done
+echo "orphan still visible during the step" >&2
+exit 1
+""")
+        self.invoke("--no-publish", ok=True)
+
+    def test_failing_step_keeps_its_exit_code(self):
+        self.change_job("shell", "sleep 0.15; exit 37")
+        self.invoke()
+        self.assertIn("exited 37", next((self.root / "state").rglob("shell.log")).read_text())
 
     def detached_child(self):
         self.change_job("spa", f"""python3 - <<'END'

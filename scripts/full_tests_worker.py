@@ -46,6 +46,18 @@ def supervise():
             raise RuntimeError("cannot supervise orphaned worker processes")
 
 
+def reap_exited_orphans(command_pid):
+    if sys.platform != "linux":
+        return
+    # Peek first. Popen owns the command's exit status, even if it exits
+    # between a communicate timeout and this check.
+    options = os.WEXITED | os.WNOHANG | os.WNOWAIT
+    while child := os.waitid(os.P_ALL, 0, options):
+        if child.si_pid == command_pid:
+            return
+        os.waitpid(child.si_pid, os.WNOHANG)
+
+
 def reap_descendants():
     # Single-threaded worker. Kill only our own unreaped children. Each time
     # one exits its remaining children become ours, regardless of session.
@@ -86,13 +98,14 @@ def command(args, limit, *, capture=False, cleanup=False, **kwargs):
         try:
             while True:
                 try:
-                    value, _ = process.communicate(timeout=0.25)
+                    value, _ = process.communicate(timeout=0.04)
                     break
                 except subprocess.TimeoutExpired:
                     if not cleanup:
                         check_stop(limit)
                     elif time.monotonic() >= limit:
                         raise
+                    reap_exited_orphans(process.pid)
         finally:
             if process.poll() is None:
                 if sys.platform == "linux":

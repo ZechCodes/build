@@ -6,6 +6,21 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+### Direct HTTPS addresses (#956, wire 3.97.0)
+
+- In **Devices & keys → Connection**, choose an address supplied by the
+  bridge. The bridge includes the port it listens on and can correct a
+  saved port in place. Manual entry remains available for wildcard
+  certificates and forwarded ports.
+- On Linux and Mac, you can let the bridge obtain and renew a Tailscale
+  certificate. Build asks first because requesting the certificate makes
+  the computer’s full DNS name public.
+- Build checks the address from the bridge and your browser. If a saved
+  address stops answering, the ring and Connection picker show which one
+  failed. Choose **Try again** or **Use Automatic** on this browser.
+
 ## [0.2.18] - 2027-01-02
 
 Wire 3.96.0.

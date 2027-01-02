@@ -32,11 +32,18 @@ function load(account) {
   return { ...initialSpaces(), revision: 0, locked: Boolean(text) };
 }
 
+function windowSelection(key) {
+  // A popup gets a copy of its opener's sessionStorage. Only reuse that
+  // window's own choice on reload or history traversal.
+  const copied = globalThis.opener && performance.getEntriesByType("navigation")[0]?.type === "navigate";
+  return (!copied && get("sessionStorage", key)) || get("localStorage", key) || "default";
+}
+
 export function spaceState() {
   const account = authenticatedAccountId();
   if (held && held.account === account) return held;
   const key = openKey(account);
-  const openId = account && (get("sessionStorage", key) || get("localStorage", key)) || "default";
+  const openId = account ? windowSelection(key) : "default";
   if (account) put("sessionStorage", key, openId);
   held = { account, openId, ...(account ? load(account) : { ...initialSpaces(), revision: 0, locked: true }) };
   return held;
@@ -117,9 +124,18 @@ function adopt(record) {
   else announce();
 }
 
-export function publishSpaces(account, doc, revision, locked = false) {
+// Other windows may have access to a different set of bridges.
+export function lockSpaces() {
+  const state = spaceState();
+  if (state.locked) return;
+  state.locked = true;
+  mirror();
+  announce();
+}
+
+export function publishSpaces(account, doc, revision) {
   if (spaceState().account !== account || revision < Math.max(load(account).revision, held.revision)) return;
-  const record = { ...checkedDocument(doc), revision, locked };
+  const record = { ...checkedDocument(doc), revision, locked: false };
   const saved = put("localStorage", cacheKey(account), JSON.stringify(record));
   adopt(record);
   mirror();

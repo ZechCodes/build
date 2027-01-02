@@ -498,9 +498,9 @@ const stagedConsumerExclusions = {};
 // #965: Only module loading can retry. Callers still dispatch the same
 // RPC methods and payloads once the module arrives.
 const sourceFingerprintParts = {
-  "core/spacesSync.js": ["ef06de18", "fa85ff0c", "18bb2f4a", "3c16b844", "a9b7a357", "b0998cc0", "fe829a4c", "c6f6e05a"],
+  "core/spacesSync.js": ["8dd64794", "fcbe06f4", "de9b9191", "bdc9059d", "db3fd0b5", "a19d4257", "b586e045", "5fc2bbc4"],
   "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
-  "core/spaces.js": ["ba0a8a49", "dcbfe334", "f0d7072a", "c069e0a4", "c67d49ab", "58ae44c4", "875c07e0", "d7c71458"],
+  "core/spaces.js": ["38ba4791", "219cc1e2", "387d1512", "e03a67c6", "a8cec2c0", "acb8c48d", "cb143d36", "3d3b2507"],
   "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],
   "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],

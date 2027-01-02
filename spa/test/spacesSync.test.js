@@ -159,3 +159,27 @@ it.each([true, false])("unlocks from the winning bridge in either order (winner 
   expect(readSpaces().spaces[1].name).toBe("Second");
   expect(losingCall.mock.calls.every(([m]) => m === "space.key_get")).toBe(true);
 });
+
+it("keeps a lock local to the window that lacks a key", async () => {
+  bridge("a", project);
+  await saveSpace({ name: "Private", icon: { kind: "default" } }, 0);
+  const existing = localStorage.getItem("build.spaces.v1:" + harness.account);
+  harness.adapters.clear();
+  bridge("b", project);
+  await syncSpaces();
+  expect(readSpaces().locked).toBe(true);
+  expect(localStorage.getItem("build.spaces.v1:" + harness.account)).toBe(existing);
+});
+
+it("a concurrent move on one project does not prevent the remaining cleanup", async () => {
+  const call = bridge("a", project);
+  const row = await saveSpace({ name: "Private", icon: { kind: "default" } }, 0);
+  const previous = call.getMockImplementation();
+  call.mockImplementation((method, params) => {
+    if (method === "project.list") return { projects: ["moved", "waiting"].map(project_id => ({ project_id, space_id: row.id })) };
+    if (method === "project.set_space" && params.project_id === "moved") throw new Error("Changed elsewhere");
+    return previous(method, params);
+  });
+  await deleteSpace(row.id, 1);
+  expect(call).toHaveBeenCalledWith("project.set_space", { project_id: "waiting", if_space_id: row.id, space_id: "default" });
+});

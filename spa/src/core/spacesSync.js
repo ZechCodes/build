@@ -4,7 +4,7 @@ import { App } from "../appState.js";
 import { bridgeAdapter, onBridgeGreeted } from "./changeEvents.js";
 import { liveContexts } from "./deviceContexts.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
-import { bindSpaces, completedRepairs, observeAssignments, publishSpaces, rememberSpaceSupport, spaceState } from "./spaces.js";
+import { bindSpaces, completedRepairs, lockSpaces, observeAssignments, publishSpaces, rememberSpaceSupport, spaceState } from "./spaces.js";
 import { cannotUnlock, checkedDocument, encryptSpaces, initialSpaces, resolveKey } from "./spacesCrypto.js";
 import { onSyncReturn, whenVisible } from "./visibility.js";
 
@@ -88,24 +88,30 @@ async function repair({ call, device }, deletedIds) {
   if (!deletedIds.length) return;
   const { projects } = await call("project.list", {});
   const stale = projects.filter(row => deletedIds.includes(row.space_id));
+  let complete = true;
   for (const row of stale) {
-    await call("project.set_space", { project_id: row.project_id, space_id: "default", if_space_id: row.space_id });
+    try {
+      await call("project.set_space", { project_id: row.project_id, space_id: "default", if_space_id: row.space_id });
+    } catch {
+      // A concurrent move or failed write must not block unrelated projects.
+      complete = false;
+    }
   }
   if (stale.length) await refreshFeed(device);
+  return complete;
 }
 
 async function reconcile(session, bridges, doc, revision) {
   if (!doc.deletedIds.length) return;
   const results = await Promise.allSettled(bridges.map(bridge => repair(bridge, doc.deletedIds)));
   session.check();
-  const done = new Set(bridges.filter((_, i) => results[i].status === "fulfilled").map(b => b.device));
+  const done = new Set(bridges.filter((_, i) => results[i].value === true).map(b => b.device));
   if (done.size && App.devices.every(device => done.has(device.id))) completedRepairs(revision);
 }
 
 function lock(session) {
   session.check();
-  const state = spaceState();
-  if (!state.locked) publishSpaces(session.account, state, state.revision, true);
+  lockSpaces();
   throw cannotUnlock();
 }
 

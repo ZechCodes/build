@@ -41,6 +41,12 @@ it("paints a warmed selection synchronously and shares documents without switchi
       ) }, 2);
     }, account);
     await page.waitForFunction(() => window.__layoutModules.spaces.readSpaces().revision === 2);
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.evaluate(() => window.open(location.href, "_blank")),
+    ]);
+    expect(await boot(popup, basePath)).toMatchObject({ openId: "default", revision: 2 });
+    await popup.close();
     await page.reload();
     const first = await boot(page, basePath);
     expect(first.openId).toBe(privateId);

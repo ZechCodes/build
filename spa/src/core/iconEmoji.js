@@ -1,5 +1,8 @@
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_SEARCH } from "./icons.js";
+import { defineChunk } from "./loadChunk.js";
+
+const loadCatalog = defineChunk("emojiCatalog", () => import("./emojiCatalog.json"), { onDemand: true });
 
 const PAGE_SIZE = 84;
 const displayName = keywords => keywords.split(" | ", 1)[0];
@@ -94,7 +97,7 @@ export function mountIconEmoji(host, { current, changed, failed }) {
   search.onkeydown = event => leaveSearch(event, grid);
   search.oninput = refresh;
   search.focus();
-  import("./emojiCatalog.json").then(module => {
+  loadCatalog().then(module => {
     if (disposed) return;
     catalog = module.default;
     refresh();

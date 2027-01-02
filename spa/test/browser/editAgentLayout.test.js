@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, withLayoutPage, loadBrowserModules } from "./layoutHarness.mjs";
 import { mountChatMenu, settled } from "./chatMenuSeed.mjs";
 
 const reachable = (button) => button.evaluate(node => {
@@ -24,8 +24,9 @@ for (const [layout, width] of [["desktop", 1280], ["phone", 390], ["small", 320]
       const pin = page.locator("[data-inbox-pin]:visible").first();
       const menu = page.locator(".rail-surface-menu .caret");
       await pin.waitFor({ timeout: 4000 });
+      await loadBrowserModules(page, { appearance: "src/core/theme.js" }, basePath);
       for (const theme of ["light", "dark"]) {
-        await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+        await page.evaluate(value => window.__layoutModules.appearance.applyTheme(value), theme);
         // Check the final hit targets after the header and theme transitions.
         await settled(page);
         expect(await reachable(pin)).toBe(true);
@@ -47,6 +48,13 @@ for (const [layout, width] of [["desktop", 1280], ["phone", 390], ["small", 320]
         await settled(page);
         const option = page.getByRole("menuitemradio", { name: "Project icon" });
         expect(await reachable(option)).toBe(true);
+        const palette = await option.evaluate(el => {
+          const rect = el.querySelector(".identity-badge rect");
+          const letters = el.querySelector(".identity-letters");
+          return [getComputedStyle(rect).fill, getComputedStyle(letters).color];
+        });
+        expect(palette[0]).not.toBe("rgb(0, 0, 0)");
+        expect(palette[1]).toBe(theme === "dark" ? "rgb(19, 19, 19)" : "rgb(255, 255, 255)");
         await captureLayout(page, `agent-icons-${width}-${theme}.png`);
         await option.click();
         await input.fill("");

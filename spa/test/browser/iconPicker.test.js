@@ -145,7 +145,7 @@ it("keeps a project emoji draft and an unsaved name independent, with search on 
   }, { width: 390, height: 844 });
 }, 30_000);
 
-it("crops locally, reports bad files, retries a failed save and sends only 128px PNG pixels", async () => {
+it.each([320, 1280])("crops locally, reports bad files, retries a failed save and sends only 128px PNG pixels at %i px", async width => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath);
     await pick(page, "Upload");
@@ -169,9 +169,14 @@ it("crops locally, reports bad files, retries a failed save and sends only 128px
     const initial = await crop.evaluate(node => node.toDataURL());
     await crop.press("ArrowRight");
     expect(await crop.evaluate(node => node.toDataURL())).not.toBe(initial);
-    await page.getByRole("slider").press("ArrowRight");
+    const zoom = page.getByRole("slider");
+    await zoom.press("ArrowRight");
+    const bounds = await zoom.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
     const preview = await crop.evaluate(node => node.toDataURL().split(",")[1]);
-    await captureLayout(page, "icon-project-upload.png");
+    await captureLayout(page, width === 320 ? "icon-project-upload-320.png" : "icon-project-upload.png");
     await page.evaluate(() => { window.failSave = true; });
     await button(page, "Save icon").click();
     await page.getByText("Save failed").waitFor();
@@ -179,7 +184,7 @@ it("crops locally, reports bad files, retries a failed save and sends only 128px
     await button(page, "Save icon").click();
     expect(await page.evaluate(() => window.savedChoice)).toEqual({ kind: "image", png_base64: preview });
     expect(Buffer.from(preview, "base64").subarray(16, 24).toString("hex")).toBe("0000008000000080");
-  });
+  }, { width, height: 844 });
 }, 30_000);
 
 it("keeps agent changes local until the shared Save, including joined emoji", async () => {

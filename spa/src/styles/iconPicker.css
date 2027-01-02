@@ -80,13 +80,13 @@
 }
 .icon-emoji-search input {
   width: 100%;
-  height: 44px;
   --field-icon-inset: 38px;
 }
 .icon-emoji-search svg {
   position: absolute;
   left: 12px;
-  top: 13px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 18px;
   height: 18px;
   color: var(--ink2);
@@ -150,14 +150,13 @@
   background: linear-gradient(to right, var(--rule)) 0 0 / calc(100% / 3) 100%,
               linear-gradient(to bottom, var(--rule)) 0 0 / 100% calc(100% / 3);
 }
-.icon-crop-controls, .icon-crop-zoom input { min-width: 0; }
+.icon-crop-controls, .icon-crop-zoom input[type=range] { min-width: 0; }
 .icon-crop-zoom { color: var(--ink2); font-size: 18px; }
-.icon-crop-zoom input { accent-color: var(--accent); height: 44px; flex: 1; }
+.icon-crop-zoom input[type=range] { accent-color: var(--accent); height: 44px; flex: 1; }
 .icon-upload-file { margin-top: 12px; }
 .icon-upload-file .btn { margin-bottom: 6px; font-size: 13px; }
 
 @container (width < 500px) {
-  .icon-emoji-search input { font-size: 16px; }
   .icon-crop:not(:empty) { grid-template-columns: 1fr; gap: 12px; }
   .icon-upload-file { margin-top: 8px; }
 }

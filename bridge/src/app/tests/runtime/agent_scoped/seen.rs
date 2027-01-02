@@ -55,7 +55,8 @@ fn named_seen_advances_durable_cursor_with_one_ownership_validation() {
     let fixture = Fixture::new();
     let params = seed_unread(&fixture, A);
     let through = params["read_through_sequence"].as_u64().unwrap();
-    let (_, counts) = crate::app::workspaces::ownership_work_counts::measure(seen(&fixture, params));
+    let (_, counts) =
+        crate::app::workspaces::ownership_work_counts::measure(seen(&fixture, params));
     assert_eq!(counts.validations, 1);
     assert_eq!(counts.input_builds, 0);
     assert_eq!(agent_row(&fixture, A)["read_through_sequence"], through);

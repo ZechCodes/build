@@ -8,6 +8,16 @@ import { summarize } from "../../spa/test/browser/hotPathMetrics.mjs";
 const publish = {
   name: "profile-task-cache",
   transform(code, id) {
+    if (id.endsWith("/src/core/localCache.js") && process.env.BOARD_CALLERS === "1") {
+      // These callers are still on the JS stack before the asynchronous
+      // transaction callback issues the individual reads.
+      for (const name of ["readCachedMany", "mergeCachedRecordsTogether"]) {
+        const signature = new RegExp("function " + name + "\\(addresses[^\\n]*?\\) \\{");
+        if (!signature.test(code)) throw new Error("Missing cache hook");
+        code = code.replace(signature, (start) => start + " window.__taskCaller?.(addresses);");
+      }
+      return code;
+    }
     if (id.endsWith("/src/core/cacheSync.js")) return code + `
       export { createScopedTaskSyncCache } from "./scopedTaskSyncCache.js";
       export { createScopedSyncEngine } from "./scopedSyncEngine.js";
@@ -103,6 +113,20 @@ async function install({ variant, legacy, board, sibling, allOpen, trace }) {
   // Count issued operations during the window, independently from the
   // completion-based latency metrics. No record values or keys leave the page.
   window.__taskStacks = {};
+  if (trace) window.__taskCaller = (addresses) => {
+    if (!window.__boardLog) return;
+    const counts = {};
+    for (const { kind } of addresses) {
+      if (/^(tracker-|task-|sync-task-)[a-z-]+$/.test(kind)) counts[kind] = (counts[kind] ?? 0) + 1;
+    }
+    if (!Object.keys(counts).length) return;
+    const frames = new Error().stack.split("\n").slice(2)
+      .map((line) => /^\s+at ([a-zA-Z_$][\w$.]{1,70}) \(/.exec(line)?.[1]).filter(Boolean);
+    for (const [kind, n] of Object.entries(counts)) {
+      const key = [window.__boardPhase, "requested", kind, ...frames].join("/");
+      window.__taskStacks[key] = (window.__taskStacks[key] ?? 0) + n;
+    }
+  };
   for (const method of ["get", "put", "delete"]) {
     const original = IDBObjectStore.prototype[method];
     IDBObjectStore.prototype[method] = function (...args) {

@@ -41,6 +41,7 @@ struct Fixture {
     app: Router,
     session: String,
     project: String,
+    state: Arc<AppMutex>,
     intake: Arc<crate::carrier::FrameIntake>,
 }
 
@@ -96,8 +97,9 @@ impl Fixture {
             let tasks = store.seed_tracker_tasks_for_test(tasks).unwrap();
             projections(&store, &key, &tasks);
         }
+        let state = Arc::new(AppMutex::new(state));
         let intake = crate::carrier::FrameIntake::new(
-            AppState::handler(Arc::new(AppMutex::new(state))),
+            AppState::handler(state.clone()),
             crate::transport::generate_transport_keypair(),
         );
         let app = runtime_with(intake.execution(), Arc::new(FixtureVerifier(authority()))).router();
@@ -111,6 +113,7 @@ impl Fixture {
             app,
             session: opening_id(opened).await,
             project,
+            state,
             intake,
         }
     }
@@ -635,6 +638,52 @@ async fn v2_task_detail_revalidates_the_opening_before_a_bodyless_304_on_both_ca
         .headers_mut()
         .insert(IF_NONE_MATCH, headers[ETAG].clone());
     assert_eq!(fixture.https_response(request).await.0, 401);
+
+    let store = crate::store::Store::new(fixture._root.path().join("store")).unwrap();
+    let mut changed = store.load_tracker_task(&task).unwrap().unwrap();
+    changed.title = "Changed task".into();
+    store
+        .save_tracker_task_activity(&changed, &[], &[])
+        .unwrap();
+    let mut request = fixture.v2_request("GET", &target, true, "account-bound-token");
+    request
+        .headers_mut()
+        .insert(IF_NONE_MATCH, headers[ETAG].clone());
+    let (status, after_edit, body) = fixture.https_response(request).await;
+    assert_eq!(status, 200);
+    assert_ne!(after_edit[ETAG], headers[ETAG]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["title"],
+        "Changed task"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v2_task_history_reads_while_the_app_lock_is_held() {
+    let fixture = Fixture::with_tasks(1).await;
+    let task = first_v2_task(&fixture).await;
+    let state = fixture.state.clone();
+    let (ready, arrived) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _guard = state.lock().unwrap();
+        ready.send(()).unwrap();
+        let _ = released.recv_timeout(Duration::from_secs(10));
+    });
+    arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+    let reading = tokio::spawn(async move {
+        let target = format!("/v2/tasks/{task}/timeline?include=task&limit=1");
+        fixture.v2_https("GET", &target, true).await.0
+    });
+    let status = tokio::time::timeout(Duration::from_secs(5), reading).await;
+    let _ = release.send(());
+    holder.join().unwrap();
+    assert_eq!(
+        status
+            .expect("bounded history should finish before releasing the app lock")
+            .unwrap(),
+        200
+    );
 }
 
 #[tokio::test]

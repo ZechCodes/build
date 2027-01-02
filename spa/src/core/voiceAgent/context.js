@@ -2,6 +2,7 @@ import { App } from "../../appState.js";
 import { selectedConversationKey, subscribeConversation } from "../conversationHost.js";
 import { shownDeviceName } from "../devicePolicy.js";
 import { projectIsArchived } from "../archivedProjectModel.js";
+import { visibleEnvironments } from "../spaceEnvironments.js";
 import { environmentsAddress } from "../environmentCache.js";
 import { globalSearchSources } from "../globalSearchSources.js";
 import { readCached } from "../localCache.js";
@@ -54,7 +55,7 @@ export async function fromDevices(ids, read) {
 async function listEnvironments(deviceId) {
   const held = (await readCached(environmentsAddress(deviceId)))?.value;
   const known = Array.isArray(held);
-  return { deviceId, known, rows: known ? held.map((row) => ({ ...row, deviceId })) : [] };
+  return { deviceId, known, rows: known ? visibleEnvironments(held, null, deviceId).map((row) => ({ ...row, deviceId })) : [] };
 }
 
 function scopeFeed(feed, deviceIds) {

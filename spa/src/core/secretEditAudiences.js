@@ -1,3 +1,4 @@
+import { visibleProjects } from "./spaceView.js";
 import { projectAgentName } from "./agentName.js";
 import { projectPin } from "./projectPin.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
@@ -69,7 +70,7 @@ function environmentAudience(row, project, environments, environmentName) {
 async function readAudiences(deviceId, row, project, environmentName) {
   const addresses = ["projects", "workspaces", "environments"].map(kind => address(deviceId, kind));
   const [projects = [], workspaces = [], environments = []] = (await readCachedMany(addresses)).map(record => record?.value);
-  const candidates = scopedProjects(row.source, projects, project);
+  const candidates = visibleProjects(scopedProjects(row.source, projects, project), deviceId);
   const active = candidates.filter(candidate => !projectIsArchived(candidate));
   const grouped = await Promise.all(active.map(candidate => projectAgentChoices(deviceId, candidate, workspaces)));
   const agents = grouped.flat();

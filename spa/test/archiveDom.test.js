@@ -381,3 +381,13 @@ describe("the account archive page", () => {
     // index beside it (views/settingsPageFrame.js), which this page never draws.
   });
 });
+
+it("keeps the archive in the open space even when two devices use the same project id", async () => {
+  const { registerSpaceProjects } = await import("../src/core/spaceView.js");
+  registerSpaceProjects("dev-1", [{ id: "p1", space_id: "home" }, { id: "p2" }]);
+  registerSpaceProjects("dev-2", [{ id: "p1" }]);
+  await renderArchive();
+  await settle();
+  expect(rows().map(row => row.dataset.key)).toEqual(["dev-1/task-1", "dev-2/run-1"]);
+  expect(document.querySelector("#archive-list").innerHTML).not.toContain("Clean checkout");
+});

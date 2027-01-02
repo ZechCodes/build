@@ -689,7 +689,7 @@ const sourceFingerprintParts = {
   // #956 Expose the previous failure during retry. No call or pairing changes.
   "core/deviceContexts.js": ["a6e8d4be", "6506387b", "3e47d484", "2a5268cb", "1ace733f", "3fb0a782", "d024fb45", "1824f8d3"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
-  // #929: The dialog passes owner actions to the setup callback.
+  // #956 The dialog passes owner actions to the setup callback and shares the #967 disclosure with suggestions.
   "core/directHttpsEditor.js": ["cd27f4f1", "3bc7799c", "bda9a9d6", "aa538657", "1e71f17a", "1948d6f1", "5ee2eee5", "55d3c66e"],
   // #956 A single anonymous image GET checks a sealed draft. No application method.
   "core/directHttpsProbe.js": ["e6faad56", "0d1fe832", "8e4f543b", "a98a53ee", "b695e56e", "1618e2da", "1cc203b3", "9c0373fc"],
@@ -745,6 +745,7 @@ const sourceFingerprintParts = {
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
   "core/httpSession.js": ["63775ead", "630f04e2", "e7e9c97e", "a422bdcd", "0e8a981f", "40a3cafb", "cba27e6c", "e8ecf4de"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
+  // #967 and #968 retain per-card disclosures and the encryption switch.
   // #956 Pinned failure text reads the local selection. Cached connections.setup support gates the editor.
   "core/httpTransportControls.js": ["6d55314e", "37ac7c4b", "28cc9f27", "d2c4e2f0", "acedbb8b", "386dc1f2", "96e30b08", "63024a6a"],
   // #956 Test diagnostics, provisioning and renewal use connections.setup through challenge, sealed submit and poll.

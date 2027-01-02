@@ -156,6 +156,7 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
     fs::rename(renamed, &dir).unwrap();
     replace(&dir, &route, &program).await.unwrap();
     let before = fs::read_link(dir.join("current")).unwrap();
+    assert!(matches!(predecessor(&dir, &route), Predecessor::Issued(_)));
     assert_eq!(
         fs::metadata(&route.settings.tls_key).unwrap().mode() & 0o077,
         0
@@ -182,6 +183,10 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
         .unwrap()
         .identity
         .certificate_fingerprint;
+    assert!(matches!(
+        predecessor(&dir, &route),
+        Predecessor::Unverified(Some(_))
+    ));
     fs::remove_file(root.join("manual")).unwrap();
     certificate(root, HOST);
     replace(&dir, &route, &program).await.unwrap();
@@ -194,5 +199,6 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
     );
     assert_ne!(fs::read_link(dir.join("current")).unwrap(), before);
     assert!(!dir.join(before).exists());
+    assert!(matches!(predecessor(&dir, &route), Predecessor::Issued(_)));
     assert!(tls::validate(&route).is_ok());
 }

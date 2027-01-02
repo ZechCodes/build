@@ -299,10 +299,38 @@ pub(in crate::http) async fn issue(
     Ok((route.settings.tls_cert, route.settings.tls_key))
 }
 
+// Only the issuance path can report a bridge renewal. The file watcher
+// never infers one from the directory name, hostname or new key. The local
+// receipt identifies the previous issued leaf, not an owner trust decision.
+#[derive(PartialEq, Eq)]
+enum Predecessor {
+    Issued(String),
+    Unverified(Option<String>),
+}
+
+fn predecessor(dir: &Path, route: &Direct) -> Predecessor {
+    let settings = &route.settings;
+    // Match the private key even when the previous certificate has expired.
+    let Ok(pair) = tls::load_identity(&settings.tls_cert, &settings.tls_key) else {
+        return Predecessor::Unverified(None);
+    };
+    let leaf = pair.certificate_fingerprint;
+    let receipt = dir.join("current").join(format!("issued-{leaf}"));
+    if receipt
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == 0)
+    {
+        Predecessor::Issued(leaf)
+    } else {
+        Predecessor::Unverified(Some(leaf))
+    }
+}
+
 async fn replace(dir: &Path, route: &Direct, binary: &Path) -> Result<()> {
     if !private(dir) {
         return Err(FAILED);
     }
+    let previous = predecessor(dir, route);
     let offer = discover_with(binary).await?;
     if offer != identity(route) {
         return Err("tailscale_changed");
@@ -333,9 +361,15 @@ async fn replace(dir: &Path, route: &Direct, binary: &Path) -> Result<()> {
     }
     command.arg(name);
     run(&mut command, Some(staged.path())).await?;
-    tokio::task::spawn_blocking(move || tls::validate(&candidate).map(|_| ()).map_err(|_| FAILED))
+    let next = tokio::task::spawn_blocking(move || tls::validate(&candidate))
         .await
-        .map_err(|_| FAILED)??;
+        .map_err(|_| FAILED)?
+        .map_err(|_| FAILED)?;
+    let leaf = next.identity.certificate_fingerprint;
+    fs::File::create_new(staged.path().join(format!("issued-{leaf}"))).map_err(|_| FAILED)?;
+    if predecessor(dir, route) != previous {
+        return Err("tailscale_changed");
+    }
     publish(dir, staged)
 }
 

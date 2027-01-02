@@ -9105,10 +9105,19 @@ status read before issuance. No certificate files come from the client.
 A private directory named for an issuance UUID and identity digest marks
 bridge-managed pairs without changing the stored settings schema. The
 enabled listener checks renewal at startup and every 12 hours, retrying
-errors hourly. A verified replacement takes effect by atomic symlink
-replacement and the normal TLS reload checks.
-The daemon checks the saved
-selection every two seconds and retires the affected listener before
+errors hourly. The bridge stages a validated pair with an empty
+`issued-<leaf SHA-256>` file, then switches the `current` symlink in one
+rename. The normal TLS reload checks still apply.
+
+Only the issuance path can identify a bridge renewal. It checks that
+the previous leaf matches its private key and issuance record, then
+rechecks the predecessor after issuance. A changed predecessor cancels
+the swap. Missing or mismatched evidence allows repair without continuity
+of trust. A file watcher observing a new key cannot infer renewal. The
+record supplies no owner assurance or permission on its own.
+
+The daemon checks the saved selection every two seconds and retires the
+affected listener before
 applying a valid change. Missing, unreadable or malformed settings leave the
 running selection intact and produce one warning until reads recover.
 Disabling or removing Direct HTTPS leaves the slot

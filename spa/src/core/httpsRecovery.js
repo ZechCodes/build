@@ -34,7 +34,7 @@ function describeFailure(origin, reason, name) {
 export function pinnedHttpsProblem({ selectedOption, selection, needsConsent, options = [] }, reason, name = "this device") {
   if (!selectedOption || needsConsent || selection.kind !== "http" || !reason?.startsWith("http-")) return null;
   const problem = describeFailure(selection.origin, reason, name);
-  if (options.some(option => option.source === "hosted" && option.state === "ready")) {
+  if (selectedOption.source !== "hosted" && options.some(option => option.source === "hosted" && option.state === "ready")) {
     problem.message += " " + automaticTunnelNotice;
   }
   return problem;

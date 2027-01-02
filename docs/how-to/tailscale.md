@@ -110,7 +110,9 @@ when TLS ends at your bridge. Your app and bridge can read the traffic.
   **Save for other devices** if another device can use it.
 - **A selected address stops working** — Press the ring, find the
   address, then press **Try again** or **Use Automatic**. Automatic
-  changes the choice on this browser only. It can use an existing Build tunnel unless you require end-to-end encryption. It never creates a tunnel.
+  changes the choice on this browser only. It can use an existing Build
+  tunnel unless you require end-to-end encryption. It never creates a
+  tunnel.
 
 ### Use your own certificate or a forwarded port
 

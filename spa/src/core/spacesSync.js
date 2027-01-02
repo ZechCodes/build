@@ -197,7 +197,7 @@ async function assign(device, project, id) {
 export function startSpaceSync() {
   if (!spaceState().account) return () => {};
   const unbind = bindSpaces({ save, remove, assign });
-  const unsubscribe = subscribeFeed(observeAssignments);
+  const unsubscribe = subscribeFeed(observeAssignments, { allSpaces: true });
   const greeting = onBridgeGreeted(device => {
     rememberSpaceSupport(device, Boolean(bridgeAdapter(device)?.capabilities.spaces?.v1));
     void syncSpaces();

@@ -12,7 +12,7 @@ const root = new URL("../", import.meta.url);
 const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
-const eventTypesFingerprint = ["ed065696", "5a0c7dbb", "78f08c47", "2d8f5432", "01984acf", "287f5ffa", "5088d320", "a93b26cc"].join("");
+const eventTypesFingerprint = ["eb6986c4", "fb511ddf", "c30616e0", "16b8fa2e", "3dd4414c", "afc2453c", "4522de5b", "e321df4c"].join("");
 // #949 adds the mapped agent.rename method beside projectWorkerSurfaces.
 const baseCapabilitiesFingerprint = ["12b6d95d", "e3f1107e", "6752101c", "1f954d29", "71f90ab8", "e8e2d545", "b444a259", "b5217770"].join("");
 
@@ -23,6 +23,14 @@ const baseCapabilitiesFingerprint = ["12b6d95d", "e3f1107e", "6752101c", "1f954d
 // #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
+  // #1049: local worker query or AES-GCM context label.
+  "core/spacesCrypto.js": [
+    ["build.spaces.v1","stringify ( [ [\"build.spaces.v1\"] , account ,",["76982f17", "02ebd641", "89a4ef4b", "0e0e9809", "10fd80a5", "f6d7d4cb", "5aa090c8", "03a89a96"].join("")],
+  ],
+  // #1049: local worker query or AES-GCM context label.
+  "core/spaces.js": [
+    ["build.spaces.query","?. type === [\"build.spaces.query\"] ) event .",["4a56a6d2", "095a190f", "e080fc8d", "6cacca77", "aa27102d", "c9c07a71", "2f8aaabb", "a57aaa33"].join("")],
+  ],
   // #965: Vite's Mermaid chunk name, used only to locate the same-origin retry.
   "core/mermaidRenderer.js": [
     ["mermaid.core",'= defineChunk ( ["mermaid.core"] , ( )',"82b5f48f117a87fd0f02246458fa0e6e0dd913c5a6683d2d6f5e04160251fbca"],
@@ -129,8 +137,9 @@ const metadataUses = {
     ["term.closed",", \"term.reset\" , [\"term.closed\"] , \"rtc.ice\" ,",eventTypesFingerprint],
     ["rtc.diagnostics",", \"rtc.ice\" , [\"rtc.diagnostics\"] , \"bridge.update_status\" ,",eventTypesFingerprint],
     ["models.changed",", \"bridge.update_status\" , [\"models.changed\"] , \"icons.changed\" ,",eventTypesFingerprint],
-    ["icons.changed",", \"models.changed\" , [\"icons.changed\"] , \"harnesses.changed\" ,",eventTypesFingerprint],
-    ["harnesses.changed",", \"icons.changed\" , [\"harnesses.changed\"] , \"compaction.changed\" ,",eventTypesFingerprint],
+    ["icons.changed",", \"models.changed\" , [\"icons.changed\"] , \"project.space_changed\" ,",eventTypesFingerprint],
+    ["project.space_changed",", \"icons.changed\" , [\"project.space_changed\"] , \"harnesses.changed\" ,",eventTypesFingerprint],
+    ["harnesses.changed",", \"project.space_changed\" , [\"harnesses.changed\"] , \"compaction.changed\" ,",eventTypesFingerprint],
     ["compaction.changed",", \"harnesses.changed\" , [\"compaction.changed\"] , \"secrets.changed\" ,",eventTypesFingerprint],
     ["secrets.changed",", \"compaction.changed\" , [\"secrets.changed\"] , \"writes.confirmed\" ,",eventTypesFingerprint],
     ["writes.confirmed",", \"secrets.changed\" , [\"writes.confirmed\"] , \"writes.progress\" ,",eventTypesFingerprint],
@@ -162,6 +171,8 @@ const metadataUses = {
     // #179: one capability lookup; it offers the Rift install and produces no method.
     ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
     // #950: the icon capability and invalidation gate the three mapped resources.
+    ["spaces.v1",") && [ [\"spaces.v1\"] , \"space.key_get\" ,",["f92a0de5", "94a3a397", "baf81ca0", "beb76622", "587d02ca", "754e911e", "8f1871ee", "50cda849"].join("")],
+    ["project.space_changed",". includes ( [\"project.space_changed\"] ) ; }",["f92a0de5", "94a3a397", "baf81ca0", "beb76622", "587d02ca", "754e911e", "8f1871ee", "50cda849"].join("")],
     ["icons.v1","; return [ [\"icons.v1\"] , \"icon.list\" ,",["28568759", "8b0c21fe", "148afdf6", "6262edee", "516135fc", "d0aba712", "0982cfcb", "0feffb22"].join("")],
     ["icons.changed",". includes ( [\"icons.changed\"] ) ; }",["28568759", "8b0c21fe", "148afdf6", "6262edee", "516135fc", "d0aba712", "0982cfcb", "0feffb22"].join("")],
     // #748: the existing alert event gate also checks both single-alert verbs.
@@ -290,6 +301,7 @@ const metadataUses = {
     ["writes.confirmed","( [ [ [\"writes.confirmed\"] , dispatchWriteConfirmation ]","06d4c42e09cfd3e624d0ea7aaa97f7753fe7b0cbbfa181303be348210ace0719"],
     ["writes.progress","] , [ [\"writes.progress\"] , dispatchWriteConfirmation ]","06d4c42e09cfd3e624d0ea7aaa97f7753fe7b0cbbfa181303be348210ace0719"],
     // #950: the icon directory listens for this invalidation.
+    ["project.space_changed","] , [ [\"project.space_changed\"] , ( _payload",["ae71aa1d", "717c25a1", "56d5476f", "66fa5407", "d0aae432", "8cbaf993", "22b176bf", "0b3fa4fd"].join("")],
     ["icons.changed","] , [ [\"icons.changed\"] , ( _payload",["aa0ed33d", "63c3197c", "f2643aad", "d06a1478", "68dd67f6", "79ed7dca", "7ab7d1ee", "5cab9dec"].join("")],
     ["models.changed","] , [ [\"models.changed\"] , ( _payload","33ace9748a13b4576ffe10b64014d642396cfb0f1a542e1a4b41fd9e51122e9c"],
     ["harnesses.changed","] , [ [\"harnesses.changed\"] , ( {","33ace9748a13b4576ffe10b64014d642396cfb0f1a542e1a4b41fd9e51122e9c"],
@@ -486,6 +498,9 @@ const stagedConsumerExclusions = {};
 // #965: Only module loading can retry. Callers still dispatch the same
 // RPC methods and payloads once the module arrives.
 const sourceFingerprintParts = {
+  "core/spacesSync.js": ["ef06de18", "fa85ff0c", "18bb2f4a", "3c16b844", "a9b7a357", "b0998cc0", "fe829a4c", "c6f6e05a"],
+  "core/spacesCrypto.js": ["29001ad0", "1a5b3913", "696c4d22", "fe717781", "e90d1739", "1bbe3f22", "3bcb9811", "0a57a619"],
+  "core/spaces.js": ["ba0a8a49", "dcbfe334", "f0d7072a", "c069e0a4", "c67d49ab", "58ae44c4", "875c07e0", "d7c71458"],
   "core/mermaidRenderer.js": ["b127d174", "2f81b4d2", "c8976da9", "d7022fd4", "168191c9", "d5639e9a", "0b8a0bb8", "d5efeef4"],
   "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
@@ -618,9 +633,9 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["c884b785", "a5d7b76a", "baee0e4a", "87296ac3", "8977cbc8", "6d1c7cf4", "4a3d73a9", "b73c4b2b"],
+  "core/bridgeApi/v1/index.js": ["565b5188", "28f9a1b8", "15fefddc", "a8140bea", "26388b7c", "39cb5ab1", "6ce035f6", "f3a71e0c"],
   // #689: transcription is excluded from durable writes.
-  "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
+  "core/bridgeApi/v1/writeMethods.js": ["f9487202", "2dba46f0", "6d28fb82", "33b5380e", "a1b35892", "b75da9ac", "f0f457a0", "ffa105fe"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
   "core/bridgeUpdates.js": ["7ab4b32a", "b965bb61", "7ab35b90", "8c80845d", "6416862f", "75d5876a", "6706dcc5", "79c06beb"],
@@ -654,7 +669,7 @@ const sourceFingerprintParts = {
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
   // #929: Unconfirmed greetings default to setup disabled.
-  "core/changeEvents.js": ["20be0040", "a019a923", "61facaaf", "075b214b", "75c3ea13", "a8533566", "ca315e8a", "c02b6f98"],
+  "core/changeEvents.js": ["2ab6ace3", "09344f07", "ea2adaf3", "3495cf33", "afc2f6f6", "c63a2e24", "25d921e3", "9c46bb0f"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -738,7 +753,7 @@ const sourceFingerprintParts = {
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
-  "core/httpSession.js": ["63775ead", "630f04e2", "e7e9c97e", "a422bdcd", "0e8a981f", "40a3cafb", "cba27e6c", "e8ecf4de"],
+  "core/httpSession.js": ["81b7ad5a", "42fc9293", "6e2a963e", "84cee963", "e3b8e711", "8c6cb145", "44a5278d", "807fcdb2"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
@@ -1264,6 +1279,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // from literal collection. New/changed dynamic sites must be reviewed rather
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
+  // #1049: only space.key_get, space.key_install, project.list and project.set_space.
+  "core/spacesSync.js": ["adapter . call ( method )"],
   // #746 selects tasks.attach or thread.attach. fileUploadRpc sends the same four Files upload methods.
   "core/attachmentUpload.js": ["call ( method )", "fileUploadRpc ( context )"],
   // #556: machineCall binds one device; its callers name literal transcription methods.
@@ -1328,6 +1345,7 @@ const dynamicSites = {
   "core/bridgeApi/v1/writeMethods.js": [
     "producer \"changes.\"",
     "producer \"rtc.\"",
+    "producer \"space.\"",
     "producer \"transcription.\""
   ],
   "core/bridgeUpdatePanel.js": [
@@ -2245,7 +2263,7 @@ test("single-alert snooze uses optional PUT and DELETE resources", async () => {
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /232 explicit resource routes; generated artifacts current/);
+  assert.match(output, /235 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2272,7 +2290,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 232);
+  assert.equal(manifest.operations.length, 235);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

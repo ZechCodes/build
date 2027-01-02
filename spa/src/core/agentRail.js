@@ -27,7 +27,7 @@ import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
 
 import { setAttr, setData } from "../dom.js";
 import { AGENT_CAPABILITIES, AGENT_ROLES, modelForRole } from "./agentRoles.js";
-import { createRailOpeningTop, whenReaderSettles, wireReaderMotion } from "./paintKeepingPlace.js";
+import { chatStopsShort, whenReaderSettles, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
@@ -3579,7 +3579,6 @@ function mountRailOnContext(host, context, swap) {
       waitingForHistory,
       followUnread: true,
     });
-    if (landing.opening && !landing.arrival) landing.unreadTop = createRailOpeningTop();
     return { ...landing, fallbackToStart: waitingForHistory };
   };
 
@@ -3782,7 +3781,7 @@ function mountRailOnContext(host, context, swap) {
   /// scrolls there, so scrolling cannot ask for the page above (#327).
   const timelineStopsShort = () => {
     const body = host.querySelector("#rail-body");
-    return !!body?.querySelector(".thread-items") && body.clientHeight > 0 && body.scrollHeight === body.clientHeight
+    return !!body?.querySelector(".thread-items") && chatStopsShort(body)
       && threadCache.hasOlderItems() && !timelineSlice.hasHiddenEntries();
   };
 

@@ -216,22 +216,39 @@ function restoreReadingAnchor(scroller, held) {
 // for this landing. A live arrival uses the natural end instead.
 export const chatOpeningTop = (scroller, line) => unreadLineTop(scroller, line, true);
 
+const ACTION_RUN = ":is(.thread-activity-run, .task-chat-actions)";
+const FOLDED_BOUNDARY = `${ACTION_RUN} + *, ${ACTION_RUN} + [data-chat-day] + *, :has(~ ${ACTION_RUN})`;
+
+export function chatStopsShort(scroller) {
+  if (!scroller?.clientHeight) return false;
+  const line = scroller.querySelector("[data-folded-opening]");
+  const space = line ? parseFloat(line.parentElement.style.getPropertyValue("--history-space")) || 0 : 0;
+  return scroller.scrollHeight - space <= scroller.clientHeight;
+}
+
 // A whole unread page can fold into a single run and a reply. In that
 // case extra scroll range would hide the run and stop the older-page fill.
 // Keep the original distance to the composer as history and replies arrive.
-export function createRailOpeningTop() {
+export function createChatOpeningTop() {
   let folded;
   let tailHeight;
   return (scroller, line) => {
-    folded ??= line.matches(".thread-activity-run + .thread-unread-line, :has(~ .thread-activity-run)");
+    // Choose once. A run added by a later paint must not change the landing.
+    folded ??= line.matches(FOLDED_BOUNDARY);
     if (!folded) return chatOpeningTop(scroller, line);
     line.toggleAttribute("data-folded-opening", true);
-    const { position, insetTop, scale } = linePosition(scroller, line);
-    const footer = (scroller.getBoundingClientRect().bottom - readingBottom(scroller)) / scale;
-    const end = scroller.scrollHeight - scroller.clientHeight;
-    tailHeight ??= scroller.scrollHeight - footer - position;
-    const offset = Math.max(insetTop, scroller.clientHeight - footer - tailHeight);
-    return Math.max(0, Math.min(position - offset, end));
+    const { position, insetTop, bottom, scale } = linePosition(scroller, line);
+    const list = line.parentElement;
+    const padding = parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
+    const end = scroller.scrollTop + (list.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom) / scale + padding;
+    tailHeight ??= bottom - (position - end);
+    const offset = Math.max(insetTop, bottom - tailHeight);
+    // Reserve the missing context *above* the rows. The space shrinks as
+    // history arrives, even if a new reply has already overflowed the pane.
+    const space = parseFloat(list.style.getPropertyValue("--history-space")) || 0;
+    const wanted = position - space - offset;
+    list.style.setProperty("--history-space", `${Math.max(0, Math.round(-wanted))}px`);
+    return Math.max(0, Math.min(wanted, scroller.scrollHeight - scroller.clientHeight));
   };
 }
 
@@ -243,8 +260,10 @@ function linePosition(scroller, line) {
   const scale = layoutHeight && viewport.height ? viewport.height / layoutHeight : 1;
   const above = (line.getBoundingClientRect().top - viewport.top) / scale;
   const inset = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
-  const clearance = Math.max(inset, (readingViewport(scroller).top - viewport.top) / scale);
-  return { position: scroller.scrollTop + above, insetTop: clearance + LINE_HEADROOM_PX, scale };
+  const reading = readingViewport(scroller);
+  const clearance = Math.max(inset, (reading.top - viewport.top) / scale);
+  const bottom = (reading.bottom - viewport.top) / scale;
+  return { position: scroller.scrollTop + above, insetTop: clearance + LINE_HEADROOM_PX, bottom, scale };
 }
 
 export function unreadLineTop(scroller, line, opening = false) {

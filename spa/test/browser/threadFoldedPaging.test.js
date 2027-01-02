@@ -22,7 +22,7 @@ const OLDER_PAGE = 20;
  *  1, that throw or answer an empty page that still claims more, and `held`
  *  the ones that wait for `window.__release()`. `unread` is how many of the
  *  newest the reader has not seen. `beside` is a second agent's conversation. */
-async function seedConversation({ runs, beside = null, failing = [], stalled = [], held = [], unread = 0 }) {
+async function seedConversation({ runs, beside = null, failing = [], stalled = [], held = [], unread = 0, overnight = false }) {
   const { app: { App }, rail: { mountAgentRail }, cache: { writeCached }, events: { greetBridge }, feed: { startFeed }, merge: { stampWorkspace } } = window.__layoutModules;
   const deviceId = "folded-device", entityId = "folded-run", projectId = "folded-project", agentId = "folded-agent";
   const make = {
@@ -34,6 +34,7 @@ async function seedConversation({ runs, beside = null, failing = [], stalled = [
   const historyOf = (told) => told.flatMap(([kind, count]) => Array(count).fill(kind))
     .map((kind, index) => ({ type: "message", data: { id: `m-${index + 1}`, ...make[kind](index + 1) } }));
   const histories = { [agentId]: historyOf(runs), ...(beside && { "beside-agent": historyOf(beside) }) };
+  if (overnight) histories[agentId].at(-1).data.created_at = "2026-08-22T12:00:00Z";
   const agents = Object.entries(histories).map(([id, history], index) => ({ id, ordinal: index + 1, topic: `Folded history ${index + 1}`,
     provider: "claude_adk", state: "idle", working: false,
     unread_count: id === agentId ? unread : 0, read_through_sequence: history.length - (id === agentId ? unread : 0) }));
@@ -221,6 +222,20 @@ it.each(LAYOUTS)("a late page on $layout leaves the next conversation where it w
   });
 }, 60_000);
 
+it.each(LAYOUTS)("finishes the unread pages before fetching any $layout history", async ({ size }) => {
+  const seed = { runs: [["said", 30], ["notice", 23], ["said", 30]], unread: 53 };
+  await inConversation(size, seed, async (page) => {
+    // Once the replies land, the opening needs no earlier context.
+    expect(await page.evaluate(() => window.__pages)).toMatchObject([
+      { after: 30, items: 23 }, { after: 53, items: 30 },
+    ]);
+    const line = page.locator("#rail-body .thread-unread-line");
+    expect(await line.evaluate(el => el.nextElementSibling.dataset.sequence)).toBe("54");
+    const top = await page.locator("#agent-rail .rail-head").evaluate(head => head.getBoundingClientRect().bottom);
+    expect(Math.abs((await line.boundingBox()).y - top - 12)).toBeLessThan(2);
+  });
+}, 60_000);
+
 const appendReply = async (page) => {
   await page.evaluate(async () => {
     const { readCached, writeCached } = window.__layoutModules.cache;
@@ -233,6 +248,19 @@ const appendReply = async (page) => {
   await page.waitForFunction(() => document.querySelector("#rail-body").textContent.includes("Arrived later"));
   await settled(page);
 };
+
+it.each(LAYOUTS)("keeps Unread steady on $layout when a reply arrives before older pages", async ({ size }) => {
+  const seed = { runs: [["said", 30], ["notice", 59], ["said", 1]], unread: 30, held: [1], overnight: true };
+  await inConversation(size, seed, async (page) => {
+    const line = page.locator("#rail-body .thread-date-line + .thread-unread-line");
+    const first = await line.boundingBox();
+    await appendReply(page);
+    expect(Math.abs((await line.boundingBox()).y - first.y)).toBeLessThan(2);
+    await release(page);
+    expect((await page.evaluate(readTimeline)).replies).toBeGreaterThan(2);
+    expect(Math.abs((await line.boundingBox()).y - first.y)).toBeLessThan(2);
+  });
+}, 60_000);
 
 it.each(LAYOUTS)("fills a $layout panel around a folded unread boundary without moving it", async ({ layout, size }) => {
   const seed = { runs: [["said", 30], ["notice", 59], ["said", 1]], unread: 30, held: [1] };

@@ -21,7 +21,7 @@ async function loadShell(page, basePath) {
 }
 
 // Device sync journals sequences as decimal strings (bridge device_producers).
-async function seedChat({ readThrough, journalCursor, unread = 30 - readThrough, activity = false }) {
+async function seedChat({ readThrough, journalCursor, unread = 30 - readThrough, activity = false, folded = false }) {
   const { cache } = window.__layoutModules;
   const deviceId = "opening-device", projectId = "opening-project", entityId = "project-run";
   const now = new Date().toISOString();
@@ -34,6 +34,10 @@ async function seedChat({ readThrough, journalCursor, unread = 30 - readThrough,
   const address = { deviceId, entityId, kind: "thread", sub: agent.id };
   const message = (sequence, body = `Chat message ${sequence}`) => ({ type: "message", data: { sequence, role: "agent", body } });
   const items = Array.from({ length: 29 }, (_, index) => message(index + 2));
+  if (folded) for (let sequence = 10; sequence < 20; sequence += 1) {
+    items[sequence - 2] = { type: "message", data: { sequence, role: "agent",
+      task_action: { action: "moved", task_id: "work", number: 1, to: "in_progress" } } };
+  }
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Cached computer" }]);
   await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [{ id: projectId, project_id: projectId,
     deviceId, projectKey: `${deviceId}/${projectId}`, name: "Build", entity_id: entityId }]);
@@ -441,6 +445,13 @@ for (const size of [viewport, { width: 390, height: 844 }]) {
 
   check("keeps the very first message clear of expanded activity", async ({ page, basePath }) => {
     await openWith(page, basePath, { readThrough: 1, activity: true });
+    await activityBar(page, true);
+    expectNewHeadroom(await lineGap(page));
+  });
+
+  check("keeps the first unread reply clear of expanded activity when later actions fold", async ({ page, basePath }) => {
+    await openWith(page, basePath, { readThrough: 1, activity: true, folded: true });
+    await page.locator("#rail-body .thread-activity-run").first().waitFor();
     await activityBar(page, true);
     expectNewHeadroom(await lineGap(page));
   });

@@ -26,6 +26,7 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   pushKeys = await import("../src/pushKeys.js");
+  await pushKeys.rememberPushSpace({ account: "owner", openId: "default", defaultOnly: true });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(IAT * 1000 + 5_000);
   vi.spyOn(console, "debug").mockImplementation(() => {});
@@ -75,7 +76,7 @@ async function seenCount() {
   return count;
 }
 
-function loadWorker({ endpoint = fixture.endpoint } = {}) {
+function loadWorker({ endpoint = fixture.endpoint, windows = [] } = {}) {
   const handlers = {};
   const showNotification = vi.fn(() => Promise.resolve());
   const self = {
@@ -89,7 +90,7 @@ function loadWorker({ endpoint = fixture.endpoint } = {}) {
       showNotification,
       pushManager: { getSubscription: vi.fn(async () => (endpoint ? { endpoint } : null)) },
     },
-    clients: { claim: vi.fn(), matchAll: vi.fn(async () => []), openWindow: vi.fn() },
+    clients: { claim: vi.fn(), matchAll: vi.fn(async () => windows), openWindow: vi.fn() },
   };
   // eslint-disable-next-line no-new-func
   new Function("self", swSource)(self);
@@ -320,5 +321,41 @@ describe("the freshness window", () => {
     expect(worker).not.toBeNull();
     expect(Number(worker[1])).toBe(Number(api[1]));
     expect(swSource).toMatch(/^const CLOCK_SKEW_SECONDS = 300;$/m);
+  });
+});
+
+describe("push privacy across windows", () => {
+  const state = { account: "owner", openId: "private", defaultOnly: false };
+  const tab = choice => ({
+    url: "https://example.org/app/",
+    postMessage: (_, [reply]) => reply.postMessage(choice),
+  });
+  async function title(windows, fields) {
+    const worker = loadWorker({ windows });
+    const payload = fixturePayload({ sealed: await sealed({ title: "Secret", ...fields }) });
+    return (await worker.deliver(payload))[0];
+  }
+  it("requires every window to agree and hides content from unscoped bridges", async () => {
+    await storeKey(await fixtureKeyRecord());
+    const scope = { v: 2, space_id: "private", account_id: "owner" };
+    expect(await title([tab(state), tab({ ...state, openId: "default" })], scope)).toBe("Build");
+    expect(await title([tab(state)], {})).toBe("Build");
+    expect(await title([tab(state)], { ...scope, account_id: "other" })).toBe("Build");
+    expect(await title([tab(state), tab(state)], scope)).toBe("Secret");
+  });
+  it("uses generic wording when a window is silent or the account is unknown", async () => {
+    await storeKey(await fixtureKeyRecord());
+    const scope = { v: 2, space_id: "private" };
+    expect(await title([tab(state)], scope)).toBe("Build");
+    const silent = { url: "https://example.org/app/", postMessage() {} };
+    expect(await title([silent], { ...scope, account_id: "owner" })).toBe("Build");
+  });
+  it("uses the last selection with no clients and preserves Default-only wording", async () => {
+    await storeKey(await fixtureKeyRecord());
+    await pushKeys.rememberPushSpace(state);
+    expect(await title([], { space_id: "default", account_id: "owner" })).toBe("Build");
+    expect(await title([], { v: 2, space_id: "private", account_id: "owner" })).toBe("Secret");
+    await pushKeys.rememberPushSpace({ ...state, openId: "default", defaultOnly: true });
+    expect(await title([], {})).toBe("Secret");
   });
 });

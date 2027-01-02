@@ -72,6 +72,7 @@ export const EVENT_TYPES = Object.freeze([
   "bridge.update_status",
   "models.changed",
   "icons.changed",
+  "project.space_changed",
   "harnesses.changed",
   "compaction.changed",
   "secrets.changed",
@@ -196,7 +197,7 @@ const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true, iconRoutes,
+  taskSecretRoute = true, managementRoutes = true, iconRoutes, spaceRoutes,
 } = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
@@ -207,7 +208,14 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
   const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
-  return { ...base, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+  const spaces = { v1: supportsSpaces(names, greeting, version, spaceRoutes) };
+  return { ...base, spaces, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+}
+
+function supportsSpaces(names, greeting, version, mounted = true) {
+  return mounted && satisfies(version, ">=3.96.0 <4.0.0")
+    && ["spaces.v1", "space.key_get", "space.key_install", "project.set_space"].every(name => names.has(name))
+    && eventsOf(greeting).includes("project.space_changed");
 }
 
 function supportsIcons(names, greeting, version, mounted = true) {
@@ -382,10 +390,10 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes } = {}) {
+export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes, spaceRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes });
+  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes, spaceRoutes });
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);

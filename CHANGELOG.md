@@ -6,6 +6,10 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## [Unreleased]
+
+- Task-filing guidance tells agents to enable notifications only when you explicitly ask for them.
+
 ## [0.2.18] - 2027-01-02
 
 Wire 3.93.0.

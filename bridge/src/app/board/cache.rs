@@ -647,6 +647,9 @@ impl AppState {
             .board
             .diff_mut()
             .note_worktree_gone(project_id, &canonical);
+        if !effects.is_empty() {
+            self.schedule_attention_prune();
+        }
         self.apply_cache_effects(effects);
     }
 
@@ -1140,11 +1143,16 @@ impl AppState {
             CachePublication::Settled {
                 effects,
                 scan_result,
-            } => (
-                InstalledRefresh::Settled(scan_result),
-                effects,
-                Displaced::default(),
-            ),
+            } => {
+                if scan_result == Some(ScanResult::Material) {
+                    self.schedule_attention_prune();
+                }
+                (
+                    InstalledRefresh::Settled(scan_result),
+                    effects,
+                    Displaced::default(),
+                )
+            }
             CachePublication::RunStatInserted { run_id, fill } => (
                 InstalledRefresh::RunStatInserted { run_id, fill },
                 vec![CacheEffect::BoardChanged],

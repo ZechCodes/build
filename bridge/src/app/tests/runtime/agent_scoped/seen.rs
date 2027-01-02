@@ -205,16 +205,16 @@ fn named_seen_survives_an_older_status_writers_owner_attention_save() {
     let params = seed_unread(&fixture, B);
     let sequence = params["read_through_sequence"].as_u64().unwrap();
     let store = fixture.state.store().unwrap();
-    let epoch = store.terminal_attention_epoch();
+    let unpruned = store.terminal_attention_fence("unpruned");
     let blocked = during_save(fixture.status(), seen(&fixture, params), || {
-        assert_eq!(store.terminal_attention_epoch(), epoch);
+        assert!(unpruned.current());
         assert_eq!(
             store.load_attention()[B].cursor_for(&derived_agent_id(B)),
             sequence
         );
     });
     assert!(!blocked);
-    assert_eq!(store.terminal_attention_epoch(), epoch);
+    assert!(unpruned.current());
     assert!(store.load_attention()[A].working_observed_at.is_some());
     drop(store);
     assert_eq!(reopened_cursor(fixture, B), sequence);
@@ -262,6 +262,29 @@ fn named_seen_retries_a_failed_save_without_advancing_the_cursor() {
 #[test]
 fn whole_entry_seen_retries_a_failed_save_without_advancing_the_cursor() {
     check_failed_seen_save(true);
+}
+
+#[test]
+fn whole_entry_seen_leaves_an_unrelated_live_attention_row_untouched() {
+    let fixture = Fixture::new();
+    let params = seed_unread(&fixture, A);
+    let through = params["read_through_sequence"].as_u64().unwrap();
+    seen(&fixture, seed_unread(&fixture, B))();
+    let store = fixture.state.store().unwrap();
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TRIGGER forbid_other_attention_delete BEFORE DELETE ON attention
+         WHEN OLD.entity_id = 'run-save-b' BEGIN SELECT RAISE(ABORT, 'unrelated delete'); END;
+         CREATE TRIGGER forbid_other_attention_insert BEFORE INSERT ON attention
+         WHEN NEW.entity_id = 'run-save-b' BEGIN SELECT RAISE(ABORT, 'unrelated write'); END;",
+        )
+        .unwrap();
+    let peer = store.load_attention()[B].clone();
+    seen(&fixture, json!({"entity_id": A}))();
+    assert_eq!(store.load_attention()[B], peer);
+    drop(store);
+    assert_eq!(reopened_cursor(fixture, A), through);
 }
 
 fn check_failed_seen_save(whole_entry: bool) {
@@ -393,7 +416,7 @@ fn named_seen_preserves_terminal_interaction_and_leaves_pruning_to_device_seen()
             last,
             Some(resume),
             false,
-            Some(store.terminal_attention_epoch()),
+            Some(&store.terminal_attention_fence(orphan)),
         )
         .unwrap();
 

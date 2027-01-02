@@ -488,14 +488,14 @@ fn entity_mute(
     app: &mut AppState,
     params: EntityMuteParams,
 ) -> Result<Answer<MuteResult>, ApiError> {
-    answer(app.entity_mute(&params.wire()))
+    answer(Ok(app.entity_mute(&params.wire())?))
 }
 
 fn entity_dismiss(
     app: &mut AppState,
     params: EntityDismissParams,
 ) -> Result<Answer<DismissResult>, ApiError> {
-    answer(app.entity_dismiss(&params.wire()))
+    answer(Ok(app.entity_dismiss(&params.wire())?))
 }
 
 // ------------------------------------------------------ task/plan: tests ---

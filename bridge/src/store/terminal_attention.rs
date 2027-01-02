@@ -3,11 +3,67 @@
 use super::{Store, StoreError};
 use crate::attention::Attention;
 use rusqlite::OptionalExtension;
+use std::collections::HashSet;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Weak,
+};
+
+#[derive(Default)]
+pub(super) struct TerminalAttentionFences {
+    serial: u64,
+    pending: Vec<Weak<TerminalAttentionLease>>,
+}
+
+struct TerminalAttentionLease {
+    owner: String,
+    serial: u64,
+    retired: AtomicBool,
+}
+
+pub(crate) struct TerminalAttentionFence(Arc<TerminalAttentionLease>);
+
+impl TerminalAttentionFence {
+    pub(crate) fn current(&self) -> bool {
+        !self.0.retired.load(Ordering::Relaxed)
+    }
+}
 
 impl Store {
-    pub(crate) fn terminal_attention_epoch(&self) -> u64 {
-        self.attention_map_epoch
-            .load(std::sync::atomic::Ordering::SeqCst)
+    pub(crate) fn terminal_attention_fence(&self, owner: &str) -> TerminalAttentionFence {
+        let mut fences = self.terminal_attention_fences.lock().unwrap();
+        fences.pending.retain(|pending| pending.strong_count() > 0);
+        fences.serial += 1;
+        let lease = Arc::new(TerminalAttentionLease {
+            owner: owner.to_owned(),
+            serial: fences.serial,
+            retired: AtomicBool::new(false),
+        });
+        fences.pending.push(Arc::downgrade(&lease));
+        TerminalAttentionFence(lease)
+    }
+
+    pub(crate) fn terminal_attention_cutoff(&self) -> u64 {
+        self.terminal_attention_fences.lock().unwrap().serial
+    }
+
+    /// Run after commit while the writer is still reserved. A prune may
+    /// retire only the missing owners it observed and only their older stamps.
+    pub(super) fn retire_terminal_attention(&self, live: &HashSet<String>, through: u64) {
+        self.terminal_attention_fences
+            .lock()
+            .unwrap()
+            .pending
+            .retain(|fence| {
+                let Some(lease) = fence.upgrade() else {
+                    return false;
+                };
+                if lease.serial > through || live.contains(&lease.owner) {
+                    return true;
+                }
+                lease.retired.store(true, Ordering::Relaxed);
+                false
+            });
     }
 
     pub(crate) fn save_terminal_interaction(
@@ -16,10 +72,10 @@ impl Store {
         last: &str,
         resume: Option<&str>,
         durable_owner: bool,
-        external_epoch: Option<u64>,
+        external_fence: Option<&TerminalAttentionFence>,
     ) -> Result<(), StoreError> {
         self.in_transaction(|transaction| {
-            if external_epoch.is_some_and(|epoch| epoch != self.terminal_attention_epoch()) {
+            if external_fence.is_some_and(|fence| !fence.current() || fence.0.owner != owner) {
                 return Ok(());
             }
             if durable_owner
@@ -40,8 +96,8 @@ impl Store {
                 )
                 .optional()?;
             // Managed workspace IDs were excluded by the old live-map save.
-            // External IDs may first insert only against their captured epoch.
-            if current.is_none() && !durable_owner && external_epoch.is_none() {
+            // First inserts for external IDs require a live capture.
+            if current.is_none() && !durable_owner && external_fence.is_none() {
                 return Ok(());
             }
             let mut current: Attention = current
@@ -123,10 +179,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::new(directory.path()).unwrap();
         let stamp = "2026-01-02T00:00:00Z";
-        let captured = store.terminal_attention_epoch();
+        let captured = store.terminal_attention_fence("external");
         let delayed = store.clone();
         store
-            .save_terminal_interaction("external", stamp, Some(stamp), false, Some(captured))
+            .save_terminal_interaction("external", stamp, Some(stamp), false, Some(&captured))
             .unwrap();
         assert_eq!(
             store.load_attention()["external"]
@@ -138,9 +194,53 @@ mod tests {
             .save_attention(&Default::default(), &Default::default())
             .unwrap();
         delayed
-            .save_terminal_interaction("external", stamp, Some(stamp), false, Some(captured))
+            .save_terminal_interaction("external", stamp, Some(stamp), false, Some(&captured))
             .unwrap();
         assert!(!store.load_attention().contains_key("external"));
+    }
+
+    #[test]
+    fn whole_seen_only_retires_checkout_stamps_on_successful_pruning() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path()).unwrap();
+        let stamp = "2026-01-02T00:00:01Z";
+        let resume = "2026-01-02T00:00:00Z";
+        let live = HashSet::from(["seen".to_owned(), "kept".to_owned()]);
+        let kept = store.terminal_attention_fence("kept");
+        let retired = store.terminal_attention_fence("retired");
+        let mut seen = Attention::default();
+        seen.see(stamp);
+        store
+            .writer_for_test()
+            .execute_batch(
+                "CREATE TRIGGER reject_seen BEFORE INSERT ON attention
+             WHEN NEW.entity_id = 'seen' BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;",
+            )
+            .unwrap();
+        assert!(store
+            .save_device_seen_attention("seen", &seen, &[], &live)
+            .is_err());
+        assert!(kept.current());
+        assert!(retired.current(), "rollback invalidated the delayed worker");
+        store
+            .writer_for_test()
+            .execute_batch("DROP TRIGGER reject_seen")
+            .unwrap();
+        store
+            .save_device_seen_attention("seen", &seen, &[], &live)
+            .unwrap();
+        assert!(kept.current());
+        assert!(!retired.current());
+        for (owner, fence) in [("kept", &kept), ("retired", &retired)] {
+            store
+                .save_terminal_interaction(owner, stamp, Some(resume), false, Some(fence))
+                .unwrap();
+        }
+        drop(store);
+        let reopened = Store::new(directory.path()).unwrap().load_attention();
+        assert_eq!(reopened["kept"].last_interaction_at.as_deref(), Some(stamp));
+        assert_eq!(reopened["kept"].resume_at.as_deref(), Some(resume));
+        assert!(!reopened.contains_key("retired"));
     }
 
     #[test]

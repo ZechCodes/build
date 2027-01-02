@@ -1,11 +1,12 @@
 //! Checkpoint the WAL from a dedicated connection without app or writer guards.
 
 use super::{timing, StoreError};
+use parking_lot::Mutex;
 use rusqlite::{Connection, OpenFlags};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 

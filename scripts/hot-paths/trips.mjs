@@ -20,35 +20,53 @@ const shape = scale === "large"
   : { board: 24, history: 32, comments: 8, files: 16, lines: 24, streams: 1, streamBursts: 2 };
 const viewport = rate === "4" ? { width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true }
   : { width: 1280, height: 840 };
-const home = await mkdtemp(join(tmpdir(), "trips-"));
-const child = spawn(resolve(binary), ["--ignored", "--nocapture", "--test-threads=2", "profile_actions"], {
-  env: { PATH: process.env.PATH, HOME: home, TMPDIR: home, TRIPS: mode, ...(scale === "large" ? { LARGE: "1" } : {}) },
-  stdio: ["pipe", "pipe", "ignore"],
-});
-const closed = once(child, "close");
-const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-async function read() {
-  for (;;) {
-    const { value, done } = await lines.next();
-    if (done) throw new Error("Rust probe closed");
-    if (value.startsWith("HP ")) return value.slice(3);
-  }
-}
 const samples = {};
 const failures = {};
-let serial = Promise.resolve();
-function trip(method) {
-  const job = serial.then(async () => {
-    child.stdin.write(method + "\n");
-    const [type, ok, round, frame, wait] = (await read()).split(" ");
-    if (type !== "trip" || ok !== "true") {
-      failures.rpc = (failures.rpc ?? 0) + 1;
-      return null;
-    }
-    return { round: Number(round), frame: Number(frame), wait: Number(wait) };
+
+// The listener fixture has a 60 s grant. Give each slow phone run its
+// own fixture so it cannot silently collect timings after expiry.
+async function withFixture(use) {
+  const home = await mkdtemp(join(tmpdir(), "trips-"));
+  const child = spawn(resolve(binary), ["--ignored", "--nocapture", "--test-threads=2", "profile_actions"], {
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: home, TRIPS: mode, ...(scale === "large" ? { LARGE: "1" } : {}) },
+    stdio: ["pipe", "pipe", "ignore"],
   });
-  serial = job;
-  return job;
+  const closed = once(child, "close");
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  async function read() {
+    for (;;) {
+      const { value, done } = await lines.next();
+      if (done) throw new Error("Rust probe closed");
+      if (value.startsWith("HP ")) return value.slice(3);
+    }
+  }
+  let serial = Promise.resolve();
+  function trip(method) {
+    const job = serial.then(async () => {
+      child.stdin.write(method + "\n");
+      const [type, ok, round, frame, wait] = (await read()).split(" ");
+      if (type !== "trip" || ok !== "true") {
+        failures.rpc = (failures.rpc ?? 0) + 1;
+        return null;
+      }
+      return { round: Number(round), frame: Number(frame), wait: Number(wait) };
+    });
+    serial = job;
+    return job;
+  }
+
+  try {
+    if (await read() !== "ready") throw new Error("Rust probe unavailable");
+    await use(trip);
+    await serial;
+  } finally {
+    child.stdin.end();
+    const timeout = setTimeout(() => child.kill(), 5000);
+    const [code] = await closed;
+    clearTimeout(timeout);
+    await rm(home, { recursive: true, force: true });
+    if (code !== 0) process.exitCode = 1;
+  }
 }
 
 async function collect(name, _description, measure) {
@@ -60,7 +78,7 @@ async function collect(name, _description, measure) {
   }
 }
 
-async function run({ page, basePath }) {
+async function run({ page, basePath }, trip) {
   const origin = new URL(page.url()).origin;
   await page.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.fallback() : route.abort());
   await page.routeWebSocket("**/*", (socket) => socket.close());
@@ -86,22 +104,20 @@ async function run({ page, basePath }) {
   await runInteractions(page, basePath, +rate, shape, collect);
 }
 
-let session;
+const session = await openLayoutSession({ plugins: interactionPlugins, moduleGroups: interactionGroups });
 try {
-  if (await read() !== "ready") throw new Error("Rust probe unavailable");
-  session = await openLayoutSession({ plugins: interactionPlugins, moduleGroups: interactionGroups });
   const before = loadavg();
-  for (let i = 0; i < +count; i++) await session.withPage(run, viewport);
-  await serial;
+  const pageRun = (trip) => session.withPage((context) => run(context, trip), viewport);
+  if (mode === "https" && scale === "large") {
+    for (let i = 0; i < +count; i++) await withFixture(pageRun);
+  } else {
+    await withFixture(async (trip) => {
+      for (let i = 0; i < +count; i++) await pageRun(trip);
+    });
+  }
   console.log(JSON.stringify({ mode, scale, rate, before, after: loadavg(), failures,
     actions: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, summarize(v)])) }));
   if (Object.keys(failures).length) process.exitCode = 1;
 } finally {
-  await session?.close();
-  child.stdin.end();
-  const timeout = setTimeout(() => child.kill(), 5000);
-  const [code] = await closed;
-  clearTimeout(timeout);
-  await rm(home, { recursive: true, force: true });
-  if (code !== 0) process.exitCode = 1;
+  await session.close();
 }

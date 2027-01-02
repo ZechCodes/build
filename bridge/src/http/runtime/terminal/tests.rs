@@ -200,12 +200,28 @@ impl Server {
         session: &str,
         body: Value,
     ) -> (u64, Value) {
+        self.json_with_binding(method, path, bearer, session, None, body)
+            .await
+    }
+
+    async fn json_with_binding(
+        &self,
+        method: &str,
+        path: &str,
+        bearer: &str,
+        session: &str,
+        binding: Option<&str>,
+        body: Value,
+    ) -> (u64, Value) {
         let mut stream = self.connect().await;
         let body = body.to_string();
+        let binding = binding
+            .map(|value| format!("X-Build-Subscription: {value}\r\n"))
+            .unwrap_or_default();
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {}\r\n\
              Authorization: Bearer {bearer}\r\nX-Build-Session: {session}\r\n\
-             Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+             {binding}Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             self.port, origin(), body.len()
         );
         stream.write_all(request.as_bytes()).await.unwrap();
@@ -539,3 +555,88 @@ mod qualification;
 mod snapshot_slots;
 mod update_drain;
 mod wire;
+
+#[tokio::test]
+async fn application_event_ticket_is_single_use_and_replacement_retires_old_socket() {
+    use crate::http::listener::terminal_upgrade::{EVENTS_PATH, EVENTS_PROTOCOL};
+    use futures_util::StreamExt;
+
+    let fixture = Server::start(fake_handler()).await;
+    let opening = fixture.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let issue = |predecessor| async {
+        fixture
+            .json_with_binding(
+                "POST",
+                "/v2/event-tickets",
+                "writer",
+                session,
+                predecessor,
+                json!({}),
+            )
+            .await
+    };
+    let dial = |ticket: String| {
+        let fixture = &fixture;
+        async move {
+            let mut headers = fixture.handshake(&ticket);
+            headers.insert(
+                header::SEC_WEBSOCKET_PROTOCOL,
+                format!("{EVENTS_PROTOCOL}, ticket.{ticket}")
+                    .parse()
+                    .unwrap(),
+            );
+            let mut io = fixture.connect().await;
+            write_request(&mut io, EVENTS_PATH, &headers).await;
+            let head = read_head(&mut io).await;
+            assert!(!String::from_utf8_lossy(&head).contains(&ticket));
+            (
+                status(&head),
+                WebSocketStream::from_raw_socket(io, Role::Client, None).await,
+            )
+        }
+    };
+    async fn receive(socket: &mut Client) -> Value {
+        let text = timeout(TIMEOUT, socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        serde_json::from_str(text.as_str()).unwrap()
+    }
+    let (code, first) = issue(None).await;
+    assert_eq!(code, 201, "{first}");
+    let ticket = case_text(&first["ticket"]).to_owned();
+    let (code, mut old) = dial(ticket.clone()).await;
+    assert_eq!(code, 101);
+    let hello = receive(&mut old).await;
+    assert_eq!(hello["type"], "hello");
+    assert!(hello["database_id"].is_string());
+    assert_eq!(dial(ticket).await.0, 401);
+    assert_eq!(issue(None).await.0, 409);
+
+    old.send(tokio_tungstenite::tungstenite::Message::Text(
+        r#"{"type":"ping","nonce":"client-probe"}"#.into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        receive(&mut old).await,
+        json!({"type":"pong","nonce":"client-probe"})
+    );
+    let (code, next) = issue(Some(case_text(&hello["binding"]))).await;
+    assert_eq!(code, 201, "{next}");
+    let (code, mut current) = dial(case_text(&next["ticket"]).to_owned()).await;
+    assert_eq!(code, 101);
+    let new_hello = receive(&mut current).await;
+    assert_ne!(new_hello["binding"], hello["binding"]);
+    assert_eq!(new_hello["database_id"], hello["database_id"]);
+    assert!(timeout(TIMEOUT, old.next())
+        .await
+        .unwrap()
+        .is_none_or(|message| message.is_err() || message.unwrap().is_close()));
+    drop(current);
+    fixture.stop().await;
+}

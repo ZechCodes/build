@@ -877,3 +877,32 @@ async fn an_unread_terminal_socket_is_cut_by_the_clock() {
     drop(socket);
     server.join().await;
 }
+
+#[test]
+fn application_handshake_uses_only_its_protocol_and_rejects_url_credentials() {
+    use super::{EVENTS_PATH, EVENTS_PROTOCOL};
+
+    let request = |uri, protocol: &str| {
+        Request::builder()
+            .uri(uri)
+            .header(header::HOST, "bridge.test")
+            .header(header::CONNECTION, "upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header(header::SEC_WEBSOCKET_VERSION, "13")
+            .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
+            .header(
+                header::SEC_WEBSOCKET_PROTOCOL,
+                format!("{protocol}, ticket.{}", URL_SAFE_NO_PAD.encode([0; 32])),
+            )
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    let application = Handshake::parse_events(&request(EVENTS_PATH, EVENTS_PROTOCOL)).unwrap();
+    assert_eq!(
+        application.response().headers()[header::SEC_WEBSOCKET_PROTOCOL],
+        EVENTS_PROTOCOL
+    );
+    assert!(Handshake::parse_events(&request("/v2/events?ticket=x", EVENTS_PROTOCOL)).is_err());
+    assert!(Handshake::parse_events(&request(EVENTS_PATH, PROTOCOL)).is_err());
+    assert!(Handshake::parse(&request(EVENTS_PATH, EVENTS_PROTOCOL)).is_err());
+}

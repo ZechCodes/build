@@ -44,6 +44,7 @@ use crate::{api::v1::voice_services, voice::VoiceSelection};
 mod admission;
 pub(super) mod assets;
 mod discovery;
+mod event_socket;
 mod opening_diagnostics;
 mod renewal;
 mod subscriptions;
@@ -216,6 +217,7 @@ struct HttpState {
     refusals: Arc<admission::Refusals>,
     discovery: Option<Arc<discovery::Discovery>>,
     terminal_tickets: Option<Arc<terminal_tickets::TerminalTickets>>,
+    event_tickets: Arc<event_socket::Tickets>,
     voice: Option<Arc<VoiceMount>>,
     #[cfg(test)]
     output_observer: Arc<Mutex<Option<OutputObserver>>>,
@@ -444,6 +446,20 @@ impl HttpRuntime {
         let router = Router::new()
             .route("/.well-known/build-bridge", post(discovery::discover))
             .route("/v1/sessions", post(open_session))
+            .route(event_socket::TICKET_PATH, post(event_socket::issue))
+            .route(
+                event_socket::watches::CLIENT_PATH,
+                axum::routing::put(event_socket::watches::register),
+            )
+            .route(
+                event_socket::watches::WATCH_PATH,
+                axum::routing::put(event_socket::watches::put)
+                    .delete(event_socket::watches::delete),
+            )
+            .route(
+                super::listener::terminal_upgrade::EVENTS_PATH,
+                axum::routing::any(event_socket::upgrade),
+            )
             .route(assets::PATH, axum::routing::any(assets::get_asset))
             .route(
                 "/v1/sessions/{session_id}",
@@ -510,6 +526,7 @@ fn runtime_with(execution: Arc<ExecutionService>, verifier: Arc<dyn GrantVerifie
             refusals: Arc::default(),
             discovery: None,
             terminal_tickets: Some(Arc::default()),
+            event_tickets: Arc::default(),
             voice: None,
             #[cfg(test)]
             output_observer: Arc::new(Mutex::new(None)),
@@ -1273,6 +1290,11 @@ fn opening_body(
         "operation_ids": operation_ids,
         "terminal": "webrtc",
         "durable_events": false,
+        "application_events": {
+            "version": 2,
+            "protocol": super::listener::terminal_upgrade::EVENTS_PROTOCOL,
+            "changed_data": true,
+        },
         "asset_stream": {"version": 1},
         "library_asset_stream": {"version": 1},
     });

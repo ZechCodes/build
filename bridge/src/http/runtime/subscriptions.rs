@@ -39,22 +39,53 @@ pub(super) type Streams = StreamSlot<HttpStream>;
 /// The installed application binding and the SSE queue it feeds.
 #[derive(Clone)]
 pub(super) struct HttpStream {
-    binding: EventBinding,
-    sender: SseSender,
+    pub(super) binding: EventBinding,
+    output: StreamOutput,
+}
+
+#[derive(Clone)]
+enum StreamOutput {
+    Sse(SseSender),
+    Socket(Arc<super::event_socket::EventSocket>),
+}
+
+impl HttpStream {
+    pub(super) fn socket(
+        binding: EventBinding,
+        socket: Arc<super::event_socket::EventSocket>,
+    ) -> Self {
+        Self {
+            binding,
+            output: StreamOutput::Socket(socket),
+        }
+    }
+
+    pub(super) fn event_socket(&self) -> Option<&Arc<super::event_socket::EventSocket>> {
+        match &self.output {
+            StreamOutput::Socket(socket) => Some(socket),
+            StreamOutput::Sse(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
 impl HttpStream {
     /// Events and bytes still charged to this stream's queue.
     pub(super) fn queued(&self) -> (usize, usize) {
-        self.sender.buffered()
+        match &self.output {
+            StreamOutput::Sse(sender) => sender.buffered(),
+            StreamOutput::Socket(_) => (0, 0),
+        }
     }
 }
 
 impl RetireBinding for HttpStream {
     fn retire(&self) {
         self.binding.close();
-        self.sender.close();
+        match &self.output {
+            StreamOutput::Sse(sender) => sender.close(),
+            StreamOutput::Socket(socket) => socket.close(),
+        }
     }
 }
 
@@ -277,7 +308,7 @@ fn hello(subscription_id: &str, generation: &str) -> SseEvent {
 }
 
 /// Why a GET could not install its binding.
-enum BindRefusal {
+pub(super) enum BindRefusal {
     Slot(StreamError),
     Session(SessionError),
 }
@@ -306,7 +337,7 @@ fn bind_stream(
             )
             .map(|binding| HttpStream {
                 binding,
-                sender: sender.clone(),
+                output: StreamOutput::Sse(sender.clone()),
             })
             .map_err(BindRefusal::Session)
     });
@@ -349,7 +380,10 @@ fn event_response(
         }
     });
     let body = sse_stream::application_body(
-        stream.sender,
+        match stream.output {
+            StreamOutput::Sse(sender) => sender,
+            StreamOutput::Socket(_) => unreachable!("SSE always installs its own stream"),
+        },
         receiver,
         Arc::new(reservation),
         check,
@@ -409,7 +443,7 @@ pub(super) fn resource_events(
     }
 }
 
-fn subscription_header(headers: &HeaderMap) -> HttpResult<Option<&str>> {
+pub(super) fn subscription_header(headers: &HeaderMap) -> HttpResult<Option<&str>> {
     match exact_header(headers, "X-Build-Subscription") {
         Ok(None) => Ok(None),
         Ok(Some(handle)) if !handle.is_empty() && handle.len() <= 128 => Ok(Some(handle)),
@@ -417,7 +451,7 @@ fn subscription_header(headers: &HeaderMap) -> HttpResult<Option<&str>> {
     }
 }
 
-fn stream_refusal(error: StreamError) -> Box<Response> {
+pub(super) fn stream_refusal(error: StreamError) -> Box<Response> {
     let code = match error {
         StreamError::Required => "stream_required",
         StreamError::Replaced | StreamError::Consumed => "stream_replaced",

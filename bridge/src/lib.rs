@@ -49,6 +49,7 @@ pub mod alert;
 pub mod allocator;
 pub mod api;
 pub mod app;
+mod application_events;
 pub mod attention;
 pub mod backoff;
 pub mod body_page;

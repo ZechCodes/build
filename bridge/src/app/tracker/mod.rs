@@ -84,6 +84,7 @@ mod snoozed_unread;
 mod stall_service;
 mod subtask_notices;
 mod summaries;
+mod v2_list;
 mod tools;
 mod tracking;
 mod views;

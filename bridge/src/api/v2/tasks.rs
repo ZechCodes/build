@@ -10,7 +10,9 @@ pub(super) const OPERATIONS: &[Operation] = &[Operation {
     path: "/v2/projects/{project}/tasks",
     scope: "bridge:read",
     execution: Execution::SqlRead,
+    response_max_bytes: 1_048_576,
     parse: ListTasks::parse,
+    handle: crate::app::read_context::ReadService::v2_task_list,
 }];
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -112,11 +114,18 @@ impl Filters {
             status: many(query, "status", |raw| {
                 member(
                     raw,
-                    &["ready", "in_progress", "in_review", "done", "closed"],
+                    &[
+                        "backlog",
+                        "ready",
+                        "in_progress",
+                        "in_review",
+                        "done",
+                        "closed",
+                    ],
                 )
             })?,
             label: many(query, "label", |raw| {
-                id(raw).map(|label| label.to_lowercase())
+                id(raw).map(|label| label.to_ascii_lowercase())
             })?,
             assignee: many(query, "assignee", assignee)?,
             exclude_assignee: many(query, "exclude_assignee", assignee)?,

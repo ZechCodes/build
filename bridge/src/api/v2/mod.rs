@@ -2,12 +2,14 @@
 //! before using the matched declaration to admit application work.
 
 mod error;
+mod request;
 mod route;
 pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use error::{Error, RequestId, Response};
+pub(crate) use request::{request_id, validate_body, validate_headers};
 use route::{match_path, Query};
 use std::collections::BTreeMap;
 
@@ -24,12 +26,20 @@ pub(crate) enum Input {
     ListTasks(tasks::ListTasks),
 }
 
+type Handler = fn(
+    &crate::app::read_context::ReadService,
+    Input,
+    Option<crate::store::ReadConnection>,
+) -> Result<serde_json::Value, Error>;
+
 pub(crate) struct Operation {
     pub id: &'static str,
     pub method: &'static str,
     pub path: &'static str,
     pub scope: &'static str,
     pub execution: Execution,
+    pub response_max_bytes: usize,
+    pub handle: Handler,
     pub parse: fn(BTreeMap<&'static str, String>, Query) -> Result<Input, Error>,
 }
 

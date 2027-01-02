@@ -408,3 +408,36 @@ fn server_multi_selections_match_tagged_assignees_without_case_folding_ids() {
     assert_eq!(exact["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(exact["tasks"][0]["number"], 3);
 }
+
+#[tokio::test]
+async fn v2_task_list_pages_filters_before_limiting_and_keeps_the_saved_boundary() {
+    use crate::api::v2::{match_request, Error};
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(root.path());
+    let path = app.tracker_project_path(&project).unwrap();
+    seed_summary_tasks(&app, &path, 1, 16);
+    app.initialize_read_context();
+    let reads = app.read_service();
+    let pool = app.tracker_store().unwrap().read_pool();
+    let run = |query: &str| {
+        let ask = match_request("GET", &format!("/v2/projects/{project}/tasks?{query}")).unwrap();
+        (ask.operation.handle)(&reads, ask.input, Some(pool.try_acquire().unwrap()))
+    };
+    let page = run("label=label-002&label=label-003&sort=number&limit=1").unwrap();
+    assert_eq!(page["items"][0]["number"], 2);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    assert!(matches!(
+        run(&format!("label=other&sort=number&cursor={cursor}")),
+        Err(Error::InvalidCursor)
+    ));
+    let next = run(&format!(
+        "label=label-003&label=label-002&sort=number&cursor={cursor}"
+    ))
+    .unwrap();
+    assert_eq!(next["items"][0]["number"], 3);
+    assert!(next["next_cursor"].is_null());
+    assert!(run("number=99").unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}

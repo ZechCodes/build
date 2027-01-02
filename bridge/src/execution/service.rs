@@ -131,6 +131,32 @@ impl ExecutionService {
         self.submit_frame(sender, frame, WaitTimer::start()).await;
         Ok(call)
     }
+    pub(crate) fn offers_v2(&self) -> bool {
+        self.dispatcher.handler().offers_v2()
+    }
+
+    pub(crate) async fn submit_v2(
+        &self,
+        sender: CallContext,
+        matched: crate::api::v2::Matched,
+        id: crate::api::v2::RequestId,
+        complete: impl FnOnce(crate::api::v2::Response) + Send + 'static,
+    ) {
+        if sender.read_is_live() {
+            self.dispatcher
+                .dispatch_v2(
+                    sender,
+                    super::sql::V2Job {
+                        matched,
+                        id,
+                        complete: Box::new(complete),
+                    },
+                    WaitTimer::start(),
+                )
+                .await;
+        }
+    }
+
     pub(crate) async fn submit_frame(&self, sender: CallContext, frame: Frame, arrived: WaitTimer) {
         let method = frame.payload["method"]
             .as_str()

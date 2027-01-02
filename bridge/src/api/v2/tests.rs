@@ -57,3 +57,11 @@ fn task_list_declares_the_contract_and_normalizes_the_query() {
     assert_eq!(matched.operation.scope, "bridge:read");
     assert_eq!(matched.operation.execution, Execution::SqlRead);
 }
+
+#[test]
+fn expired_history_has_its_own_status_and_code() {
+    let response = Error::CursorExpired.respond(&RequestId::new(Some("r4")).unwrap());
+    assert_eq!(response.status.as_u16(), 410);
+    assert_eq!(response.body["status"], 410);
+    assert_eq!(response.body["code"], "cursor_expired");
+}

@@ -10,11 +10,14 @@ pub(crate) enum Error {
     InvalidQuery,
     InvalidRequest,
     InvalidCursor,
+    CursorExpired,
+    UnsupportedData,
     Unauthorized,
     Forbidden,
     NotFound,
     MethodNotAllowed(Vec<&'static str>),
     Busy,
+    Overloaded,
     Unavailable,
     Internal,
 }
@@ -22,9 +25,13 @@ pub(crate) enum Error {
 pub(crate) struct RequestId(String);
 
 impl RequestId {
+    pub(crate) fn generated() -> Self {
+        Self(uuid::Uuid::new_v4().to_string())
+    }
+
     pub(crate) fn new(value: Option<&str>) -> Result<Self, Error> {
         match value {
-            None => Ok(Self(uuid::Uuid::new_v4().to_string())),
+            None => Ok(Self::generated()),
             Some(value)
                 if !value.is_empty()
                     && value.len() <= 128
@@ -70,6 +77,16 @@ impl Response {
 }
 
 impl Error {
+    pub(crate) fn store(error: crate::store::StoreError) -> Self {
+        crate::logline::say(format!("v2 store read failed: {error}"));
+        Self::Internal
+    }
+
+    pub(crate) fn projection(error: String) -> Self {
+        crate::logline::say(format!("v2 task projection failed: {error}"));
+        Self::Internal
+    }
+
     pub(crate) fn respond(self, id: &RequestId) -> Response {
         let (status, code, message) = self.contract();
         let mut response = Response::new(
@@ -77,7 +94,7 @@ impl Error {
             id,
             json!({
                 "status": status.as_u16(), "code": code, "message": message,
-                "request_id": id.0, "retryable": matches!(self, Self::Busy | Self::Unavailable),
+                "request_id": id.0, "retryable": matches!(self, Self::Busy | Self::Unavailable | Self::Overloaded),
             }),
         );
         if let Self::MethodNotAllowed(methods) = self {
@@ -114,6 +131,16 @@ impl Error {
                 "invalid_cursor",
                 "Start a new page for these filters.",
             ),
+            Self::CursorExpired => (
+                S::GONE,
+                "cursor_expired",
+                "Start again from a fresh page or snapshot.",
+            ),
+            Self::UnsupportedData => (
+                S::UNPROCESSABLE_ENTITY,
+                "unsupported_data",
+                "The stored task data cannot be used for this query.",
+            ),
             Self::Unauthorized => (
                 S::UNAUTHORIZED,
                 "unauthorized",
@@ -134,6 +161,11 @@ impl Error {
                 S::SERVICE_UNAVAILABLE,
                 "busy",
                 "The bridge is busy. Retry shortly.",
+            ),
+            Self::Overloaded => (
+                S::TOO_MANY_REQUESTS,
+                "overloaded",
+                "The bridge has too many requests. Retry shortly.",
             ),
             Self::Unavailable => (
                 S::SERVICE_UNAVAILABLE,

@@ -14,6 +14,8 @@ mod query_sources;
 mod query_timestamps;
 pub use query_projection::TaskCounts;
 mod query_reads;
+mod v2;
+pub(crate) use v2::Position as V2TaskPosition;
 pub use query_reads::{SubtaskDigest, TaskQueryFilter, TaskQueryOrder, TaskQueryPosition};
 mod sql;
 pub(super) use maintenance::{

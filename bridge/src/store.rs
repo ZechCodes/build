@@ -811,6 +811,14 @@ impl Store {
     }
 }
 
+/// Pin order is shared across task and agent rows. Keep the fractional part
+/// fixed-width so clients can compare even same-millisecond pins as strings.
+pub(crate) fn inbox_pin_time() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Iso8601::DEFAULT)
+        .expect("UTC pin time formats as RFC 3339")
+}
+
 /// The current time as an RFC 3339 UTC string (the store's timestamp format).
 pub fn now_rfc3339() -> String {
     time::OffsetDateTime::now_utc()

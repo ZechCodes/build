@@ -27,7 +27,8 @@ import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
 import { projectText } from "./projectDevice.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
-import { mountAgentForm } from "./inboxCreateAgentForm.js";
+import { createPickerOptions } from "./createPicker.js";
+import { mountAgentForm, workspaceFieldHtml } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
 import { closeAgentCreate } from "./inboxAgentLedger.js";
 import { openDraftSlot } from "./inboxDraftSlot.js";
@@ -51,16 +52,11 @@ const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", 
 
 const newCreationId = () => globalThis.crypto.randomUUID();
 
-const pickerOptionsHtml = (choices, chosen) =>
-  `<option value=""${chosen ? "" : " selected"} disabled>Choose a project</option>${choices.map((choice) =>
-    `<option value="${esc(choice.key)}"${choice.key === chosen ? " selected" : ""}>${esc(choice.label)}</option>`).join("")}
-    <option value="${NEW_PROJECT}">New project…</option>`;
-
 const dialogHtml = (title) => modalDialogHtml(`
     <h2 id="${TITLE_ID}" class="inbox-create-heading">${esc(title)}</h2>
     <label class="inbox-create-field inbox-create-project">
       <span>Project</span>
-      <select name="project" data-create-project></select>
+      <select class="create-picker" name="project" data-create-project></select>
     </label>
     <div class="error" role="alert" data-project-error hidden></div>
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
@@ -173,6 +169,7 @@ export function openInboxCreate(kind, options = {}) {
   const modal = openModal({
     dialogHtml: dialogHtml(spec.title),
     scrimId: "inbox-create-scrim",
+    fitKeyboard: true,
     initialFocus: "[data-create-project]",
     trap: true,
     onClose: teardown,
@@ -209,12 +206,17 @@ export function openInboxCreate(kind, options = {}) {
     state.panel?.dispose();
     state.panel = null;
     const project = state.choices.find((choice) => choice.key === state.projectKey);
-    panelHost.hidden = !project;
+    panelHost.hidden = !project && kind !== "agent";
     if (project) state.panel = spec.mount(panelHost, panelContext(project));
+    else if (kind === "agent") panelHost.innerHTML = workspaceFieldHtml();
   }
 
   function paintPicker() {
-    picker.innerHTML = pickerOptionsHtml(state.choices, state.projectKey);
+    picker.innerHTML = createPickerOptions({
+      first: { value: "", label: "Choose a project", disabled: true },
+      choices: state.choices.map(({ key, label }) => ({ value: key, label })),
+      create: { value: NEW_PROJECT, label: "New project…" },
+    });
     picker.value = state.projectKey;
     dialog.querySelector(".inbox-create-empty").hidden = state.choices.length > 0;
   }

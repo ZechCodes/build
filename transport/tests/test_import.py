@@ -35,6 +35,22 @@ class ImportContract(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('digest mismatch', result.stderr)
 
+    def test_runtime_manifest_cannot_repin_either_digest(self):
+        manifest = (ROOT / 'transport/UPSTREAM.md').read_text()
+        row = next(line for line in manifest.splitlines() if line.startswith('| `js/src/index.js`'))
+        _, _, source, current, _ = row.split('|')
+        self.assertNotEqual(source, current)
+        for changed in (row.replace(source, current), row.replace(current, ' `' + '0' * 64 + '` ')):
+            with self.subTest(row=changed):
+                result = self.mutate('transport/UPSTREAM.md', manifest.replace(row, changed).encode())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unreviewed runtime digest: js/src/index.js', result.stderr)
+
+    def test_connection_setup_test_drift_fails(self):
+        result = self.mutate('transport/js/test/connectionSetup.test.js', b'changed test\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('digest mismatch: js/test/connectionSetup.test.js', result.stderr)
+
     def test_build_owned_edit_codec_drift_fails(self):
         result = self.mutate('transport/js/src/secretEdit.js', b'changed edit codec\n')
         self.assertNotEqual(result.returncode, 0)

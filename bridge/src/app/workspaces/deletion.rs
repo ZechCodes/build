@@ -639,6 +639,9 @@ impl AppState {
             .get(&workspace_id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {workspace_id}"))?;
+        if workspace.suspension.is_some() {
+            return Err(crate::workspace::SUSPENDED_REMOVAL_REFUSAL.into());
+        }
         if workspace.locked {
             return Err(crate::workspace::LOCKED_REFUSAL.to_string());
         }
@@ -848,7 +851,10 @@ impl AppState {
 
     /// Stop agent and shell processes without changing their queued turns.
     /// The workspace deletion settles each owner's queue after its store delete.
-    fn retire_workspace_subtree_sessions(&mut self, root: &Path) -> Vec<crate::reaper::Retirement> {
+    pub(super) fn retire_workspace_subtree_sessions(
+        &mut self,
+        root: &Path,
+    ) -> Vec<crate::reaper::Retirement> {
         let mut roots: Vec<PathBuf> = self
             .session_registry
             .tab_keys()

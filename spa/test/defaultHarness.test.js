@@ -69,9 +69,9 @@ beforeEach(async () => {
 });
 
 describe("the harness a settings payload names", () => {
-  it("takes the bridge's exact answer when the provider catalog contains it", () => {
-    expect(defaultHarnessOf({ default_harness: "claude" }, PROVIDERS)).toBe("claude");
-    expect(defaultHarnessOf({ default_harness: "pi" }, PROVIDERS)).toBe("pi");
+  it("maps legacy choices to their native providers", () => {
+    expect(defaultHarnessOf({ default_harness: "claude" }, PROVIDERS)).toBe("claude_adk");
+    expect(defaultHarnessOf({ default_harness: "pi" }, PROVIDERS)).toBe("pi_rpc");
   });
 
   it.each([
@@ -88,16 +88,16 @@ describe("the fallback-agent panel", () => {
     await writeCached(deviceSettingsAddress("dev-1"), { default_harness: "claude_adk" });
     await writeCached(deviceModelsAddress("dev-1"), CATALOG);
     const callRpc = vi.fn((method) => method === "settings.set"
-      ? Promise.resolve({ default_harness: "pi" })
+      ? Promise.resolve({ default_harness: "codex_app_server" })
       : new Promise(() => {}));
     void mountDefaultHarness(panel(), { callRpc, deviceId: "dev-1" });
     await vi.waitFor(() => expect(select().disabled).toBe(false));
-    select().value = "pi";
+    select().value = "codex_app_server";
     select().dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("settings.set", { default_harness: "pi" }));
+    await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("settings.set", { default_harness: "codex_app_server" }));
     await vi.waitFor(() => expect(document.getElementById("harnesssaved").textContent).toContain("Saved."));
   });
-  it("derives its options from the provider catalog, including Pi", async () => {
+  it("keeps a saved Pi unavailable until native Pi is offered", async () => {
     const callRpc = vi.fn(async (method) => {
       if (method === "settings.get") return { default_harness: "pi" };
       if (method === "models.list") return CATALOG;
@@ -110,8 +110,8 @@ describe("the fallback-agent panel", () => {
     expect(callRpc).toHaveBeenCalledWith("settings.get");
     expect(callRpc).toHaveBeenCalledWith("models.list");
     expect(host.querySelectorAll("select")).toHaveLength(1);
-    expect(select().value).toBe("pi");
-    expect(optionText(select())).toEqual(["Claude Code", "Claude Code TUI", "Codex", "Codex TUI", "Pi TUI"]);
+    expect(select().value).toBe("pi_rpc");
+    expect(optionText(select())).toEqual(["Claude Code", "Codex", "Pi is unavailable on this device."]);
     // Not one visible word about how any of them is carried.
     expect(host.textContent).not.toMatch(/headless/i);
     expect(host.textContent).not.toMatch(/carrier/i);
@@ -135,21 +135,21 @@ describe("the fallback-agent panel", () => {
     expect(host.textContent).not.toMatch(/branch|every new/i);
   });
 
-  it("persists Pi on the bridge and repaints from what it answers", async () => {
+  it("persists Codex on the bridge and repaints from what it answers", async () => {
     const callRpc = vi.fn(async (method) => {
       if (method === "settings.get") return { default_harness: "claude_adk" };
       if (method === "models.list") return CATALOG;
-      return { default_harness: "pi" };
+      return { default_harness: "codex_app_server" };
     });
     await mountDefaultHarness(panel(), { callRpc });
 
 
-    select().value = "pi";
+    select().value = "codex_app_server";
     select().dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(document.getElementById("harnesssaved").textContent).toContain("Saved."));
 
-    expect(callRpc).toHaveBeenCalledWith("settings.set", { default_harness: "pi" });
-    expect(select().value).toBe("pi");
+    expect(callRpc).toHaveBeenCalledWith("settings.set", { default_harness: "codex_app_server" });
+    expect(select().value).toBe("codex_app_server");
     expect(select().disabled).toBe(false);
     expect(document.getElementById("harnesssaved").textContent).toContain("Saved");
     expect(document.getElementById("harnesssaved").textContent).toBe(
@@ -205,7 +205,7 @@ describe("the fallback-agent panel", () => {
     });
     await mountDefaultHarness(panel(), { callRpc });
 
-    select().value = "pi";
+    select().value = "codex_app_server";
     select().dispatchEvent(new Event("change"));
 
     await vi.waitFor(() => expect(document.getElementById("harnesserr").textContent).toMatch(/default_harness/i));
@@ -226,7 +226,7 @@ describe("the fallback-agent panel", () => {
     await mountDefaultHarness(panel(), { callRpc });
 
 
-    select().value = "claude";
+    select().value = "codex_app_server";
     select().dispatchEvent(new Event("change"));
 
     await vi.waitFor(() => expect(document.getElementById("harnesserr").textContent).toContain("cannot write the config file"));
@@ -246,14 +246,14 @@ describe("the fallback-agent panel", () => {
     });
     await mountDefaultHarness(panel(), { callRpc });
 
-    select().value = "pi";
+    select().value = "codex_app_server";
     select().dispatchEvent(new Event("change"));
 
     await vi.waitFor(() => expect(document.getElementById("harnesserr").textContent).toContain("device went offline"));
 
     expect(document.getElementById("harnesserr").textContent).toContain("cannot write the config file");
     expect(document.getElementById("harnesserr").textContent).toContain("device went offline");
-    expect(select().options).toHaveLength(5);
+    expect(select().options).toHaveLength(2);
     expect(select().value).toBe("claude_adk");
     expect(select().disabled).toBe(false);
   });
@@ -295,12 +295,12 @@ describe("the device's settings page", () => {
       return {};
     });
 
-    expect(document.getElementById("defaultharness").value).toBe("claude");
-    expect(document.getElementById("agentmode-claude").value).toBe("tui");
-    expect(document.getElementById("agentmode-codex").value).toBe("headless");
+    expect(document.getElementById("defaultharness").value).toBe("claude_adk");
+    expect(document.getElementById("agentmode-claude")).toBeNull();
+    expect(document.getElementById("agentmode-codex")).toBeNull();
   }, SLOW_IMPORT_MS);
 
-  it("exposes every provider the machine offers as its fallback", async () => {
+  it("offers only native providers as the fallback", async () => {
     await renderWith(async (method) => {
       if (method === "project.list") return { projects: [] };
       if (method === "settings.get") return { projects_dir: "/p", default_harness: "claude_adk" };
@@ -310,10 +310,7 @@ describe("the device's settings page", () => {
 
     expect([...document.getElementById("defaultharness").options].map((option) => option.textContent)).toEqual([
       "Claude Code",
-      "Claude Code TUI",
       "Codex",
-      "Codex TUI",
-      "Pi TUI",
     ]);
   }, SLOW_IMPORT_MS);
 
@@ -330,15 +327,15 @@ describe("the device's settings page", () => {
     expect(at("Device label")).toBe(0);
     expect(at("Projects folder")).toBe(1);
     expect(at("Connection options")).toBe(2);
-    expect(at("Agent modes")).toBe(at("Connection options") + 1);
-    expect(at("Fallback agent")).toBe(at("Agent modes") + 1);
+    expect(at("Agent modes")).toBe(-1);
+    expect(at("Fallback agent")).toBe(at("Connection options") + 1);
     // The project agent is this machine's too, and it is the fallback's
     // neighbour: both say what an agent nobody configured starts on.
-    expect(at("Project agent")).toBe(at("Fallback agent") + 1);
+    expect(at("Project Builder")).toBe(at("Fallback agent") + 1);
     // Which models fill which roles is the last of the agent panels: it is
     // about agents nobody has made yet, where the three above it are about
     // what an agent nobody configured falls back to.
-    expect(at("Models and roles")).toBe(at("Project agent") + 1);
+    expect(at("Models and roles")).toBe(at("Project Builder") + 1);
     expect(at("Work isolation")).toBe(at("Models and roles") + 1);
     expect(at("Diff triage")).toBe(-1);
   }, SLOW_IMPORT_MS);
@@ -357,7 +354,7 @@ describe("the device's settings page", () => {
       return {};
     });
 
-    expect(document.getElementById("projectagentharness").value).toBe("codex");
+    expect(document.getElementById("projectagentharness").value).toBe("codex_app_server");
   }, SLOW_IMPORT_MS);
 });
 
@@ -382,7 +379,7 @@ describe("the account page's creation defaults", () => {
     adoptBridgeSelection(adoptDeviceSession(sessionAnswering(bridge)), { version: "2.0.0" }, null); // landed and greeted
 
     await mountAppSettingsCategory(App, "new-work");
-    await vi.waitFor(() => expect([...document.querySelector("#defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex"]));
+    await vi.waitFor(() => expect([...document.querySelector("#defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex_app_server"]));
     await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("models.list"));
   }, 30000);
 
@@ -405,10 +402,10 @@ describe("the account page's creation defaults", () => {
     adoptBridgeSelection(adoptDeviceSession(sessionAnswering(bridge)), { version: "2.0.0" }, null); // landed and greeted
 
     await mountAppSettingsCategory(App, "new-work");
-    await vi.waitFor(() => expect([...document.getElementById("defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex"]));
+    await vi.waitFor(() => expect([...document.getElementById("defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex_app_server"]));
 
     const defaults = document.getElementById("defprovider");
-    expect([...defaults.options].map((option) => option.value)).toEqual(["claude_adk", "codex"]);
+    expect([...defaults.options].map((option) => option.value)).toEqual(["claude_adk", "codex_app_server"]);
     expect([...defaults.options].map((option) => option.textContent)).toEqual(["Claude Code", "Codex"]);
     // Nothing a bridge owns is on this page any more, and what is left says
     // whose defaults they are.

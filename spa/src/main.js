@@ -7,6 +7,7 @@ import "@fontsource/inter/700.css";
 import "@fontsource/inter/800.css";
 import "./styles.css";
 
+import { warmChunksWhenIdle } from "./core/loadChunk.js";
 import { $ } from "./dom.js";
 import { initBuildChannel } from "./core/buildChannel.js";
 import { App, followNotificationLink, initRouter } from "./app.js";
@@ -103,7 +104,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 void restoreHttpConnections().catch(() => {}).then(() => {
-  void boot();
+  // A cached tab can be usable long before the device list answers.
+  void boot({ onCachePaint: warmChunksWhenIdle }).then(warmChunksWhenIdle);
   resumeAddByUrl(() => boot());
 });
 // The user arriving, told to each bridge: where "Done since you left" starts.

@@ -141,9 +141,13 @@ impl AppState {
         }
         for workspace in self.workspaces.iter() {
             let mut row = serde_json::to_value(workspace).map_err(|error| error.to_string())?;
-            row.as_object_mut()
-                .expect("workspace object")
-                .remove("directories");
+            let fields = row.as_object_mut().expect("workspace object");
+            fields.remove("directories");
+            // The private restore journal names every branch, so it can outgrow a sync row, and
+            // one row that is refused stops the whole registry from syncing.
+            fields.remove("suspension");
+            fields.remove("quiet_state");
+            super::workspaces::apply_suspension_projection(workspace, &mut row);
             rows.insert(Entity::new("workspace", &workspace.id), row);
             for directory in &workspace.directories {
                 let mut row = serde_json::to_value(directory).map_err(|error| error.to_string())?;
@@ -159,7 +163,7 @@ impl AppState {
             }
         }
         let badge = json!({"projects":projects.len(),"workspaces":self.workspaces.iter().len(),
-            "locked_workspaces":self.workspaces.iter().filter(|workspace|workspace.locked).count()});
+            "locked_workspaces":self.workspaces.iter().filter(|workspace|workspace.user_locked()).count()});
         rows.insert(Entity::new("badge", "device"), badge);
         Ok((rows, projects))
     }

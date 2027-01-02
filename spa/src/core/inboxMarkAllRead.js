@@ -29,7 +29,7 @@ export const cachedReadSources = ({ refreshTask = createInboxTaskDetailDemand().
   loadChat: async (row) => (await readCached(threadAddress(row)))?.value,
   loadTask: (row) => readTaskRecord(row.deviceId, row.projectId, row.taskId),
   refreshChat: (row) => syncThreadWindow({ deviceId: row.deviceId, call: verbCall(row), entityId: row.entityId,
-    agentId: row.agentId, conversationId: row.conversationId, threadId: row.threadId, priority: "background" }),
+    agentId: row.agentId, conversationId: row.conversationId, threadId: row.threadId, unreadAfter: row.unreadAfter, priority: "background" }),
   refreshTask,
 });
 

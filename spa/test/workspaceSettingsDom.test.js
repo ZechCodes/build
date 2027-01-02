@@ -22,6 +22,7 @@ vi.mock("../src/core/notify.js", () => ({
 
 let settingsFeedListener;
 vi.mock("../src/core/taskFeed.js", () => ({
+  refreshFeed: async () => [],
   subscribeFeed: (listener) => {
     settingsFeedListener = listener;
     return () => { settingsFeedListener = null; };
@@ -106,6 +107,21 @@ describe("the workspace settings sheet", () => {
     expect($("#wsdelete").disabled).toBe(true);
     expect($("#wsdelete").title).toBe("Unlock the workspace to delete it");
     $("#wsdelete").click();
+    expect(confirmAction).not.toHaveBeenCalled();
+  });
+
+  it("lets a supported device resume the same workspace from settings", async () => {
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "workspace-size-support" }, { supportsSuspension: true });
+    const callRpc = open();
+    settingsFeedListener({ workspaces: [{
+      ...WORKSPACE, deviceId: "dev-1", locked: true, status: "suspended",
+      suspension_size: { before_bytes: 20000000, freed_bytes: 18000000, retained_bytes: 2000000 },
+    }] });
+    await vi.waitFor(() => expect($("[data-workspace-suspension]")?.textContent).toBe("Resume"));
+    expect($("#wsdelete").disabled).toBe(true);
+    expect($("[data-suspension-controls]").textContent).toContain("up to 18.0 MB freed · 2.0 MB kept");
+    $("[data-workspace-suspension]").click();
+    await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("workspace.resume", { workspace_id: "ws-1" }));
     expect(confirmAction).not.toHaveBeenCalled();
   });
 
@@ -530,12 +546,31 @@ describe("workspace directories", () => {
 
 it("paints workspace compaction from cache while workspace.get remains pending", async () => {
   await writeCached(workspaceSettingsAddress("dev-1", WORKSPACE.id), {
-    workspace_id: WORKSPACE.id, compaction_thresholds: { pi: 180000 },
-    compaction: { inherited: { pi: { tokens: 150000, source: { kind: "project", id: "p1" } } } },
+    workspace_id: WORKSPACE.id, compaction_thresholds: { codex_app_server: 180000 },
+    compaction: { inherited: { codex_app_server: { tokens: 150000, source: { kind: "project", id: "p1" } } } },
   });
   await writeCached({ deviceId: "dev-1", entityId: "", kind: "compaction-support" }, { harnessThresholds: true });
   open({ deviceId: "dev-1", callRpc: vi.fn(() => new Promise(() => {})) });
-  await vi.waitFor(() => expect(document.querySelector('[data-compaction-harness="pi"] input')?.value).toBe("180000"));
+  await vi.waitFor(() => expect(document.querySelector('[data-compaction-harness="codex_app_server"] input')?.value).toBe("180000"));
   expect(document.querySelector("#sheet").textContent).toContain("Compaction defaults for this workspace");
   expect(document.querySelector("#sheet").textContent).toContain("Inherit — 150k tokens from project");
+});
+
+it("saves the per-workspace opt-out beside the manual suspend action", async () => {
+  const { rememberWorkspaceSizeSupport } = await import("../src/core/workspaceSizeSupport.js");
+  await rememberWorkspaceSizeSupport("dev-1", { workspaces: { suspends: true, setAutoSuspend: true } });
+  const workspace = { ...WORKSPACE, status: "ready", auto_suspend: true };
+  const callRpc = vi.fn(async (method, params) =>
+    method === "workspace.set_auto_suspend" ? { ...workspace, auto_suspend: params.enabled } : workspace);
+  opened.push(openWorkspaceSettings(workspace, { callRpc, catalog: CATALOG }));
+  const preference = () => $("[data-workspace-auto-suspend]");
+  await vi.waitFor(() => expect(preference()?.checked).toBe(true));
+  expect($("[data-workspace-suspension]").textContent).toBe("Suspend");
+  preference().click();
+  await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("workspace.set_auto_suspend", {
+    workspace_id: WORKSPACE.id, enabled: false,
+  }));
+  await vi.waitFor(() => expect(preference()?.disabled).toBe(false));
+  expect(preference().checked).toBe(false);
+  expect($("[data-workspace-suspension]").textContent).toBe("Suspend");
 });

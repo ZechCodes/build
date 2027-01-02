@@ -18,6 +18,7 @@ import { taskAnswerHtml } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { drawsAlert } from "./alertsDrawn.js";
 import { keepsAlerts } from "./alertStore.js";
+import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { chatAvatarHtml, chatDateLabel, chatDayKey, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
@@ -33,15 +34,14 @@ import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { taskCommentSecretsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
 import {
-  ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_BRANCH, ICON_TERMINAL,
+  ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_BRANCH, ICON_TERMINAL,
 } from "./icons.js";
 
 export const REPLY_PLACEHOLDER = "Reply to task…";
-export const OPEN_IN_PROJECT = "Open in project";
 
 const taskBack = `<button type="button" class="task-chat-back" data-task-chat-back data-task-chat-single>${ICON_CHEVRON_LEFT}<span data-task-chat-back-label></span></button>`;
-const taskCrumbs = (hosted) => `<span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
-  <nav class="task-chat-crumb" data-task-chat-crumb${hosted ? "" : " data-task-chat-single"} aria-label="Task"></nav>`;
+const taskCrumbs = `<span class="task-chat-rule" data-task-chat-single aria-hidden="true"></span>
+  <nav class="task-chat-crumb" data-task-chat-crumb aria-label="Task"></nav>`;
 const taskHeading = `<div class="task-chat-heading">
   <h2 class="task-chat-title" data-task-chat-title></h2>
   <div class="task-chat-details" data-task-chat-details>
@@ -53,14 +53,13 @@ const taskHeading = `<div class="task-chat-heading">
   </div>
 </div>`;
 const headerSlot = '<span class="task-chat-header-slot" data-task-chat-header-slot></span>';
-const taskOpen = `<button type="button" class="task-chat-open" data-task-chat-open aria-label="${OPEN_IN_PROJECT}" title="${OPEN_IN_PROJECT}">${ICON_EXTERNAL_LINK}</button>`;
 
 /// The bell and More (core/taskChatControls.js), once the task is here.
 const taskActions = '<div data-task-chat-actions></div>';
 
 const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
-  ? `<div class="task-chat-bar">${inboxBackHtml("task-chat-back", "data-task-chat-back data-task-chat-single")}${projectsBackHtml("task-chat-back")}${taskCrumbs(hosted)}<div class="task-chat-header-actions">${taskActions}${taskOpen}${headerSlot}</div></div>${taskHeading}`
-  : taskBack + taskCrumbs(hosted) + taskHeading + taskActions + headerSlot + taskOpen}</header>`;
+  ? `<div class="task-chat-bar">${inboxBackHtml("task-chat-back", "data-task-chat-back data-task-chat-single")}${projectsBackHtml("task-chat-back")}${taskCrumbs}<div class="task-chat-header-actions">${taskActions}${headerSlot}</div></div>${taskHeading}`
+  : taskBack + taskCrumbs + taskHeading + taskActions + headerSlot}</header>`;
 
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
@@ -104,13 +103,17 @@ export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
 <div data-alert-panel hidden></div>
 ${composerHtml(inputId)}`;
 
-/** `Build [Studio] / #1639` in the task header. */
+export const taskChatRoute = ({ deviceId, projectId, taskId }) => ({ name: "trackerTask", deviceId, projectId, taskId });
+
+/** Keep the link in a fixed child slot as the project and device arrive. */
 export function taskChatCrumbHtml(task, context) {
-  const number = `<span class="task-chat-crumb-number">#${esc(String(task.number ?? ""))}</span>`;
   const project = chatHeadProject(context);
-  if (!project) return number;
   const device = context.deviceName ? deviceChipHtml(context.deviceName) : "";
-  return `${chatProjectLinkHtml(project)}${device}<span aria-hidden="true">/</span>${number}`;
+  const prefix = project ? `${chatProjectLinkHtml(project)}${device}<span aria-hidden="true">/</span>` : "";
+  const number = task?.number == null ? "Task" : `#${task.number}`;
+  const label = esc(`Open ${number} in project`);
+  return `<span class="task-chat-crumb-place">${prefix}</span><a class="task-chat-crumb-number" data-task-chat-open
+    href="${esc(hashFromRoute(taskChatRoute(context)))}" aria-label="${label}" title="${label}">${esc(number)}</a>`;
 }
 
 const statusHtml = (task, context) => {

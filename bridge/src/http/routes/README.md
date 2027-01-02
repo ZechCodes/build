@@ -41,21 +41,13 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.93.0 has 226
+Manifest version 1 identifies the resource schema. Wire 3.92.0 has 227
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
 `durable_events: false`. The terminal WebSocket descriptor is an additive
 transport member. Clients reject incompatible versions or partial required
 operation sets before enabling the HTTP connection.
-
-Wire 3.93.0 adds three optional icon operations. `GET /v1/icons` lists
-the device's overrides without images. `POST /v1/icon-queries` reads one
-owner and revision, with a JSON request cap of 8 KiB. `PUT /v1/icons`
-sets or clears the choice and requires `bridge:write`. Its 192 KiB JSON
-cap allows a 96 KiB PNG encoded as base64 plus metadata. Both owner selectors
-stay in the JSON body. The `icons.changed` event tells listeners to refresh
-the list and carries no identity or image bytes.
 
 The optional dynamic model catalog uses the existing `GET /v1/models`
 resource. On a device advertising `models.dynamicCatalog`, send
@@ -64,9 +56,9 @@ resource. On a device advertising `models.dynamicCatalog`, send
 `dynamic_harnesses_with_completeness` with a `complete` boolean. Each offer
 can include a `dropped_models` count. A missing count means zero. In a ready
 offer, `complete: false` or a positive count leaves absent saved choices
-unconfirmed. A qualified Linux dev bridge advertises the OpenCode capability
-in its HTTPS Opening. Its offer appears only in the completeness-aware array.
-Omitting the opt-in omits both arrays. Pi RPC has no public offer.
+unconfirmed. Linux and macOS bridges advertise the dynamic catalog capability
+during discovery and when a qualified installation or an installation error
+is present. Omitting the opt-in omits both arrays.
 
 Live transcription uses four optional `transcription.live_*` operations, all
 requiring `bridge:write` on the initiating Opening. The chunk POST carries at

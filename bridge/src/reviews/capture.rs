@@ -381,6 +381,7 @@ mod tests {
                 branch: Some("main".into()),
                 effective_isolation: None,
                 finished_head: None,
+                added: None,
                 status: DirectoryStatus::Ready,
                 source_path: repo.to_path_buf(),
                 base_branch: "main".into(),
@@ -391,6 +392,8 @@ mod tests {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            quiet_state: None,
+            suspension: None,
         }
     }
 

@@ -136,7 +136,7 @@ impl Startup {
     }
 
     async fn start(&self, shared: &Shared) -> Result<(PiRpc, String, String), Error> {
-        let pi = PiBinary::probe(&self.launch.binary).await?;
+        let pi = PiBinary::probe_program(&self.launch.binary).await?;
         let (mut rpc, id) = pi
             .start_session(
                 &self.launch.context,

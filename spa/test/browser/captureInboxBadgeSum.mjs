@@ -3,7 +3,7 @@
 // badge beside the project status dots. Two projects each have a fully read task
 // assigned to the user, plus an unassigned watched task with unread moves
 // but no Needs-you reason. Both watched tasks appear in the inbox (#475).
-// The top badge stays 3 (Build 2 + smarter-dev 1)
+// The top badge stays at 2, with one unread task per project,
 // while project rows show news expanded and head dots aggregate it folded.
 // Run from spa/: node test/browser/captureInboxBadgeSum.mjs [output directory]
 import { expandInboxGroup, groupInboxBy, projectGroup, inboxTaskSelector } from "./inboxGrouping.mjs";
@@ -117,7 +117,7 @@ async function mountApp(page, basePath) {
 
 /** The opener's unread total is independent of the visible grouping and folds. */
 async function expectBadges(page) {
-  await page.waitForFunction(() => document.querySelector("#inbox-open .inbox-open-count")?.textContent.trim() === "3");
+  await page.waitForFunction(() => document.querySelector("#inbox-open .inbox-open-count")?.textContent.trim() === "2");
 }
 
 await withLayoutPage(async ({ page, basePath }) => {

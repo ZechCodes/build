@@ -3,6 +3,7 @@
 // the client-side view ONLY. It never closes the server PTY — terminals persist
 // across tab switches and reloads; an explicit close is term.close (the tab's ×).
 
+import { defineChunk } from "../core/loadChunk.js";
 import { createTouchScroll, createWheelQuantizer } from "./touchScroll.js";
 import { createWheelReporter } from "./mouseWheel.js";
 import { mountTerminalClipboard } from "./clipboard.js";
@@ -10,9 +11,13 @@ import { terminalTheme } from "../core/theme.js";
 import { coarsePointer, mountKeyBar } from "./keyBar.js";
 import { applyModifiers, createStickyModifiers } from "./touchKeys.js";
 
+const loadTerminal = defineChunk("ghostty-web", () => import("ghostty-web"), { onDemand: true });
 let ghosttyReady = null; // module-level: boot ghostty-web (wasm inlined) once per page.
 function loadGhostty() {
-  if (!ghosttyReady) ghosttyReady = import("ghostty-web").then(async (m) => { await m.init(); return m; });
+  ghosttyReady ??= loadTerminal().then(async (m) => { await m.init(); return m; }).catch(error => {
+    ghosttyReady = null;
+    throw error;
+  });
   return ghosttyReady;
 }
 

@@ -32,7 +32,8 @@ use admission::{
 };
 #[cfg(test)]
 use client::hex_digest;
-use client::{token_digest, validate_destination};
+pub(super) use client::token_digest;
+use client::validate_destination;
 use established::EstablishedBearers;
 use grant::{Evidence, TokenState};
 pub use grant::{HttpGrantBinding, VerifiedHttpGrant};
@@ -84,6 +85,8 @@ pub enum AuthError {
     BindingMismatch,
     ForbiddenScope,
     Unavailable,
+    /// Only a failed network lookup, never a local error or invalid reply.
+    IssuerOutage,
     Overloaded,
     InvalidConfiguration,
 }
@@ -96,7 +99,7 @@ impl std::fmt::Display for AuthError {
             Self::Closed => "HTTP authorization closed",
             Self::BindingMismatch => "HTTP authorization binding changed",
             Self::ForbiddenScope => "HTTP scope denied",
-            Self::Unavailable => "hosted authorization unavailable",
+            Self::Unavailable | Self::IssuerOutage => "hosted authorization unavailable",
             Self::Overloaded => "HTTP authorization capacity exceeded",
             Self::InvalidConfiguration => "invalid hosted authorization configuration",
         })
@@ -165,6 +168,9 @@ struct VerifierInner {
 }
 
 struct CacheEntry {
+    // Preserve the shared revocation flag while a continued Opening uses it.
+    // This never changes the freshness of reusable evidence.
+    retain_until: Option<Instant>,
     state: Arc<TokenState>,
     evidence: Option<Arc<Evidence>>,
     expected_binding: Option<HttpGrantBinding>,

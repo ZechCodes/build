@@ -270,6 +270,7 @@ impl AppState {
         let message = require_str(params, "message")?;
         let viewing_context = parse_viewing_context(params.get("viewing_context"))?;
         let project_id = self.project_of(&run_id)?;
+        crate::app::transactions::AgentWrite::inline(self).resume_workspace_for(&run_id)?;
         let plan_docs = {
             let active = self.runs.get(&run_id).ok_or("unknown run_id")?;
             self.owning_plan_stage_docs(active)
@@ -525,7 +526,7 @@ impl AppState {
     /// a client-side latch.
     pub(crate) fn run_adopt(&mut self, params: &Value) -> Result<VerbReply, String> {
         let project_id = require_str(params, "project_id")?;
-        let model_choice = model_choice_from(params, self.default_harness)?;
+        let model_choice = model_choice_from(params, self.default_harness.for_new_agent())?;
         self.cli_readings.admit_choice(&model_choice)?;
         let base = self.base_for(&project_id)?;
         if params

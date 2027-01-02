@@ -32,6 +32,10 @@ mod naming;
 mod ownership;
 mod projection_rendering;
 mod reclaim;
+#[cfg(test)]
+pub(in crate::app) use reclaim::{before_auto_suspend_inspection, before_idle_digest_for_test};
+pub(crate) mod suspension;
+pub(crate) use branch_delete::checkouts::held_elsewhere as suspension_branch_hold;
 mod removal_aliases;
 pub(in crate::app) mod removal_scope;
 pub(in crate::app) mod scoped;
@@ -493,14 +497,10 @@ impl AppState {
             .get(&workspace_id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {workspace_id}"))?;
-        if workspace.status != crate::workspace::WorkspaceStatus::Ready {
-            return Err(format!(
-                "workspace.ensure_conversation: workspace is {:?}",
-                workspace.status
-            )
-            .to_lowercase());
-        }
-        if let Some(run_id) = self.workspace_conversation_owner(&workspace) {
+        if let Some(run_id) = self.workspace_conversation_owner(&workspace).filter(|_| {
+            workspace.status == crate::workspace::WorkspaceStatus::Ready
+                || workspace.suspension.is_some()
+        }) {
             return Ok(json!({
                 "workspace_id": workspace_id,
                 "entity_id": run_id,
@@ -508,8 +508,15 @@ impl AppState {
             }));
         }
 
+        if workspace.status != crate::workspace::WorkspaceStatus::Ready {
+            return Err(format!(
+                "workspace.ensure_conversation: workspace is {:?}",
+                workspace.status
+            )
+            .to_lowercase());
+        }
         self.refuse_conversation_in_removing_checkout(&workspace.root)?;
-        let model_choice = model_choice_from(params, self.default_harness)?;
+        let model_choice = model_choice_from(params, self.default_harness.for_new_agent())?;
         self.cli_readings.admit_choice(&model_choice)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let level = crate::app::asked_level(params);
@@ -1542,6 +1549,7 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             "error": directory.error,
         })).collect::<Vec<_>>()
     });
+    apply_suspension_projection(workspace, &mut value);
     if workspace.archived_at.is_none() {
         value
             .as_object_mut()
@@ -1549,6 +1557,17 @@ pub(in crate::app) fn workspace_json(workspace: &Workspace) -> Value {
             .remove("finished_at");
     }
     value
+}
+
+pub(in crate::app) fn apply_suspension_projection(workspace: &Workspace, row: &mut Value) {
+    if workspace.managed {
+        row["auto_suspend"] = json!(!workspace.auto_suspend_disabled());
+    }
+    if let Some(suspension) = &workspace.suspension {
+        row["status"] = json!(suspension.wire_status());
+        row["suspension_size"] = json!(suspension.space);
+        row["locked"] = json!(workspace.user_locked());
+    }
 }
 
 #[cfg(test)]

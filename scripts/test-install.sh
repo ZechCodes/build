@@ -188,6 +188,7 @@ case "${1:-}" in
         printf '    paired to account test-owner\n'
         ;;
     install-service)
+        printf '%s\n' "${BRIDGE_PI_BIN-auto}" "${BRIDGE_OPENCODE_BIN-auto}" > "$HOME/harnesses"
         printf '%s\n' "$*" >> "$HOME/bridge-calls"
         [ "${BUILD_TEST_SERVICE_STATUS:-0}" = "0" ] || { printf 'install failed: `systemctl --user daemon-reload` failed\n' >&2; exit 1; }
         case "${BUILD_BRIDGE_INSTALLER:-}:${BUILD_TEST_LINGER:-}:${2:-}" in
@@ -314,6 +315,23 @@ installs_a_verified_tarball() {
         fail "$name" "install marker has the wrong path or binary digest"
         return 1
     fi
+    pass "$name"
+}
+
+release_install_preserves_harness_overrides() {
+    name="release_install_preserves_harness_overrides"
+    root="$(new_sandbox "$name")"
+    status="$(unset BRIDGE_PI_BIN BRIDGE_OPENCODE_BIN
+        CASE_SKIP_SERVICE=0 run_install "$root")"
+    assert_exit "$name" "$root" "$status" 0 || return 1
+    [ "$(cat "$root/home/harnesses")" = "$(printf 'auto\nauto')" ] || {
+        fail "$name" "unexpected harness setting"; return 1;
+    }
+    status="$(BRIDGE_PI_BIN=off BRIDGE_OPENCODE_BIN='/opt/native opencode' CASE_SKIP_SERVICE=0 run_install "$root")"
+    assert_exit "$name" "$root" "$status" 0 || return 1
+    [ "$(cat "$root/home/harnesses")" = "$(printf 'off\n/opt/native opencode')" ] || {
+        fail "$name" "lost explicit selection"; return 1;
+    }
     pass "$name"
 }
 
@@ -942,6 +960,7 @@ printf %s "${PATH%%:*}"' 2>/dev/null)" || true
 # says the case is over; the suite's verdict is FAILURES, not $?.
 for case_name in \
     installs_a_verified_tarball \
+    release_install_preserves_harness_overrides \
     a_foreign_global_buildctl_survives_installation \
     a_pinned_older_bridge_without_runtime_support_installs \
     other_runtime_installation_errors_stay_fatal \

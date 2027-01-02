@@ -5,7 +5,7 @@
 import { appIconCount, paintAppIcon } from "./appIconBadge.js";
 import { visibleProjectRows } from "./archivedProjectModel.js";
 import { alertsAt, alertsAtPlaces, alertsOnDevices, hasSnoozedAlertAt } from "./attentionBubble.js";
-import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
+import { publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { inboxStatusGroups } from "./inboxFolds.js";
 import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
@@ -163,24 +163,22 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     settleFilters(shell, projects);
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
-    const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey, engagedKey: engagedInboxRow(list),
+    const options = { expanded: new Set(expanded).add("pinned"), ...filters, now: shell.now ?? Date.now(), activeKey, engagedKey: engagedInboxRow(list),
       unlisted: nothingListed(feed, devices, filters.deviceIds) };
     const status = grouping.project(rows, options);
     const projection = face === "projects"
       ? projectProjection(status, feed.projects, projects, shell, options)
-      : { result: status, options, headingAlerts: foldedAlerts(status.groups, expanded) };
+      : { result: status, options, headingAlerts: foldedAlerts(status.groups, options.expanded) };
     const { result, metadata, headingAlerts } = projection;
     const deviceIds = devices.map((device) => device.id);
-    const everyAlert = alertsOnDevices(deviceIds);
     paintAppIcon(appIconCount({ rows, deviceIds, totalUnread: result.totalUnread }));
-    publishInboxAttentionCount(result.totalUnread, everyAlert);
     publishUnreadConversations(result.unreadConversations, alertsAtPlaces(result.unreadRows.map(alertPlace)));
     header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
       menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;
     const openRows = new Map(Object.values(result.groups).flat().map(row => [row.key, row]));
     const deadline = drawGroups(list, { ...projection.options, headingAlerts }, result, metadata, openRows);
-    syncDiagnostics.inbox(result.totalUnread, everyAlert);
+    syncDiagnostics.inbox(result.totalUnread, alertsOnDevices(deviceIds));
     return deadline;
   }
 
@@ -216,8 +214,9 @@ function projectProjection(status, catalog, projects, shell, options) {
   const cached = new Map(listed.map(project => [project.projectKey, project]));
   const metadata = new Map();
   const headingAlerts = new Map();
-  const expanded = new Set();
+  const expanded = new Set(["pinned"]);
   for (const [id, groupRows] of Object.entries(result.groups)) {
+    if (id === "pinned") continue;
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     metadata.set(id, { projectKey, label: projectGroupLabel(project, groupRows), device: project?.shownDevice || "", actions: Boolean(project) });

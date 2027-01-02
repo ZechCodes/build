@@ -11,6 +11,7 @@
 // from whatever the bridge answers: the controls show what the device actually
 // holds, never what was merely attempted.
 
+import { creatableCatalog, creationChoice } from "./providerCatalog.js";
 import { ICON_AGENT } from "./icons.js";
 import {
   catalogForProvider,
@@ -29,7 +30,7 @@ import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from 
 const word = (value) => (typeof value === "string" ? value : "");
 
 /** What a new project agent starts on, as a settings payload states it: the
- *  device's own words, with its fallback harness standing where they name no
+ *  native equivalent, with its fallback harness standing where they name no
  *  harness. An empty model or effort is "whatever the harness's own config
  *  says" — the same "no preference" the bridge means by leaving it out.
  *
@@ -37,11 +38,22 @@ const word = (value) => (typeof value === "string" ? value : "");
  *  preference as far as the reader is concerned. */
 export function projectAgentChoiceOf(settings) {
   const chosen = settings?.project_agent || {};
-  return {
+  return creationChoice({
     provider: word(chosen.provider) || word(settings?.default_harness),
     model: word(chosen.model),
     effort: word(chosen.effort),
-  };
+  });
+}
+
+// New project can be the first surface to need settings on this device.
+// The wizard already follows cache changes, including a newer settings edit.
+export async function loadProjectAgentSetting(deviceId, callRpc, owner) {
+  const record = watchSettingsRecord(deviceSettingsAddress(deviceId), () => {}, { owner });
+  try {
+    await record.pull(() => callRpc("settings.get"));
+  } finally {
+    record.dispose();
+  }
 }
 
 /** The panel, empty. `mountProjectAgentSetting` fills the selects from the
@@ -49,8 +61,8 @@ export function projectAgentChoiceOf(settings) {
  *  is this machine's. */
 export function projectAgentPanelHtml() {
   return `<div class="panel">
-      <h3>${ICON_AGENT}Project agent</h3>
-      <div class="dim" style="font-size:13px;margin-bottom:10px">What a project's agent starts on. It is the one agent that talks about a project instead of working in a checkout, so it starts on its own choice rather than the fallback above. Agents already running keep what they were started on.</div>
+      <h3>${ICON_AGENT}Project Builder</h3>
+      <div class="dim" style="font-size:13px;margin-bottom:10px">Choose the harness, model and reasoning effort for the Project Builder, the agent that coordinates each project. These choices apply when a Project Builder starts.</div>
       <div class="field-row" style="display:flex;gap:10px;flex-wrap:wrap">
         <div class="field" style="flex:1;min-width:150px"><label for="projectagentharness">Agent</label>
           <select id="projectagentharness" disabled><option>loading…</option></select></div>
@@ -73,7 +85,7 @@ function offeredHarness(providers, providerId) {
   if (isDynamicHarness(providerId)) return providerId;
   if (!providers.some((provider) => provider.id === providerId)) {
     throw new Error(
-      "the project agent's harness is missing, malformed, or absent from models.list.providers",
+      "the Project Builder's harness is missing, malformed, or absent from models.list.providers",
     );
   }
   return providerId;
@@ -129,8 +141,8 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       modelInCatalog(models, choice.model),
     );
     for (const control of controls) control.disabled = false;
-    model.disabled = isDynamicHarness(choice.provider);
-    effort.disabled = !takesEffort;
+    model.disabled = isDynamicHarness(choice.provider) || !!offered.unavailableReason;
+    effort.disabled = !takesEffort || !!offered.unavailableReason;
   };
   const settingsRecord = watchSettingsRecord(deviceSettingsAddress(deviceId), (settings) => {
     cachedSettings = settings;
@@ -143,7 +155,7 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       error.textContent = "models.list.providers is missing, malformed, or empty";
       return;
     }
-    providers = normalizeModelCatalog(catalog, deviceId).providers;
+    providers = creatableCatalog(normalizeModelCatalog(catalog, deviceId)).providers;
     try { renderConfirmedSettings(); } catch (failure) { clearUnconfirmedSelection(); error.textContent = failure.message; }
   }, { owner: harness });
 
@@ -160,7 +172,7 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       await settingsRecord.write(settings);
       renderConfirmedSettings();
       await onSaved(settings);
-      saved.textContent = "Saved. New project agents start here.";
+      saved.textContent = "Saved. New Project Builders start here.";
     } catch (saveError) {
       error.textContent = saveError.message;
       saved.textContent = "";

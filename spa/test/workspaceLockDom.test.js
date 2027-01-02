@@ -19,8 +19,8 @@ import { writeCached, wipeCache } from "../src/core/localCache.js";
 import { wipeUiRecords } from "../src/core/localUiStore.js";
 import { stampWorkspace } from "../src/core/feedMerge.js";
 import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
-const workspace = (locked = false) => stampWorkspace({ id: "ws-398", workspace_id: "ws-398", project_id: "p1", name: "Workspace lock", locked, status: "ready", managed: true, directories: [] }, "dev-398");
-const update = (locked) => { feed.workspaces = [workspace(locked)]; feed.devices["dev-398"].workspaces = feed.workspaces; listeners.forEach((fn) => fn(feed)); };
+const workspace = (locked = false, status = "ready") => stampWorkspace({ id: "ws-398", workspace_id: "ws-398", project_id: "p1", name: "Workspace lock", locked, status, managed: true, directories: [] }, "dev-398");
+const update = (locked, status) => { feed.workspaces = [workspace(locked, status)]; feed.devices["dev-398"].workspaces = feed.workspaces; listeners.forEach((fn) => fn(feed)); };
 const support = (setLocked) => writeCached({ deviceId: "dev-398", entityId: "", kind: "workspace-lock-support" }, { setLocked });
 const button = () => document.querySelector("[data-workspace-lock]");
 const rpc = vi.fn();
@@ -57,6 +57,17 @@ it("toggles through RPC and flips its icon only when the cached feed moves", asy
   await vi.waitFor(() => expect(rpc).toHaveBeenLastCalledWith("workspace.set_locked", { workspace_id: "ws-398", locked: false }));
   update(false);
   expect(button().getAttribute("aria-label")).toBe("Lock workspace");
+});
+it("removes the lock control while suspended and restores it when ready", async () => {
+  await support(true); await initToolbar();
+  await vi.waitFor(() => expect(button()).not.toBeNull());
+  for (const status of ["suspending", "suspended", "resuming"]) {
+    update(true, status);
+    await vi.waitFor(() => expect(button()).toBeNull());
+  }
+  update(false, "ready");
+  await vi.waitFor(() => expect(button()?.getAttribute("aria-label")).toBe("Lock workspace"));
+  expect(rpc).not.toHaveBeenCalled();
 });
 it("omits the lock control without cached capability and reacts when it arrives", async () => {
   await initToolbar(); expect(button()).toBeNull();

@@ -31,7 +31,7 @@ describe("lean thread page requests", () => {
     await read(call);
     expect(call.mock.calls.map(([method, params]) => ({ method, params }))).toEqual([
       { method: "thread.page", params: { entity_id: "run-1", agent_id: "agent-1", limit: lean ? 23 : 100, ...(lean ? { activity: "newest" } : {}) } },
-      { method: "thread.page", params: { entity_id: "run-1", agent_id: "agent-1", after_sequence: 1, newest: true, limit: 100, ...(lean ? { activity: "newest" } : {}) } },
+      { method: "thread.page", params: { entity_id: "run-1", agent_id: "agent-1", after_sequence: 1, limit: 100, ...(lean ? { activity: "newest" } : {}) } },
       { method: "thread.page", params: { entity_id: "run-1", agent_id: "agent-1", after_sequence: 0, limit: 50, ...(lean ? { activity: "newest" } : {}) } },
     ]);
   });
@@ -80,9 +80,8 @@ describe("lean thread page requests", () => {
     expect((await cache.readCached(address)).value.items[0].data.updated_sequence).toBe(3);
   });
 
-  it("replaces a stale window when the lean message budget skips real message context", async () => {
+  it("uses a latest lean page for a cold cache with no unread cursor", async () => {
     await greet(["threads.leanActivity"]);
-    await cache.writeCached(address, { items: [message(1)], deliveredSequence: 1, activityDigests: [] });
     await read(vi.fn().mockResolvedValue({ items: [message(200), activity(300)], activity_digests: [{ ...digest, from_sequence: 201, through_sequence: 300 }], has_more: true, thread_last_sequence: 300 }));
     expect((await cache.readCached(address)).value.items.map((item) => item.data.sequence)).toEqual([200, 300]);
   });
@@ -100,7 +99,7 @@ describe("lean thread page requests", () => {
         if (refusal) throw new Error("unavailable");
         return { items: [{ ...callItem, data: { ...callItem.data, updated_sequence: 4, outcome: "ok" } }] };
       }
-      return params.newest
+      return params.limit === 100
         ? { items: [], has_more: false, thread_last_sequence: 4 }
         : { items: [thought], has_more: false, thread_last_sequence: 4, activity_digests: [{ from_sequence: 2, through_sequence: 3, rows: 2, tool_calls: 1 }] };
     });
@@ -118,7 +117,7 @@ it("publishes the floor from an exact activity repair even when its held copy wa
   await cache.writeCached(address, { items: [message(1), activity(2), thought], deliveredSequence: 3 });
   const call = vi.fn(async (method, params) => {
     if (method === "thread.activity") return { items: [], history_start_sequence: 5, has_more: false };
-    return params.newest
+    return params.limit === 100
       ? { items: [], thread_last_sequence: 4, has_more: false }
       : { items: [thought], thread_last_sequence: 4, activity_digests: [{ from_sequence: 2, through_sequence: 3, rows: 2 }], has_more: false };
   });

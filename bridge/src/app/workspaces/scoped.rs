@@ -12,6 +12,8 @@ use serde_json::json;
 use serde_json::Value;
 
 const RECLAIM: &str = "workspace.reclaim";
+const SUSPEND: &str = "workspace.suspend";
+const RESUME: &str = "workspace.resume";
 const DELETE: &str = "workspace.delete";
 const FINISH: &str = "workspace.finish";
 const OWNERSHIP_CHANGED: &str = "workspace ownership changed during admission";
@@ -22,7 +24,7 @@ pub(in crate::app) fn scope(
     params: &Value,
     caller: Option<&McpConversationGeneration>,
 ) -> Option<ScopeSet> {
-    if ![RECLAIM, DELETE, FINISH].contains(&verb) || caller.is_some() {
+    if ![RECLAIM, DELETE, FINISH, SUSPEND, RESUME].contains(&verb) || caller.is_some() {
         return None;
     }
     context.reclaim_probe_claims(params["workspace_id"].as_str()?)
@@ -30,7 +32,7 @@ pub(in crate::app) fn scope(
 
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
     match method {
-        RECLAIM => Some(dispatch_reclaim),
+        RECLAIM | SUSPEND | RESUME => Some(dispatch_reclaim),
         DELETE | FINISH => Some(dispatch_removal),
         _ => None,
     }

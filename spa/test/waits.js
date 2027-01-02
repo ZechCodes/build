@@ -1,8 +1,21 @@
 // Waits on the condition a test reads, for as long as the work before it
 // takes. `vi.waitFor` polls against a one-second deadline, and on a loaded
 // machine the IndexedDB writes ahead of a call or a paint can outlast that;
-// these settle when the thing has happened, and only the test's own timeout
-// bounds them.
+// these settle when the thing has happened. By default only the test's own
+// timeout bounds them.
+
+/** Name the missing event when a test has several asynchronous steps. */
+export async function waitForStep(description, event) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out waiting for ${description}`)), 3000);
+  });
+  try {
+    return await Promise.race([event, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Settles once `until(root)` holds: now, or after the DOM under `root`
  *  changes. Answers what `until` answered. */

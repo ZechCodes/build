@@ -63,12 +63,17 @@ function numberOf(unread, compact) {
 }
 
 /** Keep the exact count in words even on a control with a display limit. */
-export function bubbleOf({ asks, updates, unread }, { compact, unreadLabel = unreadWords } = {}) {
+export function bubbleOf({ asks, updates, unread }, { compact, countOnly, unreadLabel = unreadWords } = {}) {
   const number = numberOf(unread, compact);
+  if (countOnly && !number) return null;
   const words = number && unreadLabel(unread);
-  const together = (alert) => [alert, words].filter(Boolean).join(", ");
-  if (asks > 0) return { kind: "ask", mark: "?", number, label: together(plural(asks, "question")), className: " alert-ask" };
-  if (updates > 0) return { kind: "update", mark: "!", number, label: together(plural(updates, "update")), className: " alert-update" };
+  const alertBubble = (kind, mark, alert) => ({
+    kind, mark: countOnly ? "" : mark, number,
+    label: (countOnly ? [words, alert] : [alert, words]).filter(Boolean).join(", "),
+    className: ` alert-${kind}`,
+  });
+  if (asks > 0) return alertBubble("ask", "?", plural(asks, "question"));
+  if (updates > 0) return alertBubble("update", "!", plural(updates, "update"));
   return number ? { kind: "unread", mark: number, number, label: words, className: "" } : null;
 }
 
@@ -81,7 +86,9 @@ function pillHtml(bubble, { className = "badge inbox-unread", describe = (label)
   const label = esc(describe(bubble.label));
   const mark = bubble.kind === "unread" ? "" : bubble.mark;
   const number = esc(showUnit && !mark ? bubble.label : bubble.number);
-  return `<attention-pill${identity} class="${esc(className)}${bubble.className}" role="img" aria-label="${label}" title="${label}" data-face="${mark}${number}"><span>${mark}</span><span>${number}</span></attention-pill>`;
+  // Keep colour changes animated even if the number stays the same.
+  const face = `${bubble.kind}:${mark}${number}`;
+  return `<attention-pill${identity} class="${esc(className)}${bubble.className}" role="img" aria-label="${label}" title="${label}" data-face="${face}"><span>${mark}</span><span>${number}</span></attention-pill>`;
 }
 
 /** A key leaves an invisible anchor on quiet rows, so the first arrival can

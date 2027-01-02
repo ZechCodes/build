@@ -472,7 +472,13 @@ fn size_backoff_from_an_older_sweep_yields_to_a_newer_on_demand_size() {
         ..LifecycleRecord::default()
     };
     let mut on_demand = LifecycleRecord::default();
-    on_demand.record_size(20, 200);
+    on_demand.record_size(
+        DiskSpace {
+            bytes: 20,
+            upper_limit: true,
+        },
+        200,
+    );
 
     swept.keep_newer_size(Some(&on_demand));
 
@@ -515,6 +521,7 @@ fn settings_move_the_policy_except_where_the_environment_pinned_it() {
     let chosen = ReclaimSettings {
         idle_after_secs: Some(7200),
         prune: Some(true),
+        auto_suspend: Some(false),
         idle_digest_at: DigestTime::new(17, 30),
     };
     let unpinned = ReclaimPolicy::from_vars(|_| None);
@@ -522,6 +529,8 @@ fn settings_move_the_policy_except_where_the_environment_pinned_it() {
     let moved = unpinned.with_settings(&chosen);
     assert_eq!(moved.idle_after, std::time::Duration::from_secs(7200));
     assert!(moved.prune);
+    assert!(unpinned.auto_suspend);
+    assert!(!moved.auto_suspend);
     assert_eq!(moved.digest.at, DigestTime::new(17, 30).unwrap());
     assert_eq!(unpinned.digest.at, DEFAULT_DIGEST_AT);
     assert_eq!(
@@ -533,20 +542,24 @@ fn settings_move_the_policy_except_where_the_environment_pinned_it() {
     let pinned = ReclaimPolicy::from_vars(|name| match name {
         "BRIDGE_WORKSPACE_IDLE_SECS" => Some("3600".to_string()),
         "BRIDGE_WORKSPACE_PRUNE" => Some("0".to_string()),
+        "BRIDGE_WORKSPACE_AUTO_SUSPEND" => Some("on".to_string()),
+        "BRIDGE_WORKSPACE_IDLE_DIGEST_AT" => Some("08:45".to_string()),
         _ => None,
     });
     assert_eq!(
         pinned.pinned(),
-        vec!["workspace_idle_secs", "workspace_prune"]
+        vec![
+            "workspace_idle_secs",
+            "workspace_prune",
+            "workspace_auto_suspend",
+            "workspace_idle_digest_at",
+        ]
     );
     let kept = pinned.with_settings(&chosen);
     assert_eq!(kept.idle_after, std::time::Duration::from_secs(3600));
     assert!(!kept.prune);
-    assert_eq!(
-        kept.digest.at,
-        DigestTime::new(17, 30).unwrap(),
-        "no variable pins the digest's time"
-    );
+    assert!(kept.auto_suspend);
+    assert_eq!(kept.digest.at, DigestTime::new(8, 45).unwrap());
 
     let unreadable = ReclaimPolicy::from_vars(|name| {
         (name == "BRIDGE_WORKSPACE_IDLE_SECS").then(|| "soon".to_string())

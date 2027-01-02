@@ -6,7 +6,7 @@
 //! This module knows nothing of worktrees, isolations or runs.
 
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::process::{Child, ExitStatus, Output, Stdio};
 use std::thread::JoinHandle;
@@ -104,6 +104,63 @@ pub(crate) fn run_git_unattended(
     run_with_environment(OsStr::new("git"), dir, args, deadline, UNATTENDED)
 }
 
+/// Run Git with both an absolute duration limit and a caller's stop signal.
+pub(crate) fn run_git_cancellable(
+    dir: &Path,
+    args: &[&OsStr],
+    deadline: Duration,
+    stopped: &dyn Fn() -> bool,
+) -> std::io::Result<Output> {
+    run_git_cancellable_with_stdin(dir, args, deadline, stopped, Stdio::null())
+}
+
+/// Run a bounded Git command with finite input. Spool it before starting the
+/// child so Git can read and write concurrently without a blocking pipe writer.
+pub(crate) fn run_git_cancellable_with_input(
+    dir: &Path,
+    args: &[&OsStr],
+    deadline: Duration,
+    stopped: &dyn Fn() -> bool,
+    input: &[u8],
+) -> std::io::Result<Output> {
+    check_cancelled(Some(stopped))?;
+    let mut file = tempfile::tempfile()?;
+    file.write_all(input)?;
+    file.rewind()?;
+    run_git_cancellable_with_stdin(dir, args, deadline, stopped, Stdio::from(file))
+}
+
+fn run_git_cancellable_with_stdin(
+    dir: &Path,
+    args: &[&OsStr],
+    deadline: Duration,
+    stopped: &dyn Fn() -> bool,
+    stdin: Stdio,
+) -> std::io::Result<Output> {
+    check_cancelled(Some(stopped))?;
+    let executable = OsStr::new("git");
+    let child = spawn_with_environment(executable, dir, args, UNATTENDED, stdin)?;
+    bounded_observed(
+        child,
+        executable,
+        args,
+        deadline,
+        &mut |_| {},
+        Some(stopped),
+    )
+}
+
+fn check_cancelled(stopped: Option<&dyn Fn() -> bool>) -> std::io::Result<()> {
+    if stopped.is_some_and(|check| check()) {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "Git operation cancelled",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GitProcessEvent {
     Started(u32),
@@ -119,9 +176,9 @@ pub(crate) fn run_git_unattended_observed(
     observer: &mut dyn FnMut(GitProcessEvent),
 ) -> std::io::Result<Output> {
     let executable = OsStr::new("git");
-    let child = spawn_with_environment(executable, dir, args, UNATTENDED)?;
+    let child = spawn_with_environment(executable, dir, args, UNATTENDED, Stdio::null())?;
     observer(GitProcessEvent::Started(child.id()));
-    bounded_observed(child, executable, args, deadline, observer)
+    bounded_observed(child, executable, args, deadline, observer, None)
 }
 
 fn run_with_environment(
@@ -131,7 +188,7 @@ fn run_with_environment(
     deadline: Duration,
     environment: &[(&str, &str)],
 ) -> std::io::Result<Output> {
-    let child = spawn_with_environment(executable, dir, args, environment)?;
+    let child = spawn_with_environment(executable, dir, args, environment, Stdio::null())?;
     bounded(child, executable, args, deadline)
 }
 
@@ -140,6 +197,7 @@ fn spawn_with_environment(
     dir: &Path,
     args: &[&OsStr],
     environment: &[(&str, &str)],
+    stdin: Stdio,
 ) -> std::io::Result<Child> {
     let mut command = crate::core_dump::command(executable);
     command.envs(environment.iter().copied());
@@ -152,7 +210,7 @@ fn spawn_with_environment(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .current_dir(dir)
@@ -170,7 +228,7 @@ fn bounded(
     args: &[&OsStr],
     deadline: Duration,
 ) -> std::io::Result<Output> {
-    bounded_observed(child, executable, args, deadline, &mut |_| {})
+    bounded_observed(child, executable, args, deadline, &mut |_| {}, None)
 }
 
 fn bounded_observed(
@@ -179,37 +237,52 @@ fn bounded_observed(
     args: &[&OsStr],
     deadline: Duration,
     observer: &mut dyn FnMut(GitProcessEvent),
+    stopped: Option<&dyn Fn() -> bool>,
 ) -> std::io::Result<Output> {
     let (closed, pipe_closed) = std::sync::mpsc::channel();
     let stdout = drain(child.stdout.take(), closed.clone());
     let stderr = drain(child.stderr.take(), closed);
     let expiry = Instant::now() + deadline;
-    for _ in 0..2 {
-        let left = expiry.saturating_duration_since(Instant::now());
-        if let Err(unread) = pipe_closed.recv_timeout(left) {
-            if matches!(unread, std::sync::mpsc::RecvTimeoutError::Timeout) {
-                observer(GitProcessEvent::BeforeTimeoutKill(child.id()));
-            }
-            kill_and_reap(&mut child);
-            return Err(match unread {
-                std::sync::mpsc::RecvTimeoutError::Timeout => {
-                    timed_out(executable, args, deadline, said_before_the_kill(stderr))
+    let status = (|| {
+        for _ in 0..2 {
+            loop {
+                check_cancelled(stopped)?;
+                let left = expiry.saturating_duration_since(Instant::now());
+                let slice = if stopped.is_some() {
+                    left.min(Duration::from_millis(100))
+                } else {
+                    left
+                };
+                match pipe_closed.recv_timeout(slice) {
+                    Ok(()) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) if slice < left => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Ok(None),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err(std::io::Error::other(format!(
+                            "{executable:?} {args:?}: a pipe reader died before the child did"
+                        )));
+                    }
                 }
-                std::sync::mpsc::RecvTimeoutError::Disconnected => std::io::Error::other(format!(
-                    "{executable:?} {args:?}: a pipe reader died before the child did"
-                )),
-            });
+            }
         }
-    }
-    let Some(status) = exit_before(&mut child, expiry)? else {
-        observer(GitProcessEvent::BeforeTimeoutKill(child.id()));
-        kill_and_reap(&mut child);
-        return Err(timed_out(
-            executable,
-            args,
-            deadline,
-            said_before_the_kill(stderr),
-        ));
+        exit_before(&mut child, expiry, stopped)
+    })();
+    let status = match status {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            observer(GitProcessEvent::BeforeTimeoutKill(child.id()));
+            kill_and_reap(&mut child);
+            return Err(timed_out(
+                executable,
+                args,
+                deadline,
+                said_before_the_kill(stderr),
+            ));
+        }
+        Err(error) => {
+            kill_and_reap(&mut child);
+            return Err(error);
+        }
     };
     Ok(Output {
         status,
@@ -299,9 +372,14 @@ fn said_before_the_kill(stderr: JoinHandle<std::io::Result<Vec<u8>>>) -> Vec<u8>
 /// The first look is free, and a child that has let go of both its pipes has
 /// all but exited — so only one still finishing pays a wait, and it pays it in
 /// slices rather than in one unbounded `wait`.
-fn exit_before(child: &mut Child, expiry: Instant) -> std::io::Result<Option<ExitStatus>> {
+fn exit_before(
+    child: &mut Child,
+    expiry: Instant,
+    stopped: Option<&dyn Fn() -> bool>,
+) -> std::io::Result<Option<ExitStatus>> {
     let spinning_until = Instant::now() + EXIT_SPIN;
     loop {
+        check_cancelled(stopped)?;
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }

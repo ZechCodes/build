@@ -1,5 +1,6 @@
 // Request-review task choices keep the project catalogue separate from their
 // bounded query pages. Every option is read back from cache after a pull.
+import { loadDeviceContexts, loadDeviceReconnect } from "./appChunks.js";
 import { cachedAddresses, readCachedMany } from "./localCache.js";
 import { TRACKER_TASK_KIND, TRACKER_TASKS_KIND, TRACKER_TASKS_QUERY_KIND } from "./trackerCache.js";
 import { TASK_SUMMARY_KIND, beginSummaryQuery, landSummaryPage, readSummaryQuery, summaryQueryAddress } from "./taskSummaryCache.js";
@@ -64,8 +65,8 @@ export async function readReviewTaskPage(scope) {
 }
 
 async function pullChoicePage(scope, params, cursor, active) {
-  const { contextFor, deviceContextIdentity, whenGreeted } = await import("./deviceContexts.js");
-  const { deviceSession } = await import("./deviceReconnect.js");
+  const { contextFor, deviceContextIdentity, whenGreeted } = await loadDeviceContexts();
+  const { deviceSession } = await loadDeviceReconnect();
   const context = contextFor(scope.deviceId);
   const identity = deviceContextIdentity(scope.deviceId), session = deviceSession(scope.deviceId);
   const epoch = taskMutationEpoch(scope.deviceId);

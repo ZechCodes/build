@@ -38,6 +38,7 @@ mod placement;
 pub(crate) use placement::{WorkspacePlacement, WorkspacePlacementRows, WorkspacePlacements};
 mod reservation;
 mod storage;
+pub(crate) mod suspension;
 pub(crate) use storage::{in_workspace_location, Placement, StorageRoots};
 #[cfg(test)]
 mod storage_tests;
@@ -45,6 +46,7 @@ mod topology;
 pub(crate) use topology::{TopologyRegistration, TopologyRevision};
 
 pub const LOCKED_REFUSAL: &str = "Workspace is locked. Unlock it to delete it.";
+pub(crate) const SUSPENDED_REMOVAL_REFUSAL: &str = "Resume the workspace before deleting it.";
 
 pub const MANIFEST_FILE: &str = ".build-workspace.json";
 pub(crate) const PENDING_MARKER_FILE: &str = ".build-workspace.pending";
@@ -85,6 +87,9 @@ pub struct WorkspaceDirectory {
     pub effective_isolation: Option<Isolation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_head: Option<String>,
+    /// Unknown on older manifests. Only an explicit add is eligible to stay in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) added: Option<bool>,
     pub status: DirectoryStatus,
     /// Immutable provisioning inputs retained for restart retry.
     pub source_path: PathBuf,
@@ -118,9 +123,41 @@ pub struct Workspace {
     /// Only the user can change this removal guard. Older manifests are unlocked.
     #[serde(default)]
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quiet_state: Option<Box<QuietState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) suspension: Option<Box<suspension::Suspension>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct QuietState {
+    /// A workspace-specific opt-out from the daily check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto_suspend_disabled: bool,
+    /// Restoring a checkout starts a new quiet period without a new turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resumed_at_ms: Option<i64>,
+    /// The workspace can resume before its daily report lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_automatic_suspension: Option<suspension::AutomaticReport>,
 }
 
 impl Workspace {
+    pub(crate) fn auto_suspend_disabled(&self) -> bool {
+        self.quiet_state
+            .as_ref()
+            .is_some_and(|state| state.auto_suspend_disabled)
+    }
+
+    pub(crate) fn resumed_at_ms(&self) -> Option<i64> {
+        self.quiet_state.as_ref()?.resumed_at_ms
+    }
+    pub(crate) fn user_locked(&self) -> bool {
+        self.suspension
+            .as_ref()
+            .map_or(self.locked, |record| record.user_locked)
+    }
+
     pub(crate) fn remember_creation_name(&mut self, requested: &str) {
         let unnamed = requested.trim().is_empty();
         self.waiting_for_name = unnamed && !self.created_by_agent;
@@ -204,7 +241,45 @@ impl WorkspaceRegistry {
         storage::activate_locations(&root);
         let mut registry = Self::load(root)?;
         registry.recover_interrupted()?;
+        registry.recover_suspensions();
         Ok(registry)
+    }
+
+    fn recover_suspensions(&mut self) {
+        let suspended: Vec<_> = self
+            .workspaces
+            .values()
+            .filter(|row| row.managed && row.suspension.is_some())
+            .cloned()
+            .collect();
+        for row in suspended {
+            let result = suspension::boundary(&row, self.storage_anchor_for(&row.root))
+                .and_then(|boundary| suspension::recover_at_boot(row.as_ref().clone(), &boundary));
+            match result {
+                Ok(recovered) => self.install_workspace(recovered),
+                Err(error) => eprintln!("recover suspended workspace {}: {error}", row.id),
+            }
+        }
+    }
+
+    pub(crate) fn install_suspension_manifest(&mut self, expected: &Workspace) {
+        match fs::read(expected.root.join(MANIFEST_FILE))
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                serde_json::from_slice::<Workspace>(&bytes).map_err(|error| error.to_string())
+            }) {
+            Ok(row) if row.id == expected.id && row.root == expected.root => {
+                self.install_workspace(row)
+            }
+            Ok(_) => eprintln!(
+                "workspace suspension: manifest identity changed for {}",
+                expected.id
+            ),
+            Err(error) => eprintln!(
+                "workspace suspension: cannot reload {}: {error}",
+                expected.id
+            ),
+        }
     }
 
     pub fn empty(root: impl Into<PathBuf>) -> Self {
@@ -356,7 +431,14 @@ impl WorkspaceRegistry {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
-        workspace.locked = locked;
+        if let Some(suspension) = workspace.suspension.as_mut() {
+            if suspension.wire_status() != "suspended" {
+                return Err(crate::reclaim::BUSY.into());
+            }
+            suspension.user_locked = locked;
+        } else {
+            workspace.locked = locked;
+        }
         if workspace.managed {
             persist(&workspace)?;
         } else {
@@ -370,6 +452,38 @@ impl WorkspaceRegistry {
                 fs::remove_file(path).map_err(|error| error.to_string())?;
             }
         }
+        self.install_workspace(workspace.clone());
+        Ok(workspace)
+    }
+
+    pub(crate) fn set_auto_suspend(
+        &mut self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<Workspace, String> {
+        let mut workspace = self
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("unknown workspace_id: {id}"))?;
+        if !workspace.managed {
+            return Err("Automatic suspension settings belong to managed workspaces.".into());
+        }
+        if workspace
+            .suspension
+            .as_ref()
+            .is_some_and(|record| record.wire_status() != "suspended")
+        {
+            return Err(crate::reclaim::BUSY.into());
+        }
+        let disabled = !enabled;
+        if workspace.auto_suspend_disabled() == disabled {
+            return Ok(workspace);
+        }
+        workspace
+            .quiet_state
+            .get_or_insert_with(Default::default)
+            .auto_suspend_disabled = disabled;
+        persist(&workspace)?;
         self.install_workspace(workspace.clone());
         Ok(workspace)
     }
@@ -677,6 +791,7 @@ impl WorkspaceRegistry {
                 branch: None,
                 effective_isolation: None,
                 finished_head: None,
+                added: None,
                 status: DirectoryStatus::Pending,
                 source_path: source.path.clone(),
                 base_branch: source.base_branch.clone(),
@@ -696,6 +811,8 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            quiet_state: None,
+            suspension: None,
         };
         Ok(workspace)
     }
@@ -870,6 +987,7 @@ impl WorkspaceRegistry {
             branch: None,
             effective_isolation: None,
             finished_head: None,
+            added: Some(true),
             status: DirectoryStatus::Pending,
             source_path: source.path.clone(),
             base_branch: source.base_branch.clone(),
@@ -1091,6 +1209,7 @@ impl WorkspaceRegistry {
                 branch,
                 effective_isolation: None,
                 finished_head: None,
+                added: None,
                 status: DirectoryStatus::Ready,
                 source_path: PathBuf::new(),
                 base_branch: String::new(),
@@ -1101,6 +1220,8 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: registry_root.join(".locks").join(&id).is_file(),
+            quiet_state: None,
+            suspension: None,
         };
         if let Some(proof) = proof {
             workspace.directories[0].finished_head = proof

@@ -19,3 +19,4 @@ def test_app_image_context_excludes_runtime_test_support(ignore_name):
 def test_app_image_ships_the_public_guides():
     containerfile = (ROOT / "skriftapp/Containerfile").read_text().splitlines()
     assert "COPY docs/how-to/ /docs/how-to/" in containerfile
+    assert "COPY docs/articles/ /docs/articles/" in containerfile

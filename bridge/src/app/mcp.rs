@@ -1115,19 +1115,6 @@ impl AppState {
                 name.as_deref(),
                 *level,
             ),
-            BridgeAction::MessageWorkspaceAgent {
-                workspace_id,
-                agent_id: addressed,
-                body,
-            } => self.project_agent_message_workspace_agent(
-                entity_id,
-                agent_id,
-                crate::app::WorkspaceAgentAddress {
-                    workspace_id,
-                    agent_id: addressed.as_deref(),
-                },
-                body,
-            ),
             _ => return None,
         })
     }
@@ -1193,6 +1180,20 @@ impl AppState {
             BridgeAction::DeleteWorkspace { workspace_id } => {
                 self.project_agent_delete_workspace(entity_id, agent_id, workspace_id)
             }
+            BridgeAction::SuspendWorkspace { workspace_id } => self.project_agent_suspension(
+                entity_id,
+                workspace_id,
+                crate::app::workspaces::suspension::Action::Suspend,
+            ),
+            BridgeAction::SetWorkspaceAutoSuspend {
+                workspace_id,
+                enabled,
+            } => self.project_agent_set_auto_suspend(entity_id, workspace_id, *enabled),
+            BridgeAction::ResumeWorkspace { workspace_id } => self.project_agent_suspension(
+                entity_id,
+                workspace_id,
+                crate::app::workspaces::suspension::Action::Resume,
+            ),
             BridgeAction::ReclaimWorkspace { workspace_id } => {
                 self.project_agent_reclaim_workspace(entity_id, agent_id, workspace_id)
             }
@@ -1249,6 +1250,46 @@ impl AppState {
 }
 
 impl AgentWrite<'_> {
+    fn agent_message_action(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        action: &BridgeAction,
+        files: &AgentFiles,
+    ) -> Option<Result<Value, String>> {
+        Some(match action {
+            BridgeAction::MessageAgent {
+                agent_id: target,
+                body,
+                ..
+            } => self.agent_message_agent(
+                crate::app::AgentSender {
+                    entity_id,
+                    agent_id,
+                },
+                target,
+                body,
+                files,
+            ),
+            BridgeAction::MessageWorkspaceAgent {
+                workspace_id,
+                agent_id: addressed,
+                body,
+            } => self.project_agent_message_workspace_agent(
+                entity_id,
+                agent_id,
+                crate::app::WorkspaceAgentAddress {
+                    workspace_id,
+                    agent_id: addressed.as_deref(),
+                },
+                body,
+            ),
+            _ => return None,
+        })
+    }
+}
+
+impl AgentWrite<'_> {
     /// The same, for a caller that knows WHICH agent is speaking — every real
     /// one, since the MCP control plane authenticates an agent.
     fn on_agent_mcp_action(
@@ -1274,19 +1315,8 @@ impl AgentWrite<'_> {
                 surface.as_str()
             ));
         }
-        if let BridgeAction::MessageAgent {
-            agent_id: target,
-            body,
-            ..
-        } = &action
-        {
-            let sender = crate::app::AgentSender {
-                entity_id,
-                agent_id,
-            };
-            return self
-                .agent_message_agent(sender, target, body, files)
-                .map(VerbReply::from);
+        if let Some(answered) = self.agent_message_action(entity_id, agent_id, &action, files) {
+            return answered.map(VerbReply::from);
         }
         // The task tracker, before the per-surface tables: it is the one
         // family both working surfaces carry, so it is answered in one place

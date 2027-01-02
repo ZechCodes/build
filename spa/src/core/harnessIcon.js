@@ -46,7 +46,7 @@ function inheritedFace({ projectBadge, provider, isProjectAgent, fallback, devic
   if (!explicit && !isProjectAgent) return "";
   const custom = customIconHtml({ deviceId, projectId });
   if (!custom && (!projectBadge || (fallback && !explicit))) return "";
-  const title = provider && isProjectAgent ? `Project agent · ${providerLabel(provider)}` : "";
+  const title = provider && isProjectAgent ? `Project Builder · ${providerLabel(provider)}` : "";
   return wrapFace(custom || identityBadgeHtml(projectBadge), "project", title);
 }
 

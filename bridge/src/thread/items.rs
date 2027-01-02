@@ -827,6 +827,8 @@ pub struct NoticeWake {
     pub agent_id: String,
     /// The agent is waiting to hear this, so it skips the settle window.
     pub at_once: bool,
+    /// A task comment addressed to this agent may restore its checkout.
+    pub resume_workspace: bool,
 }
 
 impl NoticeWake {
@@ -835,6 +837,7 @@ impl NoticeWake {
         Self {
             agent_id: agent_id.to_owned(),
             at_once: false,
+            resume_workspace: false,
         }
     }
 

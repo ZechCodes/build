@@ -1,8 +1,9 @@
 # WebRTC payload encryption removal: audit and proposed contract (#904)
 
-Status: proposed for #906 architecture review, before #909 implementation.
-This document changes no running protocol. The implementation must prove the
-negative cases below before removing application secretbox calls.
+Status: implemented by #2186 for the app and terminal channels as proposed
+here. #2186 also covers voice and files, which this audit left out; see
+`ARCHITECTURE.md`, "What encrypts WebRTC traffic". The text below is the
+proposal as reviewed, and its audit of the code is of the base named here.
 
 Audit base: `origin/dev` **12b8f869bd94e259666df69f1a8c0cde5c695982**,
 fetched 2026-10-29. Branch: `task/904-webrtc-payload-audit`, Build-managed

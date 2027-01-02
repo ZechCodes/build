@@ -6,17 +6,35 @@ import { openFolderBrowserDialog } from '../sheets/folderBrowserDialog.js';
 import { uniqueSourceName, sourceDraftError } from './sourceDraft.js';
 import { addedFolderLabel } from './createWorkspaceWizardModel.js';
 
-export function folderDraftsHtml(sources, { deviceId, snapshot, advanced = false } = {}) {
-  return `<div data-folder-drafts>${sources.map((source, index) => folderHtml(source, index, advanced ? addedFolderLabel(source, deviceId, snapshot) : '')).join('')}</div>
-    <div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>`;
+export function folderDraftsHtml(sources, { deviceId, snapshot, advanced = false, projectOnly = false } = {}) {
+  const add = projectOnly ? `<div class="project-folder-add" role="group" aria-labelledby="project-folder-add-label">
+      <span id="project-folder-add-label">Extra folders or repositories <span class="sub">(optional)</span></span>
+      <button class="btn" type="button" data-folder-add="path">Add folder</button>
+      <button class="btn" type="button" data-folder-add="remote">Add repository</button>
+    </div>` : `<div class="row create-row"><button class="btn" type="button" data-folder-add="remote">Add Git remote</button><button class="btn" type="button" data-folder-add="path">Add folder</button></div>`;
+  return `<div data-folder-drafts>${sources.map((source, index) => folderHtml(source, index, advanced ? addedFolderLabel(source, deviceId, snapshot) : '', projectOnly)).join('')}</div>${add}`;
 }
-function folderHtml(source, index, label) {
+function localFolderHtml(source, index, projectOnly) {
+  const path = esc(source.path || 'No folder selected');
+  if (!projectOnly) return `<p>${path}</p><button class="btn" type="button" data-folder-choose="${index}">Choose folder…</button>`;
+  return `<div class="project-folder-line"><span title="${path}">${path}</span>
+    <button type="button" data-folder-choose="${index}" aria-label="Change folder ${index + 1}">Change</button></div>`;
+}
+
+function folderHtml(source, index, label, projectOnly) {
+  const title = `Folder ${index + 1}${label ? ` · ${esc(label)}` : ''}`;
   const field = source.kind === 'remote'
     ? `<label for="create-folder-value-${index}">Git remote URL</label><input id="create-folder-value-${index}" data-folder-value="${index}" ${fieldTraits('identifier','next')} value="${esc(source.remote)}">`
-    : `<p>${esc(source.path || 'No folder selected')}</p><button class="btn" type="button" data-folder-choose="${index}">Choose folder…</button>`;
-  return `<fieldset class="field"><legend>Folder ${index + 1}${label ? ` · ${esc(label)}` : ''}</legend>${field}
+    : localFolderHtml(source, index, projectOnly);
+  const optional = projectOnly ? '<span class="sub">(optional)</span>' : '(optional)';
+  const fields = `${field}
     <label for="create-folder-label-${index}">Folder label</label><input id="create-folder-label-${index}" data-folder-name="${index}" ${fieldTraits('identifier','next')} value="${esc(source.name)}">
-    <label for="create-folder-branch-${index}">Base branch (optional)</label><input id="create-folder-branch-${index}" data-folder-branch="${index}" ${fieldTraits('identifier')} value="${esc(source.base_branch)}">
+    <label for="create-folder-branch-${index}">Base branch ${optional}</label><input id="create-folder-branch-${index}" data-folder-branch="${index}" ${fieldTraits('identifier')} value="${esc(source.base_branch)}">`;
+  if (projectOnly) return `<div class="project-folder-card" role="group" aria-labelledby="project-folder-title-${index}">
+    <div class="project-folder-line"><span id="project-folder-title-${index}">${title}</span>
+      <button type="button" data-folder-remove="${index}" aria-label="Remove folder ${index + 1}">Remove</button></div>
+    ${fields}</div>`;
+  return `<fieldset class="field"><legend>${title}</legend>${fields}
     <button class="btn" type="button" data-folder-remove="${index}">Remove folder ${index + 1}</button></fieldset>`;
 }
 export function folderDraftError(sources, required = false) {
@@ -38,20 +56,20 @@ export function closeFolderBrowser(host) {
 }
 
 // Only fs.list crosses the draft boundary. Selecting a path edits the draft.
-async function browseForFolder(host, source, { deviceId, sources, onChoose, fail }) {
+async function browseForFolder(host, source, { deviceId, sources, adding, onChoose, fail }) {
   if (!deviceId) return fail('Choose a device.');
   if (activeBrowsers.has(host)) return;
   const current = () => isOpen() && activeBrowsers.get(host) === opening;
   const restoreFocus = () => {
     if (activeBrowsers.get(host) !== opening) return null;
     activeBrowsers.delete(host);
-    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`);
+    return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`) || host.querySelector('[data-folder-add="path"]');
   };
   const { dialog, close, isOpen } = openFolderBrowserDialog(host.parentElement, {
     title: 'Choose folder', headingId: 'create-folder-browser-title', bodyHtml: '<div data-folder-listing></div>',
     className: 'wizard-folder-browser', dismissOnBackdrop: true, restoreFocus,
   });
-  const opening = { deviceId, sources, source, close };
+  const opening = { deviceId, sources, source, adding, close };
   activeBrowsers.set(host, opening);
   try {
     await openBrowser({
@@ -72,26 +90,29 @@ async function browseForFolder(host, source, { deviceId, sources, onChoose, fail
 
 export function wireFolderDrafts(host, { sources, deviceId, changed, repaint, fail }) {
   const opening = activeBrowsers.get(host);
-  if (opening && (opening.deviceId !== deviceId || opening.sources !== sources || !sources.includes(opening.source))) {
+  if (opening && (opening.deviceId !== deviceId || opening.sources !== sources || (!opening.adding && !sources.includes(opening.source)))) {
     closeFolderBrowser(host);
   }
   const rename = source => { if (source.automaticName) source.name = uniqueSourceName(source[source.kind], sources, source); };
-  const browse = index => {
-    const source = sources[index];
-    void browseForFolder(host, source, { deviceId, sources, fail, onChoose: path => {
+  const browse = (source, adding = false) => {
+    void browseForFolder(host, source, { deviceId, sources, adding, fail, onChoose: path => {
+      if (adding) sources.push(source);
       source.path = path; rename(source); changed(); repaint();
     } });
   };
-  host.querySelectorAll('[data-folder-add]').forEach(button => { button.onclick = () => {
+  const add = kind => {
     if (!deviceId) return fail('Choose a device.');
-    const source = { kind: button.dataset.folderAdd, path: '', remote: '', name: '', base_branch: '', automaticName: true };
+    const source = { kind, path: '', remote: '', name: '', base_branch: '', automaticName: true };
+    // Cancelling the project folder chooser must leave no empty draft row.
+    if (kind === 'path' && host.querySelector('.project-folder-add')) return browse(source, true);
     sources.push(source); changed(); repaint();
-    if (source.kind === 'path') browse(sources.length - 1);
-    else host.querySelector('[data-folder-value]:last-of-type')?.focus();
-  }; });
+    if (source.kind === 'path') browse(source);
+    else host.querySelector(`[data-folder-value="${sources.length - 1}"]`)?.focus();
+  };
+  host.querySelectorAll('[data-folder-add]').forEach(button => { button.onclick = () => add(button.dataset.folderAdd); });
   wireSourceInputs(host, sources, rename, changed);
   host.querySelectorAll('[data-folder-remove]').forEach(button => { button.onclick = () => { sources.splice(Number(button.dataset.folderRemove), 1); changed(); repaint(); }; });
-  host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => browse(Number(button.dataset.folderChoose)); });
+  host.querySelectorAll('[data-folder-choose]').forEach(button => { button.onclick = () => browse(sources[Number(button.dataset.folderChoose)]); });
 }
 function wireSourceInputs(host, sources, rename, changed) {
   for (const [attribute, property] of [['value', 'remote'], ['name', 'name'], ['branch', 'base_branch']]) {

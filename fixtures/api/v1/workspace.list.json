@@ -243,6 +243,35 @@
   ],
   "examples": [
     {
+      "since": "3.91.0",
+      "params": {
+        "project_id": "proj-1"
+      },
+      "result": {
+        "workspaces": [
+          {
+            "id": "ws-3f2a91c4",
+            "workspace_id": "ws-3f2a91c4",
+            "project_id": "proj-1",
+            "name": "Editor changes",
+          "environment_id": "env-1",
+            "root": "/home/ada/.build/workspaces/proj-1/editor",
+            "status": "suspended",
+          "created_by_agent": false,
+            "locked": true,
+            "directories": [],
+            "entity_id": "run-8c41d2f0",
+            "suspension_size": {
+              "before_bytes": 582000000,
+              "retained_bytes": 12000000,
+              "freed_bytes": 570000000,
+              "upper_limit": false
+            }
+          }
+        ]
+      }
+    },
+    {
       "params": {
         "project_id": "proj-1"
       },

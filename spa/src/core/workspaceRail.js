@@ -39,7 +39,7 @@ export function openRouteWorkspaceSettings(route, workspace, { navigate }) {
     return;
   }
   openWorkspaceSettings(
-    { id: workspaceId, name: workspaceDisplayName(workspace, workspaceId), workspaceKey: routeWorkspaceKey(route) },
+    { ...workspace, id: workspaceId, name: workspaceDisplayName(workspace, workspaceId), workspaceKey: routeWorkspaceKey(route) },
     {
       callRpc: context.rpc,
       deviceId,

@@ -3,7 +3,7 @@
     "repository": "ZechCodes/build",
     "repository_url": "https://github.com/ZechCodes/build",
     "repository_public": true,
-    "checked_at": "2026-09-18T00:01:38Z",
+    "checked_at": "2027-01-02T00:09:58Z",
     "implementation_sources": [
       "README.md",
       "bridge/src/models.rs",
@@ -15,22 +15,22 @@
     {
       "name": "Claude Code",
       "status": "available",
-      "detail": "Headless and terminal modes"
+      "detail": "Mac and Linux"
     },
     {
       "name": "Codex",
       "status": "available",
-      "detail": "App-server and terminal modes"
+      "detail": "Mac and Linux"
     },
     {
       "name": "Pi",
       "status": "available",
-      "detail": "Terminal mode"
+      "detail": "Mac and Linux, stable 1.x from 1.4.0"
     },
     {
       "name": "OpenCode",
-      "status": "planned",
-      "detail": "Not currently available"
+      "status": "available",
+      "detail": "Mac and Linux, stable 2.x from 2.6.7"
     }
   ],
   "activity": {

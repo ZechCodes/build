@@ -200,7 +200,7 @@ pub(in crate::app) fn run_report_conversation<'a>(
         None => match task {
             Some(task) => task.agents.sole_thread_mut(),
             None => {
-                let choice = active.model_choice.clone();
+                let choice = active.model_choice.clone().for_new_agent();
                 &mut active
                     .agents
                     .ensure_primary(run_id, choice, &now_rfc3339())

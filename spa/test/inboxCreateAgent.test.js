@@ -64,7 +64,7 @@ describe("createInboxAgent", () => {
   it("refuses a project worker on a device that cannot add one, before calling anything", async () => {
     const call = bridge();
     await expect(createInboxAgent({ call, project, draft: draft(), capabilities: {}, creationId: "c" }))
-      .rejects.toThrow("Update this device to use project agents.");
+      .rejects.toThrow("Update this device to use project workers.");
     expect(call).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,7 @@
 use crate::app::{require_array, require_str, require_value, AppState};
 use crate::carrier::SessionSender;
 use crate::device_authority::DeviceAuthority;
+use crate::rtc::binding::{ControlTag, OfferBinding};
 use crate::rtc::{SessionPeerFactory, SessionPeers};
 use serde_json::{json, Value};
 use std::sync::{Arc, RwLock};
@@ -44,6 +45,7 @@ pub(in crate::app) fn rtc_offer(
 ) -> Result<Value, String> {
     let sdp = require_str(params, "sdp")?;
     let ice_servers = require_array(params, "ice_servers")?;
+    let binding = OfferBinding::from_params(params).map_err(|e| e.to_string())?;
     let session = params
         .get("rtc_session_id")
         .map(|value| {
@@ -60,9 +62,10 @@ pub(in crate::app) fn rtc_offer(
             &ice_servers,
             sender.clone(),
             crate::rtc::client_hint::from_params(params),
+            binding,
         )
         .map_err(|e| e.to_string())?;
-    Ok(json!({ "sdp": answer }))
+    Ok(answer.into_reply())
 }
 
 pub(in crate::app) fn rtc_ice(
@@ -71,8 +74,9 @@ pub(in crate::app) fn rtc_ice(
     params: &Value,
 ) -> Result<Value, String> {
     let candidate = require_value(params, "candidate")?;
+    let tag = ControlTag::from_params(params).map_err(|e| e.to_string())?;
     peers
-        .candidate(sender, candidate)
+        .tagged_candidate(sender, candidate, tag.as_ref())
         .map_err(|e| e.to_string())?;
     Ok(json!({}))
 }
@@ -85,8 +89,12 @@ pub(in crate::app) fn rtc_ice(
 pub(in crate::app) fn rtc_close(
     peers: &SessionPeers,
     sender: &SessionSender,
+    params: &Value,
 ) -> Result<Value, String> {
-    peers.close(sender).map_err(|e| e.to_string())?;
+    let tag = ControlTag::from_params(params).map_err(|e| e.to_string())?;
+    peers
+        .tagged_close(sender, tag.as_ref())
+        .map_err(|e| e.to_string())?;
     Ok(json!({}))
 }
 

@@ -24,7 +24,8 @@ import { hashFromRoute } from "../core/router.js";
 import { refreshFeed, subscribeFeed } from "../core/taskFeed.js";
 import { esc } from "../core/text.js";
 import { askForWorkspaceSizes, projectNeedsWorkspaceSizes } from "../core/workspaceSizes.js";
-import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
+import { changeWorkspaceSuspension, suspensionButtonHtml, suspensionErrorHtml, suspensionSpaceHtml } from "../core/workspaceSuspension.js";
+import { readWorkspaceSizeSupport, readWorkspaceSuspensionSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
 import "../styles/tasks.css";
 import "../styles/surfaces.css";
 
@@ -51,7 +52,7 @@ const RECLAIM_PENDING_LABEL = "Reclaiming…";
  *  work is already pushed and whose tasks are finished, so it asks nothing
  *  first: the bridge measures again and refuses if that stopped being true. */
 const reclaimHtml = (row, ui) => {
-  if (!row.locked && !row.lifecycle?.reclaimable) return "";
+  if ((!row.locked && !row.lifecycle?.reclaimable) || row.status === "suspended") return "";
   const pending = ui.reclaiming.has(row.workspaceKey);
   const busy = pending || ui.finishingWorkspaces.has(row.key);
   const hint = row.locked ? ' title="Unlock the workspace to delete it"' : "";
@@ -73,10 +74,12 @@ const rowHtml = (row, ui) => `<div class="srow inbox-entry project-row${row.mute
         ${bubbleHtml({ ...row.alerts, unread: row.unreadCount }, { key: `workspace:${row.workspaceKey}` })}</div>
       <div class="inbox-facts">${esc(factsLine(row))}</div>
       ${lifecycleHtml(row)}
+      ${suspensionSpaceHtml(row)}
       ${workspaceActionError(row, ui)}
     </a>
     ${sizeHtml(row)}
-    <div class="project-workspace-actions">${workspaceDoneHtml(row, ui)}${reclaimHtml(row, ui)}</div>
+    <div class="project-workspace-actions">${workspaceDoneHtml(row, ui)}${reclaimHtml(row, ui)}${suspensionButtonHtml(row, ui.supportsSuspension, ui.suspending.get(row.workspaceKey))}</div>
+    ${suspensionErrorHtml(ui.suspensionErrors.get(row.workspaceKey))}
   </div>`;
 
 /** A project nobody has cut a workspace in yet. That is the first state of
@@ -121,7 +124,7 @@ function paintFilters(pane, listing) {
 function paintListing(host, listing, ui) {
   const focused = document.activeElement;
   const row = host.contains(focused) && focused.closest("[data-workspace]");
-  const controls = ["[data-workspace-reclaim]", "[data-workspace-done]", ".project-workspace-link"];
+  const controls = ["[data-workspace-reclaim]", "[data-workspace-done]", "[data-workspace-suspension]", ".project-workspace-link"];
   const control = controls.find(selector => focused.matches(selector));
   host.innerHTML = listingHtml(listing, ui);
   if (!row || !control) return;
@@ -147,7 +150,8 @@ function paintWorkspaces(pane, ui) {
 /** Repaint only when something the rows say moved. */
 function paint(state) {
   const shown = JSON.stringify([state.page.rows, state.filter, [...state.reclaiming],
-    [...state.finishingWorkspaces], [...state.workspaceErrors]]);
+    [...state.finishingWorkspaces], [...state.workspaceErrors], state.supportsSuspension, [...state.suspending],
+    [...state.suspensionErrors].map(([key, error]) => [key, error.message, error.details])]);
   if (state.shown === shown) return;
   state.shown = shown;
   paintWorkspaces(state.pane, state);
@@ -177,9 +181,12 @@ function rebuildPage(state) {
  *  writes to the cache; the rows repaint when it lands. */
 function watchSizeSupport(state) {
   const read = async () => {
-    const measuresSizes = await readWorkspaceSizeSupport(state.context.deviceId);
-    if (state.disposed || measuresSizes === state.measuresSizes) return;
+    const [measuresSizes, supportsSuspension] = await Promise.all([
+      readWorkspaceSizeSupport(state.context.deviceId), readWorkspaceSuspensionSupport(state.context.deviceId),
+    ]);
+    if (state.disposed) return;
     state.measuresSizes = measuresSizes;
+    state.supportsSuspension = supportsSuspension;
     rebuildPage(state);
     paint(state);
   };
@@ -245,6 +252,7 @@ function pressList(state, event) {
   const row = state.page.rows.find(candidate => candidate.workspaceKey === workspaceKey);
   if (event.target.closest("[data-workspace-done]")) return void settleWorkspace(state, row, "finish");
   if (event.target.closest("[data-workspace-reclaim]")) return void settleWorkspace(state, row, "reclaim");
+  if (event.target.closest("[data-workspace-suspension]")) return void settleSuspension(state, row);
   if (!event.target.closest(".project-workspace-link") && row?.route) go(row.route);
 }
 
@@ -265,7 +273,8 @@ export function mountProjectWorkspaces(host, { route, context }) {
     route, context, pane, archiveView, disposed: false, shown: null,
     feed: null, page: projectPageModel(null, route), filter: ALL_WORKSPACES,
     reclaiming: new Set(), finishingWorkspaces: new Set(), finishedWorkspaces: new Set(), workspaceErrors: new Map(),
-    measuresSizes: false, sizeAsk: null,
+    measuresSizes: false, sizeAsk: null, supportsSuspension: false,
+    suspending: new Map(), suspensionErrors: new Map(), suspensionAbort: new AbortController(),
   };
   pane.addEventListener("click", (event) => pressList(state, event));
   const deviceStrip = mountDeviceStrip(root, context, { hasContent: () => !state.page.empty });
@@ -281,6 +290,7 @@ export function mountProjectWorkspaces(host, { route, context }) {
   return {
     dispose() {
       state.disposed = true;
+      state.suspensionAbort.abort();
       archiveView.dispose();
       unsubscribe();
       unwatchSizeSupport();
@@ -289,4 +299,22 @@ export function mountProjectWorkspaces(host, { route, context }) {
       root.remove();
     },
   };
+}
+
+async function settleSuspension(state, row) {
+  if (!row || state.suspending.has(row.workspaceKey) || workspaceBusy(state, row)) return;
+  state.suspensionErrors.delete(row.workspaceKey);
+  const paintProgress = (label) => {
+    state.suspending.set(row.workspaceKey, label);
+    if (!state.disposed) paint(state);
+  };
+  try {
+    const outcome = await changeWorkspaceSuspension(state.archiveView.callRpc, row, paintProgress, state.suspensionAbort.signal);
+    if (outcome) await refreshFeed(state.context.deviceId);
+  } catch (error) {
+    state.suspensionErrors.set(row.workspaceKey, error);
+  } finally {
+    state.suspending.delete(row.workspaceKey);
+    if (!state.disposed) paint(state);
+  }
 }

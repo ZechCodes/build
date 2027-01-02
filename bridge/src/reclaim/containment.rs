@@ -2,6 +2,11 @@
 //! fixed when the registry opens; a manifest cannot redefine that boundary.
 //! Destructive walks use directory descriptors and never traverse a link.
 
+mod space;
+mod suspension;
+
+pub use space::DiskSpace;
+
 use super::artifacts::Artifact;
 use super::Budget;
 use sha2::{Digest, Sha256};
@@ -410,10 +415,28 @@ impl ValidatedBoundary {
         Ok(newest.map(system_ms))
     }
 
-    pub fn size_on_disk(&self, budget: &Budget) -> Result<u64, super::Unfinished> {
-        let mut bytes = 0;
-        allocated_within(self.root.as_raw_fd(), budget, &mut bytes)?;
-        Ok(bytes)
+    pub fn size_on_disk(&self, budget: &Budget) -> Result<DiskSpace, super::Unfinished> {
+        let [all, _] = self.split_disk_space(budget, |_| false)?;
+        Ok(all)
+    }
+
+    pub(crate) fn split_disk_space(
+        &self,
+        budget: &Budget,
+        mut discard: impl FnMut(&Path) -> bool,
+    ) -> Result<[DiskSpace; 2], super::Unfinished> {
+        let mut counter = space::WalkCounter::default();
+        walk_disk_entries(
+            self.root.as_raw_fd(),
+            budget,
+            |parent, relative, name, stat| match name {
+                Some(name) => {
+                    counter.entry(parent, name, stat, discard(&relative.join(name)), budget)
+                }
+                None => counter.directory(stat, discard(relative)),
+            },
+        )?;
+        Ok(counter.finish())
     }
 
     /// The trash entries emptying skips, with their allocated bytes (#112):
@@ -843,18 +866,28 @@ fn allocated_within(
     budget: &Budget,
     total: &mut u64,
 ) -> Result<(), super::Unfinished> {
+    walk_disk_entries(base, budget, |_, _, _, stat| {
+        *total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
+    })
+}
+
+fn walk_disk_entries(
+    base: RawFd,
+    budget: &Budget,
+    mut visit: impl FnMut(RawFd, &Path, Option<&OsStr>, &libc::stat),
+) -> Result<(), super::Unfinished> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let directory = open_relative(base, &relative).map_err(|_| super::Unfinished)?;
         budget.spend()?;
-        *total =
-            total.saturating_add(fd_blocks(directory.as_raw_fd()).map_err(|_| super::Unfinished)?);
+        let stat = fd_stat(directory.as_raw_fd()).map_err(|_| super::Unfinished)?;
+        visit(directory.as_raw_fd(), &relative, None, &stat);
         for name in directory_names(directory.as_raw_fd(), budget).map_err(|_| super::Unfinished)? {
             let stat = child_stat(directory.as_raw_fd(), &name).map_err(|_| super::Unfinished)?;
             if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
                 pending.push(relative.join(&name));
             } else {
-                *total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
+                visit(directory.as_raw_fd(), &relative, Some(&name), &stat);
             }
         }
     }
@@ -976,12 +1009,15 @@ fn child_stat(parent: RawFd, name: &OsStr) -> io::Result<libc::stat> {
 }
 
 fn fd_blocks(fd: RawFd) -> io::Result<u64> {
+    Ok((fd_stat(fd)?.st_blocks as u64).saturating_mul(512))
+}
+
+fn fd_stat(fd: RawFd) -> io::Result<libc::stat> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    let stat = unsafe { stat.assume_init() };
-    Ok((stat.st_blocks as u64).saturating_mul(512))
+    Ok(unsafe { stat.assume_init() })
 }
 
 fn skipped_for_activity(name: &OsStr, is_root: bool) -> bool {

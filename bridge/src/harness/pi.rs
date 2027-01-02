@@ -30,15 +30,7 @@ impl Harness for PiHarness {
     }
 
     fn label(&self) -> &'static str {
-        "Pi TUI"
-    }
-
-    fn cli_name(&self) -> &'static str {
         "Pi"
-    }
-
-    fn lineage_name(&self) -> &'static str {
-        self.cli_name()
     }
 
     fn binary(&self) -> &'static str {
@@ -88,6 +80,8 @@ impl Harness for PiHarness {
         ToolLoading::Loaded
     }
 
+    // On supported platforms the native RPC discovery owns Pi verification. Never ask a PATH wrapper.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn cli_probe(&self) -> &'static dyn crate::harness::installed::CliProbe {
         &crate::harness::installed::VERSION_FLAG
     }

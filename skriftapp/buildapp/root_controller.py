@@ -37,8 +37,11 @@ from buildapp.landing_page import (
     render_shell,
 )
 from buildapp.landing_content import (
+    ARTICLES_PATH,
     DOCS_PATH,
     PRIVACY_PATH,
+    MarkdownPage,
+    published_articles,
     published_guides,
     render_docs_body,
     render_homepage_slots,
@@ -62,9 +65,9 @@ EMAIL_ASSET_CACHE_CONTROL = "public, max-age=31536000"
 #: Litestar's session-middleware opt-out key (its configs' default ``exclude_opt_key``).
 SKIP_SESSION = "skip_session"
 
-# Astro fingerprints the two Day films and their posters on import.
-DAY_MEDIA = re.compile(r"generated/_astro/day(?:-phone)?\.[A-Za-z0-9_-]{8}\.(?:mp4|webp)")
-DAY_CACHE_CONTROL = "public, max-age=31536000, immutable"
+# Astro fingerprints the daylight and evening films and their posters on import.
+HERO_MEDIA = re.compile(r"generated/_astro/(?:day|evening)(?:-phone)?\.[A-Za-z0-9_-]{8}\.(?:mp4|webp)")
+HERO_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 LANDING_MEDIA_TYPES = {
     ".js": "text/javascript",
@@ -89,6 +92,19 @@ def render_docs_page(public_base_url: str, *, build_channel: BuildChannel) -> st
         title="Docs — Build",
         description="Set up a Build host and check the current coding harness integrations.",
         body=render_docs_body(public_base_url, build_channel=build_channel),
+        scripts="",
+        head=LANDING_HEAD,
+        body_class="cinematic-page public-doc-page",
+    )
+
+
+def render_markdown_page(page: MarkdownPage | None, *, back_href: str, back_label: str) -> str:
+    if page is None:
+        raise NotFoundException()
+    return render_shell(
+        title=f"{escape(page.title)} — Build",
+        description=escape(page.summary),
+        body=page.render(back_href=back_href, back_label=back_label),
         scripts="",
         head=LANDING_HEAD,
         body_class="cinematic-page public-doc-page",
@@ -141,7 +157,7 @@ async def _film_chunks(asset: Path, start: int, remaining: int) -> AsyncGenerato
 
 def _film_response(asset: Path, requested: str) -> Response:
     """Serve a browser's playback probe or seek without reading the entire film."""
-    headers = {"Cache-Control": DAY_CACHE_CONTROL, "Accept-Ranges": "bytes"}
+    headers = {"Cache-Control": HERO_CACHE_CONTROL, "Accept-Ranges": "bytes"}
     media_type = LANDING_MEDIA_TYPES[".mp4"]
     size = asset.stat().st_size
     offsets = _film_range(requested, size)
@@ -198,17 +214,14 @@ class RootController(Controller):
 
     @get(DOCS_PATH + "/{slug:str}", sync_to_thread=True)
     def guide(self, slug: FromPath[str]) -> Response:
-        guide = published_guides().get(slug)
-        if guide is None:
-            raise NotFoundException()
-        html = render_shell(
-            title=f"{escape(guide.title)} — Build",
-            description=escape(guide.summary),
-            body=guide.render(),
-            scripts="",
-            head=LANDING_HEAD,
-            body_class="cinematic-page public-doc-page",
+        html = render_markdown_page(
+            published_guides().get(slug), back_href=f"{DOCS_PATH}#how-to", back_label="How-to"
         )
+        return Response(html, media_type=MediaType.HTML)
+
+    @get(ARTICLES_PATH + "/{slug:str}", sync_to_thread=True)
+    def article(self, slug: FromPath[str]) -> Response:
+        html = render_markdown_page(published_articles().get(slug), back_href="/", back_label="Build")
         return Response(html, media_type=MediaType.HTML)
 
     @get(PRIVACY_PATH)
@@ -252,13 +265,13 @@ class RootController(Controller):
         resolved = requested.resolve()
         if not resolved.is_relative_to(root) or not resolved.is_file():
             raise NotFoundException()
-        day_media = resolved == requested and DAY_MEDIA.fullmatch(name) is not None
+        hero_media = resolved == requested and HERO_MEDIA.fullmatch(name) is not None
         if requested.suffix.lower() == ".mp4" or resolved.suffix.lower() == ".mp4":
             # Both the URL and its filesystem target must name the same shipped film.
-            if not day_media:
+            if not hero_media:
                 raise NotFoundException()
             # No validator to match against If-Range, so send a fresh copy in that case.
             return _film_response(resolved, "" if if_range else range_header or "")
         media_type = LANDING_MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")
-        headers = {"Cache-Control": DAY_CACHE_CONTROL} if day_media else landing_cache_headers(resolved)
+        headers = {"Cache-Control": HERO_CACHE_CONTROL} if hero_media else landing_cache_headers(resolved)
         return Response(resolved.read_bytes(), media_type=media_type, headers=headers)

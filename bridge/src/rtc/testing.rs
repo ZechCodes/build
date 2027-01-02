@@ -6,10 +6,13 @@
 //! [`BrowserChannel`] is what the SPA's carrier reads off a `RTCDataChannel`.
 //! Compiled for tests only, never into the daemon.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use bytes::BytesMut;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelState};
@@ -148,8 +151,8 @@ pub async fn browser_peer_with(
                     .await
                     .expect("the browser takes the device's candidate");
             }
-            app = peer.app.events.recv() => open_channels += opened_one(app),
-            term = peer.term.events.recv() => open_channels += opened_one(term),
+            app = peer.app.events.recv() => open_channels += peer.app.opened_by(app),
+            term = peer.term.events.recv() => open_channels += peer.term.opened_by(term),
         }
     }
     peer
@@ -206,6 +209,20 @@ impl BrowserPeer {
         BrowserChannel::watching(channel, session_id, session_key)
     }
 
+    /// The files channel, as the browser opens it once it was greeted.
+    pub async fn open_assets(&self) -> BrowserAssets {
+        let (label, id) = super::assets::CHANNEL;
+        let channel = self
+            .connection
+            .create_data_channel(label, Some(negotiated_channel(id)))
+            .await
+            .expect("a negotiated channel needs no handshake");
+        BrowserAssets {
+            channel,
+            session_key: self.app.session_key.clone(),
+        }
+    }
+
     /// Take the whole connection down, as a reload or a replacement does.
     pub async fn close(&self) {
         self.connection.close().await.expect("the browser closes");
@@ -242,6 +259,8 @@ pub struct BrowserChannel {
     session_key: String,
     next_id: AtomicU64,
     events: mpsc::UnboundedReceiver<ChannelEvent>,
+    /// What the device said while the other channel was still opening.
+    early: VecDeque<String>,
 }
 
 impl BrowserChannel {
@@ -270,7 +289,12 @@ impl BrowserChannel {
             payload,
         );
         let json = serde_json::to_string(&envelope).expect("an envelope serializes");
-        for message in chunk::split(&json) {
+        self.send_whole(&json).await;
+    }
+
+    /// One message as it stands, in as many parts as it takes.
+    pub async fn send_whole(&self, json: &str) {
+        for message in chunk::split(json) {
             self.send_text(&message).await;
         }
     }
@@ -278,10 +302,30 @@ impl BrowserChannel {
     /// The next payload the device sealed for this session, or nothing once it
     /// took the channel down.
     pub async fn next_payload(&mut self) -> Option<Value> {
+        let json = self.next_text().await?;
+        Some(self.unsealed(&json))
+    }
+
+    /// The next whole message exactly as the device wrote it, or nothing once
+    /// it took the channel down.
+    pub async fn next_text(&mut self) -> Option<String> {
+        if let Some(early) = self.early.pop_front() {
+            return Some(early);
+        }
         loop {
             match self.events.recv().await? {
                 ChannelEvent::Opened => {}
-                ChannelEvent::Envelope(json) => return Some(self.unsealed(&json)),
+                ChannelEvent::Envelope(json) => return Some(json),
+            }
+        }
+    }
+
+    fn opened_by(&mut self, event: Option<ChannelEvent>) -> usize {
+        match event.expect("a channel of a live peer connection reports") {
+            ChannelEvent::Opened => 1,
+            ChannelEvent::Envelope(json) => {
+                self.early.push_back(json);
+                0
             }
         }
     }
@@ -300,6 +344,18 @@ impl BrowserChannel {
         transport::decrypt_envelope(&self.session_key, &envelope)
             .expect("the session key opens what the channel carried")
             .payload
+    }
+
+    /// Whether anything comes back for a message on a channel that may be gone.
+    pub async fn is_answered(&mut self, message: &str) -> bool {
+        const GRACE: Duration = Duration::from_secs(2);
+        self.early.clear();
+        while self.events.try_recv().is_ok() {}
+        let _ = self.channel.send_text(message).await;
+        matches!(
+            tokio::time::timeout(GRACE, self.next_text()).await,
+            Ok(Some(_))
+        )
     }
 
     /// Put one message on the wire as it stands — what a test that is about the
@@ -357,7 +413,50 @@ impl BrowserChannel {
             session_key: session_key.to_string(),
             next_id: AtomicU64::new(1),
             events,
+            early: VecDeque::new(),
         }
+    }
+}
+
+/// The browser's end of the files channel: whole binary records, sealed under
+/// the session's key or exactly as given.
+pub struct BrowserAssets {
+    channel: Arc<dyn DataChannel>,
+    session_key: String,
+}
+
+impl BrowserAssets {
+    pub async fn send(&self, record: &[u8]) {
+        self.channel
+            .send(BytesMut::from(record))
+            .await
+            .expect("the channel takes the record");
+    }
+
+    pub fn sealed(&self, record: &[u8]) -> Vec<u8> {
+        transport::seal_session_bytes(&self.session_key, record).expect("the record seals")
+    }
+
+    pub fn opened(&self, packet: &[u8]) -> Option<Vec<u8>> {
+        transport::open_session_bytes(&self.session_key, packet).ok()
+    }
+
+    /// The next record as it crossed, or nothing once the device closed.
+    pub async fn next(&self) -> Option<Vec<u8>> {
+        within_patience(async {
+            loop {
+                match self.channel.poll().await {
+                    Some(DataChannelEvent::OnMessage(message)) => {
+                        return Some(Some(message.data.to_vec()))
+                    }
+                    Some(DataChannelEvent::OnClose | DataChannelEvent::OnClosing) | None => {
+                        return Some(None)
+                    }
+                    Some(_) => {}
+                }
+            }
+        })
+        .await
     }
 }
 
@@ -365,13 +464,6 @@ impl BrowserChannel {
 enum ChannelEvent {
     Opened,
     Envelope(String),
-}
-
-fn opened_one(event: Option<ChannelEvent>) -> usize {
-    match event.expect("a channel of a live peer connection reports") {
-        ChannelEvent::Opened => 1,
-        ChannelEvent::Envelope(_) => 0,
-    }
 }
 
 struct BrowserEvents {

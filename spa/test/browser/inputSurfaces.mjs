@@ -7,7 +7,7 @@ import { settled } from "./chatMenuSeed.mjs";
 // without starting account/transport orchestration. Its pairing field has the
 // same code traits as the production Add device sheet captured here.
 export const INPUT_SOURCES = {
-  "core/inboxCreateAgentForm.js": "workspace and agent labels (covered by groupedInbox)",
+  "core/inboxCreateAgentForm.js": "workspace and agent labels (covered by inboxCreateAgent)",
   "commentPop.js": "comment popover",
   "core/agentMenuView.js": "toolbar agents",
   "core/agentRail.js": "new conversation",
@@ -18,6 +18,7 @@ export const INPUT_SOURCES = {
   "core/compose.js": "compose",
   "core/composeView.js": "compose",
   "core/composer.js": "new conversation / task comment",
+  "core/createProjectForm.js": "createProject.test.js / project name and environment",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceFolders.js": "new environment / workspace advanced folders",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
@@ -84,8 +85,9 @@ export const INPUT_TOGGLE_SOURCES = {
   "core/markdownBlocks.js": "markdown task checkboxes",
   "core/taskReviewMerge.js": "optional external Push checkbox",
   "core/watchSetting.js": "watch tasks checkbox",
-  "core/workspaceLifecycleSetting.js": "prune build output checkbox",
+  "core/workspaceLifecycleSetting.js": "automatic suspension and build output pruning checkboxes",
   "core/workspaceReviewForm.js": "excluded Git directory checkboxes",
+  "core/workspaceSuspension.js": "per-workspace automatic suspension checkbox",
   "sheets/browser.js": "Show hidden checkbox",
   "sheets/sourceSyncControls.js": "sync base checkbox",
   "views/appSettings/voice.js": "experimental voice and cross-device context checkboxes",
@@ -102,7 +104,6 @@ export const INPUT_FILE_SOURCES = {
 };
 export const INPUT_RADIO_SOURCES = {
   "core/composerSettingsOptions.js": "model and reasoning choices (covered by composerSettings)",
-  "core/inboxCreateAgentForm.js": "agent placement (covered by groupedInbox)",
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
   "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",
 };

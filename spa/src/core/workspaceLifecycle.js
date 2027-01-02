@@ -9,10 +9,12 @@
 //
 // No DOM, no app imports: views/projectView.js renders these.
 
+import { workspaceSuspending } from "./workspaceModel.js";
+
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 export const workspaceCanBeMeasured = (workspace) =>
-  workspace?.managed !== false && workspace?.status !== "finished";
+  workspace?.managed !== false && workspace?.status !== "finished" && !workspaceSuspending(workspace);
 
 /** A byte count as a person says it: `17.2 GB`, `640 MB`, `512 B`. The same
  *  reading the bridge gives the project agent. */
@@ -26,6 +28,8 @@ export function humanBytes(bytes) {
   const digits = unit === 0 || value >= 100 ? 0 : 1;
   return `${value.toFixed(digits)} ${BYTE_UNITS[unit]}`;
 }
+
+export const diskSpaceText = (bytes, upperLimit) => `${upperLimit ? "up to " : ""}${humanBytes(bytes)}`;
 
 const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
@@ -47,7 +51,7 @@ const HOLD_WORDS = Object.freeze({
 const holdWords = (hold, verdict) => HOLD_WORDS[hold]?.(verdict) ?? String(hold).replace(/_/g, " ");
 
 const sizeWords = (verdict) => [
-  verdict.size_bytes ? humanBytes(verdict.size_bytes) : "",
+  verdict.size_bytes ? diskSpaceText(verdict.size_bytes, verdict.size_upper_limit) : "",
   verdict.pruned_bytes > 0 ? `${humanBytes(verdict.pruned_bytes)} of build output dropped` : "",
 ];
 

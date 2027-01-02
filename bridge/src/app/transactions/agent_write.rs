@@ -247,6 +247,14 @@ impl<'a> AgentWrite<'a> {
     }
 
     pub(in crate::app) fn during_io<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        self.during_guarded_io(false, work)
+    }
+
+    pub(in crate::app) fn during_workspace_io<T>(&mut self, work: impl FnOnce() -> T) -> T {
+        self.during_guarded_io(true, work)
+    }
+
+    fn during_guarded_io<T>(&mut self, release_device: bool, work: impl FnOnce() -> T) -> T {
         let Self::Reserved {
             state,
             timer,
@@ -257,7 +265,8 @@ impl<'a> AgentWrite<'a> {
             return work();
         };
         let held = guard.take().expect("locked before I/O");
-        if !*detach_device_io
+        if !release_device
+            && !*detach_device_io
             && held
                 .reservation()
                 .covers(&ScopeKey::Device, ScopeMode::Exclusive)

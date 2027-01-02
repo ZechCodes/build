@@ -94,6 +94,20 @@ boundaries. Full conversations retain agent configuration, option replies
 and model controls. Both views place the Unread divider immediately above
 the first unread item.
 
+### Inbox pins (#948)
+
+Pin or unpin a conversation from its Inbox row, the agent or task chat
+header, or the task page’s More menu. All surfaces show a choice immediately.
+Both Inbox views show pins once above the first heading, oldest pin first.
+Keep each project name visible. New messages leave pins in place. A repeated
+Pin keeps its place, while unpinning and pinning again moves it to the bottom.
+Device, project and type filters still apply.
+
+Pins stay visible past completion, closure, muting and expiry. While snoozed,
+a pin shows “zzz” in the bubble position with its snooze duration available to
+screen readers. Restore the normal bubble on expiry or Unsnooze. Keep the
+ordinary Snoozed group for unpinned rows.
+
 ### Motion and color
 
 - Use 120 ms for selection and small controls, 190 ms for panels, group
@@ -295,6 +309,19 @@ centered with Ctrl+K or ⌘K (#234).
 **Last updated:** June 11, 2026
 
 ---
+
+### Workspace suspension (#2196)
+
+The Workspaces section of Project settings and Workspace settings offer
+Suspend on managed workspaces when the device supports it. Confirming shows
+the workspace name, its measured size and what will be kept. If the bridge
+finds blockers, the page lists each affected folder and how to clear it.
+
+The rail and Workspace settings retain the same conversation while the
+checkout is suspended. The management row shows Suspended, bytes freed and
+bytes kept, with a Resume button. Resume restores the checkout at its
+original paths. Direct messages and task assignments resume it before delivery;
+task notices stay queued until it is back.
 
 ## 1. The Experience in One Paragraph
 

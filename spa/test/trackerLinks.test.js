@@ -50,7 +50,7 @@ describe("what a task links", () => {
   // project page.
   it("opens the project's own conversation on the project page", () => {
     const [row] = linksOf({ conversation_ids: ["run-9"] });
-    expect([row.label, row.route.name]).toEqual(["Build Bot · conversation", "project"]);
+    expect([row.label, row.route.name]).toEqual(["Build Builder · conversation", "project"]);
   });
 
   // No surface is addressed by a bare hash, and a dead link is worse than a

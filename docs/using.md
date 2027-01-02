@@ -32,6 +32,59 @@ machine's: the **Creation device** ("New projects and captures go to"), plus
 agent defaults, appearance, notifications, downloads, and your devices and keys.
 An amber dot on the ring means a device has a bridge update waiting.
 
+## Pi and OpenCode on Linux and macOS
+
+Both release and dev bridges discover installed agents at startup. Choose
+**Pi** for the RPC integration with Build tools or **OpenCode** for its
+private server. Use a stable **Pi 1.x from 1.4.0** or **OpenCode 2.x from
+2.6.7**. Pi's JavaScript package also needs Node.js 22.19.0 or newer and
+must satisfy the package's Node requirement.
+
+| Installation | Pi | OpenCode |
+| --- | --- | --- |
+| Arch Linux packages | `/usr/bin/pi` launches `/usr/lib/pi-coding-agent/pi` | `/usr/bin/opencode` launches `/usr/lib/opencode/opencode` |
+| Project installer | `~/.pi/agent/bin/pi` selects the npm package under `~/.pi/agent/install/releases/<version>/node_modules` using `install/current-version`. The installer can supply Node under `~/.local/share/pi-node/current/bin`. | The [v2 installer](https://opencode.ai/v2/install) places a native file in `~/.opencode/bin/opencode`. |
+| Global npm | `<prefix>/bin/pi` links into `lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`. | `<prefix>/bin/opencode` links into `lib/node_modules/@opencode/cli/bin/opencode.exe`. The package's postinstall step installs the native executable. If you disable scripts, use the native release instead. |
+| mise | Under `~/.local/share/mise/installs/pi`, a release can contain `pi/pi`, `bin/pi` or an npm installation. | Under `~/.local/share/mise/installs/opencode`, look for `opencode`, `bin/opencode` or the npm installation. |
+| Mac Homebrew | Build follows the `pi-coding-agent` formula link to the installed Node package. | Build follows the `opencode` link to its native executable. |
+| Linux Homebrew | `/home/linuxbrew/.linuxbrew/bin/pi` links to the formula launcher. The package is under the formula's `libexec/lib/node_modules`. | The v2 tap links `bin/opencode` to the native executable in the Cellar. |
+| Local binaries | `~/.local/bin/pi` or a link to the native release | `~/.local/bin/opencode` or a link to the native release |
+
+On Apple silicon, Build checks `/opt/homebrew/bin` first among the Homebrew
+fallbacks. On Intel it checks `/usr/local/bin` first. Build checks both even
+when the LaunchAgent starts with a short PATH. Native executables must
+include a slice for the architecture of the running bridge. For a native
+Pi release, keep the extracted files together and link to the executable.
+Copying just the binary can cause Pi to report version `0.0.0`.
+
+Build checks absolute directories on the bridge's PATH first, followed by
+the project installers and common fallback locations. Build uses the first
+supported installation, so an old copy earlier on PATH does not hide a
+compatible release. If none qualifies, the reason refers to the newest
+version Build could identify within ten seconds.
+Build skips manager shims and never evaluates a shell launcher to
+find its target. If your CLI is elsewhere, set `BRIDGE_PI_BIN` or
+`BRIDGE_OPENCODE_BIN` to an absolute path. Choose the native executable or
+Pi's installed package link. An invalid explicit selection disables launch
+until you correct it. Removing the override restores automatic discovery.
+
+To turn off one agent, set its variable to `off`. On macOS, set the variable
+when installing the bridge service so the LaunchAgent saves it. Changing
+a shell variable later does not update a running LaunchAgent.
+
+On Linux, run
+`systemctl --user edit build-bridge.service` and save this drop-in to
+disable Pi on the release bridge.
+
+```ini
+[Service]
+Environment="BRIDGE_PI_BIN=off"
+```
+
+Use `BRIDGE_OPENCODE_BIN=off` to disable OpenCode. Restart the bridge when
+active tasks can be interrupted. Saved choices stay in place. Dev deployments
+use the [buildctl overrides](../tools/buildctl/README.md#linux-agent-overrides).
+
 ## Custom transcription commands
 
 Open **App settings → Transcription**, select the device, then choose
@@ -59,19 +112,22 @@ look for **Who can read this connection?** to see the privacy details.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. During the invite-only alpha, each account can use up to three Build tunnels. This limit applies to the alpha only and may change. Pairing a new device does not create a tunnel.
 
-Today WebRTC is the default. **Add by URL** lets you use a personal address
-after Build verifies the bridge. When hosted tunnels are available, the
-[hosted tunnels plan](<../planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
-describes how Build will choose a path for each device.
+In **App settings → Devices & keys**, open the computer’s **Settings…**
+and choose **Connection**. To reserve a tunnel slot for a bridge on Linux,
+choose **Set up Build HTTPS tunnel** and confirm. Macs can use WebRTC,
+Tailscale or a personal tunnel.
 
-| Policy at the issuer | Client behavior for a new connection |
-| --- | --- |
-| No tunnel entitlement | The default is WebRTC. A user can select their own verified HTTPS address with the existing terminal compatibility rules. |
-| Entitled, personal origin configured | Use the registered personal HTTPS address. Show any setup error and keep the personal selection. |
-| Entitled, hosted setup pending | Use WebRTC only if the issuer permits it with `rtc_allowed=true`. Otherwise show cached work and the setup or update reason. |
-| Entitled, hosted ready once | Use hosted HTTPS for REST, SSE and terminal WSS. During outage or replacement, keep cached work visible and retry HTTPS. |
+**Automatic** is the default. It tries eligible Direct HTTPS addresses
+first, then a ready Build tunnel, then WebRTC if allowed. It never creates
+a tunnel. Choose personal tunnels and addresses added with **Add by URL**
+explicitly. Turn on **Only use end-to-end encrypted connections** to
+restrict Automatic to WebRTC.
+
+The first time you connect after this upgrade, saved choices reset to
+Automatic once. Select a preferred address again to use only that route.
+If it fails, Build keeps your choice until you change it.
 
 ## Device project folders
 
@@ -141,11 +197,12 @@ For the complete workspace behavior, see
 ### Create a project
 
 Choose **New project** in the Inbox and pick an environment or draft a new
-one. Give the project a name or let Build suggest one. **Project agent**
+one. Give the project a name or let Build suggest one. **Project Builder**
 starts with the device's preferred harness and model. Open it to choose a
 different harness, model or reasoning effort for this project.
 
-**Create project** opens the new board with its agent ready in the Inbox.
+**Create project** opens the new board with its Project Builder ready in the
+Inbox. The default name comes from the project, such as **Trailhead Builder**.
 The harness starts when you send the first message. You can create a
 workspace later from the project. Older devices that require a first
 workspace show **Create project and workspace** before you confirm.
@@ -160,7 +217,7 @@ target you choose determines where the workspace runs. **New workspace in
 this project** starts with that project already selected.
 
 The optional name field previews the branch name. When a new project is
-part of the request you can choose its project agent here too.
+part of the request you can choose its Project Builder here too.
 **Advanced** offers isolation and lists the
 directories the workspace will contain. **Create workspace** starts one
 attempt: a workspace in the selected project, a new project and its first
@@ -185,8 +242,8 @@ In **Environments** settings, **New project in…** preselects the environment.
 
 The progress screen shows Creating…, Done, Failed or **Checking…**. Checking
 means Build is finding out what happened; it does not offer a retry that could
-create duplicate work. If setting up the project agent fails, choose
-**Try project agent again** to use the same project.
+create duplicate work. If setting up the Project Builder fails, choose
+**Try Project Builder again** to use the same project.
 If the project was created but its workspace failed,
 the screen lists what landed, including the environment when it was created
 by this attempt, and offers **Try the workspace again**, **Keep it** and
@@ -302,7 +359,7 @@ numbers and terminal ids identify what needs attention:
 
 - Unfinished or provisioning workspaces: **finish or delete workspace W**.
   A pending workspace creation says **wait for workspace W creation to finish**.
-- Running, starting or queued agents: **stop worker X** or **stop coordinator X**.
+- Running, starting or queued agents: **stop worker X** or **stop Project Builder X**.
   Queued, in-flight or settling wakes say **wait for pending wake for O**,
   where O is the owning conversation's id.
 - Terminals: **wait for terminal creation to finish**, or **close the open

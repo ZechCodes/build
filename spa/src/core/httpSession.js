@@ -11,12 +11,13 @@ import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 import { voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 import { createSoleVoice } from "./voiceAgent/soleVoice.js";
 
-const iconOperations = [["icon_list", "icon.list"], ["icon_read", "icon.read"], ["icon_set", "icon.set"]];
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
 // Older bridges predate these operations.
 const legacyOptionalOperations = [
-  ...iconOperations.map(([id]) => id), "connections_setup",
+  "conversation_set_inbox_pin", "tasks_set_inbox_pin",
+  "workspace_resume", "workspace_suspend", "workspace_set_auto_suspend",
+  "connections_setup",
   taskSecretDetailOperation, ...managementOperations,
   "project_set_task_stall_thresholds", "tasks_dismiss_ask", "thread_dismiss_failed",
   "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics",
@@ -270,7 +271,6 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     }
   };
 
-  const iconRoutes = iconOperations.every(([id, method]) => opening.transport.operation_ids.includes(id) && routes.has(method));
   const taskSecretRoute = opening.transport.operation_ids.includes(taskSecretDetailOperation);
   const managementRoutes = managementOperations.every(id => opening.transport.operation_ids.includes(id))
     && routes.has("secrets.inventory") && routes.has("secrets.edit");
@@ -335,7 +335,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return adapter.call(method, params, options);
     },
     installAdapter(selection, options) {
-      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes, iconRoutes }) : null;
+      adapter = selection && !selection.unsupported ? selection.create(rawCall, { ...options, taskSecretRoute, managementRoutes }) : null;
       gateRelease(); return adapter;
     },
     adapter: () => adapter,

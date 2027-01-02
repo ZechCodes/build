@@ -8,6 +8,7 @@ import { setImmediate as immediate } from "node:timers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBCursor, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { deviceRecord, deviceRecords } from "./fixtures/deviceSync.js";
+import { waitForStep } from "./waits.js";
 
 const App = { route: { name: "inbox" }, devices: [{ id: "cutover" }] };
 let context, peerVersion, listeners, greetingListeners, watchers;
@@ -123,7 +124,7 @@ function fixtureRows({ projects, workspaces, agents }) {
 function model(size) {
   const { rows, records } = fixtureRows(size), calls = [], pending = [];
   let now = 0, periodStart = 0, ringActive = false, ringStop = null, revision = 1, expired = false;
-  let targetSummary = "Initial summary", landed = null, published = null;
+  let targetSummary = "Initial summary", landed = null, publication = Promise.withResolvers();
   const opening = () => {
     const session = context.session;
     context.greeting = { epoch: "synthetic-epoch", capabilities: capabilities(), current: () => context?.session === session };
@@ -194,12 +195,15 @@ function model(size) {
     async observe() {
       feed.subscribeFeed((view) => {
         metrics.rowPublications += 1;
-        if (!published && view.items?.some((row) => row.run_id === "run-0" && row.last_message_summary === targetSummary))
-          published = { logical: now, callbacks: metrics.idbCallbacks, wall: hrtime.bigint() };
+        if (view.items?.some((row) => row.run_id === "run-0" && row.last_message_summary === targetSummary))
+          publication.resolve({ logical: now, callbacks: metrics.idbCallbacks, wall: hrtime.bigint() });
       });
       await feed.startFeed();
     },
-    reset() { metrics = emptyMetrics(); calls.length = 0; periodStart = now; ringStop = null; landed = null; published = null; },
+    reset() {
+      metrics = emptyMetrics(); calls.length = 0; periodStart = now; ringStop = null;
+      landed = null; publication = Promise.withResolvers();
+    },
     reconnect(absent) {
       revision += 1; targetSummary = `Summary revision ${revision}`; expired = absent;
       if (absent) now += 8 * DAY;
@@ -220,6 +224,11 @@ function model(size) {
         }
         if (tick === 9999) throw new Error("simulation exceeded RPC budget");
       }
+      // The feed can still have a paced read scheduled when IndexedDB goes quiet.
+      // Measure the first matching publication for this period before resetting the clock.
+      const published = landed ? await waitForStep(
+        `${peerVersion} ${label} feed to publish "${targetSummary}" for run-0`, publication.promise,
+      ) : null;
       await cacheTurns();
       const report = { label, peerVersion, clock: "logical RPC ms; real fake-IDB wall ms, not production disk",
         rpcCount: calls.length, responseBytes: calls.reduce((sum, call) => sum + call.responseBytes, 0),

@@ -199,7 +199,7 @@ pub(crate) fn prune(
     registered.prune(Some(&mut options))
 }
 
-fn is_builds(reason: &str) -> bool {
+pub(crate) fn is_builds(reason: &str) -> bool {
     reason.trim() == REASON
 }
 

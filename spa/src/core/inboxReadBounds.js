@@ -30,7 +30,7 @@ const holdsRowThread = (row, held) => held.thread_id === row.threadId
 export function chatBound(row, held) {
   const through = Number(held?.deliveredSequence);
   if (!row.entityId || !row.threadId || !Number.isSafeInteger(through) || through <= 0) return null;
-  if (!holdsRowThread(row, held)) return null;
+  if (held.catchingUpThrough > through || !holdsRowThread(row, held)) return null;
   return { kind: "chat", key: row.key, deviceId: row.deviceId, entityId: row.entityId, agentId: row.agentId,
     threadId: row.threadId, through };
 }

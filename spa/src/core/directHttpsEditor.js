@@ -1,5 +1,6 @@
 // A short-lived draft. The signed listing supplies the only certificate and
 // bind choices. Neither the draft nor the authorization goes into storage.
+import { httpsPrivacy } from "./deviceTransportSelection.js";
 import { canonicalBridgeOrigin } from "./httpEndpoint.js";
 import { confirmAction } from "./confirm.js";
 import { modalDialogHtml, openModal } from "./modal.js";
@@ -19,7 +20,7 @@ const fields = `<div class="direct-fields">
 <div class="sub" data-direct-occupied></div>
 <div class="direct-disclosure">
   <strong data-direct-origin></strong>
-  <p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. Your app and bridge can read code, prompts and terminal traffic.</p>
+  <p>Use this only when the address leads straight to this computer, not through a proxy or tunnel. ${esc(httpsPrivacy)}</p>
   <p>Build learns this address, even if it’s private. Saving makes it available to Automatic on all your signed-in devices.</p>
 </div>`;
 

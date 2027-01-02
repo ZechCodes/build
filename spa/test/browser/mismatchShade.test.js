@@ -99,7 +99,7 @@ it.each(SHOTS)("greys the page, then the chat, at $form in $theme", async ({ for
     await expectGreyed(page, "chat");
     expect(await hashOf(page)).toBe(LANDING);
     expect(await focusIn(page, "#root")).toBe(true);
-    expect(await choicesSaid(chatShade(page))).toEqual(["Project agent Coordinator", "Workspace agent Writer", "Agent"]);
+    expect(await choicesSaid(chatShade(page))).toEqual(["Project Builder Coordinator", "Workspace agent Writer", "Agent"]);
     await expectPlain(chatShade(page));
     await crowd(page, "#conversation-host");
     expect(await note(chatShade(page)).innerText()).toBe("Move back to Builder");
@@ -241,7 +241,7 @@ it.each(["light", "dark"])("reads over anything in %s, with and without blur", a
   });
 }, 60_000);
 
-it.each([["Project agent", "Coordinator"], ["Workspace agent", "Writer"]])("opens the page's %s", async (words, name) => {
+it.each([["Project Builder", "Coordinator"], ["Workspace agent", "Writer"]])("opens the page's %s", async (words, name) => {
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");
     await note(pageShade(page)).click();

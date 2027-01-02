@@ -129,6 +129,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             WorkspaceRow
         ),
         v1_method!(
+            "workspace.set_auto_suspend",
+            workspace_set_auto_suspend,
+            WorkspaceSetAutoSuspendParams,
+            WorkspaceRow
+        ),
+        v1_method!(
             "workspace.delete",
             workspace_delete,
             WorkspaceIdParams,
@@ -139,6 +145,18 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             workspace_reclaim,
             WorkspaceIdParams,
             WorkspaceDeleteResult
+        ),
+        v1_method!(
+            "workspace.suspend",
+            workspace_suspend,
+            WorkspaceSuspendParams,
+            WorkspaceSuspensionResult
+        ),
+        v1_method!(
+            "workspace.resume",
+            workspace_resume,
+            WorkspaceIdParams,
+            WorkspaceSuspensionResult
         ),
         v1_method!(
             "workspace.measure_sizes",
@@ -172,11 +190,44 @@ pub struct WorkspaceIdParams {
     pub workspace_id: String,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspendParams {
+    pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspensionSize {
+    pub before_bytes: u64,
+    pub freed_bytes: u64,
+    pub retained_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_limit: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSuspensionResult {
+    pub workspace_id: String,
+    pub status: String,
+    pub before_bytes: u64,
+    pub retained_bytes: u64,
+    pub freed_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_limit: Option<bool>,
+}
+
 /// The user's removal guard. Agents have no corresponding MCP action.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct WorkspaceSetLockedParams {
     pub workspace_id: String,
     pub locked: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct WorkspaceSetAutoSuspendParams {
+    pub workspace_id: String,
+    pub enabled: bool,
 }
 
 /// The workspaces whose size on disk the Workspaces tab wants (3.4.0, #273):
@@ -328,8 +379,12 @@ pub struct WorkspaceRow {
     pub project_id: String,
     pub name: String,
     pub root: String,
-    /// `provisioning`, `ready`, `finished`, `failed` or `recovery_blocked`.
+    /// Includes suspend and resume states on a bridge with those verbs.
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_size: Option<WorkspaceSuspensionSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_suspend: Option<bool>,
     /// Whether an agent created this workspace. Older peers omit the field.
     #[serde(default)]
     pub created_by_agent: bool,
@@ -696,6 +751,13 @@ fn workspace_set_locked(
     answer(app.workspace_set_locked(&params.wire())).map_err(refine)
 }
 
+fn workspace_set_auto_suspend(
+    app: &mut AppState,
+    params: WorkspaceSetAutoSuspendParams,
+) -> Result<Answer<WorkspaceRow>, ApiError> {
+    answer(app.workspace_set_auto_suspend(&params.workspace_id, params.enabled)).map_err(refine)
+}
+
 /// The removal runs off the app mutex: the verb returns its work and answers
 /// nothing under the lock, and the drain publishes `{workspace_id, deleted}`,
 /// held to [`WorkspaceDeleteResult`] by [`Handler::check_result`]. There is
@@ -715,6 +777,29 @@ fn workspace_reclaim(
     params: WorkspaceIdParams,
 ) -> Result<Answer<WorkspaceDeleteResult>, ApiError> {
     answer(app.workspace_reclaim(&params.wire(), &crate::tracker::Actor::User)).map_err(refine)
+}
+
+fn workspace_suspend(
+    app: &mut AppState,
+    params: WorkspaceSuspendParams,
+) -> Result<Answer<WorkspaceSuspensionResult>, ApiError> {
+    use crate::app::workspaces::suspension::Action;
+    let action = if params.preview {
+        Action::Preview
+    } else {
+        Action::Suspend
+    };
+    answer(app.workspace_suspension(&params.workspace_id, action))
+}
+
+fn workspace_resume(
+    app: &mut AppState,
+    params: WorkspaceIdParams,
+) -> Result<Answer<WorkspaceSuspensionResult>, ApiError> {
+    answer(app.workspace_suspension(
+        &params.workspace_id,
+        crate::app::workspaces::suspension::Action::Resume,
+    ))
 }
 
 /// Queue the size walks and answer at once; nothing is walked here.
@@ -803,6 +888,12 @@ mod tests {
     }
 
     #[test]
+    fn workspace_suspension_wire_fixtures_round_trip() {
+        round_trips("workspace.suspend");
+        round_trips("workspace.resume");
+    }
+
+    #[test]
     fn the_workspace_measure_sizes_fixture_round_trips() {
         round_trips("workspace.measure_sizes");
     }
@@ -820,6 +911,11 @@ mod tests {
     #[test]
     fn the_workspace_rename_fixture_round_trips() {
         round_trips("workspace.rename");
+    }
+
+    #[test]
+    fn the_workspace_set_auto_suspend_fixture_round_trips() {
+        round_trips("workspace.set_auto_suspend");
     }
 
     #[test]

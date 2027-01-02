@@ -71,7 +71,6 @@ export const EVENT_TYPES = Object.freeze([
   "rtc.diagnostics",
   "bridge.update_status",
   "models.changed",
-  "icons.changed",
   "harnesses.changed",
   "compaction.changed",
   "secrets.changed",
@@ -195,7 +194,7 @@ const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true, iconRoutes,
+  taskSecretRoute = true, managementRoutes = true,
 } = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
@@ -205,14 +204,7 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
   const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
-  return { ...base, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
-}
-
-function supportsIcons(names, greeting, version, mounted = true) {
-  if (!mounted || !satisfies(version, ">=3.93.0 <4.0.0")) return false;
-  return ["icons.v1", "icon.list", "icon.read", "icon.set"].every(name => names.has(name))
-    && eventsOf(greeting).includes("icons.changed");
+  return { ...base, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
 }
 
 function alertCapabilities(names, greeting) {
@@ -302,7 +294,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     compaction: { harnessThresholds: names.has("compaction.harnessThresholds"), harnessDefault: names.has("compaction.harnessDefault") },
     conversations: { settings: names.has("conversations.settings"), reset: names.has("conversation.reset") },
     github: { repos: names.has("github.repos") },
-    inbox: { messageFacts: names.has("inbox.messageFacts") },
+    inbox: { pin: names.has("inbox.pin") && satisfies(version, ">=3.92.0 <4.0.0"), messageFacts: names.has("inbox.messageFacts") },
     messages: { context: names.has("messages.context") },
     threads: {
       postOperations: names.has("threads.postOperations"),
@@ -331,7 +323,12 @@ function baseCapabilitiesOf(greeting, names, version) {
       deleteProject: names.has("projects.deleteTasks"),
       deletePreview: names.has("projects.deletePreview"),
     },
-    workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
+    workspaces: {
+      measureSizes: names.has("workspace.measure_sizes"),
+      setLocked: names.has("workspace.set_locked"),
+      setAutoSuspend: names.has("workspace.set_auto_suspend"),
+      suspends: names.has("workspace.suspend") && names.has("workspace.resume"),
+    },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
     alerts: alertCapabilities(names, greeting),
   };
@@ -376,10 +373,10 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes } = {}) {
+export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes });
+  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes });
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);

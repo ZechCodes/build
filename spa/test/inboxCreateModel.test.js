@@ -67,6 +67,13 @@ describe("workspaceChoices", () => {
     ]);
   });
 
+  it("omits suspended and transitioning workspaces but keeps a locked, ready workspace", () => {
+    const rows = ["suspending", "suspended", "resuming", "ready"].map(status => ({
+      id: status, projectKey: "dev/p", status, locked: true,
+    }));
+    expect(workspaceChoices(rows, "dev/p").map(choice => choice.id)).toEqual(["ready"]);
+  });
+
   it("lists nothing when no project is chosen", () => {
     expect(workspaceChoices(workspaces, "")).toEqual([]);
   });

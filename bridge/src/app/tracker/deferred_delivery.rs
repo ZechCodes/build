@@ -724,7 +724,11 @@ impl AgentWrite<'_> {
             stop_after!(Frozen);
         }
         self.guard_task_delivery(intent)?;
-        self.thread_post_frozen_task(intent.admitted.as_ref().unwrap())?;
+        let admitted = intent.admitted.as_ref().expect("assignment was frozen");
+        if let Some(owner) = admitted["params"]["entity_id"].as_str() {
+            self.resume_workspace_for(owner)?;
+        }
+        self.thread_post_frozen_task(admitted)?;
         stop_after!(Posted);
         let receipt = self
             .operation_receipt(&intent.operation_id)?

@@ -1,4 +1,4 @@
-# Wire 3.93.0. 226 explicit operations.
+# Wire 3.92.0. 227 explicit operations.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -32,6 +32,7 @@ connections.setup	POST	/v1/connections/setup
 conversation.complete	POST	/v1/entities/{entity_id}/conversation-completions
 conversation.reset	POST	/v1/entities/{entity_id}/conversation-resets
 conversation.settings	PATCH	/v1/entities/{entity_id}/conversation-settings
+conversation.set_inbox_pin	PUT	/v1/entities/{entity_id}/conversation-inbox-pin
 conversation.set_level	PUT	/v1/entities/{entity_id}/conversation-level
 conversation.snooze	PUT	/v1/entities/{entity_id}/conversation-snooze
 conversation.unsnooze	DELETE	/v1/entities/{entity_id}/conversation-snooze
@@ -74,9 +75,6 @@ git.status	POST	/v1/git/status-queries
 git.unpushed	POST	/v1/git/unpushed-queries
 github.repos	GET	/v1/github/repositories
 harnesses.list	GET	/v1/harnesses
-icon.list	GET	/v1/icons
-icon.read	POST	/v1/icon-queries
-icon.set	PUT	/v1/icons
 harnesses.refresh	POST	/v1/harness-refreshes
 models.list	GET	/v1/models
 ping	GET	/v1/health
@@ -159,6 +157,7 @@ tasks.review.reopen	POST	/v1/tasks/{task_id}/review-reopenings
 tasks.review.retryDelivery	POST	/v1/tasks/{task_id}/review-delivery-retries
 tasks.review.snapshot	POST	/v1/tasks/{task_id}/review-snapshots
 tasks.review.update	PATCH	/v1/tasks/{task_id}/review
+tasks.set_inbox_pin	PUT	/v1/tasks/{task_id}/inbox-pin
 tasks.set_level	PUT	/v1/tasks/{task_id}/level
 tasks.snooze	PUT	/v1/tasks/{task_id}/snooze
 tasks.unsnooze	DELETE	/v1/tasks/{task_id}/snooze
@@ -210,9 +209,12 @@ workspace.measure_sizes	POST	/v1/workspace-size-measurements
 workspace.reclaim	POST	/v1/workspaces/{workspace_id}/reclaims
 workspace.remove_directory	DELETE	/v1/workspaces/{workspace_id}/directories/{directory_id}
 workspace.rename	PATCH	/v1/workspaces/{workspace_id}
+workspace.resume	POST	/v1/workspaces/{workspace_id}/resumptions
 workspace.retry	POST	/v1/workspaces/{workspace_id}/preparation-retries
+workspace.set_auto_suspend	PUT	/v1/workspaces/{workspace_id}/auto-suspension
 workspace.set_compaction	PUT	/v1/workspaces/{workspace_id}/compaction-policy
 workspace.set_locked	PUT	/v1/workspaces/{workspace_id}/lock
+workspace.suspend	POST	/v1/workspaces/{workspace_id}/suspensions
 worktree.diff	POST	/v1/projects/{project_id}/worktrees/{worktree_id}/diff-queries
 writes.status	POST	/v1/operation-status-queries
 writes.subscribe	POST	/v1/operation-subscriptions

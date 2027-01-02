@@ -170,10 +170,17 @@ fn properties<'a>(inventory: &'a Value, name: &str) -> &'a Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn open_code_creation_schema_survives_late_discovery_and_rollback() {
     let f = Fixture::start(Caller::Coordinator).await;
+    // The socket is bound before the read service captures its shared readings.
+    // Finish a request before swapping in the legacy discovery fixture.
+    let startup = f.request("tools/list", json!({})).await;
     f.state.lock().unwrap().cli_readings = Readings::inert();
     let legacy = f.request("tools/list", json!({})).await;
     f.state.lock().unwrap().cli_readings = f.readings.clone();
     let before = f.request("tools/list", json!({})).await;
+    assert_eq!(
+        startup, before,
+        "restoring the readings restores the schema"
+    );
     let initial_catalog = f.succeeds("list_harnesses", json!({})).await;
     f.publish(true);
     let ready = f.request("tools/list", json!({})).await;
@@ -217,6 +224,56 @@ async fn open_code_creation_schema_survives_late_discovery_and_rollback() {
             "OpenCode is unavailable on this device",
         )
         .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_pi_choices_keep_their_device_gate_and_settings() {
+    let f = Fixture::with_harnesses(Caller::Coordinator, false, true).await;
+    f.publish_pi();
+    {
+        let mut app = f.state.lock().unwrap();
+        app.default_harness = AgentProvider::Pi;
+        app.project_agent = crate::models::ProjectAgentChoice {
+            provider: Some(AgentProvider::Pi),
+            model: Some(PI_MODEL.into()),
+            effort: Some("low".into()),
+        };
+    }
+    let worker = f
+        .succeeds("add_project_agent", json!({"name":"Pi worker"}))
+        .await;
+    assert_eq!(worker["agent"]["provider"], "pi_rpc");
+    assert_eq!(worker["agent"]["model"], PI_MODEL);
+    assert_eq!(worker["agent"]["effort"], "low");
+    let agent = f
+        .succeeds("add_workspace_agent", json!({"name":"Pi agent"}))
+        .await;
+    assert_eq!(agent["agent"]["provider"], "pi_rpc");
+    {
+        let mut app = f.state.lock().unwrap();
+        assert_eq!(app.default_harness, AgentProvider::Pi);
+        assert_eq!(app.project_agent.provider, Some(AgentProvider::Pi));
+        app.cli_readings = Readings::inert();
+    }
+    for tool in TOOLS {
+        f.refuses(tool, json!({"name":"Unavailable Pi"}), "unavailable")
+            .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cached_terminal_harnesses_never_create_terminal_agents() {
+    let f = Fixture::start(Caller::Coordinator).await;
+    for tool in TOOLS {
+        f.refuses(tool, json!({"name":"Old Pi","harness":"pi"}), "Pi")
+            .await;
+        for (old, new) in [("claude", "claude_adk"), ("codex", "codex_app_server")] {
+            let reply = f
+                .succeeds(tool, json!({"name":format!("Old {old}"), "harness":old}))
+                .await;
+            assert_eq!(reply["agent"]["provider"], new, "{reply:?}");
+        }
     }
 }
 
@@ -381,7 +438,9 @@ async fn check_creation_matrix(f: &Fixture, opencode: bool, pi_rpc: bool) {
         );
     }
 
+    let assignee = &properties(&ready, "assign_task")["assignee"]["properties"];
     for tool in TOOLS {
+        assert_eq!(assignee["harness"], properties(&ready, tool)["harness"]);
         assert_creation_schema(properties(&ready, tool), opencode, pi_rpc);
         check_creation_call(f, tool, "opencode", MODEL, VARIANT, opencode).await;
         check_creation_call(f, tool, "pi_rpc", PI_MODEL, "low", pi_rpc).await;
@@ -395,9 +454,13 @@ fn assert_creation_schema(schema: &Value, opencode: bool, pi_rpc: bool) {
     let harnesses = schema["harness"]["enum"].as_array().unwrap();
     assert_eq!(harnesses.contains(&json!("opencode")), opencode);
     assert_eq!(harnesses.contains(&json!("pi_rpc")), pi_rpc);
-    assert!(harnesses.contains(&json!("pi")));
+    for hidden in ["claude", "codex", "pi"] {
+        assert!(!harnesses.contains(&json!(hidden)));
+    }
     let label = schema["harness"]["description"].as_str().unwrap();
-    assert!(label.contains("pi — Pi TUI"));
+    assert!(!label.contains("TUI"));
+    assert!(label.contains("codex_app_server — Codex"));
+    assert!(label.contains("claude_adk — Claude Code"));
     assert_eq!(label.contains("pi_rpc — Pi"), pi_rpc);
     assert_eq!(schema["effort"].get("enum").is_none(), opencode || pi_rpc);
 }
@@ -440,7 +503,9 @@ async fn dynamic_creation_schema_requires_an_authenticated_session() {
         let harnesses = schema["harness"]["enum"].as_array().unwrap();
         assert!(!harnesses.contains(&json!("pi_rpc")));
         assert!(!harnesses.contains(&json!("opencode")));
-        assert!(harnesses.contains(&json!("pi")));
+        for hidden in ["claude", "codex", "pi"] {
+            assert!(!harnesses.contains(&json!(hidden)));
+        }
     }
 }
 

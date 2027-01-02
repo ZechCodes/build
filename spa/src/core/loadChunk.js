@@ -1,55 +1,100 @@
-// A part of the app that is loaded when it is first needed, and can be asked
-// for again after it failed to arrive.
-//
-// Safari, and Chromium until some version after 133, remember that a script
-// failed and refuse it until the page is reloaded, so asking again takes a new
-// address. That works for the part's own file and not for one it imports: a
-// part should import only files the app has already loaded.
+// One import per feature, shared by the idle pass and anyone opening it.
+// Only the import is retried. A caller may be about to send a mutation.
+import { notifyError } from "./notify.js";
+import { changedVersion } from "./version.js";
 
-let asked = 0;
-const importFrom = (address) => import(/* @vite-ignore */ address);
+const warm = [];
+const importFrom = address => import(/* @vite-ignore */ address);
+let attempt = 0;
 
-/** What the build put in the page's head for the part called `name`. */
-const linksTo = (name, rel) => [...document.head.querySelectorAll(`link[rel="${rel}"]`)]
-  .filter(({ href }) => new URL(href).pathname.split("/").pop().startsWith(`${name}-`));
+export class ChunkUnavailable extends Error {}
 
-/** Mark the styles that never arrived, which the build's own error names. The
- *  build asks for a file once, and after that opens the part without it. */
-function markFailedStyles(name, error) {
-  const failed = linksTo(name, "stylesheet").filter(({ href }) => error.message.endsWith(href));
-  failed.forEach((link) => { link.dataset.failed = ""; });
-  return failed.length > 0;
+// Vite remembers even failed stylesheet URLs. Repeating the import alone
+// would let the viewer open unstyled. Retain the failure across attempts
+// until a replacement link actually finishes loading.
+const styleFailure = "Unable to preload CSS for ";
+function withStyles(load) {
+  let missing;
+  return async () => {
+    if (missing) {
+      const link = missing.cloneNode();
+      await new Promise((resolve, reject) => {
+        link.onload = resolve;
+        link.onerror = () => reject(new Error(styleFailure + link.href));
+        missing.replaceWith(link);
+        missing = link;
+      });
+      missing = null;
+    }
+    try {
+      return await load();
+    } catch (error) {
+      if (error?.message?.startsWith(styleFailure)) {
+        const links = document.head.querySelectorAll('link[rel="stylesheet"]');
+        missing = [...links].find(link => error.message === styleFailure + link.href);
+      }
+      throw error;
+    }
+  };
 }
 
-/** Ask again for the styles that failed before. One that fails again keeps its
- *  mark, for the next time. */
-const loadFailedStyles = (name) => Promise.all(linksTo(name, "stylesheet")
-  .filter(({ dataset }) => "failed" in dataset)
-  .map((failed) => new Promise((resolve, reject) => {
-    const link = failed.cloneNode();
-    link.onload = () => {
-      delete link.dataset.failed;
-      resolve();
-    };
-    link.onerror = () => reject(new Error(`${link.href} could not be loaded`));
-    failed.replaceWith(link);
-  })));
+// Safari caches failed imports but omits the URL from its error. Use Vite's
+// script preload there. Never try an arbitrary URL from an exception or
+// re-evaluate a similarly named module from the initial shell.
+function retryAddress(name, error) {
+  if (typeof document === "undefined") return null;
+  const failed = /https?:\S+\.js\b/.exec(error?.message)?.[0];
+  const root = new URL("/app/static/assets/", location.href).href + name + "-";
+  const matches = href => href.startsWith(root) && /^[\w-]+\.js$/.test(href.slice(root.length));
+  if (failed && matches(failed)) return failed;
+  const scripts = document.head.querySelectorAll('link[rel="modulepreload"]');
+  return [...scripts].find(link => matches(link.href) && (link.as === "script" || !link.hasAttribute("crossorigin")))?.href;
+}
 
-/** Safari's error does not name the file. A page that was not built has no
- *  link to it, and there Chromium's error does. */
-const addressOf = (name, error) =>
-  linksTo(name, "modulepreload")[0]?.href ?? /https?:\S+\.js\b/.exec(error.message)?.[0];
-
-/** Load the part whose file is called `name` with `load`, a dynamic import. */
-export async function loadChunk(name, load, loadFrom = importFrom) {
-  await loadFailedStyles(name);
+async function loadChunk(name, load, loadFrom) {
   try {
     return await load();
   } catch (error) {
-    if (markFailedStyles(name, error)) throw error;
-    const address = addressOf(name, error);
-    if (!address) throw error;
-    asked += 1;
-    return loadFrom(`${address}?again=${asked}`);
+    const address = error?.message?.startsWith(styleFailure) ? null : retryAddress(name, error);
+    await new Promise(resolve => setTimeout(resolve, 500));
+    return address ? loadFrom(`${address}?again=${++attempt}`) : load();
   }
+}
+
+async function reportFailure(cause) {
+  const updated = await changedVersion(import.meta.env.VITE_BUILD_VERSION);
+  const banner = globalThis.document?.getElementById("verbar");
+  if (updated && banner) {
+    const message = "Build was updated. Reload to continue.";
+    banner.querySelector("span").textContent = message;
+    banner.setAttribute("role", "alert");
+    banner.hidden = false;
+    throw new ChunkUnavailable(message, { cause });
+  }
+  const message = "Couldn't load this part of Build. Try again in a moment.";
+  notifyError(message);
+  throw new ChunkUnavailable(message, { cause });
+}
+
+/** Define at module scope. Only large libraries stay on demand. A failed
+ * background attempt is silent unless a caller joined it. */
+export function defineChunk(name, load, { onDemand = false, loadFrom = importFrom } = {}) {
+  let pending, requested;
+  const styled = withStyles(load);
+  const get = () => pending ??= loadChunk(name, styled, loadFrom).catch(error => {
+    pending = null;
+    throw error;
+  });
+  if (!onDemand) warm.push(get);
+  // Share the version check and notice among callers of the same import.
+  return () => requested ??= get().catch(reportFailure).finally(() => { requested = null; });
+}
+
+/** Called once after boot, never on focus or reconnect. */
+export function warmChunksWhenIdle() {
+  if (!warm.length) return;
+  const features = warm.splice(0);
+  const run = () => Promise.allSettled(features.map(get => get()));
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 5000 });
+  else setTimeout(run, 1500);
 }

@@ -56,6 +56,7 @@ impl AppState {
                 #[cfg(test)]
                 crate::workspace::read_work_counts::scope_candidate();
                 if !row.managed
+                    || row.suspension.is_some()
                     || row.status == WorkspaceStatus::Finished
                     || self.refuse_archived_project(&row.project_id).is_err()
                 {
@@ -244,6 +245,7 @@ fn previous_measure(record: &LifecycleRecord) -> LifecycleRecord {
         pruned_bytes: record.pruned_bytes,
         pruned_at_ms: record.pruned_at_ms,
         size_bytes: record.size_bytes,
+        size_upper_limit: record.size_upper_limit,
         size_measured_at_ms: record.size_measured_at_ms,
         size_retry: record.size_retry,
         held_trash: record.held_trash,

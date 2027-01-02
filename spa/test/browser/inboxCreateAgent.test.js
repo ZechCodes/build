@@ -61,6 +61,9 @@ async function seed() {
     return answers[method] ? Promise.resolve(answers[method]) : new Promise(() => {});
   };
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Laptop" }]);
+  // Opening a project reads device defaults before asking for its owner.
+  // Keep that read local while the roster is deliberately unavailable.
+  await write("settings", {});
   await write("projects", [project]);
   await write("workspaces", [workspace]);
   await write("feed", { items: Object.values(owned), runs: Object.values(owned), projects: [project], workspaces: [workspace] });
@@ -84,12 +87,13 @@ async function seed() {
   if (innerWidth <= 900) layout.revealFace("list", { still: true });
 }
 
+const placementValue = (placement) => placement === "workspace" ? "workspace:ws" : placement;
+
 async function createAgent(page, placement) {
   await page.locator("#inbox-add button").first().click();
   await page.locator('[data-inbox-create="agent"]').click();
   const form = page.locator(".inbox-create-agent");
-  await form.locator(`[name=inbox-create-placement][value=${placement}]`).check();
-  if (placement === "workspace") await form.locator("[name=workspace]").selectOption("ws");
+  await form.locator("[name=workspace]").selectOption(placementValue(placement));
   await form.locator("[data-create-agent]").click();
   await page.locator("#inbox-create-scrim").waitFor({ state: "detached" });
 }
@@ -291,8 +295,7 @@ it.each([
     await dialog.locator("[data-create-agent]").click();
     await dialog.locator(".inbox-create-error").waitFor({ state: "visible" });
     await captureLayout(page, `inbox-create-recovery-${form}.png`);
-    await dialog.locator("[name=inbox-create-placement][value=workspace]").check();
-    await dialog.locator("[name=workspace]").selectOption("ws");
+    await dialog.locator("[name=workspace]").selectOption("workspace:ws");
     await dialog.locator("[data-create-agent]").click();
     await expect.poll(() => place(page)).toBe(PLACEMENTS.workspace.hash);
     expect(await asked(page, "workspace.create")).toHaveLength(0);
@@ -328,10 +331,9 @@ it.each(MENU_STARTS.flatMap((start) => MENU_FORMS.map((form) => ({ ...start, ...
     await session.withPage(async ({ page, basePath }) => {
       await openInbox(page, basePath);
       const form = await openMenuForm(page, from);
-      expect(await form.locator("[name=inbox-create-placement]:checked").inputValue()).toBe("project");
-      const choice = form.locator(`[name=inbox-create-placement][value=${placement}]`);
-      await choice.check();
-      if (placement === "workspace") await form.locator("[name=workspace]").selectOption("ws");
+      const picker = form.locator("[name=workspace]");
+      expect(await picker.inputValue()).toBe("project");
+      await picker.selectOption(placementValue(placement));
       if (placement === "new_workspace") await form.locator("[name=workspace-label]").fill("Cut for this");
       await captureLayout(page, `agents-menu-form-${placement}-${device.replace(" ", "-")}.png`);
       await form.locator("[data-create-agent]").click();

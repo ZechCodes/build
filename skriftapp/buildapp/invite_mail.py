@@ -26,7 +26,7 @@ DOCS_URL = f"{PUBLIC_SITE_URL}/docs"
 
 INVITE_SUBJECT = "You’re in: your Build invite"
 INVITE_HEADING = "You’re in."
-INVITE_PARAGRAPHS = ("Thanks for waiting. Your spot in the Build invite preview is ready.",)
+INVITE_PARAGRAPHS = ("Thanks for waiting. Your spot in Build’s invite-only alpha is ready.",)
 INVITE_ACTION_LABEL = "Create your account"
 INVITE_LINK_NOTE = "This link is just for you ({email}). It works once, for the next 14 days."
 GETTING_STARTED = EmailSteps(

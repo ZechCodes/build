@@ -18,14 +18,13 @@
     "capabilities": ["voice.debug.v1"],
     "scope": "verified voice transport with local log storage"
   },
-  "icons": {
-    "since": "3.93.0",
-    "capabilities": ["icons.v1"],
-    "methods": ["icon.list", "icon.read", "icon.set"]
-  },
   "project_worker_surfaces": {
     "since": "3.87.0",
     "capabilities": ["agents.projectWorkerSurfaces"]
+  },
+  "inbox_pin": {
+    "since": "3.92.0",
+    "capabilities": ["inbox.pin"]
   },
   "result": {
     "api_version": "3.93.0",
@@ -85,6 +84,7 @@
       "connections.setup",
       "conversation.complete",
       "conversation.reset",
+      "conversation.set_inbox_pin",
       "conversation.set_level",
       "conversation.settings",
       "conversation.snooze",
@@ -152,12 +152,9 @@
       "github.repos",
       "harnesses.list",
       "harnesses.refresh",
-      "icon.list",
-      "icon.read",
-      "icon.set",
-      "icons.v1",
       "inbox.completeChat",
       "inbox.messageFacts",
+      "inbox.pin",
       "inbox.snooze",
       "messages.context",
       "messages.fromAgent",
@@ -312,6 +309,7 @@
       "tasks.reviewComments",
       "tasks.secretAttachments",
       "tasks.secretDetail",
+      "tasks.set_inbox_pin",
       "tasks.set_level",
       "tasks.snooze",
       "tasks.stalled",
@@ -390,9 +388,12 @@
       "workspace.reclaim",
       "workspace.remove_directory",
       "workspace.rename",
+      "workspace.resume",
       "workspace.retry",
+      "workspace.set_auto_suspend",
       "workspace.set_compaction",
       "workspace.set_locked",
+      "workspace.suspend",
       "workspaces.lifecycle",
       "workspaces.reclaimBranches",
       "worktree.diff",
@@ -407,7 +408,6 @@
       "changes",
       "compaction.changed",
       "harnesses.changed",
-      "icons.changed",
       "models.changed",
       "rtc.diagnostics",
       "secrets.changed",

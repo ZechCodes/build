@@ -99,6 +99,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             ConversationWatch
         ),
         v1_method!(
+            "conversation.set_inbox_pin",
+            conversation_set_inbox_pin,
+            ConversationSetInboxPinParams,
+            ConversationInboxPin
+        ),
+        v1_method!(
             "conversation.snooze",
             conversation_snooze,
             ConversationSnoozeParams,
@@ -455,6 +461,22 @@ pub struct AgentRemoveParams {
     pub thread_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ConversationSetInboxPinParams {
+    pub entity_id: String,
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ConversationInboxPin {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
+}
+
 /// `conversation.snooze`, since 3.62.0. `until` must be named: a future
 /// RFC3339 time, or `null` to stay quiet until the user says otherwise.
 #[derive(Debug, Deserialize, Serialize)]
@@ -807,6 +829,9 @@ pub struct AgentDigest {
     /// every other owner's agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_role: Option<String>,
+    /// Since 3.92.0 (`inbox.pin`). Omitted when unpinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_pinned_at: Option<String>,
     /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1097,6 +1122,15 @@ fn conversation_unwatch(
 ) -> Result<Answer<ConversationWatch>, ApiError> {
     guard_conversation_mutation(app, &params.entity_id, &params)?;
     answer(app.set_conversation_watched(&params.entity_id, &params.agent_id, false)).map_err(refine)
+}
+
+fn conversation_set_inbox_pin(
+    app: &mut AppState,
+    params: ConversationSetInboxPinParams,
+) -> Result<Answer<ConversationInboxPin>, ApiError> {
+    guard_conversation_mutation(app, &params.entity_id, &params)?;
+    answer(app.set_conversation_inbox_pin(&params.entity_id, &params.agent_id, params.pinned))
+        .map_err(refine)
 }
 
 fn conversation_snooze(

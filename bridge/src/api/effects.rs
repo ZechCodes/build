@@ -186,6 +186,7 @@ const WRITE_METHODS: &[&str] = &[
     "connections.setup",
     "conversation.complete",
     "conversation.reset",
+    "conversation.set_inbox_pin",
     "conversation.set_level",
     "conversation.settings",
     "conversation.snooze",
@@ -256,6 +257,7 @@ const WRITE_METHODS: &[&str] = &[
     "tasks.review.retryDelivery",
     "tasks.review.snapshot",
     "tasks.review.update",
+    "tasks.set_inbox_pin",
     "tasks.set_level",
     "tasks.snooze",
     "tasks.unsnooze",
@@ -283,11 +285,14 @@ const WRITE_METHODS: &[&str] = &[
     "workspace.measure_sizes",
     "project.measure_disk",
     "workspace.reclaim",
+    "workspace.resume",
+    "workspace.suspend",
     "workspace.remove_directory",
     "workspace.rename",
     "workspace.retry",
     "workspace.set_compaction",
     "workspace.set_locked",
+    "workspace.set_auto_suspend",
 ];
 
 pub(crate) fn effect(method: &str) -> Option<Effect> {

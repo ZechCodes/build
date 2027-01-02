@@ -10,7 +10,7 @@ import { tasksAddress, tasksRecord } from "../src/core/trackerCache.js";
 import { conversationUnreadCount, rosterUnreadCount } from "../src/core/conversationUnread.js";
 import { createConversationInbox } from "../src/core/conversationInbox.js";
 import { liveFeedSnapshot } from "../src/core/feedMerge.js";
-import { subscribeInboxAttentionCount } from "../src/core/inboxAttention.js";
+import { subscribeUnreadConversations } from "../src/core/inboxAttention.js";
 import { paintDirectoryRail, paintFaceCount, WORKSPACE_TABS } from "../src/core/directoryRail.js";
 import { entryHtml } from "../src/core/globalSearchRows.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
@@ -76,6 +76,20 @@ describe("the bubble", () => {
     document.body.innerHTML = bubbleHtml({ asks: 1, unread: 1234 }, { compact: true });
     expect(document.body.textContent).toBe("?99+");
     expect(document.body.firstElementChild.getAttribute("aria-label")).toBe("1 question, 1234 unread");
+  });
+
+  it.each([
+    [{ asks: 1, updates: 2, unread: 4 }, "4", "4 unread conversations, 1 question", "badge inbox-unread alert-ask"],
+    [{ updates: 2, unread: 4 }, "4", "4 unread conversations, 2 updates", "badge inbox-unread alert-update"],
+    [{ unread: 4 }, "4", "4 unread conversations", "badge inbox-unread"],
+    [{ asks: 1, unread: 0 }, "", null, null],
+    [{ updates: 1, unread: 1234 }, "99", "1234 unread conversations, 1 update", "badge inbox-unread alert-update"],
+  ])("shows only the count for %j in count-only mode", (counts, number, label, classes) => {
+    const options = { countOnly: true, compact: "99", unreadLabel: (count) => `${count} unread conversations` };
+    document.body.innerHTML = bubbleHtml(counts, options);
+    expect(document.body.textContent).toBe(number);
+    expect(document.body.firstElementChild?.getAttribute("aria-label") ?? null).toBe(label);
+    expect(document.body.firstElementChild?.className ?? null).toBe(classes);
   });
 
   it("says itself in words, so its colour is never the only sign", () => {
@@ -207,7 +221,7 @@ describe("the Inbox", () => {
     inbox = createConversationInbox({ redraw: () => {}, open: () => {}, create: () => {}, renderTask: (_, render) => render(),
       readPass: { prepare: vi.fn(), run: vi.fn(), isRunning: () => false } });
     heard = [];
-    stop = subscribeInboxAttentionCount((count, alerts) => heard.push([count, alerts]));
+    stop = subscribeUnreadConversations((count, alerts) => heard.push([count, alerts]));
   });
   afterEach(() => stop());
 
@@ -219,7 +233,7 @@ describe("the Inbox", () => {
     expect(bubbleIn("Tells").textContent).toBe("!");
     expect(bubbleIn("Talks").textContent).toBe("2");
     expect([...list.querySelectorAll("#group-unread .conversation-name")].map((name) => name.textContent).sort()).toEqual(["Asks", "Talks", "Tells"]);
-    expect(heard.at(-1)).toEqual([6, { asks: 1, updates: 1 }]);
+    expect(heard.at(-1)).toEqual([3, { asks: 1, updates: 1 }]);
   });
 
   it("keeps the bubble when the messages are read", async () => {
@@ -238,7 +252,7 @@ describe("the Inbox", () => {
     update(agents);
     expect(unread()).toEqual(["Asks"]);
     expect(bubbleIn("Asks").textContent).toBe("?");
-    expect(heard.at(-1)).toEqual([0, { asks: 1, updates: 0 }]);
+    expect(heard.at(-1)).toEqual([1, { asks: 1, updates: 0 }]);
     update(agents, { face: "projects", folds: new Map() });
     expect([...list.querySelectorAll(".conversation-name")].map((name) => name.textContent)).toEqual(["Asks"]);
     // It goes at once, even while the reader stands on it.

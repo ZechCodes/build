@@ -140,8 +140,7 @@ describe("adapter selection", () => {
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: true, reset: false },
       github: { repos: false },
-      icons: { v1: false },
-      inbox: { messageFacts: false },
+      inbox: { messageFacts: false, pin: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },
       branches: { finishDelete: false },
@@ -150,7 +149,7 @@ describe("adapter selection", () => {
       alerts: { v1: false, snooze: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
-      workspaces: { measureSizes: false, setLocked: false },
+      workspaces: { measureSizes: false, setLocked: false, setAutoSuspend: false, suspends: false },
       webhooks: { v1: false },
       rift: { install: false },
     });
@@ -598,15 +597,9 @@ it("requires both API 3.90 or later and the named setup capability", () => {
   expect(supports([])).toBe(false);
 });
 
-it("requires icon reads, saves and invalidation before offering the editor", () => {
-  const capabilities = ["icons.v1", "icon.list", "icon.read", "icon.set"];
-  const events = ["icons.changed"];
-  const supports = (over = {}) => v1.capabilitiesOf(greetingV1({ api_version: "3.93.0", capabilities, events, ...over })).icons.v1;
-  expect(supports({ api_version: "3.92.0" })).toBe(false);
-  expect(supports()).toBe(true);
-  expect(supports({ events: [] })).toBe(false);
-  for (const omitted of capabilities) {
-    expect(supports({ capabilities: capabilities.filter((name) => name !== omitted) })).toBe(false);
-  }
-  expect(v1.parseEvent({ type: "icons.changed" })).toEqual({ type: "icons.changed" });
+it("requires both 3.92 and inbox.pin", () => {
+  const pins = (api_version, capabilities) => v1.capabilitiesOf({ api_version, capabilities }).inbox.pin;
+  expect(pins("3.91.0", ["inbox.pin"])).toBe(false);
+  expect(pins("3.92.0", [])).toBe(false);
+  expect(pins("3.92.0", ["inbox.pin"])).toBe(true);
 });

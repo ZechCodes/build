@@ -880,7 +880,7 @@
   scroll-padding-bottom:var(--rail-composer-clearance, 0px); }
 .rail-panel > .floating-panels { margin:var(--surface-head) 0 calc(-1 * var(--surface-head)); }
 .floating-panels + .rail-body { isolation:isolate; }
-.floating-panels + .rail-body::before { content:""; display:block; height:var(--activity-bar-height, 0px); }
+.floating-panels + .rail-body::before { content:""; display:block; transition-property:none; height:var(--activity-bar-height, 0px); }
 /* A harness out of usage on this machine (#58, core/usageLimits.js): one line
    per harness, under the head, amber like the device strip because it is the
    same kind of news — about the machine, not the conversation. It sits in the

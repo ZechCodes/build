@@ -62,13 +62,13 @@ Call `create_workspace` or assign the task with `new_workspace`. Use an agent
 in the existing workspace to help with its work. Call `add_workspace_agent`
 or assign the task with `new_agent`.
 
-Default to a project agent for work that changes no files. This includes
+Default to a project worker for work that changes no files. This includes
 reviews, research, planning, and answering questions. Call `add_project_agent`
 or assign the task with `new_project_agent`. Project workers share the original
 sources with the user and other agents. Choose one for edits only when the
 work calls for changes in those shared sources.
 
-Don't create a workspace just to review. For a review, tell the project agent
+Don't create a workspace just to review. For a review, tell the project worker
 to leave the shared sources unchanged and use `get_review` and `read_review`.
 For PRs, the latest snapshot shows committed Git work through the last publish.
 Uncommitted changes are outside the snapshot. Use the existing workspace if
@@ -88,11 +88,10 @@ whoever checks on the task will read it:
   your task back to In progress, and continue.
 - Blocked on the user's decision: ask on your task with `comment_task` and
   an ask alert, as the ask note below describes, then stop.
-- Blocked on something only your coordinator can fix (the environment, access,
+- Blocked on something only your Project Builder can fix (the environment, access,
   a broken tool): say on your task with `comment_task` what is wrong and what
-  would fix it, then send status="Blocked". If you are the project's
-  coordinator and cannot fix it yourself, ask the user on the task instead,
-  with an ask alert.
+  would fix it, then send status="Blocked". If you are the Project Builder and
+  cannot fix it yourself, ask the user on the task instead, with an ask alert.
 
 **When work needs the user**
 

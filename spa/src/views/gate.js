@@ -157,18 +157,18 @@ function keepPaintedShell() {
  * the gate reads them and hands the page straight to the reader. The device
  * GET and the authenticated bridge connection catch up in the background.
  *
- * Answers whether it painted. An empty cache has nothing to stand on, and the
+ * An empty cache has nothing to stand on, and the
  * gate screens are what a first run sees, exactly as before.
  */
-async function paintFromCache() {
-  if (shellIsPainted()) return true;
+async function paintFromCache(onCachePaint) {
+  if (shellIsPainted()) return onCachePaint?.();
   // A version gate has the page, and the cache cannot stand in for it: a
   // bridge answering in a shape this tab cannot read is not a board to
   // repaint. The gate's own watch re-boots while it is up, and painting the
   // last good board over it would take away the only thing saying why.
-  if (gatedDeviceId) return false;
+  if (gatedDeviceId) return;
   const devices = await readCachedDevices({ clearMissing: true });
-  if (!devices.length) return false;
+  if (!devices.length) return;
   await Promise.all([restoreWriteOperations(App.devices), loadIcons(App.devices.map(device => device.id))]);
   setGate(false);
   // The rail's rows, read off disk for every machine the list names — awaited,
@@ -178,7 +178,7 @@ async function paintFromCache() {
   initToolbar();
   renderUnlessStanding(); // the hash route survives a reload, so deep links paint from disk too
   await panelReady;
-  return true;
+  return onCachePaint?.();
 }
 
 // Whether the gate is holding the app for want of a machine that can answer,
@@ -626,13 +626,20 @@ const waitingSituation = (devices) => {
 /** The first device a pairing on this page is waiting for that the account
  *  lists and does not call online yet. */
 const pairingOnScreen = (devices) => devices.find(isPairingConnecting) || null;
-const needsConnectionChoice = (devices) =>
-  devices.some((device) => deviceTransportFor(device.id).reason === "choose_connection");
+function connectionChoicePrompt(devices) {
+  for (const device of devices) {
+    const { reason } = deviceTransportFor(device.id);
+    if (reason === "choose_connection") return "Open Connection beside your device to review who can read your work over HTTPS.";
+    if (reason === "no_encrypted_connection") return transportReasonText(reason) + " Open Connection to review your options.";
+  }
+  return "";
+}
 
 const waitingText = (devices) => {
   const pairing = pairingOnScreen(devices);
   if (pairing) return pairingConnectingText(pairing.name);
-  if (needsConnectionChoice(devices)) return "Open Connection beside your device to review who can read your work over HTTPS.";
+  const prompt = connectionChoicePrompt(devices);
+  if (prompt) return prompt;
   const setup = devices.map((device) => deviceTransportFor(device.id)).find((transport) => transport.kind === "blocked");
   if (setup) return transportReasonText(setup.reason);
   const unavailable = knownContexts().find((context) => context.blocked === "no-webrtc");
@@ -643,12 +650,12 @@ const waitingText = (devices) => {
 const waitingTitle = (devices) => {
   const pairing = pairingOnScreen(devices);
   if (pairing) return pairingConnectingTitle(pairing.name);
-  return needsConnectionChoice(devices) ? "Choose a connection" : waitingForDeviceText(devices.length);
+  return connectionChoicePrompt(devices) ? "Choose a connection" : waitingForDeviceText(devices.length);
 };
 
 const watchingText = (devices) => {
   if (pairingOnScreen(devices)) return "⟳ checking every second…";
-  return needsConnectionChoice(devices) ? "⟳ checking for changes…" : "⟳ watching for a device to come online…";
+  return connectionChoicePrompt(devices) ? "⟳ checking for changes…" : "⟳ watching for a device to come online…";
 };
 
 function renderWaiting() {
@@ -850,12 +857,12 @@ function hasOnlineRecoveryCandidate() {
   });
 }
 
-export async function boot({ retry = false } = {}) {
+export async function boot({ retry = false, onCachePaint } = {}) {
   const generation = ++gateGeneration;
   stopWatchingForOnline();
   stopWatchingForFirstDevice();
   // Before the network: the page the reader had is the page they get back.
-  await paintFromCache();
+  await paintFromCache(onCachePaint);
   if (generation !== gateGeneration) return;
   const devices = await readDevicesForBoot(generation);
   if (!devices) return;

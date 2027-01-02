@@ -46,6 +46,7 @@
       "connections_setup",
       "conversation_complete",
       "conversation_reset",
+      "conversation_set_inbox_pin",
       "conversation_set_level",
       "conversation_settings",
       "conversation_snooze",
@@ -99,9 +100,6 @@
       "github_repos",
       "harnesses_list",
       "harnesses_refresh",
-      "icon_list",
-      "icon_read",
-      "icon_set",
       "models_list",
       "ping",
       "project_activity",
@@ -184,6 +182,7 @@
       "tasks_review_snapshot",
       "tasks_review_update",
       "tasks_secretDetail",
+      "tasks_set_inbox_pin",
       "tasks_set_level",
       "tasks_snooze",
       "tasks_unsnooze",
@@ -235,9 +234,12 @@
       "workspace_reclaim",
       "workspace_remove_directory",
       "workspace_rename",
+      "workspace_resume",
       "workspace_retry",
+      "workspace_set_auto_suspend",
       "workspace_set_compaction",
       "workspace_set_locked",
+      "workspace_suspend",
       "worktree_diff",
       "writes_status",
       "writes_subscribe"
@@ -838,6 +840,26 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ConversationResetParams",
         "result": "ConversationReset"
+      }
+    },
+    {
+      "method": "conversation.set_inbox_pin",
+      "operationId": "conversation_set_inbox_pin",
+      "verb": "PUT",
+      "path": "/v1/entities/{entity_id}/conversation-inbox-pin",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "ConversationSetInboxPinParams",
+        "result": "ConversationInboxPin"
       }
     },
     {
@@ -1839,60 +1861,6 @@
         "source": "bridge/src/api/v1/harnesses.rs",
         "params": "NoParams",
         "result": "RefreshReceipt"
-      }
-    },
-    {
-      "method": "icon.list",
-      "operationId": "icon_list",
-      "verb": "GET",
-      "path": "/v1/icons",
-      "pathParams": [],
-      "queryParams": [],
-      "body": "remaining",
-      "scope": "existing typed method authorization and source selectors",
-      "requestMaxBytes": 1048576,
-      "responseMaxBytes": 8388608,
-      "requires_events": false,
-      "contract": {
-        "source": "bridge/src/api/v1/icons.rs",
-        "params": "NoParams",
-        "result": "IconList"
-      }
-    },
-    {
-      "method": "icon.read",
-      "operationId": "icon_read",
-      "verb": "POST",
-      "path": "/v1/icon-queries",
-      "pathParams": [],
-      "queryParams": [],
-      "body": "remaining",
-      "scope": "existing typed method authorization and source selectors",
-      "requestMaxBytes": 8192,
-      "responseMaxBytes": 8388608,
-      "requires_events": false,
-      "contract": {
-        "source": "bridge/src/api/v1/icons.rs",
-        "params": "IconReadParams",
-        "result": "IconImage"
-      }
-    },
-    {
-      "method": "icon.set",
-      "operationId": "icon_set",
-      "verb": "PUT",
-      "path": "/v1/icons",
-      "pathParams": [],
-      "queryParams": [],
-      "body": "remaining",
-      "scope": "existing typed method authorization and source selectors",
-      "requestMaxBytes": 196608,
-      "responseMaxBytes": 8388608,
-      "requires_events": false,
-      "contract": {
-        "source": "bridge/src/api/v1/icons.rs",
-        "params": "IconSetParams",
-        "result": "SavedIcon"
       }
     },
     {
@@ -3539,6 +3507,26 @@
       }
     },
     {
+      "method": "tasks.set_inbox_pin",
+      "operationId": "tasks_set_inbox_pin",
+      "verb": "PUT",
+      "path": "/v1/tasks/{task_id}/inbox-pin",
+      "pathParams": [
+        "task_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TasksSetInboxPinParams",
+        "result": "TaskAnswer"
+      }
+    },
+    {
       "method": "tasks.set_level",
       "operationId": "tasks_set_level",
       "verb": "PUT",
@@ -4538,6 +4526,26 @@
       }
     },
     {
+      "method": "workspace.resume",
+      "operationId": "workspace_resume",
+      "verb": "POST",
+      "path": "/v1/workspaces/{workspace_id}/resumptions",
+      "pathParams": [
+        "workspace_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/workspace.rs",
+        "params": "WorkspaceIdParams",
+        "result": "WorkspaceSuspensionResult"
+      }
+    },
+    {
       "method": "workspace.retry",
       "operationId": "workspace_retry",
       "verb": "POST",
@@ -4554,6 +4562,26 @@
       "contract": {
         "source": "bridge/src/api/v1/workspace.rs",
         "params": "WorkspaceIdParams",
+        "result": "WorkspaceRow"
+      }
+    },
+    {
+      "method": "workspace.set_auto_suspend",
+      "operationId": "workspace_set_auto_suspend",
+      "verb": "PUT",
+      "path": "/v1/workspaces/{workspace_id}/auto-suspension",
+      "pathParams": [
+        "workspace_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/workspace.rs",
+        "params": "WorkspaceSetAutoSuspendParams",
         "result": "WorkspaceRow"
       }
     },
@@ -4595,6 +4623,26 @@
         "source": "bridge/src/api/v1/workspace.rs",
         "params": "WorkspaceSetLockedParams",
         "result": "WorkspaceRow"
+      }
+    },
+    {
+      "method": "workspace.suspend",
+      "operationId": "workspace_suspend",
+      "verb": "POST",
+      "path": "/v1/workspaces/{workspace_id}/suspensions",
+      "pathParams": [
+        "workspace_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/workspace.rs",
+        "params": "WorkspaceSuspendParams",
+        "result": "WorkspaceSuspensionResult"
       }
     },
     {

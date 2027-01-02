@@ -2,8 +2,8 @@
 
 Give your phone or laptop another way to reach a paired computer when you’re away from home.
 
-If both devices are on the same Tailscale network, or *tailnet*, Build’s
-default WebRTC connection can try that route automatically. You don’t need
+If both devices are on the same Tailscale network, or *tailnet*, WebRTC
+can try that route automatically. You don’t need
 to enter an address or change the bridge settings.
 
 ## Check the connection
@@ -15,7 +15,8 @@ to enter an address or change the bridge settings.
 - **WebRTC** means Build found a direct connection. It could be using Tailscale, your local network or another direct route.
 - **TURN** means a relay carries the encrypted connection. You can keep working. Check again after half a minute.
 - **Transport unknown** means Build can’t tell yet. Check again once the task opens.
-- **Tunnel** means hosted HTTPS. A hostname means personal HTTPS. Neither uses WebRTC for the task.
+- **Tailscale** means Build is using HTTPS at a hostname ending in `.ts.net`. Hover over the label to see the hostname, or open **Connection** to see the full address.
+- **Tunnel** means hosted HTTPS. Other HTTPS connections show the hostname.
 
 To try it away from Wi-Fi, switch your phone to mobile data. Check that
 Tailscale is connected and reopen the task. If it updates, you’re done.
@@ -44,7 +45,7 @@ unable to connect.
 ## What stays private
 
 - Build’s relay introduces the devices. WebRTC encrypts your code, prompts and terminal traffic end to end. Build records account and device details, connection times and which kind of connection you used. The devices can see each other’s IP addresses.
-- Cloudflare TURN can see network addresses, timing and traffic size when it relays WebRTC. It can’t read the contents. With **Tunnel**, Cloudflare handles HTTPS and can read the contents.
+- Cloudflare TURN can see network addresses, timing and traffic size when it relays WebRTC. It can’t read the contents. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 - [Tailscale](https://tailscale.com/docs/concepts/control-data-planes) knows which devices belong to your network and their addresses. Traffic through Tailscale is encrypted between your devices, even through a Tailscale relay.
 
 ## When to use private HTTPS
@@ -55,11 +56,11 @@ Build registers the address and checks your account and pairing. Other
 devices allowed to reach that port still need authorization to access your work.
 
 These steps assume a standard bridge installation on Linux or Mac and a
-Build account using the default WebRTC settings. Your tailnet must allow
+Build account with WebRTC access. Your tailnet must allow
 your other device to reach the bridge on TCP port `9443`.
 
-These steps require the Direct HTTPS build of the bridge. The published
-0.2.17 release lacks these commands. On the bridge computer, run
+These steps require **bridge 0.2.18 or later**. If you use 0.2.17 or
+earlier, update first. On the bridge computer, run
 `"$HOME/.local/bin/build-bridge" connections help` and check that it lists
 both `add` and `reload` before continuing.
 
@@ -156,13 +157,15 @@ those features if you need to restore the previous setup.
 
 ## Connect from your phone or laptop
 
-With Tailscale connected, choose the address in the device's **Connection**
-picker. If you use an older bridge with only one address, you can also add
-it by URL.
+With Tailscale connected, open the device’s **Connection** picker. Choose
+**Tailscale** with your bridge’s address underneath. Open a task and look
+for **Tailscale** beside the computer’s name in the ring menu.
+
+If you use an older bridge with only one address, you can also add it by URL.
 
 1. With Tailscale connected, open the ring in Build. Choose **App settings** → **Devices & keys** → **Add by URL…**.
 2. Enter your full address, including the port, such as `https://bridge.tailNNNN.ts.net:9443`. Press **Verify address**. Allow local network access if your browser asks.
-3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for the hostname next to your computer in the ring menu.
+3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for **Tailscale** beside your computer in the ring menu.
 
 If verification fails, check the full name, port and certificate. If the
 bridge started before Tailscale connected, it retries when the address
@@ -189,6 +192,6 @@ each client separately.
 
 ## Switch back to WebRTC
 
-1. In **Devices & keys**, press **Settings…** beside the computer and open **Connection**. Set **Views and actions** to **WebRTC** and press **Remove HTTPS address**.
+1. In **Devices & keys**, open the computer’s **Settings…** → **Connection**. Choose **Build WebRTC** and check that a task opens. If you added this address by URL, press **Remove saved HTTPS address**.
 2. On the bridge machine, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
 3. Check that a task opens. You can now delete the certificate and key files you made.

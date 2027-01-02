@@ -123,7 +123,7 @@ impl AppState {
         timings
     }
 
-    pub(super) fn capture_snapshot_board_warmup(&mut self) -> Vec<DiffCacheRefresh> {
+    pub(in crate::app) fn capture_snapshot_board_warmup(&mut self) -> Vec<DiffCacheRefresh> {
         #[cfg(test)]
         use crate::workspace::warm_work_counts::{self as work, Phase};
         let run_ids = self.runs.keys().cloned().collect::<Vec<_>>();
@@ -168,7 +168,10 @@ impl AppState {
         jobs.extend(
             memberships
                 .into_iter()
-                .filter(|(id, repositories)| self.workspace_summary_of(id, repositories).is_none())
+                .filter(|(id, repositories)| {
+                    self.workspace_may_refresh_summary(id)
+                        && self.workspace_summary_of(id, repositories).is_none()
+                })
                 .map(|(id, repositories)| self.workspace_summary_refresh(&id, repositories)),
         );
         jobs

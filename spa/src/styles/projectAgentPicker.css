@@ -19,7 +19,7 @@
   }
 }
 
-.project-agent-picker button {
+.project-agent-picker button:where(:not(.select-face)) {
   min-width: 44px;
   min-height: 44px;
   border: 1px solid transparent;
@@ -30,12 +30,12 @@
   cursor: pointer;
 }
 
-.project-agent-picker button:focus-visible {
+.project-agent-picker button:focus-visible:where(:not(.select-face)) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.project-agent-picker button:hover {
+.project-agent-picker button:hover:where(:not(.select-face)) {
   background: var(--row-hover);
 }
 
@@ -45,7 +45,7 @@
   color: var(--selected-text);
 }
 
-.project-agent-picker .project-agent-picker-trigger {
+.project-agent-picker .project-agent-picker-trigger:where(:not(.select-face)) {
   display: flex;
   align-items: center;
   justify-content: space-between;

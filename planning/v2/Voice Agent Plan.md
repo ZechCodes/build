@@ -6,8 +6,8 @@ defines the evidence required to enable them.
 
 **V1 (#1888) is a remote speech proof over HTTPS and Voice WSS.** From another computer, use
 desktop Chromium on the dev SPA with the fixed EdgeIn provider on The Beast. Confirm the live HTTPS
-Opening first. Before Start disclose that **Cloudflare can read audio on hosted HTTPS**. Speak, hear
-a reply, talk over it and Stop. Keep a terminal and sync active. WebRTC belongs to V5. Never change
+Opening first. Before Start, show **“On hosted HTTPS, voice audio and text are encrypted in
+transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.”** Speak, hear a reply, talk over it and Stop. Keep a terminal and sync active. WebRTC belongs to V5. Never change
 issuer policy for the demo. [V1 scope](#implementation-slices) defines the entire first delivery.
 The rest of the plan describes the intended product.
 
@@ -199,8 +199,9 @@ channel, direction, replay and unknown fields before admission. A challenge is c
 app key remains inside the carrier codec. Do not pass voice through `RidingChannel::accept`, register a
 new app route or treat a client LAN hint, DTLS channel label or outer routing field as authorization.
 
-After proof, carry voice on the authenticated peer under DTLS, including through TURN. Preserve
-Build's existing RTC envelope requirements for the selected codec. No new voice-only key or seal.
+After proof, carry voice on the authenticated peer under DTLS alone, including through TURN (#2186), when the
+greeting offers `payload_protocols: ["dtls-json-v1"]` and the sealed proof asks for it. Otherwise voice stays under
+the app session envelope. No new voice-only key or seal.
 
 **One slot.** `voice/` lives beside the execution service. Inject one process-wide handle at startup
 like `app/rtc.rs::PeersSlot`. Use a short slot reservation and isolated bounded async I/O. No
@@ -787,7 +788,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 
 - **Goal** — Publish measured limits, startup including warmup, recovery and rollback instructions.
 - **Depends** — V1–V5 for the full matrix. Qualify only paths demonstrated.
-- **Owns** — `docs/voice-agent.md`, architecture notes, checklist and `fixtures/voice/`.
+- **Owns** — `docs/how-to/voice-agent.md`, architecture notes, checklist and `fixtures/voice/`.
 - **Tests** — Recorded or synthetic NVIDIA contract fixture, timing and memory trials, compatibility,
   security checklist and **Human B**. Separate #1885's lab figures from end-to-end results.
 - **Parallel** — Prepare fixtures and measurements alongside V2–V5.

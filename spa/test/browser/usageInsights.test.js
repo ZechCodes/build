@@ -28,7 +28,7 @@ function accountUsage(bytes, count) {
     coverage_start: "2026-11-01T00:00:00Z", covered_buckets: 8640,
   };
   return {
-    plan: { id: "invite_preview", name: "Invite preview", invite_preview: true, turn_limit_bytes: 10e9, tunnel_limit: 3 },
+    plan: { id: "invite_preview", name: "Invite-only alpha", invite_preview: true, turn_limit_bytes: 10e9, tunnel_limit: 3 },
     turn: { ...estimate, estimated: true, reset_at: "2027-01-01T00:00:00Z" },
     tunnels: { count, device_ids: devices.slice(0, count).map(({ id }) => id), updated_at: updated },
     history: bytes === null ? [previous] : [estimate, previous],
@@ -128,7 +128,7 @@ async function checkPanels(insights, touch) {
   expect(info.top).toBeGreaterThanOrEqual(Math.max(turn.bottom, tunnels.bottom));
   expect(history.top).toBeGreaterThan(info.bottom);
   const note = insights.getByRole("note");
-  expect(await note.innerText()).toContain("Invite preview");
+  expect(await note.innerText()).toContain("Invite-only alpha");
   expect(await note.locator("svg").count()).toBe(1);
 }
 
@@ -164,7 +164,7 @@ it.each(fixtures)("opens Insights at $width px in $theme with $state usage", asy
     const detail = await insights.innerText();
     expectUsage(detail, fixture);
     expect(detail).toContain("3.5 GB");
-    expect(detail).toContain("These limits are for the invite preview and may change.");
+    expect(detail).toContain("These limits are for the invite-only alpha and may change.");
     await checkPanels(insights, touch);
     // Include the monthly estimate below the fold in narrow review captures.
     if (touch && process.env.BUILD_LAYOUT_SCREENSHOTS) await page.setViewportSize({ width, height: 1100 });

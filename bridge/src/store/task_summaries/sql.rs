@@ -270,6 +270,7 @@ pub(super) fn refresh_task() -> String {
         ON CONFLICT(task_id) DO UPDATE SET project_key=excluded.project_key,number=excluded.number,
             record=excluded.record,assignment_target=NULL,identities=excluded.identities,context=excluded.context;",
         record=with_snooze(&format!("json_patch({base},json_object(
+            'inbox_pinned_at',substr(json_extract(t.record,'$.inbox_pinned_at'),1,64),
             'later',CASE WHEN json_extract(t.record,'$.later')=1 THEN json('true') END,
             'stalled',substr(json_extract(t.record,'$.stalled'),1,64)))",base=base_record())),identities=identities(),context=activity::context())
 }

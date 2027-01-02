@@ -1,7 +1,9 @@
+import { loadWorkspaceReview } from "./appChunks.js";
+import { ChunkUnavailable } from "./loadChunk.js";
 import { App, go } from "../app.js";
 import { notifyError } from "./notify.js";
 import { reviewSupportFor } from "./taskReviewSupport.js";
-import { workspaceRecoveryBlocked } from "./workspaceModel.js";
+import { workspaceCheckoutUnavailable } from "./workspaceModel.js";
 import { positionToolbarPopup, watchToolbarPopup } from "./toolbarPopup.js";
 
 let popup = null;
@@ -14,7 +16,7 @@ function workspaceReviewAction(workspace, capability) {
     return support.pullRequests && support.get ? { label: "View review", taskId: review.task_id } : null;
   }
   // The bridge opens no review of a workspace held for manual recovery.
-  if (workspaceRecoveryBlocked(workspace)) return null;
+  if (workspaceCheckoutUnavailable(workspace)) return null;
   if (support.open) return { label: "Request review" };
   return support.pullRequests ? null : { label: "Update the bridge to request reviews", unavailable: true };
 }
@@ -37,11 +39,13 @@ function activateReview(action, route) {
     go({ name: "trackerTask", deviceId, projectId, taskId: action.taskId });
     return;
   }
-  void import("./workspaceReviewEntry.js")
+  void loadWorkspaceReview()
     .then(({ openWorkspaceReview }) => {
       if (App.route === route) return openWorkspaceReview({ deviceId, projectId, workspaceId, navigate: go });
     })
-    .catch((error) => notifyError("Could not open review", error?.message || String(error)));
+    .catch((error) => {
+      if (!(error instanceof ChunkUnavailable)) notifyError("Could not open review", error?.message || String(error));
+    });
 }
 
 function paintReviewAction(action, route) {

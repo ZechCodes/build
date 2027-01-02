@@ -4,6 +4,9 @@ use std::path::Path;
 
 impl Workspace {
     pub(crate) fn observe_capabilities(&self) -> Option<Self> {
+        if self.suspension.is_some() {
+            return None;
+        }
         let mut observed = None;
         for (index, directory) in self.directories.iter().enumerate() {
             let Ok(repository) = git2::Repository::open_ext(

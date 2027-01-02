@@ -65,7 +65,7 @@ fn a_worker_reads_and_adds(project: &mut WorkerProject, worker: &str) -> String 
         .get(&project.project_id)
         .unwrap()
         .name;
-    assert_eq!(listed["agents"][0]["name"], format!("{name} Bot"));
+    assert_eq!(listed["agents"][0]["name"], format!("{name} Builder"));
     assert_eq!(listed["agents"][1]["name"], "Rail scroll");
 
     let added = project

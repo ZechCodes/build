@@ -29,7 +29,7 @@ const open=async options=>{screen=openCreateWorkspaceWizard(options);await scree
 beforeEach(async()=>{
  globalThis.indexedDB=new IDBFactory();globalThis.IDBKeyRange=IDBKeyRange;sessionStorage.clear();await wipeCache();await wipeUiRecords();await wipePendingOperations();document.body.innerHTML='';vi.clearAllMocks();
  progressScreens=[];App.devices=[{id:'d1',name:'Laptop'}];mocks.progress.mockReturnValue({ready:Promise.resolve(),close:vi.fn()});
- mocks.legacy.mockResolvedValue({workspace_id:'legacy-workspace',project_id:'p1',status:'ready'});
+ mocks.legacy.mockReset().mockResolvedValue({workspace_id:'legacy-workspace',project_id:'p1',status:'ready'});
  await writeCached({deviceId:'d1',entityId:'',kind:'projects'},[{project_id:'p1',name:'Board',environment_id:'e1',sources:[{path:'/code/api'}]}]);
  await writeCached({deviceId:'d1',entityId:'',kind:'environments'},[{environment_id:'e1',name:'Sources',sources:[{path:'/code/api'}],project_ids:['p1']}]);
 });
@@ -94,13 +94,13 @@ it.each([false, true])('creates and opens a new project with newEnvironment=%s',
  expect(document.body.textContent).not.toContain('Other sources');
  if (fresh) {
   expect(query('[data-create-target]')).toBeNull();
-  click('[data-create-new-environment]');
+  expect(query('h3').textContent).toBe('New environment');
   expect(query('#create-environment-device')).toBeNull();
   click('[data-folder-add="remote"]');
   input('[data-folder-value]', 'https://github.com/example/docs.git');
   click('[data-create-next]');
  } else {
-  click('[data-create-target][data-kind="environment"]');
+  expect(query('#create-project-environment').value).toBe('d1/e1');
  }
  input('#create-work-input', 'Documentation');
  click('[data-create-go]');
@@ -346,9 +346,31 @@ it('a reopened failure can retry and still names what landed',async()=>{
  expect(row.draft.landed).toMatchObject({environment:{environment_id:'landed-env',name:'API'},project:{project_id:'landed-project',name:'Ship'},creationOperationId:resumed,environmentCreationOperationId:original});
 });
 
+const savedAgent = {provider:'codex_app_server',model:'gpt-6-sol',effort:'high'};
+const seedProjectCatalog = () => writeCached({deviceId:'d1',entityId:'',kind:'models'}, {
+ default_provider:'codex_app_server',providers:[{id:'codex_app_server',installed:true,
+ models:[{id:'gpt-6-sol',label:'GPT-6 Sol',supports_effort:true,efforts:['low','high']}]}],
+});
+
+it('fills a cold settings cache from the selected device and submits the shown default', async()=>{
+ await seedProjectCatalog();
+ mocks.legacy.mockResolvedValueOnce({project_agent:savedAgent});
+ await bind({createProject:true,projectOnly:true});
+ await open({projectOnly:true});
+ await vi.waitFor(()=>expect(query('.project-agent-picker-trigger').textContent).toContain('GPT-6 Sol · high'));
+ click('[data-create-go]');
+ await vi.waitFor(()=>expect(mocks.progress).toHaveBeenCalledOnce());
+ const {request}=await cache.get(mocks.progress.mock.calls[0][0].operationId);
+ expect(request.params.project_agent).toEqual(savedAgent);
+});
+
 async function openAgentRepair(projectOnly) {
  const flags = {create:true, createProject:true, projectOnly:true};
  const options = {deviceId:'d1', environmentId:'e1', projectOnly};
+ if(projectOnly){
+  await seedProjectCatalog();
+  await writeCached({deviceId:'d1',entityId:'',kind:'settings'},{project_agent:savedAgent});
+ }
  await bind(flags);
  await open(options);
  input('#create-work-input','Ship');
@@ -356,7 +378,7 @@ async function openAgentRepair(projectOnly) {
  await vi.waitFor(() => expect(mocks.progress).toHaveBeenCalled());
  const operationId = mocks.progress.mock.calls.at(-1)[0].operationId;
  const {request} = await cache.get(operationId);
- expect(request.params.project_agent).toEqual({});
+ expect(request.params.project_agent).toEqual(projectOnly ? savedAgent : {provider:'claude_adk'});
  expect(request.params.workspace).toEqual(projectOnly ? undefined : {name:'Ship'});
  const project = {project_id:'landed', environment_id:'e1', name:'Ship'};
  await mocks.service.handleFrame({type:'writes.confirmed', bridge_epoch:'epoch', operation_id:operationId,
@@ -390,7 +412,8 @@ it.each([true, false])('repairs a missing agent on the saved project after reloa
   expect(raw.mock.calls.find(([method]) => method === 'workspace.create')[1]).toMatchObject({project_id:'landed', continues:operationId});
  }
  expect(mocks.legacy.mock.calls).toEqual([
-  ['project.ensure_conversation',{project_id:'landed'}],
+  ...(projectOnly ? [] : [['settings.get']]),
+  ['project.ensure_conversation',{project_id:'landed',...(projectOnly ? savedAgent : {provider:'claude_adk'})}],
   ['agent.list',{entity_id:'owner', include_project_workers:true}],
  ]);
  expect(raw.mock.calls.some(([method]) => method.startsWith('environment.'))).toBe(false);
@@ -400,7 +423,7 @@ it.each([true,false])('resumes only the missing project after an environment lan
  const flags={create:true,createProject:true,projectOnly:supported};
  const original=await failedCreation(flags,'environment','environment.create',true);
  const prior=(await cache.get(original)).request.params.project;
- expect(prior).toEqual({name:'Ship',project_agent:{}});
+ expect(prior).toEqual({name:'Ship',project_agent:{provider:'claude_adk'}});
  expect(document.body.textContent).not.toMatch(/workspace/i);
  const resume=query('[data-progress-action="resume"]');
  if(!supported) {
@@ -420,11 +443,26 @@ it('omits discard when a separately repaired agent survives a failed workspace a
  expect(recoveryActionLabels()).toContain('Discard this project');
  const id = await failContinuation('retryAgent','checkout refused',{workspace:null},'unapplied');
  expect((await cache.get(id)).request).toMatchObject({method:'workspace.create',params:{project_id:'landed',continues:original}});
- expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['project.ensure_conversation','agent.list']);
+ expect(mocks.legacy.mock.calls.map(([method])=>method)).toEqual(['settings.get','project.ensure_conversation','agent.list']);
  const safeActions = ['Try the workspace again','Keep it'];
  expect(recoveryActionLabels()).toEqual(safeActions);
  await reloadFailure();
  expect(recoveryActionLabels()).toEqual(safeActions);
  await failWorkspaceRetry('second checkout refused');
  expect(recoveryActionLabels()).toEqual(safeActions);
+});
+
+it('keeps a pending device default through the environment editor',async()=>{
+ await seedProjectCatalog();
+ const pending=Promise.withResolvers();
+ mocks.legacy.mockReturnValueOnce(pending.promise);
+ await bind({create:true,createProject:true,projectOnly:true});
+ await open({projectOnly:true});
+ await vi.waitFor(()=>expect(mocks.legacy).toHaveBeenCalledWith('settings.get'));
+ const menu=query('#create-project-environment');
+ menu.value='new';menu.dispatchEvent(new Event('change'));
+ await screen.flushDraft();
+ pending.resolve({project_agent:savedAgent});
+ click('[data-create-back]');
+ await vi.waitFor(()=>expect(query('.project-agent-picker-trigger').textContent).toContain('GPT-6 Sol · high'));
 });

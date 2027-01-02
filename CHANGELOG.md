@@ -8,10 +8,47 @@ protocol versions; see
 
 ## [Unreleased]
 
-Wire 3.90.0.
+### Changed
+
+- Select the task number in a chat header to open the task in its project.
+- The device menu groups processor, memory and drive readings on one line and replaces them with a notice after five minutes without updates.
+
+### Fixed
+
+- The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
+
+## [0.2.18] - 2027-01-02
+
+Wire 3.93.0.
 
 ### Before you update
 
+- Back up your tasks with `build-bridge backup <new file>`. If you’re
+  upgrading from 0.2.15 or earlier, you’ll need that backup to go back.
+  Restoring it loses changes made after the backup. Coming from 0.2.13?
+  By default, each chat keeps the last seven days of conversation, with a
+  minimum of 50 turns where available and a maximum of 100. Older turns
+  can disappear on the first start. Tasks and comments stay.
+- **Build now suspends quiet managed workspaces by default.** The daily
+  check runs at or after 9 am on the bridge’s clock. If the bridge was
+  off, it can run when you start it that day. A workspace is quiet after
+  24 hours without an agent turn, commit or change to project files.
+  An open task or a lock against deletion won’t prevent suspension.
+  A working agent, an open terminal or uncommitted Git changes will.
+- Suspension frees disk space by removing checkouts Build can recreate
+  and build output. It keeps local commits, other local files, settings
+  and conversations. To bring the checkout back, choose **Resume** in
+  **Workspace settings**, message a workspace agent, assign it a task or
+  address it directly in a task comment.
+- To keep one workspace available, turn off **Suspend automatically when
+  quiet** in **Workspace settings**. For the whole bridge, open the
+  device’s **Workspaces → Quiet workspaces** settings and turn off
+  **Suspend quiet workspaces automatically**. You can also change the
+  quiet period and daily check time there (#2213).
+- If your bridge serves a single HTTPS address, keep its previous service
+  settings, certificate and key. Back up `connections.json` if present.
+  To roll back, restore those settings and files. An older single-address
+  bridge can’t read the new profiles or multiple addresses.
 - Deploy the Build app and issuer with support for multiple HTTPS addresses
   before rolling out this bridge in production. Each address created with
   `build-bridge connections add` now has its own registration ID. Older
@@ -19,7 +56,43 @@ Wire 3.90.0.
   unavailable until the issuer is updated. Existing single-address
   registrations keep their original slot (#928).
 
+### Connections
+
+- When the app first receives the new pairing identifier, saved connection
+  choices reset to **Automatic** once. To pin a route again, open **Devices
+  & keys → your device → Connection** on each client.
+- Automatic tries Direct HTTPS, an existing Build HTTPS tunnel, then WebRTC.
+  Cloudflare tunnels encrypt traffic in transit, but TLS terminates at
+  Cloudflare’s edge, not at your Build bridge. Turn on **Only use end-to-end
+  encrypted connections** to exclude the tunnel.
+- A new device doesn’t get a tunnel automatically. On Linux, if your
+  account has access, choose **Set up Build HTTPS tunnel** in Connection.
+  The bridge verifies the Cloudflare connector and reuses it across
+  bridge updates while the connector version stays the same (#1009).
+- Existing Direct HTTPS and tunnel connections can stay open while the
+  Build app restarts. During an outage, signing out or removing a device
+  may leave an existing session active until the bridge can check access
+  again. New sessions still need approval from the server (#995).
+- WebRTC connections no longer get stuck waiting for more traffic before
+  the bridge can send its first message (#1017).
+
+### Agents
+
+- Each project’s coordinator now appears as its **Project Builder**.
+  For example, the coordinator for Trailhead is **Trailhead Builder** (#2215).
+- On Mac and Linux, Build offers Claude Code, Codex, Pi and OpenCode when
+  installed. The bridge looks for supported Pi and OpenCode versions even
+  if it finds an older installation first. The agent picker hides terminal
+  versions of Claude Code, Codex and Pi. Existing agents keep their
+  original setup (#979, #984, #985, #993).
+
 ### Added
+
+- Choose **Suspend** in **Workspace settings** to see how much space
+  you could free before confirming. You can suspend and resume a workspace
+  manually even with automatic suspension off (#2196).
+- Pin agents and tasks above the Inbox groups on every client. Pins stay
+  in the order you chose, even while snoozed or after completion (#948).
 
 - Task comments show which agents received the full comment. Hover, focus
   or tap the read count beside the time to see names and first read times.

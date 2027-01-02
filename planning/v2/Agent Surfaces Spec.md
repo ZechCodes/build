@@ -232,7 +232,7 @@ fixtures.
 - Killing shells or workflows from the bridge.
 - Surfaces for the Codex or PTY carriers.
 
-## Revision 2026-09-02: grace-timed pills, one TUI toggle, conversation menu, startup line
+## Revision 2026-09-02: grace-timed pills, conversation menu, startup line
 
 Locked after the first pass shipped. Bridge unchanged; all four are SPA.
 
@@ -252,11 +252,14 @@ Locked after the first pass shipped. Bridge unchanged; all four are SPA.
   belongs to the reader and survives repaints.
 - Hiding is driven by a timer set for the next expiry, not by polling.
 
-### One TUI toggle, no Chat chip
+### Agent conversations at alpha launch (#979)
 
-- The Chat / TUI pair in the conversation header becomes a single pressed-state
-  TUI button, shown only for agents that have a terminal. Pressed means the
-  panel shows the PTY; pressing again returns to the conversation.
+- Open agent conversations in chat, including ones previously saved with the
+  terminal visible. The header has no terminal switch. User Terminal tabs and
+  consoles remain separate.
+- Offer Claude Code and Codex through their native session protocols. Show Pi
+  and OpenCode when the device offers them. Keep the original session and
+  conversation history for agents created before this change.
 
 ### Conversation menu with surface overlays
 

@@ -328,6 +328,7 @@ type ReadAgents =
 /// Private state committed with the run it describes.
 pub(crate) enum RunNotice<'a> {
     StallReports(&'a str, &'a super::TaskStallReports),
+    IdleDigest(&'a super::IdleDigestsSent),
     Custody(&'a super::task_custody::CustodyDelivery<'a>),
     /// The user removed this agent, so the alerts in its thread go with it.
     UserRemoved(&'a str),
@@ -958,6 +959,9 @@ impl Store {
             match notice {
                 Some(RunNotice::StallReports(project_key, reports)) => {
                     super::workspace_lifecycle::put_task_stall_reports(tx, project_key, reports)?;
+                }
+                Some(RunNotice::IdleDigest(days)) => {
+                    super::workspace_lifecycle::put_idle_digests_sent(tx, days)?;
                 }
                 Some(RunNotice::Custody(delivery)) => delivery.persist(tx)?,
                 Some(RunNotice::UserRemoved(agent)) => super::alerts::note_user_removal(tx, agent)?,

@@ -74,7 +74,7 @@ mod updates;
 mod watchers;
 mod webhook_delivery;
 mod webhooks;
-mod workspaces;
+pub(crate) mod workspaces;
 mod worktrees;
 
 #[cfg(test)]
@@ -517,7 +517,7 @@ pub struct AppState {
     /// Human attention owners coalesced only inside one RPC thread.post guard.
     rpc_post_attention_owners: Option<std::collections::BTreeSet<String>>,
     mutation_service: Option<mutations::MutationService>,
-    creation_source_claims: std::collections::HashMap<String, Vec<projects::SourceDirectoryLease>>,
+    project_creation_claims: std::collections::HashMap<String, creation::ProjectClaims>,
     creation_recovery_blocks: std::collections::HashMap<i64, creation::RecoveryDestination>,
     creation_wakeup: Option<std::sync::mpsc::SyncSender<()>>,
     /// Signals each creation sweep that queues for admission or finishes.
@@ -1029,7 +1029,7 @@ impl AppState {
             terminal_list_adoptions: Default::default(),
             rpc_post_attention_owners: None,
             mutation_service: None,
-            creation_source_claims: Default::default(),
+            project_creation_claims: Default::default(),
             creation_recovery_blocks: Default::default(),
             creation_wakeup: None,
             #[cfg(test)]

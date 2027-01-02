@@ -17,7 +17,8 @@ for (const source of ["task-page", "search"]) {
         await page.locator("#journey-dashboard [data-task-search]").fill("#564");
         await page.locator('#journey-dashboard [data-task="task-waiting"] [data-task-assign]').click();
       }
-      await page.locator('#task-assign-assignee').selectOption("new_workspace");
+      await page.locator('#task-assign-assignee').selectOption({ label: "New agent…" });
+      await page.locator('[data-assignee-workspace]').selectOption("new_workspace");
       await page.locator('#task-assign-note').fill("Assess closures before starting");
       await page.locator('[data-assign-go]').click();
       await page.locator('#task-assign-scrim').waitFor({ state: "detached" });

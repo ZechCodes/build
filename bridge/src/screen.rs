@@ -87,7 +87,7 @@ struct AttachedClient {
     /// RTC applies the cursor window after the first ACK. WSS reports
     /// whether it applied the current snapshot baseline.
     sent_ack: bool,
-    /// RTC encrypted bytes still available to this attachment's writer.
+    /// RTC bytes still available to this attachment's writer.
     unsent: Arc<TerminalQueue>,
     /// The final RTC reset and close belong to this exact registration and
     /// session. Reattaching or restarting drops its drain notification.
@@ -162,7 +162,7 @@ impl AttachedClient {
     }
 }
 
-/// Allow one maximum-size encrypted reset, or as many smaller frames as fit.
+/// Allow one maximum-size reset, or as many smaller frames as fit.
 const TERM_UNSENT_BUDGET_BYTES: usize = crate::rtc::chunk::MAX_REASSEMBLED_BYTES;
 /// Flush coalesced terminal output at ~100 fps.
 pub(crate) const TERM_FLUSH_MS: u64 = 10;
@@ -1203,6 +1203,7 @@ pub struct HeldScreen<'a>(#[allow(dead_code)] std::sync::MutexGuard<'a, TermScre
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::carrier::testing::{on_each_wire, sealed_wire, Wire};
 
     /// Two screens are never locked at once. A spawn carries the clients that
     /// were waiting for it onto the screen it just made, and if it held the
@@ -1456,7 +1457,17 @@ mod tests {
         tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
         String,
     ) {
-        let (sender, pushes, session_key) = SessionSender::observable("flood-client");
+        flooded_screen_on(sealed_wire)
+    }
+
+    fn flooded_screen_on(
+        open: fn(&str) -> Wire,
+    ) -> (
+        TermScreen,
+        tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
+        String,
+    ) {
+        let (sender, pushes, session_key) = open("flood-client");
         let mut screen = TermScreen::new(80, 24);
         screen.snapshot_min_interval = HELD_FLOOD_WINDOW;
         screen.register("term-1", &sender);
@@ -1872,9 +1883,42 @@ mod tests {
         assert_eq!(resumed[0]["type"], "term.output", "{resumed:?}");
     }
 
-    #[test]
-    fn terminal_eof_repairs_a_rate_limited_flood_without_another_tick() {
-        let (sender, mut pushes, key) = SessionSender::observable("viewer");
+    on_each_wire!(
+        [
+            terminal_eof_repairs_a_rate_limited_flood_without_another_tick,
+            stalled_before_first_ack_bounds_unsent_terminal_bytes,
+            stalled_terminal_resync_waits_for_the_writer_and_respects_the_first_ack,
+            queued_resets_count_even_without_cursor_progress_and_reconnect_gets_the_live_screen,
+            draining_a_reset_does_not_ack_it_for_a_modern_client,
+            a_reset_past_the_channel_limit_closes_the_terminal_and_says_why,
+        ]
+        async [
+            terminal_eof_repairs_a_drained_viewer_only_after_the_last_ack,
+            terminal_eof_repairs_never_cross_a_restart,
+            terminal_eof_repairs_stop_on_permanent_close,
+        ]
+    );
+
+    fn a_reset_past_the_channel_limit_closes_the_terminal_and_says_why(open: fn(&str) -> Wire) {
+        let (sender, mut pushes, key) = open("viewer");
+        let mut screen = TermScreen::new(700, 700);
+        screen.register("term-1", &sender);
+        // A colour of its own for every cell, none of which a snapshot can merge.
+        let cells = 700 * 700;
+        let painted: String = (0..cells)
+            .map(|cell| format!("\x1b[38;2;1{:02};1{:02};100mx", cell % 90, cell % 89))
+            .collect();
+        screen.process(painted.as_bytes());
+        screen.flush("term-1");
+        let seen = drain_pushes(&mut pushes, &key);
+        assert_eq!(seen.len(), 1, "the reset itself is never queued");
+        assert_eq!(seen[0]["type"], "term.closed");
+        assert_eq!(seen[0]["reason"], "snapshot_too_large");
+        assert!(screen.attached.is_empty());
+    }
+
+    fn terminal_eof_repairs_a_rate_limited_flood_without_another_tick(open: fn(&str) -> Wire) {
+        let (sender, mut pushes, key) = open("viewer");
         let screen = ScreenHandle::new("agent:flood", 80, 24);
         screen.screen.lock().unwrap().snapshot_min_interval = HELD_FLOOD_WINDOW;
         screen.attach(&sender, None);
@@ -1892,13 +1936,15 @@ mod tests {
         assert_eq!(seen[1]["type"], "term.closed");
     }
 
-    fn ended_with_a_held_frame() -> (
+    fn ended_with_a_held_frame(
+        open: fn(&str) -> Wire,
+    ) -> (
         ScreenHandle,
         ClientCapture,
         crate::carrier::OutboundEnvelope,
     ) {
         let screen = ScreenHandle::new("agent:ending", 80, 24);
-        let (sender, mut pushes, key) = SessionSender::observable("viewer");
+        let (sender, mut pushes, key) = open("viewer");
         screen.attach(&sender, None);
         screen.ack("viewer", 0);
         screen.feed(b"first");
@@ -1910,9 +1956,8 @@ mod tests {
         (screen, (pushes, key), held)
     }
 
-    #[tokio::test]
-    async fn terminal_eof_repairs_a_drained_viewer_only_after_the_last_ack() {
-        let (screen, (mut pushes, key), held) = ended_with_a_held_frame();
+    async fn terminal_eof_repairs_a_drained_viewer_only_after_the_last_ack(open: fn(&str) -> Wire) {
+        let (screen, (mut pushes, key), held) = ended_with_a_held_frame(open);
         drop(held);
         screen.ack("viewer", 4);
         assert!(pushes.is_empty(), "a partial ACK cannot release the close");
@@ -1925,9 +1970,8 @@ mod tests {
         assert_eq!(seen[1]["type"], "term.closed");
     }
 
-    #[tokio::test]
-    async fn terminal_eof_repairs_never_cross_a_restart() {
-        let (screen, (mut pushes, key), held) = ended_with_a_held_frame();
+    async fn terminal_eof_repairs_never_cross_a_restart(open: fn(&str) -> Wire) {
+        let (screen, (mut pushes, key), held) = ended_with_a_held_frame(open);
         screen.ack("viewer", 5);
         screen.restart();
         drop(held);
@@ -1938,9 +1982,8 @@ mod tests {
         assert_eq!(seen[0]["data"], screen.snapshot().snapshot);
     }
 
-    #[tokio::test]
-    async fn terminal_eof_repairs_stop_on_permanent_close() {
-        let (screen, (mut pushes, key), held) = ended_with_a_held_frame();
+    async fn terminal_eof_repairs_stop_on_permanent_close(open: fn(&str) -> Wire) {
+        let (screen, (mut pushes, key), held) = ended_with_a_held_frame(open);
         screen.ack("viewer", 5);
         screen.close("reaped");
         drop(held);
@@ -1950,9 +1993,8 @@ mod tests {
         assert_eq!(seen[0]["reason"], "reaped");
     }
 
-    #[test]
-    fn stalled_before_first_ack_bounds_unsent_terminal_bytes() {
-        let (mut screen, mut pushes, key) = flooded_screen();
+    fn stalled_before_first_ack_bounds_unsent_terminal_bytes(open: fn(&str) -> Wire) {
+        let (mut screen, mut pushes, key) = flooded_screen_on(open);
         let chunk = chunk_of(TERM_SNAPSHOT_THRESHOLD);
         // Leave the real encrypted carrier receiver open but undrained, like
         // a channel writer stuck in send_text before the first ACK.
@@ -1971,7 +2013,7 @@ mod tests {
         screen.flush("term-1");
         let mut bytes = 0;
         while let Ok(message) = pushes.try_recv() {
-            bytes += serde_json::to_vec(message.envelope()).unwrap().len();
+            bytes += message.wire_bytes();
         }
         eprintln!("unsent encrypted bytes={bytes}");
         assert!(bytes > 0 && bytes <= crate::rtc::chunk::MAX_REASSEMBLED_BYTES);
@@ -1992,9 +2034,10 @@ mod tests {
         assert_eq!(assert_stream_contiguous(&tail, baseline), screen.total);
     }
 
-    #[test]
-    fn stalled_terminal_resync_waits_for_the_writer_and_respects_the_first_ack() {
-        let (sender, mut pushes, key) = SessionSender::observable("shared");
+    fn stalled_terminal_resync_waits_for_the_writer_and_respects_the_first_ack(
+        open: fn(&str) -> Wire,
+    ) {
+        let (sender, mut pushes, key) = open("shared");
         let mut busy = TermScreen::new(80, 24);
         busy.register("busy", &sender);
         let budget = busy.attached[0].unsent.clone();
@@ -2037,23 +2080,29 @@ mod tests {
         assert_eq!(frames[0]["data"], busy.snapshot());
     }
 
-    #[test]
-    fn queued_resets_count_even_without_cursor_progress_and_reconnect_gets_the_live_screen() {
-        let (sender, mut pushes, key) = SessionSender::observable("viewer");
+    fn queued_resets_count_even_without_cursor_progress_and_reconnect_gets_the_live_screen(
+        open: fn(&str) -> Wire,
+    ) {
+        let (sender, mut pushes, key) = open("viewer");
         let screen = ScreenHandle::new("term-1", 80, 24);
         screen.attach(&sender, None);
         let budget = screen.screen.lock().unwrap().attached[0].unsent.clone();
         screen.restart();
         let reset = pushes.try_recv().unwrap();
-        let bytes = serde_json::to_vec(reset.envelope()).unwrap().len();
-        assert_eq!(budget.available(), TERM_UNSENT_BUDGET_BYTES - bytes);
+        let bytes = reset.wire_bytes();
+        // A clear frame allows for the widest sequence its writer could give it.
+        let counted = TERM_UNSENT_BUDGET_BYTES - budget.available();
+        assert!(
+            (bytes..bytes + 16).contains(&counted),
+            "{counted} of {bytes}"
+        );
         let _held = budget.reserve(budget.available()).unwrap();
         screen.attach(&sender, None);
         screen.restart();
         screen.feed(b"live screen");
         screen.flush();
         assert!(pushes.is_empty());
-        let (replacement, mut new_pushes, new_key) = SessionSender::observable("viewer");
+        let (replacement, mut new_pushes, new_key) = open("viewer");
         let attached = screen.attach(&replacement, None);
         assert_eq!(attached.cursor, 11);
         assert_eq!(attached.snapshot, screen.snapshot().snapshot);
@@ -2066,9 +2115,8 @@ mod tests {
         assert!(drain_pushes(&mut pushes, &key).is_empty());
     }
 
-    #[test]
-    fn draining_a_reset_does_not_ack_it_for_a_modern_client() {
-        let (mut screen, mut pushes, key) = flooded_screen();
+    fn draining_a_reset_does_not_ack_it_for_a_modern_client(open: fn(&str) -> Wire) {
+        let (mut screen, mut pushes, key) = flooded_screen_on(open);
         screen.snapshot_min_interval = Duration::ZERO;
         screen.process(b"start");
         screen.flush("term-1");

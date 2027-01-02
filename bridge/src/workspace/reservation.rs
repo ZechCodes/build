@@ -36,6 +36,7 @@ impl WorkspaceRegistry {
                 branch: None,
                 effective_isolation: None,
                 finished_head: None,
+                added: None,
                 status: DirectoryStatus::Pending,
                 source_path: source.path.clone(),
                 base_branch: source.base_branch.clone(),
@@ -55,6 +56,8 @@ impl WorkspaceRegistry {
             created_by_agent: false,
             waiting_for_name: false,
             locked: false,
+            quiet_state: None,
+            suspension: None,
         })
     }
 

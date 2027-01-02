@@ -235,6 +235,7 @@ fn workspace(binding: &ReviewBranchBinding) -> Workspace {
             branch: Some("review/1-test".into()),
             effective_isolation: None,
             finished_head: None,
+            added: None,
             status: DirectoryStatus::Ready,
             base_branch: "main".into(),
             error: None,
@@ -244,6 +245,8 @@ fn workspace(binding: &ReviewBranchBinding) -> Workspace {
         created_by_agent: false,
         waiting_for_name: false,
         locked: false,
+        quiet_state: None,
+        suspension: None,
     }
 }
 

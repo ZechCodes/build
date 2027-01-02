@@ -1625,9 +1625,7 @@ fn every_event_example_is_what_the_bridge_serialises() {
             "term.reset" => check_untyped_push(event, &["term_id", "data", "cursor"]),
             "term.closed" => check_untyped_push(event, &["term_id", "reason"]),
             "rtc.ice" => check_untyped_push(event, &["candidate"]),
-            "bridge.restarting" | changes::ICONS_CHANGED_EVENT => {
-                assert_eq!(event.as_object().unwrap().len(), 1)
-            }
+            "bridge.restarting" => assert_eq!(event.as_object().unwrap().len(), 1),
             "writes.progress" => {
                 let progress: build_bridge::api::writes::WriteProgressEvent =
                     typed(envelope, "write progress");
@@ -3744,17 +3742,68 @@ fn comment_readers_are_the_only_3_79_addition() {
     let voice_logs = read_json(&fixtures_root().join("history/verbs-3.86.json"));
     assert_eq!(string_set(&voice_logs, "capabilities"), expected);
     expected.insert("agents.projectWorkerSurfaces".into());
-    let metrics = read_json(&fixtures_root().join("history/verbs-3.89.json"));
-    assert_eq!(string_set(&metrics, "capabilities"), expected);
+    let sensors = read_json(&fixtures_root().join("history/verbs-3.89.json"));
+    assert_eq!(string_set(&sensors, "capabilities"), expected);
     expected.insert("connections.setup".into());
+    let connections = read_json(&fixtures_root().join("history/verbs-3.90.json"));
+    assert_eq!(string_set(&connections, "capabilities"), expected);
+    expected.extend(["workspace.resume".into(), "workspace.suspend".into()]);
+    let suspension = read_json(&fixtures_root().join("history/verbs-3.91.json"));
+    assert_eq!(string_set(&suspension, "capabilities"), expected);
+    expected.extend(
+        [
+            "inbox.pin",
+            "conversation.set_inbox_pin",
+            "tasks.set_inbox_pin",
+        ]
+        .map(String::from),
+    );
     assert_eq!(
         string_set(&previous_release_manifest(), "capabilities"),
         expected
     );
-    expected.extend(["icon.list", "icon.read", "icon.set", "icons.v1"].map(String::from));
+    expected.insert("workspace.set_auto_suspend".into());
     assert_eq!(string_set(&hello["result"], "capabilities"), expected);
     let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
     let readers = &detail["result"]["timeline"][1]["readers"];
     assert!(readers[0]["read_at"].is_string());
     assert!(readers[1]["read_at"].is_null());
+}
+
+#[test]
+fn workspace_suspension_adds_only_opt_in_operations_and_fields() {
+    let hello = read_json(&fixtures_root().join("v1/session.hello.json"));
+    for operation in [
+        "workspace.suspend",
+        "workspace.resume",
+        "workspace.set_auto_suspend",
+    ] {
+        assert!(capabilities(false).contains(&operation));
+        assert!(hello["result"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|verb| verb == operation));
+    }
+    let fixture = read_json(&fixtures_root().join("v1/workspace.list.json"));
+    let rows = fixture["examples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|item| {
+            let rows = item["result"]["workspaces"].as_array()?;
+            rows.iter().find(|row| row["status"] == "suspended")
+        })
+        .expect("suspended workspace fixture");
+    // The fields an older client reads still name the same workspace/owner.
+    #[derive(serde::Deserialize)]
+    struct PreviousRow {
+        workspace_id: String,
+        entity_id: String,
+        status: String,
+    }
+    let old: PreviousRow = serde_json::from_value(rows.clone()).unwrap();
+    assert_eq!(old.workspace_id, "ws-3f2a91c4");
+    assert_eq!(old.entity_id, "run-8c41d2f0");
+    assert_eq!(old.status, "suspended");
 }

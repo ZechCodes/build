@@ -65,6 +65,9 @@ const workspaceFailure = (workspace) =>
  * (core/text.js). Such a workspace has nothing else to say for itself: a work
  * summary beside one of these would read as if the work were reachable. */
 const TROUBLE_TEXT = new Map([
+  ["suspending", () => "Suspending…"],
+  ["suspended", () => "Suspended"],
+  ["resuming", () => "Resuming…"],
   ["failed", (workspace) => workspaceFailedText(workspaceFailure(workspace))],
   ["recovery_blocked", () => workspaceRecoveryText],
 ]);
@@ -79,7 +82,29 @@ export const workspaceTroubleText = (workspace) => TROUBLE_TEXT.get(workspace?.s
 export const workspaceRecoveryBlocked = (workspace) => workspace?.status === "recovery_blocked";
 
 /** Whether an agent can be started in a workspace at all. */
-export const workspaceTakesAgents = (workspace) => workspace.status !== "finished" && !workspaceRecoveryBlocked(workspace);
+export const workspaceSuspending = (workspace) =>
+  ["suspending", "suspended", "resuming"].includes(workspace?.status);
+
+export const workspaceCheckoutUnavailable = (workspace) =>
+  workspaceRecoveryBlocked(workspace) || workspaceSuspending(workspace);
+
+export const workspaceTakesAgents = (workspace) =>
+  workspace.status !== "finished" && !workspaceCheckoutUnavailable(workspace);
+
+/** Agent destinations in a single project, in name order. */
+export function workspaceChoices(workspaces) {
+  // The feed comes first. A just-created workspace from a draft only fills
+  // a gap until the feed knows its name and whether it still takes agents.
+  const byId = new Map();
+  for (const workspace of workspaces || []) {
+    const id = workspace.workspace_id || workspace.id;
+    if (!byId.has(id)) byId.set(id, workspace);
+  }
+  return [...byId]
+    .filter(([, workspace]) => workspaceTakesAgents(workspace))
+    .map(([id, workspace]) => ({ id, label: workspace.label || workspaceDisplayName(workspace) }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+}
 
 /** What a workspace's state says wherever it is listed — the rail's rows and
  * the toolbar's switcher. The bridge's own word for a state that is going

@@ -446,3 +446,27 @@ async fn v2_task_list_measures_encoded_bytes_and_latency_on_2200_tasks() {
     );
     assert!(v2_bytes.len() < legacy_bytes.len());
 }
+
+#[tokio::test]
+async fn v2_full_opening_is_retryable_and_keeps_its_session() {
+    let fixture = Fixture::new().await;
+    let sessions = fixture.intake.execution().sessions();
+    let mut held = (0..32)
+        .map(|_| {
+            sessions
+                .resume_with_request_authority(authority().caller(), &fixture.session)
+                .unwrap()
+                .1
+        })
+        .collect::<Vec<_>>();
+    let target = format!("/v2/projects/{}/tasks", fixture.project);
+    let (status, reply) = resource_json(&fixture.app, "GET", &target, &fixture.session, None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{reply}");
+    assert_eq!(reply["code"], "overloaded");
+    assert_eq!(reply["retryable"], true);
+
+    drop(held.pop());
+    let (status, reply) = resource_json(&fixture.app, "GET", target, &fixture.session, None).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["items"], json!([]));
+}

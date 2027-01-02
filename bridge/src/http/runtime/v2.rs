@@ -31,7 +31,7 @@ async fn execute(
         .await
         .map_err(auth_error)?;
     authority.ensure_scope("bridge:read").map_err(auth_error)?;
-    let opening = resource_opening(state, session, &authority).map_err(|_| Error::Unauthorized)?;
+    let opening = resume_resource_opening(state, session, &authority).map_err(session_error)?;
     let target = request
         .uri()
         .path_and_query()
@@ -92,7 +92,7 @@ async fn execute(
             None,
             opening.authorization,
         )
-        .map_err(|_| Error::Unauthorized)?;
+        .map_err(session_error)?;
     let sender = CallContext::from_request(&context);
     let (complete, response) = tokio::sync::oneshot::channel();
     let scoped_id = RequestId::new(Some(id.as_str()))?;
@@ -111,6 +111,13 @@ struct UnusedReply;
 impl ReplySink for UnusedReply {
     fn try_send(&self, _: EncodedEvent) -> Result<(), DeliveryError> {
         Err(DeliveryError::InvalidPayload)
+    }
+}
+
+fn session_error(error: crate::execution::session::SessionError) -> Error {
+    match error {
+        crate::execution::session::SessionError::Full => Error::Overloaded,
+        _ => Error::Unauthorized,
     }
 }
 

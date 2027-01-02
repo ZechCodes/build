@@ -754,6 +754,7 @@ impl ReadSubject {
 #[derive(Clone)]
 pub(in crate::app) struct ProjectListRow {
     pub(in crate::app) archived_at: Option<u64>,
+    pub(in crate::app) space_id: String,
     pub(in crate::app) task_stall_thresholds: crate::reclaim::TaskStallThresholds,
     pub(in crate::app) compaction_thresholds: Value,
     pub(in crate::app) compaction: Value,
@@ -823,6 +824,7 @@ impl ProjectListRow {
         json!({
             "project_id": self.project_id,
             "archived_at": self.archived_at,
+            "space_id": self.space_id,
             "task_stall_thresholds": self.task_stall_thresholds,
             "environment_id": self.environment_id,
             "environment_name": self.environment_name,

@@ -380,7 +380,10 @@ pub(super) fn project_step(
                 .as_str()
                 .ok_or("name missing")?,
             &key,
-            &provisional_id,
+            (
+                &provisional_id,
+                crate::app::spaces::requested_space(project_params(record))?,
+            ),
             added,
             |project_id| {
                 evidence["project_id"] = json!(project_id);

@@ -1122,6 +1122,10 @@ const DEVICE_EVENTS = new Map([
   ["bridge.update_status", (payload, deviceId) => {
     void rememberBridgeUpdateStatus(deviceId, updateStatusPayload(payload));
   }],
+  ["project.space_changed", (_payload, deviceId) => {
+    const state = bridgeFor(deviceId);
+    if (state?.current() && state.adapter?.capabilities.spaces?.v1) refetchEverything(deviceId);
+  }],
   ["icons.changed", (_payload, deviceId) => {
     const state = bridgeFor(deviceId);
     if (state?.current() && state.adapter?.capabilities.icons?.v1) iconsChangedOn(deviceId);

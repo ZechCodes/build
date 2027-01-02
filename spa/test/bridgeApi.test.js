@@ -141,6 +141,7 @@ describe("adapter selection", () => {
       conversations: { settings: true, reset: false },
       github: { repos: false },
       icons: { v1: false },
+      spaces: { v1: false },
       inbox: { messageFacts: false, pin: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },

@@ -2120,3 +2120,32 @@ async fn icon_saves_invalidate_other_greeted_sessions_without_sending_icon_conte
         json!([saved["result"]["icon"]])
     );
 }
+
+#[tokio::test]
+async fn spaces_signal_other_greeted_sessions_after_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = super::tracker::tracked(tmp.path());
+    let handler = AppState::handler(app.shared());
+    let (watcher, mut rx, key) = SessionSender::observable("watcher");
+    let (editor, _editor_rx, _) = SessionSender::observable("editor");
+    handler.call(watcher.clone(), req("session.hello", json!({})));
+    let space = uuid::Uuid::new_v4().to_string();
+    let saved = handler.call(
+        editor,
+        req(
+            "project.set_space",
+            json!({"project_id":project,"space_id":space}),
+        ),
+    );
+    assert_eq!(saved["ok"], true, "{saved}");
+    let pushes = pushes_until(&mut rx, &key, |events| {
+        events
+            .iter()
+            .any(|event| event["type"] == "project.space_changed")
+    })
+    .await;
+    assert_eq!(
+        pushes.last().unwrap(),
+        &json!({"type":"project.space_changed","bridge_epoch":watcher.bridge_epoch(),"project_id":project,"space_id":space})
+    );
+}

@@ -134,7 +134,8 @@ use std::collections::BTreeSet;
 /// 3.93.0 adds per-workspace automatic suspension settings (#2213).
 /// 3.94.0 lets the user choose an agent's name (#949).
 /// 3.95.0 adds optional project and agent icons (#950).
-pub const API_VERSION: &str = "3.95.0";
+/// 3.96.0 adds optional encrypted spaces and project placement (#1049).
+pub const API_VERSION: &str = "3.96.0";
 
 /// An eligible device advertises this opt-in in the greeting and HTTP
 /// Opening when it has enabled a dynamic picker.
@@ -190,6 +191,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     // Since 3.56.0: last_message_at/ended_at on agent digests and
     // last_comment_at on task summaries (#1611).
     INBOX_MESSAGE_FACTS_CAPABILITY,
+    v1::spaces::CAPABILITY,
     v1::icons::CAPABILITY,
     // Since 3.55.0: webhook settings (#1519), advertised once delivery is wired (#1520).
     v1::webhooks::WEBHOOKS_CAPABILITY,

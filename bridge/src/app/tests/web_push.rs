@@ -525,6 +525,7 @@ fn a_workspace_agents_push_carries_its_name_first_line_and_deep_link() {
     );
 
     let content = sealed(&mut state, AGENT).pop().flatten().expect("content");
+    assert_eq!(content.space_id.as_deref(), Some("default"));
     assert_eq!(content.title, "Banner fade fixer");
     assert_eq!(content.body, "Fixed on build/banner-fade");
     assert_eq!(

@@ -21,6 +21,7 @@ import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
 import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell, stopShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
+import { wipeSpaces } from "./core/spaces.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
 import { wipeUiRecords } from "./core/localUiStore.js";
@@ -130,6 +131,7 @@ export function resetApplication() {
   // conversations and diffs go with its devices. Not awaited: the reset is
   // synchronous, and every address it could be read through is already dead.
   // Its unsent drafts and UI state are in their own store, and go too.
+  wipeSpaces();
   void wipeCache();
   void wipeUiRecords();
 }

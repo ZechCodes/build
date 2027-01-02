@@ -50,6 +50,8 @@ fn registry(producers: &Producers) -> MutexGuard<'_, ProducerMap> {
 pub(in crate::app) struct SessionPushes {
     pub(in crate::app) update: Producers,
     pub(in crate::app) models: Producers,
+    spaces: Producers,
+    space_changes: tokio::sync::watch::Sender<serde_json::Value>,
     icons: Producers,
     icon_changes: tokio::sync::watch::Sender<()>,
     pub(in crate::app) harnesses: Producers,
@@ -77,6 +79,17 @@ impl SessionPushes {
         if let Some(updates) = &sources.updates {
             self.subscribe_update_status(updates, sender, runtime);
         }
+        let mut changes = self.space_changes.subscribe();
+        Self::replace(&self.spaces, sender, |sender| {
+            runtime.spawn(async move {
+                while changes.changed().await.is_ok() {
+                    let event = changes.borrow_and_update().clone();
+                    if !sender.push(event) {
+                        break;
+                    }
+                }
+            })
+        });
         self.subscribe_icons_changed(sender, runtime);
         self.subscribe_models_changed(&sources.readings, sender, runtime);
         self.subscribe_harnesses_changed(&sources.inventory, sender, runtime);
@@ -112,10 +125,11 @@ impl SessionPushes {
         }
     }
 
-    fn all(&self) -> [&Producers; 7] {
+    fn all(&self) -> [&Producers; 8] {
         [
             &self.update,
             &self.models,
+            &self.spaces,
             &self.icons,
             &self.harnesses,
             &self.webhooks,
@@ -284,6 +298,14 @@ impl SessionPushes {
 }
 
 impl super::AppState {
+    pub(in crate::app) fn notify_project_space(&self, id: &str, space: &str) {
+        self.session_pushes
+            .space_changes
+            .send_replace(serde_json::json!({
+                "type": crate::changes::SPACE_CHANGED_EVENT, "project_id":id, "space_id":space,
+            }));
+    }
+
     pub(crate) fn notify_icons_changed(&self) {
         self.session_pushes.icon_changes.send_replace(());
     }

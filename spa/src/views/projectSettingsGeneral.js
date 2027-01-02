@@ -1,6 +1,7 @@
 // The General page of a project's settings: its name, and the facts about it.
 import { App } from "../app.js";
 import { projectIsArchived } from "../core/archivedProjectModel.js";
+import { isOnDeviceDialog } from "../core/deviceDialogHistory.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
 import { projectSpaceId, readSpaces, setProjectSpace, subscribeSpaces, supportsSpaces } from "../core/spaces.js";
 import { followProjectMove, projectSpace, spaceChoices, subscribeSpaceView } from "../core/spaceView.js";
@@ -105,9 +106,9 @@ export function mountProjectSpace(host, { deviceId, projectId }, project) {
     error = "";
     repaint();
     const route = App.route;
-    const hash = location.hash;
+    // Choosing another chat rewrites the address but keeps this route.
     cancelMove = followProjectMove(deviceId, projectId, target,
-      () => host.isConnected && App.route === route && location.hash === hash);
+      () => host.isConnected && App.route === route && !isOnDeviceDialog());
     try {
       await setProjectSpace(deviceId, projectId, target);
     } catch (reason) {

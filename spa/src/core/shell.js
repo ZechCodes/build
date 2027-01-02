@@ -24,6 +24,7 @@ import { takeEnvironmentSecretNavigation } from "./environmentSecretNavigation.j
 
 import { $ } from "../dom.js";
 import { App, replaceChatSelection, setChatAgentView } from "../app.js";
+import { notifyEach } from "./notifyEach.js";
 import { mountAgentRail } from "./agentRail.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { waitingHead, waitingHeadHtml } from "./hostedChatHead.js";
@@ -209,7 +210,7 @@ export function subscribeChat(listener) {
 
 function chatChanged() {
   chat?.rail?.hostChanged?.();
-  for (const listener of [...chatListeners]) listener();
+  notifyEach(chatListeners);
 }
 
 function watchLayout() {

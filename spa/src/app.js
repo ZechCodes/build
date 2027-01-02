@@ -52,6 +52,7 @@ import { openSpace, readSpaces, supportsSpaces } from "./core/spaces.js";
 import { clearConversation, selectedTask } from "./core/conversationHost.js";
 import { closeSpaceModals } from "./core/modal.js";
 import { closeCompose } from "./core/composeView.js";
+import { notifyEach } from "./core/notifyEach.js";
 import { resetSpaceInbox } from "./core/inboxView.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
 export { App } from "./appState.js";
@@ -571,17 +572,18 @@ function clearSpaceOverlays() {
   $("#sheet")?.replaceChildren();
 }
 
-function clearSpaceContent() {
-  notifyNavigationCommitted();
-  unmountView();
-  stopShell();
-  clearConversation();
-  clearSpaceOverlays();
+function emptyShellRegions() {
   for (const id of ["root", "dir-rail", "agent-rail", "task-chat", "console-region"]) {
     document.getElementById(id)?.replaceChildren();
   }
-  resetSpaceInbox();
 }
+
+// A step that throws is reported, and the rest still run: the page is drawn
+// again after this, and nothing of the last space may stay behind it.
+const SPACE_TEARDOWN = new Set([
+  notifyNavigationCommitted, unmountView, stopShell, clearConversation, clearSpaceOverlays, emptyShellRegions, resetSpaceInbox,
+]);
+const clearSpaceContent = () => notifyEach(SPACE_TEARDOWN);
 
 function leavingSpacePage(switched) {
   if (App.route.name === "capture") return true;
@@ -593,15 +595,16 @@ function leavingSpacePage(switched) {
 function keepMovedProject(key) {
   const agent = chosenChat();
   const task = selectedTask();
-  if (agent && routeProjectKey(agent.route) !== key) {
+  const agentLeaves = agent && routeProjectKey(agent.route) !== key;
+  if (agentLeaves) {
     stopShell();
     $("#agent-rail")?.replaceChildren();
-    standShell(App.route);
   }
-  if (task && task.projectKey !== key) {
+  if (agentLeaves || (task && task.projectKey !== key)) {
     clearConversation();
     $("#task-chat")?.replaceChildren();
   }
+  if (agentLeaves) standShell(App.route);
   clearSpaceOverlays();
   resetSpaceInbox();
 }

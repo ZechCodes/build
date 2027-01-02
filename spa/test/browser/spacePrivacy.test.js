@@ -7,7 +7,7 @@ import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from
 
 const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const modules = {
-  layout: "src/core/layoutController.js", conversation: "src/core/conversationHost.js", notices: "src/core/notify.js", noticeScope: "src/core/spaceNotices.js",
+  layout: "src/core/layoutController.js", shell: "src/core/shell.js", conversation: "src/core/conversationHost.js", notices: "src/core/notify.js", noticeScope: "src/core/spaceNotices.js",
   popover: "src/core/composerPopover.js", app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
   settings: "src/core/settingsRecords.js", store: "src/core/spaces.js", alerts: "src/core/alertCache.js",
   alertStore: "src/core/alertStore.js", theme: "src/core/theme.js", view: "src/core/spaceView.js",
@@ -530,9 +530,9 @@ it("leaves the page and drafts alone on rejection and ignores a late success aft
 
 it("finishes the move even if a space observer or outgoing chat listener throws", async () => {
   await session.withPage(async ({page,basePath}) => {
-    await moveSetup(page,basePath,general);
+    await moveSetup(page,basePath,general,"one");
     await page.evaluate(() => {
-      const {conversation,view,store} = window.__layoutModules;
+      const {conversation,layout,view,store} = window.__layoutModules;
       window.failures = [];
       const fail = name => () => {
         window.failures.push(name);
@@ -541,6 +541,7 @@ it("finishes the move even if a space observer or outgoing chat listener throws"
       conversation.subscribeConversation(fail("chat"));
       view.subscribeSpaceView(fail("view"));
       store.subscribeSpaces(fail("selection"));
+      layout.subscribeLayout(fail("layout"));
     });
     await page.evaluate(id=>window.move("computer","p0",id),work);
     await page.waitForFunction(() => location.hash === "#/inbox");
@@ -548,6 +549,67 @@ it("finishes the move even if a space observer or outgoing chat listener throws"
     await show(page);
     await page.locator(`[data-space-id="${work}"]`).click();
     await page.locator("#inbox-list .conversation-row").first().waitFor();
-    expect(await page.evaluate(() => window.failures)).toEqual(expect.arrayContaining(["chat","view","selection"]));
+    expect(await page.evaluate(() => window.failures)).toEqual(expect.arrayContaining(["chat","view","selection","layout"]));
+  },desktop);
+},30_000);
+
+it("follows after another of the project's chats is chosen while the move saves", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general);
+    await page.evaluate(() => {
+      const move = window.move;
+      window.move = (...args) => new Promise(resolve => { window.finish = () => resolve(move(...args)); });
+    });
+    await page.locator("#project-space").selectOption(work);
+    await page.evaluate(() => window.__layoutModules.app.replaceChatSelection({agent:"a0"}));
+    expect(new URL(page.url()).hash).not.toBe(general);
+    await page.evaluate(() => window.finish());
+    await page.waitForFunction(id => window.__layoutModules.view.projectSpace("computer","p0") === id,work);
+    expect(await openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toContain("/project/p0/settings/general");
+    expect(await page.locator("#psproject").inputValue()).toBe("Unfinished name");
+  },desktop);
+},30_000);
+
+it("switches only the window that moved the project", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,general);
+    const other = await page.context().newPage();
+    await other.goto(new URL(basePath + "src/styles.css",page.url()).href);
+    await boot(other,basePath);
+    await other.evaluate(() => { window.watch = ""; });
+    await route(other,general);
+    await other.locator("#project-space").waitFor();
+    await page.locator("#project-space").selectOption(work);
+    await expect.poll(() => openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toBe(general);
+    await other.waitForFunction(() => location.hash === "#/inbox");
+    expect(await openId(other)).toBe("default");
+    await show(other);
+    await other.locator(`[data-space-id="${work}"]`).click();
+    await expect.poll(() => openId(other)).toBe(work);
+    await other.locator("#inbox-list .conversation-row").first().waitFor();
+  },desktop);
+},30_000);
+
+it("returns a single panel to its list when Device settings moves another project than its chat's", async () => {
+  await session.withPage(async ({page,basePath}) => {
+    await moveSetup(page,basePath,deviceGeneral,"one");
+    await page.evaluate(async () => {
+      const {cache} = window.__layoutModules;
+      const address = {deviceId:"computer",entityId:"",kind:"projects"};
+      const projects = (await cache.readCached(address)).value;
+      await cache.writeCached(address,[...projects,{...projects[0],id:"p2",project_id:"p2",projectKey:"computer/p2",name:"Third project"}]);
+    });
+    await page.waitForFunction(() => window.__layoutModules.view.projectSpace("computer","p2") === "default");
+    await page.evaluate(() => window.__layoutModules.shell.openChatRoute({name:"project",deviceId:"computer",projectId:"p2",agent:"a2"}));
+    expect(await page.evaluate(() => window.__layoutModules.layout.layoutState().face)).toBe("detail");
+    await page.locator("#project-space").selectOption(work);
+    await expect.poll(() => openId(page)).toBe(work);
+    expect(new URL(page.url()).hash).toBe(deviceGeneral);
+    expect(await page.evaluate(() => window.__layoutModules.layout.layoutState().face)).toBe("list");
+    await show(page);
+    await page.locator('[data-space-id="default"]').click();
+    await expect.poll(() => openId(page)).toBe("default");
   },desktop);
 },30_000);

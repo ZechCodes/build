@@ -8,10 +8,17 @@
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { clickInboxChatTitle, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import {
+  clickInboxChatTitle, mountSidePanel, sidePanelModuleGroups, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT,
+} from "./sidePanelSeed.mjs";
+
+const taskModules = { tracker: "src/core/trackerCache.js" };
+const taskPanelGroup = sidePanelModuleGroups(taskModules).at(-1);
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePanelModuleGroups() }); });
+beforeAll(async () => {
+  session = await openLayoutSession({ moduleGroups: [...sidePanelModuleGroups(), taskPanelGroup] });
+});
 afterAll(async () => { await session?.close(); });
 
 const PHONE = { width: 440, height: 900 };
@@ -142,6 +149,45 @@ it("closes the phone panel with the X, gives the page and its controls back, and
     // The opener it was pressed on is covered now: focus goes into the chat.
     await expect.poll(() => page.evaluate(() => document.querySelector("#side-panel").contains(document.activeElement))).toBe(true);
     expect(await composer.inputValue()).toBe("a draft that outlives the X");
+  }, PHONE);
+});
+
+it("skips covered task layout and reveals the updated board at the same scroll position", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountSidePanel(page, basePath, {
+      hash: `#/device/${SIDE_PANEL_DEVICE}/project/${SIDE_PANEL_PROJECT}`, modules: taskModules,
+    });
+    const pane = page.locator("#project-pane");
+    const board = pane.locator(".task-body");
+    const first = pane.locator('[data-task="task-0"]');
+    const publish = (updated) => page.evaluate(async ({ deviceId, projectId, updated }) => {
+      const { tracker } = window.__layoutModules;
+      const tasks = Array.from({ length: 60 }, (_, index) => ({
+        id: `task-${index}`, number: 60 - index, state: "open", status: "in_progress",
+        title: updated && index === 0 ? "Updated task" : `Task ${index}`,
+        assignee: { kind: "user" }, updated_at: "2026-12-31T00:00:00Z",
+      }));
+      await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(tasks, []));
+    }, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT, updated });
+    await pane.locator("[data-dashboard-tab]").first().waitFor();
+    await publish(false);
+    await first.waitFor();
+    await first.evaluate((row) => { window.__firstTaskRow = row; });
+    const scrolled = await pane.evaluate((element) => { element.scrollTop = 600; return element.scrollTop; });
+    expect(scrolled).toBeGreaterThan(0);
+
+    await openChat(page);
+    expect(await board.evaluate((element) => getComputedStyle(element).contentVisibility)).toBe("hidden");
+    expect(await pane.evaluate((element) => element.scrollTop)).toBe(scrolled);
+
+    await publish(true);
+    await expect.poll(() => first.textContent()).toContain("Updated task");
+    await page.locator(`${HEAD} [data-panel-close]`).click();
+    expect(await board.evaluate((element) => getComputedStyle(element).contentVisibility)).toBe("visible");
+    expect(await first.textContent()).toContain("Updated task");
+    expect(await first.evaluate((row) => row === window.__firstTaskRow)).toBe(true);
+    expect(await pane.evaluate((element) => element.scrollTop)).toBe(scrolled);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("inbox-open");
   }, PHONE);
 });
 

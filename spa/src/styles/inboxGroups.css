@@ -352,3 +352,5 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
   #inbox-header .inbox-title { display:none; }
   #inbox-header [aria-expanded=true] .inbox-title { display:block; flex:none; }
 }
+.group-project-icon { display:none; }
+.group-project-icon:has(.identity-custom) { display:flex; flex:none; }

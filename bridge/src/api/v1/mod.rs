@@ -35,7 +35,7 @@
 //!
 //! Families: [`board`] (`board.list`, `archived.list`, `project.*`,
 //! `capture.*`, `settings.*`, `models.list`), [`thread`] (`thread.*`,
-//! `agent.add/choose/remove`), [`alerts`] (`alerts.*` and the `set_level`
+//! `agent.add/choose/remove/rename`), [`alerts`] (`alerts.*` and the `set_level`
 //! verbs), [`changes`] (`changes.subscribe/unsubscribe`),
 //! [`device_metrics`] (`device.metrics`, `device.metrics_history`),
 //! [`project_details`] (`project.activity`,
@@ -63,6 +63,7 @@ pub mod environment;
 pub mod git;
 pub mod github;
 pub mod harnesses;
+pub mod icons;
 pub mod lifecycle;
 pub mod project_details;
 pub mod project_library;
@@ -300,6 +301,7 @@ answered_replies!(
     sync::SnapshotResult,
     sync::ChangesResult,
     tasks::TasksFileResult,
+    thread::AgentRenamed,
     transcription::TranscriptionAnswer,
     transcription::TranscriptionCancelled,
     transcription_live::LiveStarted,
@@ -498,7 +500,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 27] {
+fn families() -> [&'static [(&'static str, Handler)]; 28] {
     [
         alerts::methods(),
         board::methods(),
@@ -509,6 +511,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 27] {
         github::methods(),
         device_metrics::methods(),
         harnesses::methods(),
+        icons::methods(),
         tasks::methods(),
         reviews::methods(),
         rift_install::methods(),

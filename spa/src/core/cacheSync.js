@@ -77,6 +77,7 @@ import { FEED_COLLECTIONS, liveFeedSnapshot, stampProject, stampRow, stampWorksp
 import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
+import { unreadPageCursor } from "./chatReadReporter.js";
 import { followProjectedView, patchViewItems, validViewItems } from "./liveProjectedView.js";
 import { createThreadCatchups } from "./threadCatchups.js";
 import { acknowledgeThreadCoverage, syncThreadWindow, threadWindow } from "./threadSync.js";
@@ -1775,8 +1776,16 @@ const diffRecord = (held, diff, row) => {
  *  showing yesterday's tree for ever. */
 const staleDiffRecord = (held) => (!held || held.stale ? null : { ...held, stale: true });
 
-/** One conversation, read forward from the sequence the cache holds — or the
- *  latest capability-sized page where it holds none. */
+// A visible catch-up can start before roster hydration or from a push tip
+// carrying only the address. Use the same boundary as the opening rail.
+function unreadCursor(context, mounted, agent) {
+  const visible = mounted ? visibleSyncThread(context.deviceId)?.unreadAfter : undefined;
+  const cursor = agent.unreadAfter !== undefined ? agent.unreadAfter : unreadPageCursor(agent);
+  // Prefer a concrete unread boundary over a lagging zero-count summary.
+  if (Number.isFinite(visible)) return visible;
+  return cursor !== undefined ? cursor : visible;
+}
+
 async function syncThread(context, entityId, agent, priority) {
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
   const mounted = threadReadIsVisible(context, target);
@@ -1785,6 +1794,7 @@ async function syncThread(context, entityId, agent, priority) {
   return syncThreadWindow({
     deviceId: context.deviceId,
     session: mounted ? context.session : null,
+    unreadAfter: unreadCursor(context, mounted, agent),
     opening,
     call: (method, params, envelope) => callWhileActive(reader, method, params, envelope, target),
     active: reader.active,
@@ -1805,7 +1815,7 @@ export async function warmInboxThread(row, wanted) {
   if (!holdingLock || !context?.session) return;
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, conversationId || agentId);
   const active = () => context.active() && wanted() && !threadReadIsVisible(context, target);
-  const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
+  const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId, unreadAfter: row.unreadAfter };
   while (active()) {
     const pass = passInFlight(deviceId);
     if (pass) { await pass; continue; }
@@ -2646,9 +2656,17 @@ async function writeThreadTipBody(context, entityId, tip, sub) {
   }
   // Retire old items (and their repair debt) before appending carried items,
   // inside one transaction so the floor and page publish together.
+  // A cold latest-only window can have been replaced with the first
+  // unread page since admission. Recheck adjacency at commit as well.
   const page = carriedThreadPage(tip, held, items);
-  await mergeCachedAtomically(address, (current) =>
-    context.active() ? threadWindow(trimmedThreadTip(current, tip), page) : null);
+  let gap = false;
+  await mergeCachedAtomically(address, (current) => {
+    if (!context.active() || tipGenerationMismatch(tip, current)) return null;
+    gap = !canAppendThreadTip(tip, current);
+    const trimmed = trimmedThreadTip(current, tip);
+    return gap ? trimmed : threadWindow(trimmed, page);
+  });
+  if (gap) await deferThreadCatchup(context, entityId, tip, sub, held);
 }
 
 // A trim can advance independently of the item counter.

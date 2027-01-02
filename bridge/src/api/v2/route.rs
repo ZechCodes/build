@@ -18,6 +18,9 @@ pub(super) fn split_target(target: &str) -> Result<(Vec<String>, Option<&str>), 
     let (path, query) = target
         .split_once('?')
         .map_or((target, None), |(p, q)| (p, Some(q)));
+    if path != "/v2" && !path.starts_with("/v2/") {
+        return Err(Error::NotFound);
+    }
     let segments = path[1..]
         .split('/')
         .map(path_segment)

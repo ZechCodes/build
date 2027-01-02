@@ -199,9 +199,6 @@ const look = (head, parts) => head.evaluate((node, parts) => {
   };
 }, parts);
 
-/** The task keeps "Open in project" between More and the layout control; the
- *  agent's bell and More stand one place further along, for it has no such
- *  button. Everything else about the pair is the same. */
 function expectSameMenus(agent, task) {
   const alone = ({ box, size, ...icon }) => ({ ...icon, top: box.top,
     drawn: [box.right - box.left, box.bottom - box.top, size.right - size.left, size.bottom - size.top, size.left - box.left] });
@@ -313,8 +310,8 @@ it.each([{ preferred: "workspace", width: 320, height: 700 }, ...PLACES])(
         } });
       const end = width <= 520 ? ["Close chat"] : preferred === "two" ? [] : ["Inbox layout"];
       const back = preferred === "two" ? [] : [expect.stringMatching(/^Back to Inbox/)];
-      expect(task.pressed.map(({ name }) => name)).toEqual([...back, `Go to project ${LONG.project}`,
-        "Pin to Inbox", expect.stringMatching(/^Notify me about/), "More task actions", "Open in project", ...end]);
+      expect(task.pressed.map(({ name }) => name)).toEqual([...back, `Go to project ${LONG.project}`, "Open #80 in project",
+        "Pin to Inbox", expect.stringMatching(/^Notify me about/), "More task actions", ...end]);
       expect(agent.pressed.map(({ name }) => name).slice(-3 - end.length)).toEqual([
         "Pin to Inbox", expect.stringMatching(/^Notify me about/), "Conversation menu", ...end]);
       for (const head of [agent, task]) {

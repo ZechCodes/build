@@ -31,6 +31,7 @@ describe("chatBound", () => {
   it.each([
     ["no cached window", undefined],
     ["a window that delivered nothing", windowOf({ deliveredSequence: 0 })],
+    ["a partial catch-up", windowOf({ catchingUpThrough: 99 })],
     ["a window over another thread", windowOf({ thread_id: "thread-0" })],
     ["a window without a thread", windowOf({ thread_id: undefined })],
     ["a window that retired this thread", windowOf({ retired_thread_ids: ["thread-1"] })],

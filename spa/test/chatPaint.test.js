@@ -6,7 +6,7 @@
 // that resolved the same conversation builds nothing at all, and a keyed list,
 // so the rows that did move are the only ones the document is asked to change.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   chatPaintFingerprint,
   createThreadState,
@@ -72,20 +72,23 @@ describe("the chat paint's fingerprint", () => {
 });
 
 describe("the offer state a paint has to see move", () => {
-  const offerThread = () => {
+  const offerItems = [{
+    type: "message",
+    data: { sequence: 3, id: "m-4", role: "agent", body: "Which way?", options: [{ id: "go", label: "Go" }] },
+  }];
+  const paintOffer = (host, threadState, items = offerItems) =>
+    paintThreadEntries(host, timelineEntries(items, "Claude Code", "th-1", [], { threadState }));
+
+  const offerThread = (state) => {
     document.body.innerHTML = `<div id="host"></div>`;
     const host = document.getElementById("host");
-    const items = [{
-      type: "message",
-      data: { sequence: 3, id: "m-4", role: "agent", body: "Which way?", options: [{ id: "go", label: "Go" }] },
-    }];
-    paintThreadEntries(host, timelineEntries(items, "Claude Code", "th-1", []));
+    paintOffer(host, state);
     return host;
   };
 
   it("moves when a chip is picked, and again when the pick is sent", () => {
     const state = createThreadState({ ownerId: "device-a/thread-1" });
-    const host = offerThread();
+    const host = offerThread(state);
     let held = null;
     wireThreadOptions(host, () => new Promise((resolve) => {
       held = resolve;
@@ -99,6 +102,49 @@ describe("the offer state a paint has to see move", () => {
     host.querySelector(".thread-options-send").click();
     expect(threadOfferState(state)).not.toEqual(picked);
     held({});
+  });
+
+  it.each([
+    ["rejects", () => Promise.reject(new Error("Choice failed"))],
+    ["returns false", () => false],
+    ["throws", () => { throw new Error("Choice failed"); }],
+  ])("restores the same choice buttons if sending %s before another paint", async (_failure, submit) => {
+    const state = createThreadState();
+    const host = offerThread(state);
+    const repaint = () => paintOffer(host, state);
+    wireThreadOptions(host, submit, state, repaint);
+    const chip = host.querySelector(".thread-option");
+    const send = host.querySelector(".thread-options-send");
+    chip.click();
+    repaint();
+    await send.onclick();
+    expect(host.querySelector(".thread-option")).toBe(chip);
+    expect(host.querySelector(".thread-options-send")).toBe(send);
+    expect(chip.disabled).toBe(false);
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(send.disabled).toBe(false);
+  });
+
+  it("keeps a superseded offer closed when its pending send fails", async () => {
+    const state = createThreadState();
+    const host = offerThread(state);
+    let items = offerItems;
+    let refuse;
+    const attempt = new Promise((resolve) => { refuse = () => resolve(false); });
+    const repaint = () => paintOffer(host, state, items);
+    wireThreadOptions(host, () => attempt, state, repaint);
+    const chip = host.querySelector(".thread-option");
+    const send = host.querySelector(".thread-options-send");
+    chip.click();
+    const sending = send.onclick();
+    items = [...offerItems, { type: "message", data: { sequence: 4, id: "m-5", role: "agent", body: "Hold on." } }];
+    repaint();
+    refuse();
+    await attempt;
+    await sending;
+    expect(chip.disabled).toBe(true);
+    expect(chip.getAttribute("aria-pressed")).toBe("false");
+    expect(send.disabled).toBe(true);
   });
 });
 
@@ -131,6 +177,21 @@ describe("painting the timeline as keyed rows", () => {
     expect(rows()).toHaveLength(3);
     expect(rows()[0]).toBe(first);
     expect(rows()[1]).toBe(second);
+  });
+
+  it("only parses row markup that changed", () => {
+    document.body.innerHTML = `<div id="host"></div>`;
+    paint([message(1, "Original first message"), message(2, "Earlier second message")]);
+    const [first, second] = rows();
+    const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
+    try {
+      paint([message(1, "Original first message"), message(2, "Updated second message")]);
+      expect(parse.mock.calls.flat()).not.toContainEqual(expect.stringContaining("Original first message"));
+      expect(rows()).toEqual([first, second]);
+      expect(second.textContent).toContain("Updated second message");
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("keys each row by the sequence it stands at", () => {

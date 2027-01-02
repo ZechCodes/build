@@ -164,7 +164,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && mentionsSta
 const commentHeaderHtml = (row, context, opening = false) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${commentStampHtml(row, whenHtml(row))}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row, context)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
+    ${commentStampHtml(row, whenHtml(row), context)}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row, context)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as
@@ -249,7 +249,7 @@ const timelineEntryParts = (row, context, previous) => {
   const entry = timelineRowPart(row, { ...context, adjacentComment, opinionEvent: Boolean(verdict) });
   const parts = verdict ? [opinionPart(row, context, verdict, snapshotLabel(row.opinion.snapshot_id, context.reviewSnapshots)), entry] : [entry];
   if (!unread) return parts;
-  return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>New</span></li>' }, ...parts];
+  return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>Unread</span></li>' }, ...parts];
 };
 
 const rowSnapshotId = (row) => row?.opinion?.snapshot_id || row?.anchor?.snapshot_id || row?.payload?.snapshot_id;

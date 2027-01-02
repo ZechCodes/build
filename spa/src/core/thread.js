@@ -1,6 +1,8 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { drawsAlert } from "./alertsDrawn.js";
 import { answerRowHtml, interleaveAnswers, threadAnswers } from "./alertReplies.js";
+import { agentIconHtml } from "./harnessIcon.js";
+import { projectBadgeIdentity } from "./environmentIdentity.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { replyExcerpt } from "./replyComposer.js";
@@ -14,7 +16,7 @@ import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
+import { followConversation, paintKeepingPlace, readerIsMoving, readingBottom, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
 import { EVENT_META, eventLabel, isStartupEvent } from "./threadEvents.js";
@@ -407,7 +409,7 @@ export function createThreadCache() {
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
       historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
-        userMarks: saved.userMarks };
+        userMarks: saved.userMarks, forwardFrom: saved.forwardFrom, catchingUpThrough: saved.catchingUpThrough };
       return true;
     },
   };
@@ -641,17 +643,16 @@ const chosenOn = (message, live, key, threadState) => {
 
 /// The actions the agent suggested taking in answer to its message.
 ///
-/// `live` is the whole of whether they can be pressed: an offer is answerable
-/// only while it is the last thing said and nothing has been chosen on it, so
-/// anything said afterwards — by either side — leaves it dim exactly as it
-/// stands. A choice already made keeps its chips marked, because that mark is
-/// the conversation's only record of what the reader pressed.
-function optionsHtml(message, live, key, threadState) {
+/// An offer closes when it is answered or a later message overtakes it.
+/// Sending also disables the controls, but leaves the offer available to
+/// retry if the send fails.
+function optionsHtml(message, spoken, key, threadState) {
   const options = message.options || [];
   if (!options.length) return "";
   const answered = (message.selected_options || []).length > 0;
-  const shut = answered || !live;
-  const chosen = chosenOn(message, live, key, threadState);
+  const closed = answered || !spoken;
+  const shut = closed || threadState.isSending(key);
+  const chosen = chosenOn(message, !shut, key, threadState);
   const chips = options
     .map(
       (option) => `<button type="button" class="thread-option${chosen.has(option.id) ? " chosen" : ""}"
@@ -666,7 +667,7 @@ function optionsHtml(message, live, key, threadState) {
   const send = answered
     ? ""
     : `<button type="button" class="thread-options-send"${shut || !chosen.size ? " disabled" : ""}>Send</button>`;
-  return `<div class="thread-options" data-message="${esc(message.id || "")}" data-offer="${esc(key)}">
+  return `<div class="thread-options" data-message="${esc(message.id || "")}" data-offer="${esc(key)}" data-offer-closed="${closed}">
     <div class="thread-option-list">${chips}</div>
     ${send}
   </div>`;
@@ -811,7 +812,7 @@ function speakersOf(speakers, agentLabel, projectBadge) {
     user: { name: user.name, avatarHtml: chatAvatarHtml({ kind: "user" }) },
     agent: {
       name: agent.name,
-      avatarHtml: chatAvatarHtml({ kind: "harness", provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
+      avatarHtml: chatAvatarHtml({ kind: "harness", agentId: agent.agentId, provider: agent.provider, isProjectAgent: agent.isProjectAgent, projectBadge, initial: agent.name }),
     },
   };
 }
@@ -823,10 +824,22 @@ const speakingAt = (speakers, agentLabel, place, now) => ({
   now: now ?? Date.now(),
 });
 
-/// The face of an agent that wrote in from elsewhere: its name's initial,
-/// squared off when it stands in the project.
-const senderAvatarHtml = (sender) =>
-  chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial", initial: topicLabel(sender) });
+// Sender snapshots can predate an agent rename. The current roster supplies
+// the provider, while the durable ID identifies both ends of a hand-off.
+function correspondent(sender, { place, agentModels }) {
+  const agent = agentModels?.[sender.id] || {};
+  const owner = sender.owner || {};
+  const { deviceId, projectId: current, projectBadge: badge } = place || {};
+  const projectId = owner.kind === "project" ? owner.id : current;
+  const projectBadge = projectId === current ? badge : projectBadgeIdentity({ deviceId, id: projectId, name: owner.name });
+  return { deviceId, projectId, projectBadge, provider: agent.provider, agentId: sender.id,
+    isProjectAgent: agent.project_role === "coordinator" };
+}
+
+function senderAvatarHtml(sender, context) {
+  return chatAvatarHtml({ kind: sender.owner?.kind === "project" ? "project" : "initial",
+    initial: topicLabel(sender, context.agentModels?.[sender.id]), speaker: correspondent(sender, context) });
+}
 
 /// What a conversation nobody has named is called, so the second half of a
 /// reference is always something a reader can aim at.
@@ -837,7 +850,10 @@ const UNTITLED_CONVERSATION = "Untitled conversation";
 /// tells them what that agent is on, and the name is the better answer to "who
 /// is this".
 function topicLabel(reference, agent) {
-  if (agentName(reference)) return agentName(reference);
+  // A roster can explicitly clear a name. Only an absent agent needs the
+  // sender or recipient snapshot captured with the message.
+  const name = agentName(agent || reference);
+  if (name) return name;
   if (agent?.project_role === "coordinator") return projectAgentName(reference.owner?.name, agent);
   return String(reference.topic || "").trim() || UNTITLED_CONVERSATION;
 }
@@ -958,7 +974,7 @@ function messageReplyHtml(message, context) {
 function messageParts(message, agentLabel, context) {
   const written = String(message.body || "");
   const actions = messageActionsHtml(message, context, written);
-  const { live, offer, threadState } = context;
+  const { spoken, offer, threadState } = context;
   const body = bodyBeyondTask(written, message.from_task);
   // `done` is message metadata, not a presentation type: on a thread written
   // before outcomes were message statuses it flags the send that followed the
@@ -977,7 +993,7 @@ function messageParts(message, agentLabel, context) {
       ${body ? `<div class="thread-body markdown"${drawsAlert(message.alert)}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
       ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
-      ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}
+      ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, spoken, offer, threadState)}
       ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
     `;
   return { written, actions, card };
@@ -1033,7 +1049,7 @@ function arrivedMessageHtml(message, context, { written, actions, card }) {
   const cardId = `thread-arrival-${esc(key)}`;
   const long = !context.compact && bodyRunsLong(written);
   const open = !long || context.threadState.arrivalIsOpen(key);
-  const sender = `${senderAvatarHtml(message.from_agent)}
+  const sender = `${senderAvatarHtml(message.from_agent, context)}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>`;
   return `<article class="thread-message thread-comment from-agent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(sender, actions)}
@@ -1054,7 +1070,8 @@ const agentMessageSequenceAttribute = (message, { compact }) => compact ? "" : s
 function compactMessagePreview(message, { agentLabels, agentModels, place }) {
   const other = message.sent_to || message.from_agent;
   const direction = message.sent_to ? "To" : "From";
-  const name = agentName(other) || agentLabels[other.id] || topicLabel(other, agentModels[other.id]);
+  const agent = agentModels[other.id];
+  const name = agentName(agent || other) || agentLabels[other.id] || topicLabel(other, agent);
   const preview = message.body || message.attachments?.length
     ? replyExcerpt(firstLine(message.body), message.attachments, place, undefined, message.secrets)
     : secretSummary(message.secrets);
@@ -1091,7 +1108,7 @@ function sentMessageHtml(message, context) {
   const open = compact || threadState.sentIsOpen(key);
   const body = String(message.body || "");
   const destination = `<div class="thread-sent-head">
-    <span class="thread-sent-label">Sent a message to ${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
+    <span class="thread-sent-label">Sent a message to ${agentIconHtml(correspondent(message.sent_to, context), "empty")}${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
     ${timeHtml(message.created_at)}
   </div>`;
   // markdownHtml escapes all input before adding its fixed safe tag set.
@@ -1713,7 +1730,7 @@ export function activityRunOpenKeysAt(scroller, runKey) {
 export function readThroughSequence(scroller) {
   const timeline = scroller && scroller.querySelector(".thread-items");
   if (!timeline) return 0;
-  const floor = scroller.getBoundingClientRect().bottom;
+  const floor = readingBottom(scroller);
   return [...timeline.children].reduce((read, row) => {
     const reaches = rowReachesSequence(row);
     if (!reaches || row.getBoundingClientRect().bottom > floor) return read;
@@ -2156,13 +2173,12 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
     () => answerRowHtml(answer, { tag: "div", now: view.now }))];
   const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now } = view;
   const offer = offerKey(threadId, message.id);
-  const live = spoken && !threadState.isSending(offer);
   const event = view.taskEvents.events.get(item);
   const { notice, aliases, agentSequences } = event || {};
   const compact = compactAgentMessage(item, view.detail);
   const context = {
     ...view.replies,
-    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases, compact,
+    spoken, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases, compact,
   };
   const activity = compact || isStatusLine(message, notice) ? statusLineActivity(message, context) : undefined;
   return [withLazyHtml({ key: rowKey(message, index), item, agentSequences, activity }, () => compact
@@ -2766,7 +2782,9 @@ function carryAcknowledgedRows(timeline, rows) {
 function paintTimelineRows(timeline, rows, motion) {
   carryAcknowledgedRows(timeline, rows);
   const arrivals = watchArrivals(timeline);
-  const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html, onEnter: arrivals.onEnter });
+  const painted = patchList(timeline, rows, {
+    keyOf: (row) => row.key, render: (row) => row.html, signatureOf: (row) => row.html, onEnter: arrivals.onEnter,
+  });
   arrivals.settle();
   painted.forEach((element, index) => {
     const row = rows[index];
@@ -2868,9 +2886,9 @@ function restoreActivityToggle(scroller, anchor) {
 /// Repaint a conversation without moving anything the reader is holding onto:
 /// their place in the timeline (core/paintKeepingPlace.js) and their place
 /// inside every open activity run (core/activityRunScroll.js).
-export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, fallbackToStart = false, activityChanged = true } = {}) {
+export function paintThreadKeepingPlace(scroller, paint, { olderItemsPrepended = false, opening = null, canLand, onLand, unreadTop, fallbackToStart = false, activityChanged = true } = {}) {
   const opens = (element) => opening ?? !element.querySelector(".review-thread");
-  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, fallbackToStart });
+  const policy = followConversation({ olderItemsPrepended, unreadSelector: UNREAD_LINE_SELECTOR, canLand, onLand, unreadTop, fallbackToStart });
   let motion;
   paintKeepingPlace(scroller, () => paintRunsShowingLatest(scroller, () => paint(motion)), {
     opening: opens,
@@ -2936,6 +2954,10 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
     const chips = [...group.querySelectorAll(".thread-option")];
     const send = group.querySelector(".thread-options-send");
     const picked = () => chips.filter((chip) => chip.classList.contains("chosen")).map((chip) => chip.dataset.optionId);
+    const markPicked = (chip, chosen) => {
+      chip.classList.toggle("chosen", chosen);
+      chip.setAttribute("aria-pressed", String(chosen));
+    };
     const shut = (closed) => {
       chips.forEach((chip) => {
         chip.disabled = closed;
@@ -2944,16 +2966,20 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
     };
     const finish = (accepted) => {
       if (!threadState.finishSending(key, accepted) || accepted) return;
-      if (repaint) repaint();
-      else shut(false);
+      // The last rendered markup may already describe the idle offer, so a
+      // repaint can skip the row and leave its temporary disabled state.
+      if (root.contains(group) && group.dataset.offer === key && group.dataset.offerClosed !== "true") {
+        const chosen = threadState.choice(key);
+        chips.forEach((chip) => markPicked(chip, chosen.has(chip.dataset.optionId)));
+        shut(false);
+      }
+      repaint?.();
     };
 
     chips.forEach((chip) => {
       chip.onclick = () => {
         if (chip.disabled) return;
-        const chosen = !chip.classList.contains("chosen");
-        chip.classList.toggle("chosen", chosen);
-        chip.setAttribute("aria-pressed", String(chosen));
+        markPicked(chip, !chip.classList.contains("chosen"));
         // Remembered outside the markup, so the next repaint of the
         // conversation draws the selection back rather than clearing it.
         threadState.choose(key, picked());
@@ -2962,15 +2988,18 @@ export function wireThreadOptions(root, submit, threadState = createThreadState(
     });
 
     if (!send) return;
-    send.onclick = () => {
+    send.onclick = async () => {
       const optionIds = picked();
       if (!optionIds.length || send.disabled) return;
       threadState.beginSending(key);
       shut(true);
-      Promise.resolve(submit({ messageId, optionIds })).then(
-        (accepted) => finish(accepted !== false),
-        () => finish(false),
-      );
+      let accepted;
+      try {
+        accepted = await submit({ messageId, optionIds });
+      } catch {
+        accepted = false;
+      }
+      finish(accepted !== false);
     };
   });
 }

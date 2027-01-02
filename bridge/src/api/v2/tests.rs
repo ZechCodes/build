@@ -22,6 +22,7 @@ fn matcher_reports_typed_errors() {
     for (method, target, code) in [
         ("POST", "/v2/projects/p/tasks", "method_not_allowed"),
         ("GET", "/v2/projects/p/other", "not_found"),
+        ("GET", "/%76%32/projects/p/tasks", "not_found"),
         ("GET", "https://host/v2/projects/p/tasks", "invalid_target"),
         ("GET", "/v2/projects/%2f/tasks", "invalid_target"),
         ("GET", "/v2/projects/%FF/tasks", "invalid_target"),

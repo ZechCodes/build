@@ -61,7 +61,7 @@ import {
 } from "./trackerTaskRender.js";
 import { patchParts } from "./partPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
-import { anchorTop, followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
+import { anchorTop, followConversation, paintKeepingPlace, readerIsMoving, wireReaderMotion, writeScrollTop } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
@@ -357,6 +357,7 @@ export function mountTaskPage(host, options) {
     scrollEnd: timelineEnd,
     toolbar: () => host.querySelector("[data-task-comment-navigation]"),
     unreadBelow: () => unreadJumpBelow(host, state.task, [...state.anchorRows, ...state.rows], markedThrough),
+    jump: timelineOpening ? (line) => timelineOpening.jumpToUnread(line, taskTimelineLandingTop) : undefined,
     onLayout: scheduleRead,
   });
 
@@ -649,18 +650,19 @@ export function mountTaskPage(host, options) {
     if (!timelineOpening || !reviewCommentsVisible()) return null;
     return timelineOpening.prepare(host, {
       hasItems: true, target: visit.boundary(), waitingForHistory: visit.pending() && !visit.first(),
+      followUnread: true, scrollEnd: timelineEnd,
     });
   }
 
   function paintAtOpening(repaint, landing) {
     canKeepOpeningPosition = landing.canLand;
     host.classList.add("task-opening-position");
-    const atTop = visit.first() || visit.pending();
+    const atTop = !landing.arrival && (visit.first() || visit.pending());
     paintKeepingPlace(host, repaint, {
       opening: () => true,
       policy: followConversation({
         ...landing, unreadSelector: atTop ? null : ".task-unread-line", fallbackToStart: atTop,
-        scrollEnd: timelineEnd, unreadTop: taskTimelineLandingTop,
+        scrollEnd: timelineEnd, unreadTop: landing.arrival ? undefined : taskTimelineLandingTop,
         onLand(settled, restore) {
           if (headerScroll.land()) restore();
           syncCommentBar();
@@ -1293,12 +1295,19 @@ export function mountTaskPage(host, options) {
     });
   }
 
+  function toEnd() {
+    if (readerIsMoving(host)) return;
+    clearTaskTimelineLanding(host);
+    if (timelineOpening) timelineOpening.toEnd(timelineEnd);
+    else writeScrollTop(host, timelineEnd());
+  }
+
   function sendWords() {
     const params = commentToSend();
     if (!params) return;
     if (secretComment.hasContent()) return sendHeld(params);
     return sendTaskWords(state, { params, draft: commentDraft.capture(), previousOperationId: state.draftOperationId }, {
-      host, saved: commentDraft, secrets: secretComment, post: postComment, refresh, refused: reportCommentFailure,
+      host, saved: commentDraft, secrets: secretComment, post: postComment, refresh, toEnd, refused: reportCommentFailure,
     });
   }
 

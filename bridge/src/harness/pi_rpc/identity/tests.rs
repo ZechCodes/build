@@ -52,10 +52,13 @@ fn empty_session_has_an_exact_durable_private_identity() {
         0o700
     );
     assert!(matches!(fixture.open(Some(&id)), Err(Error::SessionBusy)));
+    // An unrelated fork can keep this descriptor open until exec.
+    let _inherited = fresh.preparing.as_ref().unwrap().0.try_clone().unwrap();
     fresh.release_preparation();
     let supervisor = lock(file.parent().unwrap()).unwrap();
     drop(fresh);
     assert!(matches!(fixture.open(Some(&id)), Err(Error::SessionBusy)));
+    let _inherited_supervisor = supervisor.0.try_clone().unwrap();
     drop(supervisor);
 
     let resumed = fixture.open(Some(&id)).unwrap();
@@ -101,6 +104,7 @@ fn symlinks_and_mismatched_native_path_or_id_are_refused() {
         original.verify(&json!({"sessionFile": file, "sessionId": other.id()})),
         Err(Error::SessionIdentity)
     );
+    let _inherited = original.preparing.as_ref().unwrap().0.try_clone().unwrap();
     drop(original);
     fs::remove_file(&file).unwrap();
     symlink(other.file(), &file).unwrap();

@@ -102,10 +102,10 @@ function paintGroups(container, groups, context, section) {
   }
 }
 
-const paintTaskRows = (list, entries, { context, section }) => patchList(list, entries, {
-  keyOf: (entry) => entry.task.id,
-  render: (entry) => dashboardRowHtml(entry, context, section),
-});
+function paintTaskRows(list, entries, { context, section }) {
+  const rows = entries.map((entry) => ({ id: entry.task.id, html: dashboardRowHtml(entry, context, section) }));
+  patchList(list, rows, { keyOf: (row) => row.id, render: (row) => row.html, signatureOf: (row) => row.html });
+}
 
 function wireDashboardTabs(body, context) {
   body.querySelectorAll("[data-dashboard-tab]").forEach((tab) => {

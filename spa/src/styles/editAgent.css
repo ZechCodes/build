@@ -1,0 +1,6 @@
+.modal.edit-agent { max-width:400px; max-height:100%; overflow:auto; }
+.edit-agent-field { margin-top:16px; display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
+.edit-agent-field label { font-weight:600; font-size:13px; }
+.edit-agent-field input { width:100%; }
+.edit-agent-field .agent-name-note { font-size:12px; overflow-wrap:anywhere; }
+.edit-agent-field .sub { margin:4px 0 0; line-height:1.45; }

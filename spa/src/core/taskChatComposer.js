@@ -94,7 +94,7 @@ function submittedReplies(state, reply, onResolved) {
  * `onSecrets()` is told when the reply's secrets, or the reply they are on its
  * way with, may have changed.
  */
-export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session, readOnly, onSecrets, openStatus, reviewSupport }) {
+export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session, toEnd, readOnly, onSecrets, openStatus, reviewSupport }) {
   const form = host.querySelector("[data-task-composer]");
   const field = form.querySelector("textarea");
   const send = form.querySelector("[data-task-chat-send]");
@@ -289,7 +289,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (!params) return;
     if (secrets.hasContent()) return sendHeld(params);
     return sendTaskWords(state, { params, draft: saved.capture(), previousOperationId: reply.operationId }, {
-      host, saved, secrets, post, refresh, refused: reportReplyFailure,
+      host, saved, secrets, post, refresh, toEnd, refused: reportReplyFailure,
     });
   }
 

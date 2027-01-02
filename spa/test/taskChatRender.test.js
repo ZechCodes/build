@@ -33,16 +33,13 @@ describe("the frame", () => {
     return document.body.firstElementChild;
   };
 
-  it("has a back press, a breadcrumb, a slot for the shell and an icon-only Open in project", () => {
+  it("has a back press, a breadcrumb, a slot for the shell and no separate open icon", () => {
     const root = frame();
-    const open = root.querySelector("[data-task-chat-open]");
+    expect(root.querySelector(".task-chat-open")).toBeNull();
 
     expect(root.querySelector("[data-task-chat-back]").type).toBe("button");
     expect(root.querySelector("[data-task-chat-crumb]")).not.toBeNull();
-    expect(open.getAttribute("aria-label")).toBe("Open in project");
-    expect(open.title).toBe("Open in project");
-    expect(open.textContent.trim()).toBe("");
-    expect(open.previousElementSibling.matches("[data-task-chat-header-slot]")).toBe(true);
+    expect(root.querySelector("[data-task-chat-header-slot]")).not.toBeNull();
   });
 
   it("anchors a reply box after the transcript, with no model or settings controls", () => {
@@ -239,7 +236,7 @@ describe("the lines between", () => {
 describe("the task chat's crumb", () => {
   const crumb = (context) => {
     const root = document.createElement("div");
-    root.innerHTML = taskChatCrumbHtml({ number: 42 }, context);
+    root.innerHTML = taskChatCrumbHtml({ number: 42 }, { ...context, taskId: TASK });
     return root;
   };
 
@@ -255,13 +252,17 @@ describe("the task chat's crumb", () => {
     expect(project.nextElementSibling).toBe(chip);
     expect(chip.textContent).toBe("Studio <Mac>");
     expect(chip.title).toBe("Device: Studio <Mac>");
-    expect(root.textContent).toContain("#42");
+    const number = root.querySelector("a.task-chat-crumb-number");
+    expect(number.textContent).toBe("#42");
+    expect(number.getAttribute("href")).toBe("#/device/dev-2/project/p1/tasks/task-A");
+    expect(number.getAttribute("aria-label")).toBe("Open #42 in project");
+    expect(number.title).toBe("Open #42 in project");
   });
 
   it("has no chip for a device with no known name, or before the project is known", () => {
     const root = crumb({ projectId: "p1", projectName: "Build", deviceName: "" });
     expect(root.querySelector("a").getAttribute("href")).toBe("#/project/p1");
     expect(root.querySelector(".chat-head-device")).toBeNull();
-    expect(crumb({ deviceName: "Studio" }).querySelector("a, .chat-head-device")).toBeNull();
+    expect(crumb({ deviceName: "Studio" }).querySelector(".chat-head-project, .chat-head-device")).toBeNull();
   });
 });

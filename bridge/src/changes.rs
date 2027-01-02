@@ -119,13 +119,14 @@ pub const CHANGES_EVENT: &str = "changes";
 /// The change events a browser session can be told about, announced in the
 /// `session.hello` greeting after capability filtering so a client knows what
 /// it may hear. `changes` is what a subscription delivers.
-pub const ANNOUNCED_EVENTS: [&str; 13] = [
+pub const ANNOUNCED_EVENTS: [&str; 14] = [
     CHANGES_EVENT,
     "bridge.restarting",
     "writes.confirmed",
     "writes.progress",
     "bridge.update_status",
     MODELS_CHANGED_EVENT,
+    ICONS_CHANGED_EVENT,
     "rtc.diagnostics",
     HARNESSES_CHANGED_EVENT,
     COMPACTION_CHANGED_EVENT,
@@ -139,6 +140,7 @@ pub const ANNOUNCED_EVENTS: [&str; 13] = [
 /// Known internal kinds remain available for explicit subscriptions and tests.
 pub(crate) fn event_is_advertised(name: &str, capabilities: &[&str]) -> bool {
     let required = match name {
+        ICONS_CHANGED_EVENT => crate::api::v1::icons::CAPABILITY,
         SECRETS_CHANGED_EVENT => "secrets.metadataEvents",
         "comment_reads" => "tasks.commentReads",
         WEBHOOKS_CHANGED_EVENT => crate::api::v1::webhooks::WEBHOOKS_CAPABILITY,
@@ -173,6 +175,9 @@ pub const COMPACTION_CHANGED_EVENT: &str = "compaction.changed";
 pub fn compaction_changed_payload(scope: &str, owner_id: Option<&str>) -> Value {
     json!({"type": COMPACTION_CHANGED_EVENT, "scope": scope, "owner_id": owner_id})
 }
+
+/// Device-wide invalidation. Clients refresh icon.list without any owner activity.
+pub const ICONS_CHANGED_EVENT: &str = "icons.changed";
 
 pub const SECRETS_CHANGED_EVENT: &str = "secrets.changed";
 

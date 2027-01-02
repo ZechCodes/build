@@ -1,6 +1,13 @@
 // A visit owns its opening position even when it reuses a mounted scroller.
 // Pair it with paintKeepingPlace and followConversation, which supplies the
 // placement callback through onLand.
+import { chatOpeningTop, createChatOpeningTop, isAtBottom, readerIsMoving, whenReaderSettles, writeScrollTop } from "./paintKeepingPlace.js";
+
+// The activity layer is a sibling, outside the observed transcript. When
+// its inset changes, give the held landing first claim on the new geometry.
+const placements = new WeakMap();
+export const restoreConversationLanding = scroller => placements.get(scroller)?.() ?? false;
+
 export const OPENING_READ_WAIT_MS = 5000;
 const targetArrived = (hasItems, held, next, wasAwaiting, awaiting) =>
   hasItems && ((next !== null && held !== next) || (wasAwaiting && !awaiting));
@@ -21,13 +28,16 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   let disposed = false;
   let resolved = false;
   let place = null;
+  let cancelJump;
   let content = null;
   let resizeObserver = null;
+  const active = () => !abandoned && !resolved && !disposed;
   const waiting = () => !expired && !abandoned && !resolved && (awaiting || framePending);
   const stopWatchingLayout = () => {
+    cancelJump?.();
+    placements.delete(body);
     resizeObserver?.disconnect();
     resizeObserver = null;
-    content = null;
     place = null;
   };
   const abandon = () => {
@@ -77,6 +87,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   const reset = () => {
     generation += 1;
     stopWatchingLayout();
+    content = null;
     clearTimeout(timer);
     timer = null;
     first = true;
@@ -98,8 +109,10 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     body.addEventListener("scroll", scroll, { passive: true });
   };
   const restore = () => {
+    if (readerIsMoving(body)) return false;
     if (place && !place()) stopWatchingLayout();
     rememberPosition();
+    return !!place;
   };
   const watchLayout = () => {
     if (resizeObserver || abandoned || typeof ResizeObserver !== "function") return;
@@ -121,7 +134,38 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     // Content height catches media and code expansion. The scroller's content
     // box also changes when its viewport or padding changes.
     resizeObserver.observe(body);
+    if (content) resizeObserver.observe(content);
   };
+  const hold = (position) => {
+    place = position;
+    if (place) placements.set(body, restore);
+    rememberPosition();
+  };
+  // An explicit jump or a new burst at the end can start a fresh hold
+  // after the reader has released the original opening.
+  const resume = () => {
+    generation += 1;
+    abandoned = false;
+    expectedTop = null;
+    resolved = true;
+    clearTimeout(timer);
+    framePending = false;
+  };
+  const jump = (position) => {
+    if (!body || disposed) return;
+    cancelJump?.();
+    resume();
+    cancelJump = whenReaderSettles(body, () => {
+      hold(position);
+      watchLayout();
+      restore();
+    });
+  };
+  function followArrival({ followUnread, target: next, scrollEnd: end }) {
+    if (!followUnread || first || next == null || target === next) return false;
+    if (readerIsMoving(body) || (!resolved && !abandoned)) return false;
+    return end ? Math.abs(end(body) - body.scrollTop) <= 1 : isAtBottom(body);
+  }
   const startWait = () => {
     if (timer !== null || expired || abandoned || resolved) return;
     timer = setTimeout(() => {
@@ -133,7 +177,20 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
   return {
     reset,
     waiting,
-    active: () => !abandoned && !resolved && !disposed,
+    jumpToUnread(line, top = chatOpeningTop) {
+      jump(() => {
+        if (!body.contains(line)) return false;
+        writeScrollTop(body, top(body, line));
+        return true;
+      });
+    },
+    toEnd(end = scrollEnd) {
+      jump(() => {
+        writeScrollTop(body, end(body));
+        return true;
+      });
+    },
+    active,
     /** Whether a layout change still puts the opening back where it landed:
      *  until the reader moves, or uses anything in the scroller. */
     holding: () => place !== null && !abandoned && !disposed,
@@ -146,15 +203,18 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
       }
       restore();
     },
-    prepare(scroller, { hasItems, target: nextTarget, waitingForHistory }) {
+    prepare(scroller, options) {
+      const { hasItems, target: nextTarget, waitingForHistory } = options;
       bind(scroller);
       if (moved()) abandon();
+      const arrival = followArrival(options);
+      if (arrival) resume();
       watchLayout();
       startWait();
       const wasAwaiting = awaiting;
       awaiting = waitingForHistory || body.clientHeight <= 0;
       const changedTarget = targetArrived(hasItems, target, nextTarget, wasAwaiting, awaiting);
-      const opening = !abandoned && !resolved && (first || changedTarget);
+      const opening = arrival || (active() && (first || changedTarget));
       if (hasItems) {
         first = false;
         target = nextTarget;
@@ -162,7 +222,7 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
       if (opening) generation += 1;
       const ticket = generation;
       return {
-        opening,
+        opening, arrival, unreadTop: arrival ? undefined : createChatOpeningTop(),
         canLand: () => {
           if (disposed || abandoned || generation !== ticket) return false;
           if (moved()) takeOver();
@@ -170,8 +230,8 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
         },
         onLand: (settled, position) => {
           if (disposed || generation !== ticket) return;
-          place = position;
-          rememberPosition();
+          hold(position);
+          watchLayout();
           framePending = !settled;
           if (settled && hasItems && !awaiting) {
             resolved = true;

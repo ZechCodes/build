@@ -223,6 +223,7 @@ function replaceThreadBounds(bounds) {
     // message-only tail does not certify its delivery watermark.
     activityDigests: [], deliveredSequence: 0, knownTotalItems: null,
     historyCheckedFrom: undefined, userMarks: undefined, repairThrough: 0,
+    catchingUpThrough: undefined, forwardFrom: undefined,
   };
 }
 

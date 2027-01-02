@@ -35,7 +35,17 @@
   padding:10px var(--pane-gutter);
 }
 
-.task-body { padding:0 var(--pane-gutter) var(--pane-bottom); }
+.task-body { padding:0 var(--pane-gutter) var(--pane-bottom); contain-intrinsic-block-size:auto 0px; }
+
+/* The phone panel makes the page inert. Skip the rows once its entrance
+   finishes, holding their last height so the scrollport keeps its place.
+   Removing inert reveals the rows immediately for the outgoing transition. */
+@supports (transition-behavior:allow-discrete) {
+  #view[inert] .task-body {
+    content-visibility:hidden;
+    transition:content-visibility 0s var(--panel-motion, 190ms) allow-discrete;
+  }
+}
 
 /* ---- filing in place (#57) ------------------------------------------------
 

@@ -15,6 +15,8 @@ pub(crate) enum Effect {
 }
 
 pub const SQL_READ_METHODS: &[&str] = &[
+    "icon.list",
+    "icon.read",
     "secrets.list",
     "secrets.audit",
     "secrets.inventory",
@@ -131,6 +133,7 @@ const LEGACY_READ_METHODS: &[&str] = &["archived.list", super::v1::voice_service
 
 const WRITE_METHODS: &[&str] = &[
     "environment.delete",
+    "icon.set",
     "project.rename",
     "environment.rename",
     "environment.add_source",
@@ -154,6 +157,7 @@ const WRITE_METHODS: &[&str] = &[
     "agent.choose",
     "agent.interrupt",
     "agent.remove",
+    "agent.rename",
     "agent.start",
     "alerts.answer",
     "alerts.clear",

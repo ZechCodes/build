@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const PAIRS: usize = 20;
+static FIXTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn repo_with_origin(root: &Path, files: usize) -> PathBuf {
     std::fs::create_dir(root).unwrap();
@@ -97,32 +98,12 @@ impl Profile {
         assert!(sample["stages"]["dispatch"]["count"].as_u64().is_some());
         assert!(sample["stages"]["worker"]["count"].as_u64().is_some());
         assert!(sample["stages"]["settlement"]["count"].as_u64().is_some());
-        let stages = &sample["stages"];
-        let count = |name: &str| stages[name]["count"].as_u64().unwrap_or(0);
-        let expected_seeds = match variant {
-            "first_receiver" if case.starts_with("disjoint") => 2,
-            "first_receiver" => 1,
-            _ => 0,
-        };
-        assert_eq!(count("receiver_seed"), expected_seeds, "{case} {variant}");
-        if method == "workspace.create" && matches!(case, "fetch-cold" | "fetch-recent") {
-            assert_eq!(
-                count("fetch"),
-                u64::from(case == "fetch-cold"),
-                "{case} {pair}"
-            );
-        }
-        if method == "workspace.delete" {
-            assert_eq!(
-                count("process_retirement"),
-                if case == "small-live" { 2 } else { 0 },
-                "{case}"
-            );
-        }
+        let expected_seeds = check_stage_counts(&sample["stages"], case, pair, method, variant);
         if self.counts {
             let mut git = self.git_counts();
             assert_eq!(git["fsck_succeeded"], expected_seeds, "{case} {variant}");
-            git["timed_direct"] = json!(count("git_start"));
+            git["timed_direct"] =
+                json!(sample["stages"]["git_start"]["count"].as_u64().unwrap_or(0));
             sample["git"] = git;
         }
         println!("WORKSPACE_REVIEW_PROFILE {sample}");
@@ -163,6 +144,31 @@ impl Profile {
     }
 }
 
+fn check_stage_counts(stages: &Value, case: &str, pair: usize, method: &str, variant: &str) -> u64 {
+    let count = |name: &str| stages[name]["count"].as_u64().unwrap_or(0);
+    let expected_seeds = match variant {
+        "first_receiver" if case.starts_with("disjoint") => 2,
+        "first_receiver" => 1,
+        _ => 0,
+    };
+    assert_eq!(count("receiver_seed"), expected_seeds, "{case} {variant}");
+    if method == "workspace.create" && matches!(case, "fetch-cold" | "fetch-recent") {
+        assert_eq!(
+            count("fetch"),
+            u64::from(case == "fetch-cold"),
+            "{case} {pair}"
+        );
+    }
+    if method == "workspace.delete" {
+        assert_eq!(
+            count("process_retirement"),
+            if case == "small-live" { 2 } else { 0 },
+            "{case}"
+        );
+    }
+    expected_seeds
+}
+
 fn delta(before: &Value, after: &Value) -> Value {
     let Some(stages) = after.as_object() else {
         return json!({});
@@ -195,7 +201,7 @@ impl Case {
         std::fs::create_dir(&root).unwrap();
         let source = repo_with_origin(&root.join("first"), files);
         let mut sources = vec![json!({"path":source,"name":"First","base_branch":"main"})];
-        if layout == "shared" {
+        if matches!(layout, "shared" | "mixed") {
             let linked = root.join("linked");
             git(
                 &source,
@@ -204,7 +210,8 @@ impl Case {
             // Keep the two reviewed refs distinct while retaining the common Git directory.
             git(&source, &["push", "-u", "origin", "other"]);
             sources.push(json!({"path":linked,"name":"Linked","base_branch":"other"}));
-        } else if layout == "disjoint" {
+        }
+        if matches!(layout, "disjoint" | "mixed") {
             let other = repo_with_origin(&root.join("second"), files);
             git(&other, &["checkout", "-b", "other"]);
             git(&other, &["push", "-u", "origin", "other"]);
@@ -350,22 +357,10 @@ impl Case {
 #[test]
 #[ignore = "profiling: disposable RPC fixtures, counts pass followed by timing pass"]
 fn workspace_review_stage_profile() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|error| error.into_inner());
     let temporary = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(temporary.path()).unwrap();
-    let home = root.join("home");
-    std::fs::create_dir(&home).unwrap();
-    std::env::set_var("HOME", home);
-    let bin = private_path(&root);
-    let nice = ["/usr/bin/nice", "/bin/nice"]
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-        .expect("the fixture needs nice for receiver seeding");
-    std::os::unix::fs::symlink(nice, bin.join("nice")).unwrap();
-    std::env::set_var("PATH", bin);
-    std::env::set_var("SHELL", "/bin/sh");
-    std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
-    std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
-    std::env::remove_var("GIT_TRACE2_PARENT_SID");
+    isolate_git(&root);
     let counts = std::env::var_os("WORKSPACE_REVIEW_PROFILE_COUNTS").is_some();
     let profile = Profile {
         counts,
@@ -402,6 +397,227 @@ fn workspace_review_stage_profile() {
     if counts {
         archive_during_push(&bridge, &root);
     }
+}
+
+fn isolate_git(root: &Path) {
+    let home = root.join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::env::set_var("HOME", home);
+    let bin = private_path(root);
+    let nice = ["/usr/bin/nice", "/bin/nice"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+        .expect("the fixture needs nice for receiver seeding");
+    std::os::unix::fs::symlink(nice, bin.join("nice")).unwrap();
+    std::env::set_var("PATH", bin);
+    std::env::set_var("SHELL", "/bin/sh");
+    std::env::set_var("GIT_CONFIG_SYSTEM", "/dev/null");
+    std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+    std::env::remove_var("GIT_TRACE2_PARENT_SID");
+    std::env::remove_var("GIT_TRACE2_EVENT");
+}
+
+#[test]
+#[ignore = "profiling: one paired observation per fixture and executable"]
+fn review_open_comparison_profile() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|error| error.into_inner());
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    isolate_git(&root);
+    let pair: usize = std::env::var("WORKSPACE_REVIEW_OPEN_PROFILE_PAIR")
+        .map_or(0, |value| value.parse().unwrap());
+    let profile = Profile {
+        counts: std::env::var_os("WORKSPACE_REVIEW_PROFILE_COUNTS").is_some(),
+        trace: root.join("git-events"),
+    };
+    if profile.counts {
+        std::env::set_var("GIT_TRACE2_EVENT", &profile.trace);
+    }
+    let bridge = Bridge::boot(&root);
+    let mut cases = [("open-single", "single"), ("open-independent", "disjoint")];
+    if pair % 2 == 1 {
+        cases.reverse();
+    }
+    for (name, layout) in cases {
+        let case = Case::register(&bridge, &root, name, 0, layout);
+        let request = |name| {
+            let workspace = bridge.ok(
+                "workspace.create",
+                json!({"project_id":case.project,
+                "name":name,"isolation":"worktree"}),
+            );
+            json!({"workspace_id":workspace["workspace_id"],"request_id":name,
+                "title":"Opening comparison","description":"Disposable opening benchmark."})
+        };
+        bridge.ok("tasks.review.open", request("seed"));
+        let measured = profile.call(
+            &bridge,
+            name,
+            pair,
+            "tasks.review.open",
+            "existing_receiver",
+            request("measure"),
+        );
+        assert_eq!(rows(&measured["review"]["bindings"]).len(), case.git_count);
+    }
+}
+
+#[test]
+fn review_open_keeps_partial_preparation() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|error| error.into_inner());
+    check_partial_preparation("disjoint", false);
+    check_partial_preparation("mixed", true);
+}
+
+fn check_partial_preparation(layout: &str, fail_first: bool) {
+    use build_bridge::reviews::model::{ReviewOpeningState, ReviewPreparationState};
+    use build_bridge::store::Store;
+
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    isolate_git(&root);
+    let bridge = Bridge::boot(&root);
+    let store = Store::new(root.join("store")).unwrap();
+    let case = Case::register(&bridge, &root, "open-failure", 0, layout);
+    let workspace = bridge.ok(
+        "workspace.create",
+        json!({"project_id":case.project,
+        "name":"opening-failure","isolation":"worktree"}),
+    );
+    let directories = rows(&workspace["directories"]);
+    let sibling = case.git_count - 1;
+    let succeeded = if fail_first { sibling } else { 0 };
+    let succeeded_id = directories[succeeded]["id"].as_str().unwrap();
+    let gates = gate_opening_fetches(&root, directories, sibling, fail_first);
+    let request = json!({"workspace_id":workspace["workspace_id"],"request_id":"opening-failure",
+        "title":"Partial preparation probe","description":"Disposable review with a second directory failure."});
+    let job = bridge.call_on_thread("tasks.review.open", request.clone());
+    let wait_for = |ready: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !ready() && !job.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ready()
+    };
+    let both_started =
+        wait_for(&|| gates.join("first.started").exists() && gates.join("second.started").exists());
+    std::fs::remove_file(gates.join("first.pause")).unwrap();
+    let progress_while_paused = both_started
+        && if fail_first {
+            wait_for(&|| gates.join("first.failed").exists())
+                && !job.is_finished()
+                && store
+                    .load_unfinished_review_openings()
+                    .unwrap()
+                    .iter()
+                    .any(|opening| opening.state == ReviewOpeningState::Preparing)
+        } else {
+            wait_for(&|| {
+                store
+                    .load_unfinished_review_openings()
+                    .unwrap()
+                    .iter()
+                    .any(|opening| opening.bindings[0].preparation == ReviewPreparationState::Ready)
+            })
+        };
+    std::fs::remove_file(gates.join("second.pause")).unwrap();
+    let failed = job.join().unwrap();
+    assert!(
+        both_started,
+        "independent directories did not both reach their fetch gates: {failed}"
+    );
+    assert!(
+        progress_while_paused,
+        "opening did not preserve progress while the second directory waited"
+    );
+    assert_eq!(failed["ok"], false, "{failed}");
+    let opening = assert_partial_journal(&store, succeeded, succeeded_id);
+    let prepared = &opening.bindings[succeeded];
+    let opened = bridge.ok("tasks.review.open", request);
+    assert_eq!(opened["task"]["id"], opening.task.id);
+    assert_eq!(
+        opened["review"]["bindings"][succeeded]["last_received_head"],
+        prepared.last_received_head.as_deref().unwrap()
+    );
+}
+
+fn assert_partial_journal(
+    store: &build_bridge::store::Store,
+    succeeded: usize,
+    succeeded_id: &str,
+) -> build_bridge::reviews::model::ReviewOpening {
+    use build_bridge::reviews::model::{ReviewOpeningState, ReviewPreparationState};
+
+    let openings = store.load_unfinished_review_openings().unwrap();
+    let [opening] = openings.as_slice() else {
+        panic!("expected one unfinished opening")
+    };
+    assert_eq!(opening.state, ReviewOpeningState::Failed);
+    assert!(opening
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("fixture refused a directory"));
+    assert!(store.load_review(&opening.task.id).unwrap().is_none());
+    for (index, binding) in opening.bindings.iter().enumerate() {
+        let expected = if index == succeeded {
+            ReviewPreparationState::Ready
+        } else {
+            ReviewPreparationState::Planned
+        };
+        assert_eq!(binding.preparation, expected);
+    }
+    let prepared = &opening.bindings[succeeded];
+    assert_eq!(prepared.directory_id, succeeded_id);
+    assert_eq!(
+        head(&prepared.receiving_repository, &prepared.receiving_ref),
+        prepared.last_received_head.as_deref().unwrap()
+    );
+
+    opening.clone()
+}
+
+fn gate_opening_fetches(
+    root: &Path,
+    directories: &[Value],
+    sibling: usize,
+    fail_first: bool,
+) -> PathBuf {
+    let gates = root.join("home");
+    for (gate, index) in [("first", 0), ("second", sibling)] {
+        let directory = &directories[index];
+        let path = directory["path"].as_str().unwrap();
+        std::fs::write(gates.join(format!("{gate}.path")), format!("{path}\n")).unwrap();
+        std::fs::write(gates.join(format!("{gate}.pause")), []).unwrap();
+    }
+    let failing_gate = if fail_first { "first" } else { "second" };
+    std::fs::write(gates.join(format!("{failing_gate}.fail")), []).unwrap();
+    replace_git(
+        root,
+        r#"
+case " $* " in
+  *" fetch "*)
+    for gate in first second; do
+      if [ -f "$HOME/$gate.pause" ]; then
+        read -r path < "$HOME/$gate.path"
+        case " $* " in
+          *" -- $path "*)
+            : > "$HOME/$gate.started"
+            while [ -f "$HOME/$gate.pause" ]; do /bin/sleep 0.02; done
+            if [ -f "$HOME/$gate.fail" ]; then
+              : > "$HOME/$gate.failed"
+              echo 'fixture refused a directory' >&2
+              exit 1
+            fi
+            ;;
+        esac
+      fi
+    done
+    ;;
+esac
+"#,
+    );
+    gates
 }
 
 fn cut_freshness(bridge: &Bridge, profile: &Profile, root: &Path) {
@@ -445,9 +661,24 @@ fn cut_freshness(bridge: &Bridge, profile: &Profile, root: &Path) {
     }
 }
 
-fn archive_during_push(bridge: &Bridge, root: &Path) {
+fn replace_git(root: &Path, before_git: &str) {
     use std::os::unix::fs::PermissionsExt;
 
+    let git_path = root.join("bin/git");
+    let real_git = git_path.canonicalize().unwrap();
+    std::fs::remove_file(&git_path).unwrap();
+    std::fs::write(
+        &git_path,
+        format!(
+            "#!/bin/sh\n{before_git}\nexec \"{}\" \"$@\"\n",
+            real_git.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn archive_during_push(bridge: &Bridge, root: &Path) {
     let producer = Case::register(bridge, root, "publishing-project", 0, "single");
     let unrelated = Case::register(bridge, root, "unrelated-project", 0, "single");
     let workspace = bridge.ok(
@@ -467,13 +698,9 @@ fn archive_during_push(bridge: &Bridge, root: &Path) {
 
     // Pause the fixture's only Git fetch after the review job has claimed
     // the filesystem. All other Git commands use the same real executable.
-    let git_path = root.join("bin/git");
-    let real_git = git_path.canonicalize().unwrap();
-    std::fs::remove_file(&git_path).unwrap();
-    std::fs::write(
-        &git_path,
-        format!(
-            r#"#!/bin/sh
+    replace_git(
+        root,
+        r#"
 case " $* " in
   *" fetch "*)
     if [ -f "$HOME/pause-fetch" ]; then
@@ -482,13 +709,8 @@ case " $* " in
     fi
     ;;
 esac
-exec "{}" "$@"
 "#,
-            real_git.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let pause = root.join("home/pause-fetch");
     let started = root.join("home/fetch-started");
     std::fs::write(&pause, []).unwrap();

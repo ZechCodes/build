@@ -53,11 +53,8 @@ struct OpeningInvalidation {
 }
 
 struct LiveOpeningHooks {
-    /// Captured at admission; a refusal surfaces where the job checks.
-    placement: Result<PlacementRevision, String>,
-    registry_root: std::path::PathBuf,
-    store: crate::store::Store,
-    /// The store's device generation seen by the latest workspace check.
+    checks: OpeningPlacementChecks,
+    off_lock: bool,
     source_generation: std::cell::Cell<Option<i64>>,
     /// Holds the workspace row until settlement installs this job's manifest.
     _manifest_publication: ManifestPublication,
@@ -68,6 +65,13 @@ struct LiveOpeningHooks {
     /// Whether this call published the review, rather than reading back one an
     /// earlier call did.
     published: std::cell::Cell<bool>,
+}
+
+struct OpeningPlacementChecks {
+    /// Captured at admission; a refusal surfaces where the job checks.
+    placement: Result<PlacementRevision, String>,
+    registry_root: std::path::PathBuf,
+    store: crate::store::Store,
 }
 
 impl AppState {
@@ -219,10 +223,14 @@ impl AppState {
         let project_id = request.workspace.project_id.clone();
         let publication = matches!(action, OpeningAction::Publish { .. })
             .then(|| ReviewPublicationGuard::new(self, &project_id, &request.workspace.id, None));
+        let off_lock = self.self_handle.is_some();
         let hooks = LiveOpeningHooks {
-            placement: PlacementRevision::opening(self, &request.workspace),
-            registry_root: self.workspaces.root().into(),
-            store: store.clone(),
+            checks: OpeningPlacementChecks {
+                placement: PlacementRevision::opening(self, &request.workspace),
+                registry_root: self.workspaces.root().into(),
+                store: store.clone(),
+            },
+            off_lock,
             source_generation: Default::default(),
             _manifest_publication: self
                 .workspaces
@@ -235,7 +243,7 @@ impl AppState {
         let job = OpeningJob {
             store,
             project_id,
-            off_lock: self.self_handle.is_some(),
+            off_lock,
             hooks,
             action,
             read_view: self.read_view.clone(),

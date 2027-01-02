@@ -58,6 +58,10 @@ pub trait OpeningHooks {
     fn source_placement_current(&self) -> Result<bool, String> {
         Ok(true)
     }
+    /// Opt in only when the directory checks can run off the app lock.
+    fn parallel_preparation_checks(&self) -> Option<&dyn OpeningPreparationChecks> {
+        None
+    }
     fn workspace_changed(&self, workspace: &Workspace) -> Result<(), String>;
     fn watch_on_create(&self) -> bool {
         false
@@ -74,6 +78,13 @@ pub trait OpeningHooks {
     fn checkpoint(&self, _step: OpeningStep) -> Result<(), String> {
         Ok(())
     }
+}
+
+/// Off-lock placement checks used by directory workers. The generation is
+/// carried by each lock attempt so a sibling cannot replace its witness.
+pub trait OpeningPreparationChecks: Sync {
+    fn check(&self, workspace: &Workspace) -> Result<i64, String>;
+    fn source_current(&self, generation: i64) -> Result<bool, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

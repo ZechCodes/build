@@ -18,6 +18,7 @@ use super::read::{conversation_owner_param, revision_value};
 mod attachments;
 mod mcp;
 mod pages;
+pub(in crate::app) mod v2;
 pub(in crate::app) use attachments::{AttachmentOwner, AttachmentReadContext, AttachmentReadFence};
 pub(in crate::app) use mcp::{McpHistoryQuery, McpHistoryWork};
 use pages::{activity, page, user_messages};

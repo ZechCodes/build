@@ -11,5 +11,11 @@
   "scope": "#950 adds optional icon metadata, versioned image reads and updates.",
   "v2Operations": [
     "v2.tasks.list"
+  ],
+  "bridgeV2Operations": [
+    "v2.tasks.list",
+    "v2.threads.messages",
+    "v2.tasks.timeline.live",
+    "v2.agents.status"
   ]
 }

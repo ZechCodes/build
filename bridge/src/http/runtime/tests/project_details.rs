@@ -743,3 +743,9 @@ async fn v2_full_opening_is_retryable_and_keeps_its_session() {
     assert_eq!(status, StatusCode::OK, "{reply}");
     assert_eq!(reply["items"], json!([]));
 }
+
+#[tokio::test]
+async fn application_event_rtc_watch_uses_the_bound_app_channel() {
+    let fixture = Fixture::with_tasks(1).await;
+    crate::rtc::clear_tests::application_event_rtc_watch(fixture.intake, &fixture.project).await;
+}

@@ -12,6 +12,10 @@ pub(crate) enum Error {
     InvalidCursor,
     #[allow(dead_code)] // History resources use this when their saved position expires.
     CursorExpired,
+    StreamRequired,
+    StreamReplaced,
+    WatchExists,
+    WatchConflict,
     UnsupportedData,
     Unauthorized,
     Forbidden,
@@ -137,6 +141,26 @@ impl Error {
                 S::GONE,
                 "cursor_expired",
                 "Start again from a fresh page or snapshot.",
+            ),
+            Self::StreamRequired => (
+                S::CONFLICT,
+                "stream_required",
+                "Register the current application stream.",
+            ),
+            Self::StreamReplaced => (
+                S::CONFLICT,
+                "stream_replaced",
+                "The application stream was replaced.",
+            ),
+            Self::WatchExists => (
+                S::PRECONDITION_FAILED,
+                "subscription_exists",
+                "The watch already exists.",
+            ),
+            Self::WatchConflict => (
+                S::CONFLICT,
+                "subscription_conflict",
+                "Choose a new watch ID.",
             ),
             Self::UnsupportedData => (
                 S::UNPROCESSABLE_ENTITY,

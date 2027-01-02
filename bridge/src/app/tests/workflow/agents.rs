@@ -1008,6 +1008,7 @@ fn seeing_a_window_leaves_the_message_below_its_floor_unread() {
     let run_id = adopted_run(&mut state, &repo, dir.path(), "feature-window");
     let agent_id = primary_agent_id(&state, &run_id);
     state.handle(req("entity.seen", json!({ "entity_id": run_id })));
+    let before = state.read_cursor(&run_id, &agent_id);
 
     // One message that calls the human, then enough conversation after it
     // to push it out of any window the client opens on the newest items.
@@ -1026,6 +1027,9 @@ fn seeing_a_window_leaves_the_message_below_its_floor_unread() {
     let floor = window["result"]["thread"]["oldest_sequence"]
         .as_u64()
         .expect("a page names where it starts");
+    let reached = window["result"]["thread"]["thread_last_sequence"]
+        .as_u64()
+        .expect("a page names where it ends");
 
     let seen = state.handle(req(
         "entity.seen",
@@ -1033,9 +1037,11 @@ fn seeing_a_window_leaves_the_message_below_its_floor_unread() {
             "entity_id": run_id,
             "agent_id": agent_id,
             "read_from_sequence": floor,
+            "read_through_sequence": reached,
         }),
     ));
     assert_eq!(seen["ok"], true, "{seen:?}");
+    assert_eq!(state.read_cursor(&run_id, &agent_id), before);
     let view = run_detail(&mut state, json!({ "run_id": run_id, "thread_limit": 10 }));
     assert_eq!(
         view["result"]["unread_count"], 1,

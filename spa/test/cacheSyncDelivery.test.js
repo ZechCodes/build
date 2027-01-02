@@ -9,7 +9,7 @@
 // frame at the real router, and reads the cache afterwards.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { announced, called, passesSettled } from "./waits.js";
 
 const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
@@ -41,6 +41,7 @@ vi.mock("../src/core/scopedSyncRuntime.js", async (original) => ({
 const contexts = new Map();
 const stateListeners = new Set();
 vi.mock("../src/core/deviceContexts.js", () => ({
+  canAnswer: (context) => Boolean(context?.active()),
   contextFor: (deviceId) => contexts.get(deviceId) || null,
   liveContexts: () => [...contexts.values()],
   onDeviceStateChanged: (fn) => {
@@ -138,6 +139,202 @@ afterEach(() => {
   sync.stopCacheSync();
   changeEvents.resetChangeEvents();
 });
+
+it.each([2240, 87, 6103])("keeps the v1 window through shuffled event takeovers with seed %i", async (seed) => {
+  const deviceId = "dev-1";
+  const identity = { deviceId, entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1", threadId: "thread-1" };
+  const address = { deviceId, entityId: identity.entityId, kind: "thread", sub: identity.conversationId };
+  const resource = "/v2/threads/thread-1/messages";
+  const shape = { thread_id: identity.threadId, thread_generation_revision: 1 };
+  const history = Array.from({ length: 40 }, (_, i) => ({ position: i + 1, version: i + 1, body: `Reply ${i + 1}` }));
+  const message = ({ position, version, body }) => ({ type: "message", data: { id: `m${position}`, sequence: position,
+    updated_sequence: version, role: "agent", body } });
+  const wire = ({ position, version, body }) => ({ id: `m${position}`, position: String(position), updated_position: String(version), author: "agent", body });
+  const expected = () => `c${head}`;
+  const current = async () => (await cache.readCached(address)).value;
+  const random = (size) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % size;
+  };
+  let head = 40;
+  let readPosition = 12;
+  let subscription;
+  let emit;
+  let expired = false;
+  let refuseCursor = null;
+  let refused = 0;
+  let reported = [];
+  const observed = new Set();
+  bridge.call = vi.fn(async (method, params) => {
+    if (method === "session.hello") return { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true };
+    if (method === "thread.page") {
+      const selected = history.filter(({ position }) => position > (params.after_sequence ?? 0));
+      return { ...shape, items: selected.map(message), thread_last_sequence: head, has_more: false };
+    }
+    if (method === "entity.seen") {
+      const { read_from_sequence: floor, read_through_sequence: through } = params;
+      reported.push({ floor, through });
+      if (!history.some(({ position }) => position > readPosition && position < floor)) readPosition = through;
+    }
+    return answer(method, params);
+  });
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  await boot();
+  const [{ registerSyncThread }, { syncThreadWindow }, { followProjectedView }, { threadHtml, createThreadCache }, { markSeen }] = await Promise.all([
+    import("../src/core/syncVisibleScopes.js"), import("../src/core/threadSync.js"), import("../src/core/liveProjectedView.js"),
+    import("../src/core/thread.js"), import("../src/core/inboxSeen.js"),
+  ]);
+  const stop = registerSyncThread(() => identity);
+  await recoverySettled();
+  await cache.writeCached(address, { ...shape, items: history.slice(24).map(message), deliveredSequence: head, olderItemsRemain: true });
+  const put = IDBObjectStore.prototype.put;
+  const fault = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(record, key) {
+    if (refuseCursor && record?.value?.v2Messages?.cursor === refuseCursor) {
+      refuseCursor = null;
+      refused += 1;
+      throw new DOMException("Refused v2 takeover write", "QuotaExceededError");
+    }
+    return put.call(this, record, key);
+  });
+  const view = followProjectedView({
+    session: { onPush(listener) { emit = listener; return () => {}; }, watchStream: { binding: "b", databaseId: "db", carriedData: true,
+      async request(path, method) {
+        if (method === "PUT") { subscription = path.split("/").at(-1); return { read: resource }; }
+        if (method !== "GET") return null;
+        const since = new URL(path, "https://fixture.invalid").searchParams.get("changed_since");
+        if (since && expired) { expired = false; throw Object.assign(new Error("Expired"), { httpStatus: 410 }); }
+        return { ...shape, items: (since ? history.filter(({ version }) => version > Number(since.slice(1))) : history.slice(-1)).map(wire),
+          change_cursor: expected() };
+      } },
+    }, address, threadId: identity.threadId, active: () => true,
+    bootstrap: (options) => syncThreadWindow({ ...identity, ...options, address, call: bridge.call }),
+  });
+  const changed = (fields = {}) => emit({ ...fields, type: "changed", resource, subscription });
+  const assertWindow = async () => {
+    const held = await current();
+    const panel = document.createElement("div");
+    panel.innerHTML = threadHtml(held);
+    const visible = [...panel.querySelectorAll(".thread-items > [data-sequence]")].map((row) => Number(row.dataset.sequence));
+    const pager = createThreadCache();
+    pager.seedWindow(held);
+    const floor = pager.windowFloorSequence();
+    const through = visible.at(-1);
+    expect(floor).toBe(25);
+    expect(visible).toEqual(history.map(({ position }) => position).filter((position) => position >= floor && position <= through));
+    for (const position of visible) observed.add(position);
+    await markSeen(identity.entityId, identity.agentId, floor, through, identity.threadId, deviceId);
+    expect(reported.at(-1)).toEqual({ floor, through });
+    expect(history.every(({ position }) => position <= 12 || position > readPosition || observed.has(position))).toBe(true);
+  };
+  const reply = () => { const row = { position: ++head, version: head, body: `Reply ${head}` }; history.push(row); return row; };
+  const waitForCursor = () => vi.waitFor(async () => {
+    const held = (await current()).v2Messages;
+    expect(held?.cursor).toBe(expected());
+    expect(held.pending).toBeUndefined();
+  }, { timeout: 3000 });
+  const operations = [
+    async () => { const prior = (await current()).v2Messages.cursor; const item = reply();
+      await changed({ before: prior, after: expected(), data: { items: [wire(item)] } }); },
+    async () => { const row = history[random(11) + 12]; row.version = ++head; row.body = "Edited below the visible floor"; await changed(); },
+    async () => { const prior = (await current()).deliveredSequence; const row = reply();
+      await flush([{ entity_id: identity.entityId, thread: [{ agent_id: identity.agentId, conversation_id: identity.conversationId,
+        ...shape, since_sequence: prior, last_sequence: head, items: [message(row)],
+      }] }], "s-thread");
+      expect((await current()).deliveredSequence).toBe(head);
+      await changed(); },
+    async () => { expired = true; reply(); await changed(); },
+    async () => { reply(); refuseCursor = expected(); await changed(); },
+  ];
+  try {
+    expect(await view.ready).toBe(true);
+    const order = [...operations.keys(), ...Array.from({ length: 5 }, () => random(operations.length))];
+    while (order.length) {
+      const operation = order.splice(random(order.length), 1)[0];
+      await operations[operation]();
+      await waitForCursor();
+      await assertWindow();
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(reported).toHaveLength(10);
+    expect(readPosition).toBe(12);
+  } finally {
+    view.dispose();
+    fault.mockRestore();
+    stop();
+  }
+}, 30_000);
+
+it("keeps one watch pair across settled passes and follows the next chat before another pass", async () => {
+  lazyReads = true;
+  const deviceId = "dev-1";
+  const context = contexts.get(deviceId);
+  const live = new Map();
+  const recent = [];
+  const closing = new Set();
+  let maxActive = 0;
+  const opening = {};
+  const identity = (agentId) => ({ deviceId, entityId: "run-1", agentId, conversationId: agentId, threadId: `thread-${agentId}` });
+  Object.assign(context.session, {
+    bridgeEpoch: { current: () => ({ opening }) },
+    onPush: () => () => {},
+    onClose(fn) { closing.add(fn); return () => closing.delete(fn); },
+    watchStream: { binding: "b", databaseId: "db", carriedData: true, async request(path, method, body) {
+      if (method === "PUT") {
+        const target = body.thread_id || body.agent_id;
+        recent.push([method, target]);
+        live.set(path, target);
+        maxActive = Math.max(maxActive, live.size);
+        return { read: body.thread_id ? `/v2/threads/${body.thread_id}/messages` : `/v2/agents/${body.agent_id}` };
+      }
+      if (method === "DELETE") {
+        await Promise.resolve();
+        recent.push([method, live.get(path)]);
+        live.delete(path);
+        return null;
+      }
+      return { items: [], change_cursor: "c0", sync_cursor: "c0", thread_generation_revision: 1 };
+    } },
+  });
+  bridge.call = vi.fn(async (method, params) => {
+    if (method === "session.hello") return { api_version: "3.24.0", capabilities: ["changes.subscriptions"], push_events: true };
+    if (method === "thread.page") return { items: [], has_more: false, thread_last_sequence: 0,
+      thread_id: params.thread_id, thread_generation_revision: 1 };
+    return answer(method, params);
+  });
+  await changeEvents.greetBridge(bridge.call, { deviceId, beforeRefresh() {} });
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  let stop = registerSyncThread(() => identity("a"));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  try {
+    const row = branchItem({ agents: ["a", "b"].map((agent) => ({ id: agent, thread_id: `thread-${agent}` })) });
+    await cache.writeCached({ deviceId, entityId: "run-1", kind: "row" }, row);
+    await boot([row]);
+    await vi.waitFor(() => expect([...live.values()].sort()).toEqual(["a", "thread-a"]));
+    await recoverySettled();
+    expect(sync.passInFlight(deviceId)).toBeNull();
+    stop();
+    stop = registerSyncThread(() => identity("b"));
+    await vi.waitFor(() => expect([...live.values()].sort()).toEqual(["b", "thread-b"]));
+    const firstB = recent.findIndex(([, target]) => target === "b" || target === "thread-b");
+    expect(recent.slice(0, firstB).filter(([method]) => method === "DELETE").map(([, target]) => target).sort())
+      .toEqual(["a", "thread-a"]);
+    for (let visit = 0; visit < 40; visit += 1) {
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await recoverySettled();
+      expect([...live.values()].sort()).toEqual(["b", "thread-b"]);
+    }
+    expect(recent.filter(([method]) => method === "PUT")).toHaveLength(4);
+    expect(maxActive).toBe(2);
+    for (const fn of [...closing]) fn();
+    await vi.waitFor(() => expect(live.size).toBe(0));
+  } finally {
+    hidden.mockRestore();
+    stop();
+  }
+}, 120_000);
 
 describe("a flush arriving at the real subscriptions", () => {
   it.each(["webrtc", "http"])("delivers every routed source's terminal pushes and keeps the mounted thread live over %s", async (transport) => {

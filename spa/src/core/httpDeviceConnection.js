@@ -5,6 +5,7 @@ import { httpEndpointFor, httpResourceRoutes, rememberHttpTerminalMode } from ".
 import { httpEndpointHostname } from "./httpEndpoint.js";
 import { openHttpSession } from "./httpSession.js";
 import { dispatchChangeEvent, endSubscriptionOpening } from "./changeEvents.js";
+import { cachedAddresses, deleteCached } from "./localCache.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 
 // Shares the device attempt and lifetime owners. A failed HTTP stream retires
@@ -25,12 +26,14 @@ export async function openHttpDeviceConnection(deviceId, attempt, {
     throw error;
   });
   if (!attempt.own(endpoint, (held) => held.close())) throw new Error("HTTP attempt superseded");
+  const sameDevice = () => deviceContextEra() === era && deviceContextIdentity(deviceId) === identity && selectionCurrent();
   const session = await openHttpSession({ endpoint, routes: httpResourceRoutes(), isCurrent: current, wssOnly: selection.wssOnly,
     onPush: (frame) => { if ((!candidate || lifetime) && current()) dispatchChangeEvent(frame, deviceId); },
     onLost: (error) => {
       lost = true;
       if (!lifetime?.current() || !current()) return;
       recordHttpLoss(deviceId, session, error);
+      if (error.code === "forbidden_scope") void clearRefusedDevice(deviceId, sameDevice);
       onLost(lifetime, error);
     },
   });
@@ -56,6 +59,11 @@ export async function openHttpDeviceConnection(deviceId, attempt, {
     blockDeviceConnection(deviceId, lifetime, error.blockedReason || "http-failed");
     throw error;
   }
+}
+
+async function clearRefusedDevice(deviceId, still) {
+  const addresses = await cachedAddresses({ deviceId });
+  if (still()) await deleteCached(addresses, { still });
 }
 
 async function prepareOpening(deviceId, session, candidate, selection, current) {

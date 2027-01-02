@@ -502,3 +502,51 @@ fn stale_status_instance_neither_reaches_final_publication_nor_notifies() {
     ));
     assert!(subscriber.flush().is_empty());
 }
+
+#[test]
+fn application_event_agent_watch_receives_owner_status_publication() {
+    use crate::application_events::{
+        watch::{Install, Target, Watches},
+        Queue, Top,
+    };
+    use crate::changes::KindNames;
+    use futures_util::FutureExt;
+
+    let mut fixture = fixture();
+    assert_ne!(fixture.agent, OWNER);
+    let subscriber = Subscriber::subscribe(&fixture);
+    let (sender, mut incoming, key) = SessionSender::observable("application-agent-status");
+    let target = Target::Agent {
+        agent_id: fixture.agent.clone(),
+    };
+    let watches = Watches::default();
+    let queue = Queue::new(8, 4096);
+    let Install::New(token) = watches
+        .begin("agent", target.clone(), Some(OWNER.into()))
+        .unwrap()
+    else {
+        panic!("watch already exists");
+    };
+    let spec = serde_json::from_value::<SubscriptionSpec<KindNames>>(
+        target.subscribe(&token, Some(OWNER)),
+    )
+    .unwrap();
+    subscriber
+        .bus
+        .try_subscribe(&sender, spec.known().unwrap())
+        .unwrap();
+    fixture.observe(&worked(STOP));
+    subscriber.bus.flush();
+    while let Ok(envelope) = incoming.try_recv() {
+        let push = SessionSender::decrypt_push(&key, &envelope);
+        assert!(watches.publish(&push, &queue));
+    }
+    watches.confirm("agent");
+    let Some(Top::Frame(frame)) = queue.next().now_or_never() else {
+        panic!("the owner status publication reached no agent watch");
+    };
+    let event: Value = serde_json::from_str(frame.text()).unwrap();
+    assert_eq!(event["type"], "changed");
+    assert_eq!(event["subscription"], "agent");
+    assert_eq!(event["resource"], target.resource());
+}

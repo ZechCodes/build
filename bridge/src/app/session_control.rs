@@ -440,8 +440,11 @@ impl Lane {
             && self.services.store.is_some()
         {
             if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
-                capabilities.extend([json!(v2), json!(crate::api::v2::TASK_LIST_CAPABILITY)]);
+                capabilities.push(json!(v2));
+                capabilities
+                    .extend(crate::api::v2::operations().map(|operation| json!(operation.id)));
             }
+            self.application_hello(sender, params, &mut greeting);
         }
         self.services
             .peers
@@ -458,6 +461,23 @@ impl Lane {
         );
         sender.opening().mark_greeted();
         Ok(greeting)
+    }
+
+    fn application_hello(&self, sender: &SessionSender, params: &Value, greeting: &mut Value) {
+        if params["application_events"] != crate::application_events::rtc::CAPABILITY {
+            return;
+        }
+        let Some(database) = greeting["journal_incarnation"].as_str() else {
+            return;
+        };
+        if let Some(hello) =
+            self.services
+                .bus
+                .rtc_events
+                .greet(sender, database, params["changed_data"] == true)
+        {
+            greeting["application_events"] = hello;
+        }
     }
 
     fn present(&self, params: &Value) -> Result<Value, ApiError> {

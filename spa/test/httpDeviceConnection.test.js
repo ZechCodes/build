@@ -12,6 +12,7 @@ import { contextFor, onDeviceStateChanged, resetDeviceContexts } from "../src/co
 import * as connections from "../src/core/httpConnections.js";
 import { openHttpDeviceConnection } from "../src/core/httpDeviceConnection.js";
 import { httpEndpointHostname } from "../src/core/httpEndpoint.js";
+import { deleteCached, readCached, writeCached } from "../src/core/localCache.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import * as uiStore from "../src/core/localUiStore.js";
 import manifest from "../../fixtures/api/http/resource-manifest.json";
@@ -203,6 +204,25 @@ it.each([
   expect(connectionDiagnosticHistory()).toContainEqual(expect.objectContaining({
     connection: `${deviceId}:${opening.session_id}`, event: "http-lost", stage, code,
   }));
+});
+
+it("clears cached views for the device whose read scope was withdrawn", async () => {
+  let loseOpening;
+  serveOpening({ onLost: (listener) => { loseOpening = listener; } });
+  const address = { deviceId, entityId: "proj", kind: "tracker-task", subKey: "task" };
+  const other = { ...address, deviceId: "other-device" };
+  await Promise.all([writeCached(address, { title: "Private task" }), writeCached(other, { title: "Available task" })]);
+  try {
+    expect((await readCached(address))?.value).toEqual({ title: "Private task" });
+    const onLost = vi.fn();
+    await attemptConnection(vi.fn(), onLost).result;
+    loseOpening(Object.assign(new Error("read scope withdrawn"), { code: "forbidden_scope", stage: "renewal" }));
+    expect(onLost).toHaveBeenCalledOnce();
+    await vi.waitFor(async () => expect(await readCached(address)).toBeFalsy());
+    expect((await readCached(other))?.value).toEqual({ title: "Available task" });
+  } finally {
+    await deleteCached([address, other]);
+  }
 });
 
 it("publishes WSS from the committed cache at the first observation of an adopted opening", async () => {

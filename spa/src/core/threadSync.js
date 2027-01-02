@@ -125,7 +125,40 @@ export async function syncThreadWindow(request) {
   const complete = await walkThreadPages(request, target, held);
   if (!complete || !requestIsActive(request)) return false;
   await repairRecentItems(request, target);
-  return true;
+  return !request.revalidate || revalidateHeldWindow(request, target);
+}
+
+/** A lost change cursor requires current copies of the retained window.
+ * Use ordinary forward pages and let them update only rows already held. */
+async function revalidateHeldWindow(request, target) {
+  const held = (await readCached(target))?.value;
+  const floor = firstWireSequence(held);
+  return !floor || revalidateThreadSpan(request, target, held, floor, highestCreationSequence(held.items));
+}
+
+async function revalidateThreadSpan(request, target, held, floor, through) {
+  let after = floor - 1;
+  while (after < through && requestIsActive(request)) {
+    const response = await requestForwardPage(request, held, { after });
+    if (!response || !repairGenerationMatches(request, held, response.page)) return false;
+    const { page } = response;
+    if (!await commitRevalidatedCopies(request, target, page, floor)) return false;
+    if (!page.has_more) return true;
+    const next = forwardCut(page);
+    if (next <= after) return false;
+    after = next;
+  }
+  return after >= through;
+}
+
+async function commitRevalidatedCopies(request, target, page, floor) {
+  let sameWindow = false;
+  const committed = await mergeCachedAtomically(target, (current) => {
+    sameWindow = requestIsActive(request) && !differentThreadGeneration(current, page)
+      && firstWireSequence(current) >= floor && !current.catchingUpThrough;
+    return sameWindow ? repairedThreadWindow(current, page) : null;
+  }, { reportCommit: true });
+  return sameWindow && committed;
 }
 
 async function walkThreadPages(request, target, held) {
@@ -456,9 +489,10 @@ export function threadWindow(held, page, { newest = false, lean = false } = {}) 
 
 /** What the record knows about the conversation above its window, which a page
  *  replacing the window does not make untrue. */
-const carriedBeyondTheWindow = ({ historyStartSequence, userMarks }) => ({
+const carriedBeyondTheWindow = ({ historyStartSequence, userMarks, v2Messages }) => ({
   ...(historyStartSequence ? { historyStartSequence } : {}),
   ...(userMarks ? { userMarks } : {}),
+  ...(v2Messages?.pending ? { v2Messages } : {}),
 });
 
 /** A newest message-budget cut starts at a message. A leading folded run

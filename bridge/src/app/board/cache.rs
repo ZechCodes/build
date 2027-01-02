@@ -24,6 +24,11 @@ use super::refresh_install_timing::{
 };
 use super::summary_apply_timing::{SummaryApplyPhase, SummaryApplyTiming};
 
+mod refresh_publication;
+#[cfg(test)]
+pub(in crate::app) use refresh_publication::BOARD_REFRESH_ASSEMBLY_GATE;
+use refresh_publication::{BoardRefresh, CapturedBoardRefresh};
+
 /// External-worktree scans are refreshed at most this often per project; the
 /// board polls `board.list` every ~1.6 s and must never trigger a full rescan per
 /// poll.
@@ -61,6 +66,7 @@ struct InstalledDiffRefresh {
     summary: Option<SummaryApplyTiming>,
     insert: Option<RunStatInsertTiming>,
     displaced: Displaced,
+    board_refresh: Option<CapturedBoardRefresh>,
 }
 
 #[derive(Clone, Copy)]
@@ -170,7 +176,8 @@ impl OffLockJob for DiffRefreshJob {
             summary,
             insert,
             displaced,
-        } = app.install_diff_refresh(claim, entry);
+            board_refresh,
+        } = app.install_diff_refresh(claim, entry, true);
         let (result, follow_up) = match installed {
             InstalledRefresh::Settled(result) => (result, None),
             InstalledRefresh::RunStatInserted { .. } => (None, None),
@@ -203,6 +210,9 @@ impl OffLockJob for DiffRefreshJob {
         });
         if let Some((run_id, changed_at, projection)) = follow_up {
             publish_run_stat_projection(state, label, &run_id, changed_at, projection);
+        }
+        if let Some(board_refresh) = board_refresh {
+            board_refresh.publish(state, label);
         }
     }
 
@@ -880,7 +890,7 @@ impl AppState {
             installed,
             displaced,
             ..
-        } = self.install_diff_refresh(claim, entry);
+        } = self.install_diff_refresh(claim, entry, false);
         drop(displaced);
         if let InstalledRefresh::RunStatChanged(run_id) = installed {
             self.publish_owner_snapshot_projection(&run_id);
@@ -893,24 +903,46 @@ impl AppState {
         &mut self,
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
+        on_worker: bool,
     ) -> InstalledDiffRefresh {
         let is_summary = matches!(entry, Some(DiffCacheEntry::WorkspaceSummary { .. }));
+        let summary_key = entry.as_ref().and_then(|entry| match entry {
+            DiffCacheEntry::WorkspaceSummary {
+                workspace_id,
+                repositories,
+                ..
+            } if on_worker => Some((workspace_id.clone(), repositories.clone())),
+            _ => None,
+        });
         let mut summary = SummaryApplyTiming::default();
         let (installed, effects, install, displaced) = summary
             .measure(SummaryApplyPhase::CacheInstall, || {
                 self.install_refresh_entry(claim, entry)
             });
+        let mut board_refresh = None;
         let insert = if let InstalledRefresh::RunStatInserted { run_id, fill } = &installed {
             debug_assert!(self.board.diff().run_stat(run_id).is_some());
             let mut notice = BoardNoticeTiming::default();
             let refill = (*fill == RunStatFill::Refill).then_some(run_id.as_str());
-            self.note_run_stat_insert_observed(&mut notice, refill);
+            if let Some(run_id) =
+                refill.filter(|_| on_worker && self.can_publish_snapshot_projection())
+            {
+                board_refresh = BoardRefresh::capture_refill(self, run_id, &mut notice);
+            }
+            if board_refresh.is_none() {
+                self.note_run_stat_insert_observed(&mut notice, refill);
+            }
             Some(RunStatInsertTiming {
                 fill: *fill,
                 notice,
             })
         } else if is_summary && !effects.is_empty() {
-            self.note_workspace_summary_refresh(&mut summary);
+            if let Some(key) = summary_key.filter(|_| self.can_publish_snapshot_projection()) {
+                board_refresh = BoardRefresh::capture_summary(self, key, &mut summary);
+            }
+            if board_refresh.is_none() {
+                self.note_workspace_summary_refresh(&mut summary);
+            }
             None
         } else {
             self.apply_cache_effects(effects);
@@ -922,6 +954,7 @@ impl AppState {
             summary: is_summary.then_some(summary),
             insert,
             displaced,
+            board_refresh,
         }
     }
 
@@ -965,11 +998,15 @@ impl AppState {
             self.defer_maintenance_notice(lists)
         });
         if !deferred {
-            timing.measure(SummaryApplyPhase::MetadataPublication, || {
-                self.publish_read_metadata();
+            let published = timing.measure(SummaryApplyPhase::MetadataPublication, || {
+                self.publish_read_metadata_observed(&mut BoardNoticeTiming::default(), None)
             });
             timing.measure(SummaryApplyPhase::BoardNotification, || {
-                self.changes.note_board_lists(lists);
+                if published || !self.snapshot_projection_initialized() {
+                    self.changes.note_board_lists(lists);
+                } else {
+                    self.defer_board_notice_until_snapshot(lists);
+                }
             });
         }
     }

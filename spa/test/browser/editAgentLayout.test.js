@@ -23,6 +23,8 @@ for (const [layout, width] of [["desktop", 1280], ["phone", 390]]) {
       await pin.waitFor({ timeout: 4000 });
       for (const theme of ["light", "dark"]) {
         await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+        // Check the final hit targets after the header and theme transitions.
+        await settled(page);
         expect(await reachable(pin)).toBe(true);
         expect(await reachable(menu)).toBe(true);
         await menu.click();

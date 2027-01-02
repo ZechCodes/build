@@ -325,7 +325,9 @@ pub(in crate::app) fn load_stored_tasks(
         captures: store
             .load_all_captures()
             .map_err(|error| error.to_string())?,
-        attention: store.load_attention(),
+        attention: store
+            .read_attention()
+            .map_err(|error| format!("load attention: {error}"))?,
         operations,
         store,
     })

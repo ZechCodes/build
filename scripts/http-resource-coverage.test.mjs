@@ -1123,7 +1123,7 @@ const sourceFingerprintParts = {
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
   "core/workspaceReviewEntry.js": ["8e00749f", "50a69c93", "0220dbd5", "6bb14f0c", "865cb452", "51185ce8", "ad9f0c69", "cba9c7fd"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
-  "core/workspaceReviewTasks.js": ["1593fa54", "1d31fe52", "f848eb1b", "2c7acad5", "fdf8ddb6", "4b803284", "4912e596", "cfda317a"],
+  "core/workspaceReviewTasks.js": ["9e32bb91", "f2cd9310", "7bd537e9", "edfb1160", "3c2f6782", "ce3c9d11", "fbafd4a0", "fa948f86"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/workspaceSuspension.js": ["771fec4f", "d4dc4554", "b40ef642", "87773024", "fd74bdf7", "e4a2cdd3", "6426d5c3", "f12ecc75"],

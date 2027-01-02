@@ -38,22 +38,6 @@ impl TaskReadContext {
         principal: &str,
     ) -> Result<(Page, TaskReadFence), Error> {
         let (project, fence) = self.v2_project_scope(read, &list.project)?;
-        let order = match list.sort {
-            Sort::Updated | Sort::UpdatedDescending => TaskQueryOrder::Updated,
-            Sort::Anchor | Sort::AnchorDescending => TaskQueryOrder::Anchor,
-            _ => TaskQueryOrder::Number,
-        };
-        if read
-            .task_query_unsupported_domain(project, order, list.filters.done_since.is_some())
-            .map_err(Error::store)?
-            .is_some()
-            || list.filters.attention_rule.is_some()
-                && read
-                    .task_query_markers_unsupported(project)
-                    .map_err(Error::store)?
-        {
-            return Err(Error::UnsupportedData);
-        }
         let key = read.tracker_list_key().map_err(Error::store)?;
         let basis = read.task_query_basis().map_err(Error::store)?;
         let binding = json!([
@@ -72,6 +56,22 @@ impl TaskReadContext {
         let after: Option<V2TaskPosition> = after
             .map(|raw| serde_json::from_str(&raw).map_err(|_| Error::InvalidCursor))
             .transpose()?;
+        let order = match list.sort {
+            Sort::Updated | Sort::UpdatedDescending => TaskQueryOrder::Updated,
+            Sort::Anchor | Sort::AnchorDescending => TaskQueryOrder::Anchor,
+            _ => TaskQueryOrder::Number,
+        };
+        if read
+            .task_query_unsupported_domain(project, order, list.filters.done_since.is_some())
+            .map_err(Error::store)?
+            .is_some()
+            || list.filters.attention_rule.is_some()
+                && read
+                    .task_query_markers_unsupported(project)
+                    .map_err(Error::store)?
+        {
+            return Err(Error::UnsupportedData);
+        }
         let page = Page {
             items: Vec::new(),
             next_cursor: None,

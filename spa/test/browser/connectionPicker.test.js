@@ -533,6 +533,15 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
         if (request.url().startsWith(device.transport.origin)) tunnelRequests.push(request.method());
       });
       await openApp(page, basePath, { theme, hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+      // The same device can hold projects assigned to other spaces.
+      await page.evaluate(async (deviceId) => {
+        const { cache } = window.__layoutModules;
+        const projects = [{ id: "hidden", project_id: "hidden", deviceId, name: "OtherSpaceOnly",
+          space_id: "5158c012-b336-44a5-8826-023b2297bbfa", projectKey: deviceId + "/hidden" }];
+        for (const kind of ["projects", "device-projects"]) {
+          await cache.writeCached({ deviceId, kind, entityId: "" }, projects);
+        }
+      }, device.id);
       await page.route("**/api/devices/workstation/http-discovery", (route) => route.fulfill({ json: {
         ...endpoint, account_id: connectionAccount, device_id: device.id, pairing_generation: device.pairing_generation,
         issuer: new URL(route.request().url()).origin, challenge_id: "one", nonce: "test",
@@ -547,6 +556,7 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       expect(await problem.isVisible()).toBe(true);
       await problem.scrollIntoViewIfNeeded();
       await expectNoSidewaysScroll(page);
+      expect(await problem.evaluate(node => node.outerHTML)).not.toContain("OtherSpaceOnly");
       await captureLayout(page, `pin-picker-${width}-${theme}.png`);
       await problem.getByRole("button", { name: "Try again" }).click();
       await direct.getByText("Selected").waitFor();
@@ -555,6 +565,7 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       await ring.getByText(endpoint.origin, { exact: true }).waitFor();
       await ring.getByText("Can’t reach Workstation over Tailscale", { exact: true }).waitFor();
       expect(await ring.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      expect(await ring.evaluate(node => node.outerHTML)).not.toContain("OtherSpaceOnly");
       await captureLayout(page, `pin-ring-${width}-${theme}.png`);
       expect(tunnelRequests).toEqual([]);
       expect(await ring.innerText()).toContain("Automatic can use this device’s tunnel");

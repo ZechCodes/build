@@ -114,7 +114,7 @@ Give each valid entry an opaque stable binding for its normalized ID, adapter an
 
 ## Two boundaries today
 
-Read against `origin/dev` at `0e7c03433`, [architecture](../../ARCHITECTURE.md#experimental-voice-websocket), [current guide](../../docs/voice-agent.md), `bridge/src/voice/` and `spa/src/core/voiceAgent/`. The app talks to the bridge. Only the bridge talks to the service. In the tables B means bridge and S means local service. Field lists describe payloads beside the event name.
+Read against `origin/dev` at `0e7c03433`, [architecture](../../ARCHITECTURE.md#experimental-voice-websocket), [current guide](../../docs/how-to/voice-agent.md), `bridge/src/voice/` and `spa/src/core/voiceAgent/`. The app talks to the bridge. Only the bridge talks to the service. In the tables B means bridge and S means local service. Field lists describe payloads beside the event name.
 
 ### Current EdgeInstant adapter, in order
 

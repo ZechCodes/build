@@ -47,7 +47,7 @@ beforeEach(() => {
   deviceId = `dev-alerts-${++device}`;
   stop = startAlertSync();
 });
-afterEach(() => { stop(); resetChangeEvents(); });
+afterEach(() => { stop(); resetChangeEvents(); vi.restoreAllMocks(); });
 
 describe("listing on greeting", () => {
   it("follows the cursor to the last page and paints from the cache", async () => {
@@ -282,7 +282,7 @@ describe("a place whose level was never cached", () => {
     const alert = onTask();
     const call = await connect({ "alerts.list": () => page([alert], 20),
       "tasks.secretDetail": () => { if (refused) throw new Error("busy"); return detail("muted"); } });
-    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith("an alert's level could not be read:", "busy"));
     await vi.waitFor(() => expect(asks()).toBe(1));
     refused = false;
     push({ project_id: "proj-1", revision: 41, alerts: [], truncated: true });

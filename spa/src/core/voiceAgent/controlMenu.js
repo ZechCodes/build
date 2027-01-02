@@ -37,7 +37,7 @@ function providerDisclosure(destination) {
 }
 
 const trustOf = {
-  hosted: () => "Cloudflare terminates hosted HTTPS and can read voice audio and text.",
+  hosted: () => "On hosted HTTPS, voice audio and text are encrypted in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge.",
   personal: ({ hostname }) =>
     `The personal HTTPS endpoint${hostname ? ` at ${hostname}` : ""} terminates TLS and can read voice audio and text.`,
   device: () => "Voice audio and text are encrypted between this browser and that device. A TURN server between them cannot read either.",

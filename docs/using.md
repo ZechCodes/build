@@ -112,7 +112,7 @@ look for **Who can read this connection?** to see the privacy details.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. This option is planned.
 
 Today WebRTC is the default. **Add by URL** lets you use a personal address
 after Build verifies the bridge. When hosted tunnels are available, the

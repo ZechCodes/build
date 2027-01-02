@@ -3,8 +3,8 @@
 Reach a paired computer at your own HTTPS address when your network blocks WebRTC.
 
 WebRTC is the default. It encrypts traffic end to end and needs no tunnel.
-With a tunnel, **Cloudflare can read your code, prompts and terminal traffic**.
-Your browser’s HTTPS connection ends at Cloudflare. A separate encrypted
+Cloudflare tunnels encrypt traffic in transit, but TLS terminates at
+Cloudflare’s edge, not at your Build bridge. A separate encrypted
 connection carries traffic to your computer.
 
 For **Hosted HTTPS**, the Build team has to turn on tunnel access for your
@@ -66,9 +66,9 @@ tls="$HOME/.config/build-tls"
   --cert "$tls/cert.pem" --key "$tls/key.pem" --ca "$tls/root.pem"
 ```
 
-The CLI calls this listener Direct HTTPS. With this tunnel, Cloudflare
-also terminates TLS and **can read your traffic**. The paired issuer
-receives the address. Automatic skips tunnels. Choose this address
+The CLI calls this listener Direct HTTPS. Cloudflare tunnels encrypt traffic
+in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
+The paired issuer receives the address. Automatic skips tunnels. Choose this address
 explicitly, and never pass `--direct-termination` for a Cloudflare tunnel.
 If `connections help` lists that flag, each listener can use a separate
 bind alongside a hosted tunnel. Older versions have one slot and can

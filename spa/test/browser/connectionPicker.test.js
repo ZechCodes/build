@@ -85,6 +85,40 @@ const reviewCard = (page) => picker(page).locator("[data-connection-recovery]");
 const routeOption = (page, id) => picker(page).locator(`[data-connection-choice="${id}"]`);
 const savedOption = (page) => picker(page).locator('[data-connection-choice][data-selected]');
 
+it.each(["light", "dark"])("shares one Automatic card hover across both controls in %s", async (theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = { ...hostedDevice(true), transport: { source: "webrtc", rtc_allowed: true } };
+    await openApp(page, basePath, { theme, hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+    await routeOption(page, "webrtc").getByRole("button").click();
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
+
+    const card = routeOption(page, "automatic");
+    const paint = () => card.evaluate((row) => {
+      const style = getComputedStyle(row);
+      const controls = Array.from(row.children, (control) => {
+        const { backgroundColor, boxShadow } = getComputedStyle(control);
+        return { backgroundColor, boxShadow };
+      });
+      return { background: style.backgroundColor, border: style.border, controls };
+    });
+    // The recovery notice can shift the card under the pointer after the pick.
+    await page.mouse.move(0, 0);
+    const idle = await paint();
+    await card.getByRole("button").hover();
+    const choice = await paint();
+    await card.getByRole("switch").hover();
+    const toggle = await paint();
+    expect(toggle).toEqual(choice);
+    expect(choice.background).not.toBe(idle.background);
+    expect(choice.border).not.toBe(idle.border);
+    expect(choice.border).toMatch(/^1px solid /);
+    for (const control of choice.controls) {
+      expect(control).toEqual({ backgroundColor: "rgba(0, 0, 0, 0)", boxShadow: "none" });
+    }
+    expect(await card.getByRole("switch").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("1px");
+  }, { width: 1280, height: 960 });
+}, 30_000);
+
 it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
   "names Tailscale in the ring, overview and picker at %s px in %s", async (width, theme) => {
     await session.withPage(async ({ page, basePath }) => {
@@ -125,20 +159,20 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       expect(await option.locator(".connection-option-address").innerText()).toBe(origin);
       const list = picker(page).locator("#device-transport");
       const direct = "Connects to an HTTPS address set up on this device’s bridge. Build can’t check who else can read traffic sent to it.";
-      const tunnel = "Goes through Build’s Cloudflare tunnel. Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.";
+      const tunnel = "Goes through Build’s Cloudflare tunnel. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.";
       const cards = await list.locator(":scope > li").evaluateAll((rows) => rows.map((row) => [
         row.querySelector(".connection-option-label")?.textContent,
         ...Array.from(row.querySelectorAll(".connection-option-detail > span"), (span) => span.textContent),
       ]));
       expect(cards).toEqual([
-        ["Automatic", "Tries Direct HTTPS first, then an existing Build tunnel, then WebRTC. Never creates a tunnel. Cloudflare can read or change traffic sent through the tunnel."],
+        ["Automatic", "Tries Direct HTTPS first, then an existing Build tunnel, then WebRTC. Never creates a tunnel. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge."],
         ["Build WebRTC", "End-to-end encrypted", "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic."],
         ["Tailscale", origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
         ["Direct HTTPS", office.origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
         ["Build HTTPS tunnel", hosted.transport.origin, "Not end-to-end encrypted", tunnel],
       ]);
       const toggle = list.getByRole("switch", { name: "Only use end-to-end encrypted connections", exact: true });
-      expect(await toggle.innerText()).toContain("For now, only WebRTC qualifies. This excludes Direct HTTPS (including Tailscale) and tunnels.");
+      expect(await toggle.innerText()).toContain("Build can only confirm this for WebRTC so far. Direct HTTPS (including Tailscale) and tunnels won’t be used.");
       expect(await toggle.getAttribute("aria-describedby")).toContain("connection-encryption-note");
       await list.scrollIntoViewIfNeeded();
       await expectNoSidewaysScroll(page);
@@ -174,7 +208,7 @@ it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "
       expect(await webrtc.evaluate((button) => getComputedStyle(button).opacity)).toBe("1");
       expect(await routeOption(page, "webrtc").innerText()).toMatch(/WebRTC[\s\S]*Unavailable[\s\S]*TURN/i);
       expect(await routeOption(page, "hosted").innerText()).toContain("Cloudflare");
-      await picker(page).locator("[data-connection-recovery]").getByText(/Cloudflare can read or change/).waitFor();
+      await picker(page).locator("[data-connection-recovery]").getByText(/TLS terminates at Cloudflare’s edge/).waitFor();
       await routeOption(page, "hosted").getByText("Review needed").waitFor();
       expect(await routeOption(page, "hosted").getByRole("button").isEnabled()).toBe(true);
       expect(await page.locator(".device-settings-notice").isVisible()).toBe(false);
@@ -186,7 +220,7 @@ it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "
       await routeOption(page, "hosted").getByRole("button").click();
       const review = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
       await review.waitFor();
-      expect(await review.innerText()).toMatch(/workstation\.example\.test[\s\S]*Cloudflare can read/);
+      expect(await review.innerText()).toMatch(/workstation\.example\.test[\s\S]*TLS terminates at Cloudflare’s edge/);
       await focused(page, "[data-confirm-cancel]");
       await expectNoSidewaysScroll(page);
       await captureLayout(page, `connection-disclosure-${width}-${theme}-${surface}.png`);
@@ -213,7 +247,7 @@ it.each([390, 1440])("keeps the current hosted connection with one click at %s p
     await openApp(page, basePath, {
       theme: "dark", hash: "#/device/workstation/settings/connection", devices: [device], desktop: width === 1440, live: true,
     });
-    await reviewCard(page).getByText(/Cloudflare can read or change/).waitFor();
+    await reviewCard(page).getByText(/TLS terminates at Cloudflare’s edge/).waitFor();
     await page.waitForFunction(() => Number.isInteger(window.__layoutModules.app.App.deviceTransportPolicy?.order));
     const requests = [];
     page.on("request", (request) => {
@@ -330,7 +364,7 @@ it.each([390, 1440])("reviews the changed tunnel address and requires a fresh co
     await focused(page, "[data-confirm-cancel]");
     expect(await review.innerText()).toContain(rotated.transport.origin);
     expect(await review.innerText()).not.toContain(device.transport.origin);
-    expect(await review.innerText()).toContain("Cloudflare can read or change");
+    expect(await review.innerText()).toContain("TLS terminates at Cloudflare’s edge");
     await expectNoSidewaysScroll(page);
     await captureLayout(page, `connection-changed-disclosure-${width}-dark.png`);
     await review.getByRole("button", { name: "Use connection", exact: true }).click();
@@ -394,7 +428,7 @@ it("reserves a tunnel only after confirmation and keeps Automatic selected", asy
     const setup = picker(page).getByRole("button", { name: "Set up Build HTTPS tunnel" });
     await setup.click();
     const dialog = page.getByRole("dialog", { name: "Set up Build HTTPS tunnel?" });
-    expect(await dialog.innerText()).toContain("Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through the tunnel.");
+    expect(await dialog.innerText()).toContain("Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.");
     expect(await dialog.innerText()).not.toContain("WebRTC may be disabled");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -475,7 +509,7 @@ it.each([false, true])("offers WebRTC alongside a working tunnel (desktop %s)", 
     await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
     await routeOption(page, "hosted").getByRole("button").click();
     const dialog = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
-    expect(await dialog.innerText()).toContain("Cloudflare can read");
+    expect(await dialog.innerText()).toContain("TLS terminates at Cloudflare’s edge");
     await page.keyboard.press("Escape");
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
     const toggle = picker(page).getByRole("switch", { name: "Only use end-to-end encrypted connections" });

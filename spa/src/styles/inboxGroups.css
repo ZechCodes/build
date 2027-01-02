@@ -81,11 +81,12 @@
   background:var(--inbox, var(--panel)); }
 .inbox-anchored-in-flow { position:static; }
 .inbox-anchored:empty { display:none; }
-.inbox-anchored > [data-inbox-group] { border-top:1px solid var(--line); }
+/* The divider travels with its section, including across the two stacks.
+   Pins and notices count as content above it, hidden groups do not. */
+:is(.inbox-open, .inbox-anchored) > :not([hidden]) ~ section[data-inbox-group],
+.inbox-open:has(> :not([hidden])) + .inbox-anchored > [data-inbox-group] { border-top:1px solid var(--line); }
 [data-inbox-group] { flex:none; display:grid; align-content:start; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
-  --bar-start:calc(10px + env(safe-area-inset-left, 0px)); --bar-end:10px; background:var(--inbox, var(--panel));
-  --row-padding:8px; --row-border:1px;
-  --bubble-end:calc(var(--bar-end) + var(--row-padding) + var(--row-border)); }
+  --bar-start:calc(14px + env(safe-area-inset-left, 0px)); --bar-end:19px; background:var(--inbox, var(--panel)); }
 .inbox-travelling { position:relative; z-index:3; }
 .conversation-banner, .conversation-notice { margin:0 10px 6px calc(10px + env(safe-area-inset-left, 0px));
   padding:8px 10px; border-radius:8px; font-size:12px; }
@@ -95,23 +96,23 @@
 .conversation-notice { color:var(--secondary, var(--ink2)); background:var(--hover, var(--inbox-hover-shade)); }
 
 .conversation-heading, :is(.conversation-row, .conversation-snapshot) > button { font:inherit; color:var(--secondary, var(--ink2)); background:none;
-  cursor:pointer; width:100%; border-radius:8px; text-align:left; }
+  cursor:pointer; width:100%; border:0; border-radius:0; text-align:left; }
 /* The heading is the whole bar. The count and the group's own control lie over its end, in the same columns. */
 .conversation-heading { display:grid; grid-template-columns:subgrid; grid-area:1 / 1 / auto / -1; align-items:center;
-  padding:8px 0; border:0; border-radius:0; font-size:12px; color:var(--text, var(--ink)); }
+  padding:8px 0; font-size:12px; color:var(--text, var(--ink)); }
 .conversation-heading-label { display:flex; align-items:center; gap:6px; min-width:0;
-  padding-inline:calc(var(--bar-start) + 4px) 9px; }
+  padding-inline:var(--bar-start) 9px; }
 .conversation-heading b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
 .conversation-heading-label > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
 /* Counts centre on a row's round bubble. Wider marks (99+ or a folded
    project's bubble) grow towards the label from the same right edge. */
-[data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:var(--bubble-end); }
+[data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:var(--bar-end); }
 [data-inbox-project] .conversation-heading-bubble { margin-inline-start:auto; }
 [data-inbox-project] .conversation-group-count { flex:none; margin-inline:auto 0; }
 /* Include the gap in a departing project's measured height. */
 .inbox-open > [data-inbox-project]::after { content:""; grid-column:1 / -1; height:14px; }
 .inbox-open > [data-inbox-project]:last-child { margin-block-end:-14px; }
-.conversation-group-count { grid-area:1 / 3; justify-self:end; min-width:var(--bubble-size); margin-inline-end:var(--bubble-end);
+.conversation-group-count { grid-area:1 / 3; justify-self:end; min-width:var(--bubble-size); margin-inline-end:var(--bar-end);
   text-align:center; pointer-events:none;
   font-size:11px; font-weight:500; color:var(--dim); font-variant-numeric:tabular-nums; }
 .conversation-mark-read { grid-area:1 / 2; margin-inline-end:4px; }
@@ -122,10 +123,8 @@
   color:var(--secondary, var(--ink2)); cursor:pointer; }
 .conversation-mark-read svg { width:14px; height:14px; }
 .conversation-mark-read[aria-disabled=true] { opacity:.55; cursor:progress; }
-/* The heading's hover is painted by its section, in a row's shape and shade, so it lasts while the pointer is on the
-   buttons lying over the bar. It stands a little wider than the rows. */
-[data-inbox-group]::before { content:""; grid-area:1 / 1 / 2 / -1; align-self:stretch; pointer-events:none;
-  margin:2px calc(var(--bar-end) - 6px) 2px calc(var(--bar-start) - 6px); border-radius:8px; }
+/* Paint the whole heading behind its controls so hovering them keeps the same shade. */
+[data-inbox-group]::before { content:""; grid-area:1 / 1 / 2 / -1; align-self:stretch; pointer-events:none; }
 @media (hover:hover) {
   [data-inbox-group]:has(> :is(.conversation-heading, .row-actions, .conversation-mark-read):hover)::before {
     background-color:var(--inbox-hover-shade, var(--hover)); }
@@ -136,24 +135,30 @@
 #inbox-list .conversation-heading:is(:hover, :active) { box-shadow:none; filter:none; }
 [data-inbox-group]:not([data-actions-shown=hold]):has(> .conversation-heading:active)::before { background-color:var(--inbox-hover-shade, var(--hover));
   box-shadow:inset 0 0 0 999px var(--inbox-hover-shade, var(--hover)); }
-.conversation-fold { grid-column:1 / -1; min-width:0; padding:0 var(--bar-end) 4px var(--bar-start); }
+.conversation-fold { grid-column:1 / -1; min-width:0; padding-bottom:4px; }
 .conversation-fold[aria-hidden=true] { display:none; }
 .conversation-empty { margin:0; color:var(--dim); font-size:12px; }
 
-.conversation-empty > span { display:block; padding:2px 0 10px 24px; }
+.conversation-empty > span { display:block; padding:2px var(--bar-end) 10px calc(var(--bar-start) + 24px); }
 .conversation-snapshot { pointer-events:none; user-select:none; }
 
 /* Rows: two compact lines. */
 :is(.conversation-row, .conversation-snapshot) > button { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
-  grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:7px var(--row-padding); border:var(--row-border) solid transparent; }
+  grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:8px var(--bar-end) 8px var(--bar-start); }
 /* One hover paint: the shared pointer feedback's light inset shade would otherwise sit over this one. */
 .conversation-row:is(:hover, [data-actions-shown]) [data-conversation-key]:not([aria-current]) {
   background-color:var(--inbox-hover-shade, var(--hover)); box-shadow:none; }
-:is(.conversation-row, .conversation-snapshot) > button[aria-current] { background-color:var(--selected, var(--accent-soft));
-  border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
+:is(.conversation-row, .conversation-snapshot) > button[aria-current] { background-color:var(--selected, var(--accent-soft)); }
 :is(.conversation-row, .conversation-snapshot) > button[aria-current] :is(.conversation-name, .conversation-icon) { color:var(--selected-text, var(--accent)); }
 .conversation-heading:focus-visible, :is(.conversation-row, .conversation-snapshot) > button:focus-visible { outline-offset:-2px; }
 .conversation-icon { display:grid; place-items:center; color:var(--dim); }
+/* Align the visible ink inside each 15px SVG without moving the title.
+   Round the viewBox insets to quarter pixels to keep the glyph boxes stable. */
+.conversation-icon .lucide-square-check { translate:-1.25px 0; }
+.conversation-icon .lucide-bot,
+.conversation-icon :is([data-harness-icon=claude], [data-harness-icon=claude_adk]) { translate:-.5px 0; }
+.conversation-icon [data-harness-icon=opencode] { translate:-1.5px 0; }
+.conversation-icon :is([data-harness-icon=pi], [data-harness-icon=pi_rpc]) { translate:-3px 0; }
 .conversation-icon .rail-harness-icon { color:inherit; }
 .conversation-icon, .conversation-icon .rail-harness-icon, :is(.conversation-row, .conversation-snapshot) .conversation-icon svg { width:15px; height:15px; }
 .conversation-name, .conversation-context { grid-column:2; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
@@ -172,7 +177,7 @@
   -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:manipulation; }
 .row-actions { --row-action:28px; --row-shade:var(--inbox-hover-shade, var(--hover)); box-sizing:border-box;
   display:flex; align-items:center; justify-content:flex-end; max-width:100%; padding-inline:16px 4px;
-  border-radius:0 7px 7px 0; opacity:0; pointer-events:none; transition-property:none;
+  opacity:0; pointer-events:none; transition-property:none;
   background:linear-gradient(var(--row-shade), var(--row-shade)) var(--inbox, var(--panel));
   -webkit-mask-image:linear-gradient(to right, transparent, black 14px); mask-image:linear-gradient(to right, transparent, black 14px); }
 /* Fade the shade and buttons together. Hit testing changes immediately. */
@@ -181,9 +186,14 @@
 }
 [data-actions-shown] > .row-actions { opacity:1; pointer-events:auto; }
 [data-actions-shown=hold] > .row-actions { --row-action:40px; }
-.conversation-row > .row-actions { position:absolute; inset:1px 1px 1px auto; }
+.conversation-row > .row-actions { position:absolute; inset:0 0 0 auto; padding-inline-end:15px; }
+/* On touch screens, keyboard focus still reveals the overlay at the end of
+   the row. Leave the inset focus outline visible through it. */
+@media (hover:none) {
+  .conversation-row > button:focus-visible ~ .row-actions { clip-path:inset(2px 2px 2px 0); }
+}
 .conversation-row > [aria-current] ~ .row-actions { --row-shade:var(--selected, var(--accent-soft)); }
-[data-inbox-project] > .row-actions { grid-area:1 / 1 / 2 / -1; place-self:stretch end; margin:2px calc(var(--bar-end) - 6px) 2px 0; }
+[data-inbox-project] > .row-actions { grid-area:1 / 1 / 2 / -1; place-self:stretch end; margin:2px 4px 2px 0; }
 [data-inbox-project][data-actions-shown]::before { background-color:var(--inbox-hover-shade, var(--hover)); }
 .row-action, .row-answer { flex:none; box-sizing:border-box; height:var(--row-action); border:0; border-radius:6px;
   background:none; color:var(--secondary, var(--ink2)); cursor:pointer; }
@@ -206,14 +216,14 @@
   .conversation-row > [data-conversation-key] { grid-row:1 / 3; grid-template-rows:subgrid; row-gap:normal; }
   .conversation-row:not([data-actions-shown=hold]) > .row-actions {
     --row-action-width:28px;
-    --row-title-indent:calc(var(--row-padding) + 24px);
+    --row-title-indent:calc(var(--bar-start) + 24px);
     /* The first glyph's ink starts 7px left of its centre. */
     --row-actions-indent:calc(var(--row-title-indent) + 7px - var(--row-action-width) / 2);
     --row-action-pair:calc(2 * var(--row-action-width));
     grid-area:2 / 1 / 3 / 2;
     /* Keep the last pixel of a fractional-height title clickable. Chromium
        can hit an action if even part of that pixel falls inside its box. */
-    inset:calc(1px - var(--row-line-gap)) var(--row-border) 0;
+    inset:calc(1px - var(--row-line-gap)) 0 0;
     padding-inline:var(--row-actions-indent) 0;
     justify-content:flex-start; align-items:stretch;
     background:none; -webkit-mask-image:none; mask-image:none; pointer-events:none;
@@ -305,7 +315,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
   .inbox-jump { height:44px; min-width:64px; padding-inline:13px; }
   #inbox-add .caret, .inbox-tool { min-width:40px; }
   .row-actions { --row-action:40px; }
-  :is(.conversation-row, .conversation-snapshot) > button { padding-block:10px; }
+  :is(.conversation-row, .conversation-snapshot) > button { padding-block:11px; }
 }
 
 @media (pointer:coarse) and (max-width:350px) {

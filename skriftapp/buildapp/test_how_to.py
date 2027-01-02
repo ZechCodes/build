@@ -10,6 +10,10 @@ from buildapp import landing_content
 from buildapp.root_controller import RootController, render_docs_page
 
 GUIDES = Path(__file__).resolve().parents[2] / "docs/how-to"
+TUNNEL_DISCLOSURE = (
+    "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at "
+    "Cloudflare’s edge, not at your Build bridge."
+)
 
 
 @pytest.mark.parametrize("channel", ["dev", "prod"])
@@ -21,6 +25,7 @@ def test_docs_link_to_the_published_guides(channel):
     assert 'href="/docs/cloudflare-tunnel"' in page
     assert 'href="/docs/run-on-a-server"' in page
     assert 'href="/docs/tailscale"' in page
+    assert 'href="/docs/voice-agent"' in page
     for source in GUIDES.glob("*.md"):
         assert f'href="/docs/{source.stem}"' in page
 
@@ -51,6 +56,7 @@ def test_tailscale_guide_starts_with_the_connection_check_before_optional_https(
         assert "--origin https://bridge.tailNNNN.ts.net:9443" in html
         assert "Add by URL" in html
         assert "Remove HTTPS address" in html
+        assert TUNNEL_DISCLOSURE in " ".join(html.split())
 
 
 def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
@@ -58,7 +64,9 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         response = client.get("/docs/cloudflare-tunnel")
         assert response.status_code == 200
         html = response.text
-        assert html.index("Cloudflare can read") < html.index("<h2>")
+        text = " ".join(html.split())
+        assert text.index(TUNNEL_DISCLOSURE) < text.index("<h2>")
+        assert ("The CLI calls this listener Direct HTTPS. " + TUNNEL_DISCLOSURE) in text
         assert html.index("WebRTC") < html.index("<h2>")
         assert '<pre><code class="language-bash">' in html
         assert "0.2.17" in html
@@ -104,6 +112,17 @@ def test_server_guide_is_public_and_covers_headless_service_setup():
         assert "uninstall-service" in html
 
 
+@pytest.mark.parametrize("guide", ["voice-agent", "transcription"])
+def test_voice_guides_explain_where_hosted_https_terminates(guide):
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        response = client.get(f"/docs/{guide}")
+        assert response.status_code == 200
+        assert (
+            "On hosted HTTPS, audio is encrypted in transit, but TLS terminates at "
+            "Cloudflare’s edge, not at your Build bridge."
+        ) in " ".join(response.text.split())
+
+
 def test_transcription_guide_is_public_and_links_back():
     with TestClient(app=Litestar(route_handlers=[RootController])) as client:
         response = client.get("/docs/transcription")
@@ -117,7 +136,6 @@ def test_transcription_guide_is_public_and_links_back():
         assert html.index("<strong>Built in</strong>") < html.index("<strong>Command</strong>")
         assert "<code>{audio}</code>" in html
         assert "<ol>" in html
-        assert "Cloudflare" in html
         for path in ("/docs/using", "/docs/transcription.md", "/docs/how-to/transcription"):
             assert client.get(path).status_code == 404
 

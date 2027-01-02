@@ -1,5 +1,5 @@
 diff --git a/rtc/src/peer_connection/handler/datachannel.rs b/rtc/src/peer_connection/handler/datachannel.rs
-index 691a67d..c76a7b5 100644
+index 691a67d..957a566 100644
 --- a/rtc/src/peer_connection/handler/datachannel.rs
 +++ b/rtc/src/peer_connection/handler/datachannel.rs
 @@ -1,3 +1,4 @@
@@ -92,7 +92,7 @@ index 691a67d..c76a7b5 100644
                      }
                  }
              }
-@@ -408,3 +397,51 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
+@@ -408,3 +397,60 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
          Ok(())
      }
  }
@@ -115,14 +115,23 @@ index 691a67d..c76a7b5 100644
 +        .as_mut()
 +        .ok_or(Error::ErrDataChannelNotExisted)?;
 +
-+    ctx.read_outs.push_back(TaggedRTCMessageInternal {
-+        now: Instant::now(),
-+        transport: TransportContext::default(),
-+        message: RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {
-+            data_channel_id: handle,
-+            data_channel_event: DataChannelEvent::Open,
-+        })),
-+    });
++    if data_channel_internal.negotiated {
++        // SCTPHandshakeComplete runs in poll_event. Only handle_read drains
++        // read_outs, and a negotiated channel has no DCEP exchange to wake it.
++        ctx.event_outs
++            .push_back(RTCEventInternal::RTCPeerConnectionEvent(
++                RTCPeerConnectionEvent::OnDataChannel(RTCDataChannelEvent::OnOpen(handle)),
++            ));
++    } else {
++        ctx.read_outs.push_back(TaggedRTCMessageInternal {
++            now: Instant::now(),
++            transport: TransportContext::default(),
++            message: RTCMessageInternal::Dtls(DTLSMessage::DataChannel(ApplicationMessage {
++                data_channel_id: handle,
++                data_channel_event: DataChannelEvent::Open,
++            })),
++        });
++    }
 +
 +    // Track data channel opened (initiator side)
 +    stats.peer_connection.on_data_channel_opened();

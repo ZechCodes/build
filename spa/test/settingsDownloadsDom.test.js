@@ -86,7 +86,7 @@ it("explains who can read each connection path even before a device is paired", 
   expect(text).toContain("Who can read this connection?");
   expect(text).toContain("WebRTC encrypts traffic end to end between your app and bridge, including through TURN");
   expect(text).toContain(
-    "Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection.",
+    "Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.",
   );
   expect(text).toContain("For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.");
   expect(text).not.toMatch(/only paired devices|nothing else|servers move ciphertext/i);

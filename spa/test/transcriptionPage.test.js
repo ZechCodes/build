@@ -97,13 +97,13 @@ describe("before anything is chosen", () => {
     await vi.waitFor(() => expect([turnsOn().hidden, turnsOn().textContent]).toEqual([true, ""]));
   });
 
-  it("says Cloudflare can read the audio only of a device on hosted HTTPS", async () => {
+  it("explains where TLS ends only for a device on hosted HTTPS", async () => {
     await machine("desk", SETTINGS, { session: { transport: "http", transportSource: "hosted" } });
     await machine("lap", SETTINGS, { session: { transport: "http", transportSource: "personal" } });
     await open();
     pick("device", "desk");
     await vi.waitFor(() => expect(hosted().hidden).toBe(false));
-    expect(hosted().textContent).toContain("Cloudflare can read the audio");
+    expect(hosted().textContent).toContain("On hosted HTTPS, audio is encrypted in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.");
     pick("device", "lap");
     await vi.waitFor(() => expect(hosted().hidden).toBe(true));
   });

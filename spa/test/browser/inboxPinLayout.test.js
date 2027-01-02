@@ -64,6 +64,9 @@ for (const viewport of sizes) {
         await groupInboxBy(page, face);
         await quiet.getByText("zzz", { exact: true }).waitFor();
         expect(await rows.count()).toBe(3);
+        // Pins occupy the top of the list, so even the first heading needs a divider.
+        const first = page.locator(".inbox-open > section[data-inbox-group]:visible").first();
+        expect.soft(await first.evaluate(node => getComputedStyle(node).borderTopWidth)).toBe("1px");
         expect(await rows.nth(1).innerText()).toContain("Release checklist");
         expect(await quiet.locator(".conversation-count").count()).toBe(0);
         expect(await page.locator(`#inbox-list ${inboxTaskSelector("task-843")}`).count()).toBe(1);

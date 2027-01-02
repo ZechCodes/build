@@ -735,7 +735,8 @@ const sourceFingerprintParts = {
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
   // #968: Automatic saves its restriction through the existing picker. No new RPC or change to connections.setup.
-  "core/httpTransportControls.js": ["6d109e2e", "9e2a4d2e", "24ffa862", "10ccd540", "0d199c51", "ae7b5292", "2aa7e29e", "87505802"],
+  // #1012: Clarify the encrypted-only note. No change to connection selection or RPCs.
+  "core/httpTransportControls.js": ["f23cefcb", "7c9ec62f", "294a8f8a", "e8ac9837", "de78cbe7", "1a7f8d3f", "23d2463b", "7ffda51d"],
   // #929: Challenge, sealed submit and poll all use the mapped connections.setup method.
   "directHttpsSetup.js": ["de3d4b50", "71455cec", "cb6f3084", "092dc50f", "9bdefbfb", "42aead05", "4e160919", "21f3de68"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -1114,7 +1115,8 @@ const sourceFingerprintParts = {
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],
   "core/workspaceDefaults.js": ["7be9f0b8", "a7575aa4", "d7e91b35", "7fd62fde", "73a8c9a9", "2eb68f0f", "84e97df3", "64b3da0c"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
-  "core/workspaceLifecycleSetting.js": ["62281265", "2d1043e7", "df6c32d4", "16ea0636", "d59e8b1c", "7060a311", "8ee8abd9", "dc23bfaa"],
+  // #982: the daily check time opts out of autocomplete and autocapitalization. The settings calls are unchanged.
+  "core/workspaceLifecycleSetting.js": ["afd7e85c", "d84fb456", "35399fdf", "a280c8c0", "d982e12c", "5c42ae90", "929c660f", "9926896a"],
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
   "core/workspaceLock.js": ["d053ab98", "74f37928", "e5ed56c9", "f5fe2290", "7b426b04", "39ebac35", "69b318a2", "d968810f"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],

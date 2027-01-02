@@ -45,7 +45,7 @@ unable to connect.
 ## What stays private
 
 - Build’s relay introduces the devices. WebRTC encrypts your code, prompts and terminal traffic end to end. Build records account and device details, connection times and which kind of connection you used. The devices can see each other’s IP addresses.
-- Cloudflare TURN can see network addresses, timing and traffic size when it relays WebRTC. It can’t read the contents. With **Tunnel**, Cloudflare handles HTTPS and can read the contents.
+- Cloudflare TURN can see network addresses, timing and traffic size when it relays WebRTC. It can’t read the contents. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 - [Tailscale](https://tailscale.com/docs/concepts/control-data-planes) knows which devices belong to your network and their addresses. Traffic through Tailscale is encrypted between your devices, even through a Tailscale relay.
 
 ## When to use private HTTPS

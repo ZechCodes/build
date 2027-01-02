@@ -70,7 +70,7 @@ export function workspaceLifecyclePanelHtml() {
           <div class="dim" id="workspaceautosuspendpinned" style="font-size:12px"></div>
           <label class="field-row" style="display:flex;gap:8px;align-items:center;margin-top:8px">
             <span>Daily check time</span>
-            <input type="time" id="workspacechecktime" aria-describedby="workspacechecktimezone" required disabled />
+            <input type="time" id="workspacechecktime" autocomplete="off" autocapitalize="off" aria-describedby="workspacechecktimezone" required disabled />
           </label>
           <div class="dim" id="workspacechecktimezone" style="font-size:12px">This machine’s local time.</div>
           <div class="dim" id="workspacechecktimepinned" style="font-size:12px"></div>

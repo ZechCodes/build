@@ -145,7 +145,7 @@ A hostname alone permits DNS, TLS, preflight, probing and bounded signed discove
 
 ## Copy to ship
 
-On promotion, show one in-app disclosure for the signed-in account, with acknowledgement remembered for that promotion: **“Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection.”** Keep the explanation in Settings. The other two connection descriptions are **“WebRTC encrypts traffic end to end between your app and bridge, including through TURN”** and **“For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.”**
+On promotion, show one in-app disclosure for the signed-in account, with acknowledgement remembered for that promotion: **“Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.”** Keep the explanation in Settings. The other two connection descriptions are **“WebRTC encrypts traffic end to end between your app and bridge, including through TURN”** and **“For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.”**
 
 | Location on the audited base | Replacement |
 | --- | --- |

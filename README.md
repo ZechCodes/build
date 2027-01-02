@@ -108,7 +108,7 @@ The app connects to your bridge over WebRTC or verified HTTPS.
 
 - WebRTC encrypts traffic end to end between your app and bridge, including through TURN.
 - For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.
-- Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.
+- Hosted HTTPS passes through Cloudflare. Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare's edge, not at your Build bridge. This option is planned.
 
 The diagram shows WebRTC signaling and data paths.
 
@@ -165,7 +165,7 @@ machine and surfaces) is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 - [Using Build](docs/using.md): devices, device project folders, projects and
   workspaces, work isolation (git worktrees or Rift).
-- [Voice agent](docs/voice-agent.md): experimental and off by default. Setup,
+- [Voice agent](docs/how-to/voice-agent.md): experimental and off by default. Setup,
   recovery and turning it off.
 - [Contributing](CONTRIBUTING.md): getting started, building locally, testing,
   and the working rules.

@@ -24,14 +24,14 @@ const hold = (reason) => ({ kind: "blocked", key: "blocked", reason });
 
 const unknownOperator = "Unknown HTTPS provider";
 export const httpsPrivacy = "Build can’t check who else can read traffic sent to it.";
-const tunnelWarning = "Cloudflare can read or change traffic sent through the tunnel.";
-export const automaticTunnelNotice = `Unless you require end-to-end encryption, Automatic can use this device’s tunnel. ${tunnelWarning}`;
+export const tunnelDisclosure = "Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.";
+export const automaticTunnelNotice = `Unless you require end-to-end encryption, Automatic can use this device’s tunnel. ${tunnelDisclosure}`;
 // Older readers block unknown choices. A boolean on "automatic" would be ignored.
 const encryptedAutomatic = "automatic-e2ee";
 const offerTypes = new Map([
   ["automatic", {
     label: "Automatic",
-    reader: `Tries Direct HTTPS first, then an existing Build tunnel, then WebRTC. Never creates a tunnel. ${tunnelWarning}`,
+    reader: `Tries Direct HTTPS first, then an existing Build tunnel, then WebRTC. Never creates a tunnel. ${tunnelDisclosure}`,
   }],
   ["webrtc", {
     kind: "webrtc", endToEnd: true, label: "Build WebRTC", operator: "Build and Cloudflare TURN",
@@ -47,7 +47,7 @@ const offerTypes = new Map([
   }],
   ["hosted", {
     kind: "http", label: "Build HTTPS tunnel", operator: "Cloudflare",
-    reader: "Goes through Build’s Cloudflare tunnel. Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.",
+    reader: `Goes through Build’s Cloudflare tunnel. ${tunnelDisclosure}`,
   }],
   ["manual", {
     kind: "http", label: "Saved HTTPS address", operator: unknownOperator,

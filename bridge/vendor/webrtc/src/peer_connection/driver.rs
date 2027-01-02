@@ -3806,6 +3806,16 @@ mod tests {
                     deliver(&mut bridge, written(&mut browser), local, far);
                     opened(&mut browser);
                     ready |= opened(&mut bridge);
+                    // The peer can go silent after the SCTP handshake. The
+                    // same event pump must announce the newly open channel.
+                    if round == 0 {
+                        assert_eq!(
+                            ready,
+                            bridge.data_channel(app).unwrap().ready_state()
+                                == rtc::data_channel::RTCDataChannelState::Open,
+                            "OnOpen must not depend on another datagram"
+                        );
+                    }
                     if ready
                         && bridge.selected_ice_candidates().is_some()
                         && browser.selected_ice_candidates().is_some()

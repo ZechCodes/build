@@ -303,6 +303,9 @@ async function openCreateWindow(page, basePath, kind, phone) {
     }).ready;
   }, kind);
   await page.locator(".inbox-create-row, .task-compose-row, .create-workspace-bottom .create-row").waitFor();
+  // Mounting the action row removes the dialog's bottom padding over a frame, even with reduced motion.
+  await page.waitForFunction(() => !document.querySelector(".modal").getAnimations()
+    .some(animation => animation.transitionProperty === "padding-bottom"));
 }
 
 function measureFooter(dialog) {

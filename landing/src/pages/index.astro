@@ -186,7 +186,7 @@ const repositoryTitle = "Build’s source code on GitHub";
             <summary>Who can read my connection?</summary>
             <p>WebRTC encrypts traffic end to end between your app and bridge, including through TURN.</p>
             <p>For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.</p>
-            <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>
+            <p>Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>
             <a href="/privacy">Read the architecture and privacy details</a>
           </details>
           <details>
@@ -239,7 +239,7 @@ const repositoryTitle = "Build’s source code on GitHub";
                   <div class="wave" aria-hidden="true"></div>
                   <Capture name="voice" alt="Build’s voice controls with Open mic, Push to talk and Hold to talk" />
                 </div>
-                <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers.</p>
+                <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers. <a href="/articles/talk-to-build">Read how it works</a>.</p>
               </section>
             </div>
           </div>

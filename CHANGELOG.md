@@ -35,9 +35,9 @@ Wire 3.94.0.
   choices reset to **Automatic** once. To pin a route again, open **Devices
   & keys → your device → Connection** on each client.
 - Automatic tries Direct HTTPS, an existing Build HTTPS tunnel, then WebRTC.
-  Cloudflare can read or change code, prompts and terminal traffic sent
-  through a Build tunnel. Turn on **Only use end-to-end encrypted connections**
-  to exclude the tunnel.
+  Cloudflare tunnels encrypt traffic in transit, but TLS terminates at
+  Cloudflare’s edge, not at your Build bridge. Turn on **Only use end-to-end
+  encrypted connections** to exclude the tunnel.
 - A new device doesn’t get a tunnel automatically. If your account has
   access, choose **Set up Build HTTPS tunnel** in Connection.
 

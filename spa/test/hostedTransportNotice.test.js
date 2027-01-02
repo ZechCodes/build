@@ -35,7 +35,7 @@ it("acknowledges immediately for one account and promotion, independent of assig
   change(account, 3);
   const dispose = mountHostedTransportNotice(host);
   await vi.waitFor(() => expect(host.hidden).toBe(false));
-  expect(host.textContent).toContain("Cloudflare can read your code, prompts and terminal traffic on this connection.");
+  expect(host.textContent).toContain("Cloudflare tunnels encrypt traffic in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.");
   await host.querySelector("button").onclick();
   expect(host.hidden).toBe(true);
 

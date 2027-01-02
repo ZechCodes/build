@@ -102,6 +102,7 @@ Wire 3.93.0.
 ### Fixed
 
 - The app opens chats at the first unread message, keeps long replies in view from the start, and offers a mint jump button when unread messages are below you.
+- In Backlog, the Queue button disables immediately when you move a task out of Later, even while the list refreshes.
 
 ## [0.2.17] - 2026-12-26
 

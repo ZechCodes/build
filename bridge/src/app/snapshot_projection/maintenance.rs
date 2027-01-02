@@ -253,6 +253,7 @@ impl AppState {
         #[cfg(test)]
         let apply = crate::timing::phase_samples::stage("maintenance.apply");
         MaintenanceInstall(self).apply(results, jobs);
+        self.snapshot_observations.maintenance_install_revision += 1;
         #[cfg(test)]
         drop(apply);
         let applied = ClockSample::now();

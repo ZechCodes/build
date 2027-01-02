@@ -34,6 +34,7 @@ pub(in crate::app) struct SnapshotObservations {
     pub(in crate::app) observation_owners: crate::observation_changes::ChangeKeys,
     pub(in crate::app) observation_reservations: crate::observation_changes::ChangeKeys,
     pub(in crate::app) pending_owners: crate::observation_changes::ChangeKeys,
+    pub(in crate::app) maintenance_install_revision: u64,
     deferred_attention_notices: crate::observation_changes::ChangeKeys,
     ownership: ownership::RenderScopes,
     paths: imbl::OrdMap<PathBuf, PathBuf>,
@@ -441,7 +442,7 @@ impl AppState {
         self.publish_projection_observed(&delta, |_| {});
     }
 
-    fn publish_projection_observed(
+    pub(super) fn publish_projection_observed(
         &self,
         delta: &SnapshotDelta,
         finished: impl FnMut(super::read_view::DeltaStep),

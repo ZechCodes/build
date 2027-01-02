@@ -1,13 +1,13 @@
 //! Typed native inputs. Hits borrow live rows; only cold capture owns copies.
 use super::{inputs, AppState, Workspace};
 use crate::agent::AgentRoster;
-use crate::run::RunState;
-use std::collections::{BTreeMap, HashMap};
+use crate::{run::RunState, workspace::WorkspaceRows};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub(super) struct Witness {
     state_root: PathBuf,
-    paths: BTreeMap<PathBuf, PathBuf>,
+    paths: imbl::OrdMap<PathBuf, PathBuf>,
     projects: Vec<ProjectInput>,
     parked: Vec<(Option<String>, Option<String>)>,
     plans: Vec<Roster>,
@@ -36,6 +36,7 @@ struct Run {
 }
 
 struct Workspaces {
+    rows: WorkspaceRows,
     // This is the original name/id-sorted registry order. Validating every
     // member's exact name and id proves this order still holds without sorting.
     ordered: Vec<WorkspaceInput>,
@@ -59,14 +60,7 @@ impl Witness {
         let _phase = crate::timing::phase_samples::phase("publication.ownership_witness_capture");
         Some(Self {
             state_root: app.state_root.clone(),
-            paths: app
-                .snapshot_ownership_paths()
-                .iter()
-                .map(|(raw, observed)| {
-                    source_row();
-                    (raw.clone(), observed.clone())
-                })
-                .collect(),
+            paths: app.snapshot_ownership_paths().clone(),
             projects: app
                 .projects
                 .iter()
@@ -102,19 +96,18 @@ impl Witness {
                 .iter()
                 .map(|(owner, active)| Run::capture(app, owner, active))
                 .collect(),
-            workspaces: Workspaces::capture(&inputs.workspaces),
+            workspaces: Workspaces::capture(app, &inputs.workspaces),
         })
     }
 
     pub(super) fn matches(&self, app: &AppState) -> bool {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.ownership_validate");
+        #[cfg(test)]
+        super::super::work_counts::validate();
         app.snapshot_projection_initialized()
             && self.state_root == app.state_root
-            && self.paths.iter().eq(app
-                .snapshot_ownership_paths()
-                .iter()
-                .inspect(|_| source_row()))
+            && self.paths == *app.snapshot_ownership_paths()
             && self
                 .projects
                 .iter()
@@ -227,7 +220,7 @@ impl Run {
 }
 
 impl Workspaces {
-    fn capture(workspaces: &[&Workspace]) -> Self {
+    fn capture(app: &AppState, workspaces: &[&Workspace]) -> Self {
         let ordered = workspaces
             .iter()
             .map(|workspace| {
@@ -246,10 +239,17 @@ impl Workspaces {
             .enumerate()
             .map(|(index, workspace)| (workspace.id.clone(), index))
             .collect();
-        Self { ordered, positions }
+        Self {
+            rows: app.workspaces.snapshot_rows(),
+            ordered,
+            positions,
+        }
     }
 
     fn matches(&self, app: &AppState) -> bool {
+        if self.rows.ptr_eq(&app.workspaces.snapshot_rows()) {
+            return true;
+        }
         let mut current = app.workspaces.iter();
         self.ordered.len() == current.len()
             && current.all(|workspace| {

@@ -13,9 +13,12 @@ import {
 } from "./sidePanelSeed.mjs";
 
 const taskModules = { tracker: "src/core/trackerCache.js" };
+const taskPanelGroup = sidePanelModuleGroups(taskModules).at(-1);
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePanelModuleGroups(taskModules) }); });
+beforeAll(async () => {
+  session = await openLayoutSession({ moduleGroups: [...sidePanelModuleGroups(), taskPanelGroup] });
+});
 afterAll(async () => { await session?.close(); });
 
 const PHONE = { width: 440, height: 900 };

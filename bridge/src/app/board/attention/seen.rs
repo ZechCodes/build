@@ -8,6 +8,30 @@ pub(super) fn holds_scoped_grant() -> bool {
 }
 
 impl AppState {
+    pub(super) fn save_device_seen(
+        &self,
+        owner: &str,
+        next: &mut Attention,
+        readers: &[(String, u64)],
+    ) -> Result<(), StoreError> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let saved = store.save_device_seen_attention(
+            owner,
+            next,
+            readers,
+            &self.live_attention_ids(Some(owner)),
+        )?;
+        #[cfg(test)]
+        crate::app::transactions::save_probe::at_save_boundary();
+        for (agent, _) in readers {
+            next.read_through(agent, saved.cursor_for(agent));
+        }
+        next.retain_newer_interaction(&saved);
+        Ok(())
+    }
+
     /// The caller holds the mutex through install so a later full-map save
     /// captures the committed cursor.
     pub(super) fn save_scoped_seen(

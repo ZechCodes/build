@@ -1197,8 +1197,8 @@ records, conversations and agents in `ReadContext::delivery_owners`.
 A warm `entity.seen` that names an agent reserves the same records,
 conversations and agents as a plain run post, including its aliases. After
 admission it checks the current alias set, binding and thread generation.
-Whole-entry marks and unresolved scopes use exclusive Device and retain the
-full attention save and pruning.
+Whole-entry marks and unresolved scopes use exclusive Device. Their
+transaction saves the addressed attention record and prunes retired IDs.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
@@ -1230,11 +1230,21 @@ The bridge still uses exclusive Device in these sections.
   fallback. Deferred work without a valid settle grant can return through the
   same fallback.
 
-Scoped seen merges the seen clock and reported cursor into the addressed
-owner's SQLite row, with device-sync publication in the same transaction.
-Both seen paths hold the app mutex through commit and badge publication, so
-a full-map writer captures the new cursor. A failed save returns retryable
-`busy` and leaves the live cursor and badge at their previous values.
+Seen merges the seen clock and reported cursors into the addressed owner's
+SQLite row, with device-sync publication in the same transaction. Both
+paths hold the app mutex through commit and badge publication so later
+saves carry the new cursors. A failed save returns retryable `busy` and
+leaves the live cursor and badge at their previous values. Mute and dismiss
+also save before changing the live row. An attention write that fails after
+a message or working-state update has committed leaves that result in place
+and wakes an attention recovery worker. The worker probes the writer first
+and queues for the writer after repeated contention, checking for shutdown
+between timed waits. Storage errors
+remain queued with capped backoff. It probes AppState without waiting after
+acquiring the writer, commits outside the app mutex, and acknowledges only
+its current revision. Shutdown wakes the worker and stops it from starting
+another save. Successful pruning fences delayed terminal stamps for the
+retired owners it observed.
 
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped

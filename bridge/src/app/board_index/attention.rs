@@ -261,20 +261,32 @@ impl AttentionIndex {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn set_muted(&mut self, entity_id: &str, muted: bool) {
         self.ensure_attention(entity_id).muted = muted;
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn set_entity_dismissal(
         &mut self,
         entity_id: &str,
         lines: &[(String, u64)],
     ) {
-        let attention = self.ensure_attention(entity_id);
+        let candidate = self.dismissal_candidate(entity_id, lines);
+        self.replace_entry(entity_id, candidate);
+    }
+
+    pub(in crate::app) fn dismissal_candidate(
+        &self,
+        entity_id: &str,
+        lines: &[(String, u64)],
+    ) -> Attention {
+        let mut attention = self.attention(entity_id).cloned().unwrap_or_default();
         attention.dismiss_messages();
         for (agent_id, last_attention_sequence) in lines {
             attention.dismiss_agent_through(agent_id, *last_attention_sequence);
         }
+        attention
     }
 
     /// Transfer the exact bookkeeping removed with an adopted entity-less row.
@@ -339,10 +351,6 @@ impl AttentionIndex {
     pub(in crate::app) fn inherit_anchor(&mut self, entity_id: &str, anchor: &str) {
         self.ensure_attention(entity_id)
             .inherit_anchor(anchor, None);
-    }
-
-    pub(in crate::app) fn dismiss_row_at_head(&mut self, row_key: &str, head: Option<&str>) {
-        self.ensure_attention(row_key).dismiss_at_head(head);
     }
 
     pub(in crate::app) fn row_is_dismissed(&self, row_key: &str, head: Option<&str>) -> bool {

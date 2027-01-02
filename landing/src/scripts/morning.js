@@ -165,7 +165,8 @@ function camera() {
     if (count.textContent !== String(active)) count.textContent = String(active);
     const pulse = Math.sin((first + second) * Math.PI) ** 2;
     count.style.transform = `scale(${1 + pulse * .55})`;
-    count.style.backgroundColor = pulse > .1 ? "#5cffce" : "#f4f4f4";
+    count.style.color = pulse > .1 ? "var(--pulse-ink, #666)" : "";
+    count.style.backgroundColor = pulse > .1 ? "#5cffce" : "";
     scene.toggleAttribute("data-docked", p >= .96);
   }
   function jump(position) {

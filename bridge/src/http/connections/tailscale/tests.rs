@@ -135,6 +135,10 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
       umask 077
       cp "$base/cert" "${{3#--cert-file=}}"
       cp "$base/key" "${{4#--key-file=}}"
+      if [ -f "$base/manual" ]; then
+          cp "$base/cert" "$TMPDIR/../current/cert.pem"
+          cp "$base/key" "$TMPDIR/../current/key.pem"
+      fi
     "#
     );
     let program = cli(root, &script);
@@ -168,8 +172,26 @@ async fn only_matching_approved_routes_renew_and_failed_rotation_keeps_the_pair(
     certificate(root, "bad.tail1234.ts.net");
     assert!(replace(&dir, &route, &program).await.is_err());
     assert_eq!(fs::read_link(dir.join("current")).unwrap(), before);
+    // Another writer replaces the pair during issuance. Even if both pairs
+    // are valid, the bridge must not count this as its own rotation.
+    certificate(root, HOST);
+    fs::write(root.join("manual"), []).unwrap();
+    assert!(replace(&dir, &route, &program).await.is_err());
+    assert_eq!(fs::read_link(dir.join("current")).unwrap(), before);
+    let manual = tls::validate(&route)
+        .unwrap()
+        .identity
+        .certificate_fingerprint;
+    fs::remove_file(root.join("manual")).unwrap();
     certificate(root, HOST);
     replace(&dir, &route, &program).await.unwrap();
+    assert_ne!(
+        tls::validate(&route)
+            .unwrap()
+            .identity
+            .certificate_fingerprint,
+        manual
+    );
     assert_ne!(fs::read_link(dir.join("current")).unwrap(), before);
     assert!(!dir.join(before).exists());
     assert!(tls::validate(&route).is_ok());

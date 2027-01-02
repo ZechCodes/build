@@ -778,6 +778,43 @@ describe("the Dashboard", () => {
       .toContain("abc123def456");
   });
 
+  it("coalesces covered roster paints and shows the latest holder on reveal", async () => {
+    const view = document.createElement("section");
+    view.id = "view";
+    host.before(view);
+    view.appendChild(host);
+    const held = task({ id: "held", number: 4, title: "Write release notes", assignee: { kind: "agent", agent_id: "agent-1" } });
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
+    const roster = (name) => ({ ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", name, ordinal: 1 }] }] });
+    let currentFeed = roster("First holder");
+    call = vi.fn(() => new Promise(() => {}));
+    await mount({ feed: () => currentFeed });
+    await chooseTab("active");
+    await flush();
+    const row = host.querySelector('[data-task="held"]');
+    expect(row.textContent).toContain("First holder");
+    const before = row.textContent;
+
+    const model = await import("../src/core/trackerDashboardModel.js");
+    const build = vi.spyOn(model, "dashboardSections");
+    try {
+      view.setAttribute("inert", "");
+      currentFeed = roster("Interim holder");
+      pane.feedMoved();
+      currentFeed = roster("Latest holder");
+      pane.feedMoved();
+      expect(build).not.toHaveBeenCalled();
+      expect(row.textContent).toBe(before);
+
+      view.removeAttribute("inert");
+      await vi.waitFor(() => expect(row.textContent).toContain("Latest holder"));
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-task="held"]')).toBe(row);
+    } finally {
+      build.mockRestore();
+    }
+  });
+
   it("splits Done under plain age titles, newest first, with each row drawn as before", async () => {
     const minutes = (count) => new Date(Date.now() - count * 60_000).toISOString();
     const finished = [

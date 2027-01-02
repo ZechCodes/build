@@ -471,6 +471,20 @@ export function mountTasksPane(host, options) {
     focusPendingTask();
   };
 
+  const view = host.closest("#view");
+  const revealFeedPaint = view && new MutationObserver(() => {
+    if (!view.hasAttribute("inert")) paintFeed();
+  });
+
+  function paintFeed() {
+    if (view?.hasAttribute("inert")) {
+      revealFeedPaint.observe(view, { attributes: true, attributeFilter: ["inert"] });
+      return;
+    }
+    revealFeedPaint?.disconnect();
+    paint();
+  }
+
   let appliedFilters = JSON.stringify(NO_FILTERS);
   uiRecord = watchUiState(uiAddress({ ...uiScope, kind: "filters" }), (saved) => {
     // Retired layout records included implicit filters, such as the old
@@ -703,7 +717,7 @@ export function mountTasksPane(host, options) {
     onChange: () => paint(),
   });
   familyDetails = createTrackerTaskDetailsFeed({ deviceId: state.deviceId, projectId: state.projectId, onChange: paint });
-  activity = createTrackerAgentActivityFeed({ deviceId: state.deviceId, onChange: () => paint() });
+  activity = createTrackerAgentActivityFeed({ deviceId: state.deviceId, onChange: paintFeed });
   void activity.updateFeed(state.feed(), state.projectKey);
   // The Dashboard's activity line reads each reference as its words, off the
   // shared index, which can learn a name after the line is drawn.
@@ -992,13 +1006,18 @@ export function mountTasksPane(host, options) {
      *  paint names them again. Nothing is re-read from the bridge. */
     feedMoved() {
       state.picker?.setOptions?.(assigneeOptions(groups()));
-      rescope();
-      syncTaskDetails();
+      // The project list's membership comes from its task records. Only a
+      // workspace list narrows it again when the agent roster changes.
+      if (state.only) {
+        rescope();
+        syncTaskDetails();
+      }
       void activity.updateFeed(state.feed(), state.projectKey);
-      paint();
+      paintFeed();
     },
     dispose() {
       state.disposed = true;
+      revealFeedPaint?.disconnect();
       releaseSyncQuery?.();
       uiRecord.dispose();
       watcher.dispose();

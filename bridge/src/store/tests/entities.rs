@@ -329,7 +329,10 @@ fn a_panic_under_the_connection_lock_does_not_wedge_the_store() {
             panic!("a store call panicked during a write");
         });
     }));
-    assert!(panicked.is_err());
+    assert_eq!(
+        panicked.unwrap_err().downcast_ref::<&str>(),
+        Some(&"a store call panicked during a write")
+    );
     assert!(store.connection().is_autocommit());
     assert!(!store.load_attention().contains_key("unwound"));
 

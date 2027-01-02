@@ -42,8 +42,25 @@ impl Fixture {
             attention.anchor_at = Some("2000-01-01T00:00:00Z".into());
             attention.last_user_message_at = attention.anchor_at.clone();
         }
+        // Adoption has already persisted an interaction. This fixture starts
+        // before any interaction, so reset the durable rows before saving the
+        // seeded entries. Ordinary saves preserve a newer durable stamp.
+        app.store
+            .as_ref()
+            .unwrap()
+            .writer_for_test()
+            .execute(
+                "DELETE FROM attention WHERE entity_id IN (?1, ?2)",
+                [&owner, &peer],
+            )
+            .unwrap();
         app.board.attention_mut().replace_entries(entries);
         app.persist_attention();
+        let saved = app.store.as_ref().unwrap().load_attention();
+        for id in [&owner, &peer] {
+            assert_eq!(saved.get(id), app.board.attention().attention(id));
+            assert!(saved[id].last_interaction_at.is_none());
+        }
         app.delivery_queue.clear_queued();
         app.frame_clock = crate::timing::FrameClock::reporting_to(Arc::new(|_| {}));
         app.publish_all_snapshot_projection();

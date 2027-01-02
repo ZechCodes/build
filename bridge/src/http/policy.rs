@@ -175,8 +175,7 @@ impl HttpPolicy {
             if names.split(',').any(|name| {
                 let name = name.trim();
                 if name.eq_ignore_ascii_case("if-none-match") {
-                    return method != Some("PUT")
-                        || !request.uri().path().starts_with("/v2/subscriptions/");
+                    return !allows_if_none_match(method, request.uri().path());
                 }
                 !REQUEST_HEADERS
                     .iter()
@@ -186,6 +185,17 @@ impl HttpPolicy {
             }
         }
         Ok(())
+    }
+}
+
+fn allows_if_none_match(method: Option<&str>, path: &str) -> bool {
+    use crate::api::v2::{match_request, TASK_DETAIL_CAPABILITY};
+
+    match method {
+        Some("GET") => match_request("GET", path)
+            .is_ok_and(|matched| matched.operation.id == TASK_DETAIL_CAPABILITY),
+        Some("PUT") => path.starts_with("/v2/subscriptions/"),
+        _ => false,
     }
 }
 
@@ -354,6 +364,48 @@ mod tests {
                 HttpPolicy::new("https://bridge.example", &[origin.into()]).is_err(),
                 "{origin}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn v2_task_detail_allows_conditional_get_preflight() {
+        let origin = "https://app.example";
+        let policy = HttpPolicy::new("https://bridge.example", &[origin.into()]).unwrap();
+        let router = policy.apply(
+            Router::new()
+                .route("/v2/tasks/{task}", get(|| async { StatusCode::OK }))
+                .route(
+                    "/v2/tasks/{task}/timeline",
+                    get(|| async { StatusCode::OK }),
+                ),
+        );
+        for (path, expected) in [
+            ("/v2/tasks/task-id", StatusCode::OK),
+            ("/v2/tasks/task-id/timeline", StatusCode::FORBIDDEN),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::OPTIONS)
+                        .uri(path)
+                        .header(header::HOST, "bridge.example")
+                        .header(header::ORIGIN, origin)
+                        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                        .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "if-none-match")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            if expected == StatusCode::OK {
+                assert!(response.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]
+                    .to_str()
+                    .unwrap()
+                    .split(',')
+                    .any(|name| name.trim() == "if-none-match"));
+            }
         }
     }
 

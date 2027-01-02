@@ -35,30 +35,45 @@ def test_tailscale_guide_starts_with_the_connection_check_before_optional_https(
         response = client.get("/docs/tailscale")
         assert response.status_code == 200
         html = response.text
+        text = " ".join(html.split())
         assert "<h1>Use Build with Tailscale</h1>" in html
         for label in ("WebRTC", "TURN", "Transport unknown"):
             assert html.index(f"<strong>{label}</strong>") < html.index(
                 "tailscale cert"
             )
-        assert "0.2.17" in html
+        assert "Use <strong>bridge 0.2.18 or later</strong> on Linux or Mac" in text
+        assert "If you use 0.2.17 or earlier, update first." in text
+        assert "press <strong>Add Direct HTTPS</strong>" in text
+        assert "press <strong>Test and save</strong>" in text
+        public_name = (
+            "<strong>Requesting a certificate makes this computer’s full DNS name public"
+            "</strong> in certificate transparency logs."
+        )
+        assert text.index(public_name) < text.index(
+            "<strong>Get certificate, test and save</strong>"
+        )
+        assert "press <strong>Turn on automatic renewal</strong>" in text
+        assert (
+            "tailscale cert --cert-file=cert.pem --key-file=key.pem \\\n"
+            "  --min-validity=720h bridge.tailNNNN.ts.net &amp;&amp;\n"
+            "chmod 600 key.pem"
+        ) in html
         assert "connections help" in html
         assert "connections test" in html
-        assert "connections add" in html
-        assert "--accept-direct" in html
+        assert "connections edit ID --enable --accept-direct" in html
         assert "connections reload" in html
         assert "connections disable ID --confirm-last-route" in html
         assert "install-service" not in html
-        assert "--direct-termination --accept-direct" in html
         assert "connections profile add" in html
         assert "--ca " in html
         assert "Each browser or phone must also trust" in html
         assert "--bind 100.101.102.103:9443" in html
-        assert "--origin https://bridge.tailNNNN.ts.net:9443" in html
+        assert "<code>https://bridge.tailNNNN.ts.net:9443</code>" in html
         assert "Add by URL" in html
         assert "Build WebRTC" in html
         assert "Remove saved HTTPS address" in html
         assert "Views and actions" not in html
-        assert TUNNEL_DISCLOSURE in " ".join(html.split())
+        assert TUNNEL_DISCLOSURE in text
 
 
 def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():

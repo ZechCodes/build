@@ -218,6 +218,6 @@ each client separately.
 
 ## Switch back to WebRTC
 
-1. Open **Devices & keys** → **Connection** and choose **Build WebRTC** to use that transport on this browser. To stop serving an address for everyone, choose **Manage addresses** and disable or remove it.
+1. Open **Devices & keys** → **Connection** and choose **Build WebRTC** to use that transport on this browser. If you added this address by URL, press **Remove saved HTTPS address**. To stop serving an address for everyone, choose **Manage addresses** and disable or remove it.
 2. To do the same from the bridge computer, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
 3. Check that a task opens. You can now delete the certificate and key files you made.

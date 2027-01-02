@@ -22,9 +22,11 @@ async function prepare({ deviceId, projectId, theme, png }) {
   canvas.getContext("2d").drawImage(img, 0, 0, 128, 128);
   img.close();
   const bytes = upload.encodeIconImage(canvas).png_base64;
-  window.changeIcon = async kind => {
+  window.changeIcon = async (kind, withAgent = false) => {
     const icon = { kind, project_id: projectId, revision: kind, ...(kind === "emoji" ? { emoji: "🦊" } : {}) };
-    await icons.refreshIcons(deviceId, async method => method === "icon.list" ? { icons: [icon] } : { png_base64: bytes });
+    const list = [icon];
+    if (withAgent) list.push({ kind: "image", project_id: projectId, agent_id: "reviewer", revision: "agent-image" });
+    await icons.refreshIcons(deviceId, async method => method === "icon.list" ? { icons: list } : { png_base64: bytes });
   };
 }
 
@@ -53,6 +55,10 @@ it.each([320, 390, 1280].flatMap(width => ["light", "dark"].map(theme => ({ widt
         await expectFace(await inboxChatRow(page), kind, 15);
         await shot("inbox", kind);
       }
+      await page.evaluate(() => window.changeIcon("emoji", true));
+      await expectFace(await inboxChatRow(page), "emoji", 15);
+      await expectFace(await inboxChatRow(page, "reviewer"), "image", 15);
+      await shot("inbox", "both");
       await groupInboxBy(page, "projects");
       const group = projectGroup(page, deviceId + "/" + projectId);
       await expandInboxGroup(group);

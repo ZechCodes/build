@@ -2303,10 +2303,7 @@ impl DoneServer {
                     Ok(id) => id,
                     Err(message) => return refused(id, message),
                 };
-                let Some(enabled) = params
-                    .and_then(|params| params.get("enabled"))
-                    .and_then(Value::as_bool)
-                else {
+                let Some(enabled) = optional_flag(params, "enabled") else {
                     return refused(id, "enabled must be a boolean.");
                 };
                 acted(

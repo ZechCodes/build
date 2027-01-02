@@ -75,6 +75,7 @@ fn origins() -> Vec<String> {
 
 struct Verifier {
     bridge: String,
+    read_scope: AtomicBool,
     revoked: Arc<AtomicBool>,
     changed: Arc<Notify>,
     proof_lifetime: Duration,
@@ -89,6 +90,10 @@ impl GrantVerifier for Verifier {
     ) -> Result<VerifiedAuthority, crate::http::auth::AuthError> {
         let writer = bearer != "opening";
         let revoked = self.revoked.clone();
+        let mut scopes = vec!["bridge:write".into()];
+        if self.read_scope.load(Ordering::Acquire) {
+            scopes.push("bridge:read".into());
+        }
         Ok(VerifiedAuthority {
             identity: crate::execution::session::HttpIdentity {
                 issuer: "https://issuer.test".into(),
@@ -106,7 +111,7 @@ impl GrantVerifier for Verifier {
                     self.proof_lifetime.max(TIMEOUT * 6)
                 },
             live: Arc::new(move || !writer || !revoked.load(Ordering::Acquire)),
-            scopes: vec!["bridge:read".into(), "bridge:write".into()].into(),
+            scopes: scopes.into(),
             credential_digest: if writer { [1; 32] } else { [2; 32] },
             changed: self.changed.clone(),
         })
@@ -160,6 +165,7 @@ impl Server {
         let policy = HttpPolicy::new(&bridge, &origins()).unwrap();
         let verifier = Arc::new(Verifier {
             bridge,
+            read_scope: AtomicBool::new(true),
             revoked: Arc::default(),
             changed: Arc::default(),
             proof_lifetime,
@@ -612,6 +618,7 @@ async fn application_event_ticket_is_single_use_and_replacement_retires_old_sock
     }
     let (code, first) = issue(None).await;
     assert_eq!(code, 201, "{first}");
+    assert_eq!(first["path"], EVENTS_PATH);
     let ticket = case_text(&first["ticket"]).to_owned();
     let (code, mut old) = dial(ticket.clone()).await;
     assert_eq!(code, 101);
@@ -749,6 +756,52 @@ async fn application_event_agent_change_is_buffered_before_http_put_replies() {
 #[tokio::test]
 async fn application_event_overlapping_watches_work_over_sse() {
     overlapping_event_watches(true).await;
+}
+
+#[tokio::test]
+async fn application_event_renewal_read_scope_loss_retires_the_socket() {
+    use futures_util::StreamExt;
+
+    let server = Server::start(fake_handler()).await;
+    let opening = server.opening().await;
+    let session = case_text(&opening["session_id"]);
+    let (handle, stream) = TestEventStream::open(&server, session, false).await;
+    let TestEventStream::Socket(mut socket) = stream else {
+        panic!("the fixture must have mounted a WebSocket");
+    };
+    let streams = server
+        .state
+        .openings
+        .lock()
+        .unwrap()
+        .get(session)
+        .unwrap()
+        .streams
+        .clone();
+    let binding = streams.binding(Some(&handle)).unwrap().binding;
+    assert!(binding.is_live());
+    server.verifier.read_scope.store(false, Ordering::Release);
+    let (code, refusal) = server
+        .json(
+            "PATCH",
+            &format!("/v1/sessions/{session}"),
+            "writer",
+            session,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(code, 403, "{refusal}");
+    assert_eq!(refusal["error_code"], "forbidden_scope");
+    assert!(binding
+        .events()
+        .push(json!({"type":"event","body":"after withdrawal"}))
+        .is_err());
+    assert!(timeout(TIMEOUT, socket.next())
+        .await
+        .unwrap()
+        .is_none_or(|message| message.is_err() || message.unwrap().is_close()));
+    drop(socket);
+    server.stop().await;
 }
 
 enum TestEventStream {
@@ -897,7 +950,7 @@ async fn overlapping_event_watches(sse: bool) {
     let opening = server.opening().await;
     let session = case_text(&opening["session_id"]);
     let (binding, mut stream) = TestEventStream::open(&server, session, sse).await;
-    let (status, _) = server
+    let (status, registered) = server
         .json_with_binding(
             "PUT",
             "/v2/session/client",
@@ -908,6 +961,7 @@ async fn overlapping_event_watches(sse: bool) {
         )
         .await;
     assert_eq!(status, 200);
+    assert_eq!(registered["binding"], binding);
 
     let gate = Arc::new(crate::http::runtime::event_socket::WatchReplyGate::default());
     *server.state.event_watch_reply.lock().unwrap() = Some(gate.clone());

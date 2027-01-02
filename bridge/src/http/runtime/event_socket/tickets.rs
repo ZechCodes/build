@@ -215,9 +215,12 @@ pub(super) async fn issue(state: &HttpState, request: Request<Body>) -> HttpResu
         Arc::new(move || expires),
         opening.session.opening().clone(),
     );
-    let encoded =
-        serde_json::to_vec(&json!({"ticket": token, "expires_at": grant_expiry(expires)}))
-            .expect("ticket is plain JSON");
+    let encoded = serde_json::to_vec(&json!({
+        "path": crate::http::listener::terminal_upgrade::EVENTS_PATH,
+        "ticket": token,
+        "expires_at": grant_expiry(expires),
+    }))
+    .expect("ticket is plain JSON");
     let body = Body::from(crate::http::body::authority_bytes(encoded, fence));
     Ok((
         StatusCode::CREATED,

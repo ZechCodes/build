@@ -66,9 +66,10 @@ stays on skriftapp and never reaches a browser or a bridge.
   in transit, but TLS terminates at Cloudflare’s edge, not at your Build bridge.
 
 A device connected by personal URL uses its verified HTTPS endpoint.
-Application calls use REST and changes arrive over SSE. When terminal WSS is
-available, the same endpoint carries terminal traffic on a separate socket.
-Electron main makes native HTTPS and WSS connections for the hosted SPA.
+Application calls use REST. Capable browsers receive changes over the
+[application WebSocket](#application-events-v2), with SSE as the fallback.
+Electron main makes native HTTPS and SSE connections for the hosted SPA.
+Terminal WSS uses a separate socket on the same endpoint.
 
 Cloudflare terminates public TLS and forwards REST, SSE and WSS through the
 [hosted connector](bridge/src/http/hosted/session.rs) to the bridge's local

@@ -61,6 +61,7 @@ pub(in crate::http::runtime) async fn delete(
 struct Client {
     opening: ResourceOpening,
     binding: EventBinding,
+    handle: String,
     socket: Arc<EventSocket>,
     output: OutputAuthority,
 }
@@ -83,9 +84,11 @@ impl Client {
             .ensure_scope("bridge:read")
             .map_err(auth_refusal)?;
         let opening = resource_opening(state, session_id, &authority)?;
+        let handle = subscription_header(&request.headers)?
+            .ok_or_else(|| stream_refusal(StreamError::Required))?;
         let stream = opening
             .streams
-            .binding(subscription_header(&request.headers)?)
+            .binding(Some(handle))
             .map_err(stream_refusal)?;
         if !stream.binding.is_live() {
             return Err(stream_refusal(StreamError::Replaced));
@@ -102,6 +105,7 @@ impl Client {
         Ok(Self {
             opening,
             binding: stream.binding,
+            handle: handle.to_owned(),
             socket,
             output,
         })
@@ -142,7 +146,9 @@ impl Client {
         let (parts, body) = request.into_parts();
         let client = Self::open(state, &parts).await?;
         let body = client.body(body).await?;
-        let result = client.call(state, "session.hello", &body).await?;
+        let mut result = client.call(state, "session.hello", &body).await?;
+        let greeting = result.as_object_mut().ok_or_else(unavailable)?;
+        greeting.insert("binding".into(), json!(client.handle));
         client.socket.registered.store(true, Ordering::Release);
         Ok(client.json(StatusCode::OK, &result))
     }

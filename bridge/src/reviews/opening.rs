@@ -45,6 +45,10 @@ pub enum OpeningStep {
     RefReceived,
     SnapshotPinned,
     WorkspaceRecorded,
+    #[cfg(test)]
+    BeforeMetadataWrite,
+    #[cfg(test)]
+    MetadataRefsChecked,
     Published,
 }
 

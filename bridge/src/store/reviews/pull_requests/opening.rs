@@ -132,8 +132,29 @@ impl Store {
         project_path: &str,
         request_id: &str,
         expected_version: u64,
+        snapshot: ReviewSnapshot,
+        events: &[TaskEvent],
+    ) -> Result<crate::reviews::records::Review, StoreError> {
+        self.publish_review_opening_checked(
+            project_path,
+            request_id,
+            expected_version,
+            snapshot,
+            events,
+            || Ok(()),
+        )
+    }
+
+    /// The final ref check runs after SQLite admission and statement work.
+    /// It only reads prepared refs and cannot call the store or start Git.
+    pub(crate) fn publish_review_opening_checked(
+        &self,
+        project_path: &str,
+        request_id: &str,
+        expected_version: u64,
         mut snapshot: ReviewSnapshot,
         events: &[TaskEvent],
+        check: impl FnOnce() -> Result<(), String>,
     ) -> Result<crate::reviews::records::Review, StoreError> {
         self.in_waiting_on_transaction(|tx| {
             let mut opening = load_opening(tx, project_path, request_id)?
@@ -204,7 +225,9 @@ impl Store {
             opening.updated_at = now_rfc3339();
             opening.error = None;
             write_opening(tx, &opening)?;
-            Ok(load_review(tx, &opening.task.id)?.expect("PR was published"))
+            let review = load_review(tx, &opening.task.id)?.expect("PR was published");
+            check().map_err(StoreError::ReviewAction)?;
+            Ok(review)
         })
     }
 }

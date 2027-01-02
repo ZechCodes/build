@@ -72,7 +72,16 @@ pub(super) fn prepare(
     validate_opening_workspace(request, opening)?;
     save(store, opening)?;
     hooks.checkpoint(OpeningStep::Planned)?;
-    directories::prepare(store, request, hooks, opening)?;
+    let bases = directories::prepare(store, request, hooks, opening)?;
+    let bindings = opening.bindings.iter().zip(&bases);
+    let expected = bindings
+        .clone()
+        .map(|(binding, base)| {
+            let expected = publication::InitialHeads::open(binding, base)?;
+            expected.verify()?;
+            Ok(expected)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let snapshot = {
         let _capture = profile::stage(Stage::CapturePin);
         capture_initial(request, opening)?
@@ -96,26 +105,68 @@ pub(super) fn prepare(
         .chain(followed(opening, hooks.watch_on_create()))
         .chain(given_to_the_user(opening))
         .collect();
-    publication::with_initial_receivers_locked(
+    let discard_pins = std::cell::Cell::new(false);
+    let stale = |error| {
+        discard_pins.set(true);
+        error
+    };
+    let result = publication::with_initial_receivers_locked(
         &opening.bindings,
         &opening.task.id,
         &snapshot.id,
         || {
+            for (binding, base) in bindings {
+                publication::validate_initial_pin_base(
+                    binding,
+                    &opening.task.id,
+                    &snapshot.id,
+                    base,
+                )
+                .map_err(stale)?;
+            }
+            let late_checks = expected
+                .iter()
+                .filter_map(|heads| heads.metadata_check().transpose())
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(stale)?;
+            #[cfg(test)]
+            hooks.checkpoint(OpeningStep::BeforeMetadataWrite)?;
             let save = profile::stage(Stage::PublishSave);
             let review = store
-                .publish_review_opening(
+                .publish_review_opening_checked(
                     &opening.project_path,
                     &opening.request_id,
                     opening.version,
                     snapshot.clone(),
                     &events,
+                    || {
+                        for check in late_checks {
+                            check.verify().map_err(stale)?;
+                        }
+                        #[cfg(test)]
+                        hooks.checkpoint(OpeningStep::MetadataRefsChecked)?;
+                        Ok(())
+                    },
                 )
                 .map_err(errors::opening_store)?;
             drop(save);
             hooks.review_published(&opening.project_path, &review);
             Ok(review)
         },
-    )
+    );
+    if discard_pins.get() {
+        // Ref validation refused this publication. Release the unpublished
+        // pin plan after the receiver locks and writer have been released.
+        // The journal still owns the successfully received branch refs.
+        if let Err(cleanup) =
+            publication::cleanup_opening_pins(&opening.task.id, &snapshot.id, &opening.bindings)
+        {
+            eprintln!("preserve opening snapshot pins {}: {cleanup}", snapshot.id);
+            return result
+                .map_err(|error| format!("{error}. Review snapshot pin cleanup remains pending"));
+        }
+    }
+    result
 }
 
 /// The review starts followed when its creator's filings are, or when it is the

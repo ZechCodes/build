@@ -541,6 +541,111 @@ fn check_partial_preparation(layout: &str, fail_first: bool) {
     );
 }
 
+#[test]
+fn review_open_refuses_moved_base_or_working_head() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|error| error.into_inner());
+    for moved in ["base", "head", "checkout"] {
+        check_moved_opening_ref(moved);
+    }
+}
+
+fn check_moved_opening_ref(moved: &str) {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temporary.path()).unwrap();
+    isolate_git(&root);
+    let bridge = Bridge::boot(&root);
+    let case = Case::register(&bridge, &root, "moving-ref", 0, "single");
+    let workspace = bridge.ok(
+        "workspace.create",
+        json!({"project_id":case.project,
+        "name":"moving-ref","isolation":"worktree"}),
+    );
+    let work = Path::new(workspace["directories"][0]["path"].as_str().unwrap());
+    let source = root.join("moving-ref/first/source");
+    let next = std::process::Command::new("git")
+        .current_dir(work)
+        .args([
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-m",
+            "new commit",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    let next = String::from_utf8(next.stdout).unwrap();
+    let (repository, reference) = if moved == "base" {
+        (source.as_path(), "refs/heads/main")
+    } else {
+        (work, "HEAD")
+    };
+    let home = root.join("home");
+    std::fs::write(
+        home.join("moving-repo"),
+        format!("{}\n", repository.display()),
+    )
+    .unwrap();
+    std::fs::write(home.join("moving-ref"), format!("{reference}\n")).unwrap();
+    std::fs::write(home.join("moving-oid"), next).unwrap();
+    if moved == "checkout" {
+        let repository = git2::Repository::open(work).unwrap();
+        let original = repository.head().unwrap();
+        std::fs::write(
+            home.join("original-branch"),
+            format!("{}\n", original.name().unwrap()),
+        )
+        .unwrap();
+    }
+    replace_git(
+        &root,
+        r#"
+case " $* " in
+  *" remote get-url --push --all "*)
+    if [ -f "$HOME/destination-checked" ] && [ ! -f "$HOME/moved" ]; then
+      read -r repo < "$HOME/moving-repo"
+      read -r ref < "$HOME/moving-ref"
+      read -r oid < "$HOME/moving-oid"
+      if [ -f "$HOME/original-branch" ]; then
+        read -r branch < "$HOME/original-branch"
+        git -C "$repo" symbolic-ref HEAD "$branch" || exit 1
+      else
+        git -C "$repo" update-ref "$ref" "$oid" || exit 1
+      fi
+      : > "$HOME/moved"
+    fi
+    : > "$HOME/destination-checked"
+    ;;
+esac
+"#,
+    );
+    let result = bridge.call("tasks.review.open", json!({"workspace_id":workspace["workspace_id"],
+        "request_id":"moving-ref","title":"Moving ref probe","description":"Disposable review with a changed expected ref."}));
+    assert!(home.join("moved").exists());
+    assert_eq!(
+        result["ok"], false,
+        "opening accepted a moved {moved}: {result}"
+    );
+    let store = build_bridge::store::Store::new(root.join("store")).unwrap();
+    let openings = store.load_unfinished_review_openings().unwrap();
+    let [opening] = openings.as_slice() else {
+        panic!("expected an unfinished opening")
+    };
+    assert!(store.load_review(&opening.task.id).unwrap().is_none());
+    let binding = &opening.bindings[0];
+    assert!(binding.last_received_head.is_none());
+    let receiver = git2::Repository::open_bare(&binding.receiving_repository).unwrap();
+    assert!(
+        matches!(receiver.find_reference(&binding.receiving_ref), Err(error) if error.code() == git2::ErrorCode::NotFound),
+        "refusal must leave the receiving ref absent"
+    );
+}
+
 fn assert_partial_journal(
     store: &build_bridge::store::Store,
     succeeded: usize,

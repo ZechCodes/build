@@ -196,6 +196,18 @@ pub(crate) fn create_expected_reference_checked(
     expected: git2::Oid,
     checkpoint: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
+    create_expected_reference_verified(repository, reference, expected, checkpoint, || Ok(()))
+}
+
+/// Verify the source immediately before the receiver ref becomes visible.
+/// The checkpoint retains its original position before the staged ref write.
+pub(crate) fn create_expected_reference_verified(
+    repository: &git2::Repository,
+    reference: &str,
+    expected: git2::Oid,
+    checkpoint: impl FnOnce() -> Result<(), String>,
+    verify: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     validate_reference(reference)?;
     let directory = repository.commondir();
     let (packed_guard, _) = acquire_git_lock(directory, Path::new("packed-refs.lock"))?;
@@ -204,7 +216,7 @@ pub(crate) fn create_expected_reference_checked(
     packed_guard.verify_owned()?;
     guard.verify_owned()?;
     if reference_target(repository, reference)? == Some(expected) {
-        return Ok(());
+        return verify();
     }
     if reference_target(repository, reference)?.is_some() {
         return Err(format!("review pin changed: {reference}"));
@@ -215,6 +227,7 @@ pub(crate) fn create_expected_reference_checked(
     file.write_all(format!("{expected}\n").as_bytes())
         .and_then(|()| file.sync_all())
         .map_err(|error| error.to_string())?;
+    verify()?;
     guard.publish_retaining_lock(&directory.join(reference))
 }
 

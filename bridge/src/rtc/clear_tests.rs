@@ -11,6 +11,8 @@ use crate::relay::testing::RelayWire;
 use crate::timing::FrameClock;
 use crate::transport;
 
+mod admission;
+
 const APP: &str = "app-session";
 
 fn sdp(byte: &str) -> String {
@@ -76,7 +78,11 @@ fn page_with(intake: &Arc<FrameIntake>) -> (Page<'_>, String) {
 
 impl Page<'_> {
     fn ride(&self, role: ChannelRole) -> Riding {
-        let (carrier, outbound) = CarrierHandle::open_clear_channel();
+        let (carrier, outbound) = if role == ChannelRole::App {
+            CarrierHandle::open_app_channel(true)
+        } else {
+            CarrierHandle::open_clear_channel()
+        };
         let riding = RidingChannel {
             intake: self.intake.clone(),
             carrier: carrier.clone(),

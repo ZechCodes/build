@@ -12502,7 +12502,9 @@ drafts and voice sessions alone.
 `app.js` checks a link's owner before mounting its page. A deliberate link
 opens that space in this window. On a capable device the router waits for
 the project list, then treats a missing project the same as a deletion in
-browser history. Switching with the bar or moving a project
+browser history. A pending cache read delays a miss until the feed catches
+up with a newly created project. An unchanged list resumes only a waiting
+link, leaving the Inbox alone. Switching with the bar or moving a project
 from another window closes work that no longer belongs here and replaces its
 address with Inbox. A switch releases the mounted page, console, kept chat,
 dialogs and search results and starts a fresh Inbox frame synchronously.
@@ -12513,7 +12515,8 @@ A verified, unchanged document stays readable without its key. Save and
 Delete show rejected writes in the open dialog. Retrying keeps the draft and
 the opening revision so a concurrent change still triggers a stale error.
 A switch stops recording immediately. Unsent audio and New task uploads
-stay in memory with the originating composer in that tab. A late transcript
+stay in memory with the originating composer in that tab. A replacement
+device context cannot inherit the previous upload tray. A late transcript
 rejoins its own draft. A successful reply upload that finishes after the
 view closes appends its attachment to that task's draft.
 Creation supplies the selected space on capable devices, both on the legacy

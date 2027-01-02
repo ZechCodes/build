@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { openSpace } from "../src/core/spaces.js";
 import {
-  allProjects, newProjectFields, projectVisible, registerSpaceProjects, spaceChoices,
+  allProjects, newProjectFields, projectListChanging, projectsListed, projectVisible, registerSpaceProjects, spaceChoices,
   spaceFeed, subscribeSpaceView, watchSpaceSelection,
 } from "../src/core/spaceView.js";
 
@@ -32,6 +32,38 @@ describe("space projection", () => {
     expect(spaceFeed("d",feed).projects).toEqual([projects[0]]);
     expect(rows).toHaveLength(4);
     expect(allProjects("d")).toEqual(projects);
+  });
+
+  it("settles pending links without publishing repeated writes of the same project list", () => {
+    const id = "repeated";
+    const changed = vi.fn();
+    const retry = vi.fn();
+    registerSpaceProjects(id, [{ id: "a" }]);
+    const off = subscribeSpaceView(changed);
+    try {
+      for (let pass = 0; pass < 5; pass++) {
+        projectListChanging(id);
+        expect(projectsListed(id)).toBe(false);
+        registerSpaceProjects(id, [{ id: "a" }]);
+        expect(projectsListed(id)).toBe(true);
+      }
+      expect(changed).not.toHaveBeenCalled();
+
+      projectListChanging(id);
+      expect(projectsListed(id, retry)).toBe(false);
+      projectListChanging(id);
+      registerSpaceProjects(id, [{ id: "a" }]);
+      expect(retry).toHaveBeenCalledOnce();
+      expect(changed).not.toHaveBeenCalled();
+
+      projectListChanging(id);
+      registerSpaceProjects(id, [{ id: "a" }, { id: "fresh" }]);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(retry).toHaveBeenCalledOnce();
+    } finally {
+      off();
+      registerSpaceProjects(id, null);
+    }
   });
 
   it("invalidates synchronously on a switch or reassignment and scopes creation", () => {

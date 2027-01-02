@@ -204,3 +204,15 @@ it("retains dev eligibility selection when only legacy rows without issued read 
 it("reads cached options with only a device and project scope", async () => {
   expect(await choices.readReviewTaskChoices({ deviceId: place.deviceId, projectId: place.projectId })).toEqual([]);
 });
+
+it("starts the cached query again when a v2 continuation is refused", async () => {
+  const callRpc = vi.fn()
+    .mockResolvedValueOnce(page([row("t2")], { next_cursor: "v2:old" }))
+    .mockRejectedValueOnce(Object.assign(new Error("Restart"), { code: "invalid_cursor" }))
+    .mockResolvedValueOnce(page([row("t3")]));
+  const scope = { ...place, callRpc };
+  await choices.refreshReviewTaskChoices(scope, support, () => true, vi.fn());
+  const outcome = await choices.refreshReviewTaskChoices(scope, support, () => true, vi.fn(), "v2:old");
+  expect(outcome).toMatchObject({ complete: true, page: { ids: ["t3"] } });
+  expect(callRpc.mock.calls.map(([, params]) => params.cursor)).toEqual([undefined, "v2:old", undefined]);
+});

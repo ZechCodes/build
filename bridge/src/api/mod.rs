@@ -11,6 +11,7 @@
 pub mod clients;
 pub(crate) mod effects;
 pub mod v1;
+pub(crate) mod v2;
 pub mod writes;
 
 use serde_json::{json, Value};

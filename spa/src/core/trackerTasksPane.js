@@ -163,6 +163,8 @@ export function mountTasksPane(host, options) {
   };
   const searching = () => Boolean(state.term.trim()) || narrowsTheRead(state.filters);
   const selectors = () => queryFilters(state.filters);
+  const v2FilterList = () => deviceSession(state.deviceId)?.taskListV2?.() === true
+    && narrowsTheRead(state.filters) && !state.term.trim();
   const scope = state.workspaceId ? `workspace:${state.workspaceId}` : state.projectKey || "project";
   const uiScope = { deviceId: state.deviceId, entityId: state.projectId, view: `tasks:${scope}` };
   const uiSnapshot = () => ({
@@ -245,9 +247,11 @@ export function mountTasksPane(host, options) {
     menuAddressOf: (name) => uiAddress({ ...uiScope, kind: "menu", sub: name }),
     onNew: () => fileTask(),
     onSearch: (term) => {
+      const needBodies = v2FilterList() && Boolean(term.trim());
       state.term = term;
       state.visibleCount = TASK_PAGE_SIZE;
       saveUi();
+      if (needBodies) refreshLegacyList();
     },
     onFilter: (name, chosen) => {
       if (name === "status") {
@@ -736,11 +740,12 @@ export function mountTasksPane(host, options) {
       const params = taskListParams(state.projectId, filters, state.columns);
       const { project_id: _projectId, ...selected } = params;
       const scope = projectSyncScope(state.projectId, selected);
-      if (scopedSyncOwns(state.deviceId, scope)) {
+      const summary = v2FilterList();
+      if (!summary && scopedSyncOwns(state.deviceId, scope)) {
         await wakeScopedSync(state.deviceId, (tracked) => JSON.stringify(tracked) === JSON.stringify(scope));
         return;
       }
-      if (pagesTasks(state.deviceId)) await readListPages(params, filters, stillSelected);
+      if (summary || pagesTasks(state.deviceId)) await readListPages(params, filters, stillSelected, summary);
       else await readWholeList(params, filters, stillSelected);
     } catch (error) {
       reportReadFailure(error);
@@ -784,7 +789,7 @@ export function mountTasksPane(host, options) {
    *  belongs to the session it began on: once the device reconnects, a page
    *  that session asked for is neither written nor followed, and the new
    *  session's read (#119) walks the list again. */
-  async function readListPages(params, filters, stillSelected) {
+  async function readListPages(params, filters, stillSelected, summary) {
     const { deviceId, projectId } = state;
     const cachedParams = taskListCacheParams(params);
     const session = deviceSession(deviceId);
@@ -793,12 +798,12 @@ export function mountTasksPane(host, options) {
     const addresses = [tasksQueryAddress(deviceId, projectId, cachedParams)];
     if (!narrowsTheRead(filters)) addresses.push(tasksAddress(deviceId, projectId));
     await pullTaskPages({
-      ask: (asked) => state.callRpc("tasks.list", asked),
+      ask: (asked) => state.callRpc("tasks.list", summary ? { ...asked, summary: true } : asked),
       deviceId,
       projectId,
       params,
       active: () => !state.disposed && stillSelected() && deviceSession(deviceId) === session
-        && !scopedSyncOwns(deviceId, scope),
+        && (summary ? v2FilterList() : !scopedSyncOwns(deviceId, scope)),
       fold: async (stretch, page) => {
         const committed = await Promise.all([
           ...addresses.map((address) => foldTasksPage(address, stretch, () => state.columns)),
@@ -967,8 +972,8 @@ export function mountTasksPane(host, options) {
   });
   function refreshLegacyList() {
     if (state.disposed) return;
-    if (scopedQueryOwnsList()) void remoteChoices.ensure();
-    else void refresh();
+    if (v2FilterList() || !scopedQueryOwnsList()) void refresh();
+    else void remoteChoices.ensure();
   }
   // Durable queries recover through cache sync and check their heads every
   // 30 seconds. The mounted watcher still refreshes choices and legacy lists.

@@ -243,6 +243,7 @@ impl ObservationQueue {
             sender,
             frame,
             queued: handler.clock.queued_since(priority, arrived),
+            v2: None,
         });
         loop {
             let changed = self.changed.notified();

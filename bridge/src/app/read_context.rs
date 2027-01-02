@@ -49,7 +49,8 @@ enum ReadFence {
     Unowned,
 }
 
-pub(in crate::app) struct ReadService {
+#[derive(Clone)]
+pub(crate) struct ReadService {
     context: ReadContextSlot,
     admission: Option<Arc<crate::update::AdmissionGate>>,
     writer: Option<crate::store::StoreWriter>,
@@ -522,6 +523,41 @@ impl ReadService {
         #[cfg(test)]
         let _serialization = crate::timing::phase_samples::phase("reply.shape");
         api::reply(id, result)
+    }
+
+    pub(crate) fn v2_task_list(
+        &self,
+        input: crate::api::v2::Input,
+        connection: Option<ReadConnection>,
+    ) -> Result<Value, crate::api::v2::Error> {
+        use crate::api::v2::{Error, Input};
+        let Input::ListTasks(list) = input;
+        let _lease = self
+            .admission
+            .as_ref()
+            .map(|gate| gate.try_enter_read().ok_or(Error::Busy))
+            .transpose()?;
+        let context = self.context.load_full().ok_or(Error::Unavailable)?;
+        if context.deleting_project {
+            return Err(Error::Unavailable);
+        }
+        let mut connection = connection.ok_or(Error::Unavailable)?;
+        let (page, fence) = connection
+            .read(|read| {
+                context
+                    .tasks
+                    .v2_list(read, &list, crate::execution::session::DEVICE_PRINCIPAL)
+            })
+            .map_err(Error::store)??;
+        let current = self.context.load_full().ok_or(Error::Unavailable)?;
+        if current.deleting_project {
+            return Err(Error::Unavailable);
+        }
+        current
+            .tasks
+            .validate_fence(&fence)
+            .map_err(|_| Error::NotFound)?;
+        serde_json::to_value(page).map_err(|_| Error::Internal)
     }
 
     fn read(

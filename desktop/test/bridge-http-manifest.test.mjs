@@ -59,6 +59,7 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   });
   assert.equal(provenance.sourceTask, 950);
   assert.equal(provenance.sourceCommit, "52ddfd2c81caefe040cded3139bd41caa143363b");
+  assert.deepEqual(provenance.v2Operations, ["v2.tasks.list"]);
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -323,4 +324,19 @@ test("icon resources are optional and keep owner and image selectors in JSON", (
   const read = buildRoute(current, "icon_read", params);
   assert.equal(read.path, "/v1/icon-queries");
   assert.deepEqual(JSON.parse(networkOptions(read).body), params);
+});
+
+test("the v2 task list adds an opt-in operation with bound project and query fields", () => {
+  const path = "/v2/projects/project%25/tasks?status=ready&status=done&label=c%2B%2B";
+  const route = buildRoute(manifest(), "v2.tasks.list", {
+    project: "project%", query: [["status", "ready"], ["status", "done"], ["label", "c++"]],
+  });
+  assert.equal(route.path, path);
+  assert.equal(route.method, "GET");
+  assert.equal(route.body, undefined);
+  assert.equal(route.v2, true);
+  assert.equal(manifest().operations.length + 1, 233);
+  assert.throws(() => buildRoute(manifest(), "v2.tasks.list", {
+    project: "project", query: [["target", "https://other.example/"]],
+  }), { code: "invalid_params" });
 });

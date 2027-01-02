@@ -1,3 +1,4 @@
+import { REQUEST_V2, TASK_LIST_V2, readTaskListV2, taskListV2Request } from "./taskListV2.js";
 // The app's E2EE session, as everything above the wire holds it.
 //
 // Three primitives and nothing else: a `Rendezvous` mints the session and hands
@@ -127,6 +128,11 @@ function createGreetingGate() {
   };
 }
 
+function resourceGreeting(method, params, carrier) {
+  return method === "session.hello" && typeof carrier?.sendFrame === "function"
+    ? { ...params, resource_protocol: REQUEST_V2 } : params;
+}
+
 const beforeGreeting = (method) => method === "session.hello" || method === "ping" || isSignaling(method);
 
 /**
@@ -156,6 +162,8 @@ export async function openSession({
   /** The API adapter the last greeting selected (wire spec step 2.5), or
    *  null before one has, and for a bridge no adapter here speaks to. */
   let adapter = null;
+  let resourceV2 = false;
+  const taskListV2 = () => resourceV2 && typeof carrierSwitch.active()?.sendFrame === "function";
   const greetingGate = createGreetingGate();
   /** This session's lease on the rendezvous, while one is open. */
   let signaling = null;
@@ -263,7 +271,10 @@ export async function openSession({
     // every other RPC retains the ordinary browser deadline.
     const defaultTimeoutMs = method === "workspace.get" ? null : DEFAULT_RPC_TIMEOUT_MS;
     const { timeoutMs = defaultTimeoutMs, ...wireOptions } = callOptions(options);
-    const pending = rpc.call(method, params, { ...wireOptions, timeoutMs, carrier: carrierSwitch.wireFor(method) });
+    const resource = taskListV2Request(method, params, taskListV2());
+    const wireParams = resourceGreeting(method, params, carrierSwitch.active());
+    const pending = rpc.call(method, wireParams, { ...wireOptions, resource, timeoutMs, carrier: carrierSwitch.wireFor(method) })
+      .then((answer) => resource ? readTaskListV2(method, params, answer) : answer);
     // Signaling rides the rendezvous, so its deadline says nothing about the
     // peer path and must not be allowed to judge it.
     if (isSignaling(method)) return pending;
@@ -295,11 +306,13 @@ export async function openSession({
     bridgeEpoch,
     acceptGreeting: (greeting, options) => {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
+      resourceV2 = greeting.capabilities?.includes(REQUEST_V2) === true && greeting.capabilities?.includes(TASK_LIST_V2) === true;
       voice.greeted(greeting);
       assets.greeted(greeting);
       return true;
     },
     get assets() { return assets.assets; },
+    taskListV2,
     lastPeerAt: () => peerHeardAt(rpc, carrierSwitch.active()),
     voiceActive: voice.active,
     voiceSupport: voice.voiceSupport,

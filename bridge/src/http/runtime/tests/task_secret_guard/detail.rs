@@ -138,7 +138,7 @@ pub(super) async fn assert_opening(response: Response) -> String {
     assert!(capabilities.contains(&json!("tasks.secretDetail")));
     assert!(capabilities.contains(&json!("tasks.secretAttachments")));
     let operations = &opening["transport"]["operation_ids"];
-    super::super::advertised::assert_advertised_operations(operations);
+    super::super::advertised::assert_advertised_operations(operations, true);
     assert!(operations
         .as_array()
         .unwrap()

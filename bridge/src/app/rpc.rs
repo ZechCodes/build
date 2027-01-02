@@ -1025,6 +1025,7 @@ impl AppState {
             .with_observation_reply_work(pool.clone(), move |frame, connection| {
                 observations.prepare_reply(frame, connection)
             })
+            .with_v2_reads(reads.clone())
             .with_sql_reads(pool, move |sender, frame, _timer, connection| {
                 if frame.payload["method"] == "secrets.inventory" {
                     inventory.call(&sender, frame, connection)

@@ -1,3 +1,4 @@
+import { TASK_LIST_V2, supportsHttpTaskListV2, taskReadRoute, v2Refusal } from "./taskListV2.js";
 import { createAssetStreams } from "./assetRequests.js";
 import { SPA_API_RANGE } from "./bridgeApi/index.js";
 import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
@@ -225,6 +226,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       check();
     }
   };
+  const taskListV2 = supportsHttpTaskListV2(endpoint, opening);
   const wireCall = async (method, params = {}, options = {}) => {
     check();
     // Time the refresh and large-call queues separately from the first
@@ -232,12 +234,12 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     const timing = syncDiagnostics.itemQueued(method, scopedSyncDiagnosticKind(method, params));
     try {
       await awaitRefresh(method, options);
-      const route = routes.request(method, params);
+      const { route, result } = taskReadRoute(method, params, taskListV2, routes);
       if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
       const heldOptions = optionsOf(options) || {};
-      const result = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
+      const response = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
       syncDiagnostics.itemSettled(timing, "reply");
-      return result;
+      return result(response);
     } catch (error) {
       syncDiagnostics.itemSettled(timing, error?.bridgeRefusal ? "reply" : error?.timedOut ? "path-timeout" : null);
       throw error;
@@ -260,6 +262,10 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
         syncDiagnostics.itemStart(timing);
         const frame = await endpoint.request(opening, route, { ...heldOptions, timeoutMs, signal: requestSignal, subscriptionId: subscription.binding });
         assertReplyCurrent();
+        if (route.operationId === TASK_LIST_V2) {
+          if (typeof frame?.code === "string" && frame.status >= 400) throw v2Refusal(frame);
+          return frame;
+        }
         if (requiresEpoch(frame) && !bridgeEpoch.accepts(frame)) { lose(stagedFailure("stream_reset", "epoch")); throw endedOpeningError(method, true); }
         if (typeof frame.error === "string") throw refusal(frame);
         if (frame.ok !== true) throw httpFailure("protocol", true);
@@ -328,7 +334,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     ...terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListeners, wssOnly }),
     ...voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }),
     ...assetAccess({ endpoint, opening, closeListeners }),
-    bridgeEpoch, rawCall,
+    bridgeEpoch, rawCall, taskListV2: () => taskListV2,
     allowRefresh: refreshRelease,
     onClose(fn) { if (closed) fn(); else closeListeners.add(fn); return () => closeListeners.delete(fn); },
     async call(method, params = {}, options = {}) {

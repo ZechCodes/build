@@ -73,14 +73,24 @@ async function pullChoicePage(scope, params, cursor, active) {
   const accept = () => active() && contextFor(scope.deviceId) === context
     && deviceContextIdentity(scope.deviceId) === identity && deviceSession(scope.deviceId) === session
     && taskMutationEpoch(scope.deviceId) === epoch && taskMutationsPending(scope.deviceId) === 0;
-  if (!context) return publishChoicePage(scope, params, cursor, accept);
+  if (!context) return readChoicePage(scope, params, cursor, accept);
   const request = await whenGreeted(context, (stands) => {
     const support = context.adapter?.capabilities?.reviews;
     if (!support?.taskChoices || params.linked_workspace_id && !support.linkedTaskChoices) throw new Error("Update the bridge to choose review tasks.");
-    return publishChoicePage(scope, params, cursor, () => accept() && context.active() && stands());
+    return readChoicePage(scope, params, cursor, () => accept() && context.active() && stands());
   });
   if (!request) throw new Error("This machine is unavailable.");
   return request.sent;
+}
+
+async function readChoicePage(scope, params, cursor, accept) {
+  try {
+    return await publishChoicePage(scope, params, cursor, accept);
+  } catch (error) {
+    const code = error?.code ?? error?.error_code;
+    if (!cursor || !["invalid_cursor", "cursor_expired"].includes(code) || !accept()) throw error;
+    return publishChoicePage(scope, params, null, accept);
+  }
 }
 
 async function choiceTicket(scope, filters, cursor, contentRead, accept) {

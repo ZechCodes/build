@@ -510,6 +510,7 @@ struct Session {
 
 #[derive(Clone)]
 pub struct SessionLease(Arc<Session>);
+pub(crate) const DEVICE_PRINCIPAL: &str = "device_user";
 impl SessionLease {
     pub fn id(&self) -> &str {
         &self.0.id
@@ -518,7 +519,7 @@ impl SessionLease {
         &self.0.opening
     }
     pub fn principal(&self) -> &'static str {
-        "device_user"
+        DEVICE_PRINCIPAL
     }
     pub(crate) fn device_id(&self) -> &str {
         self.0.identity.device_id()

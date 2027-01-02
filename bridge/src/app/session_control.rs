@@ -433,6 +433,16 @@ impl Lane {
     ) -> Result<Value, ApiError> {
         let mut greeting = self.services.greeting.clone();
         greeting["bridge_epoch"] = json!(sender.bridge_epoch());
+        let v2 = crate::api::v2::REQUEST_FRAMING_CAPABILITY;
+        if params["resource_protocol"] == v2
+            && sender.is_clear_app()
+            && sender.verified_device().is_some()
+            && self.services.store.is_some()
+        {
+            if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
+                capabilities.extend([json!(v2), json!(crate::api::v2::TASK_LIST_CAPABILITY)]);
+            }
+        }
         self.services
             .peers
             .get()

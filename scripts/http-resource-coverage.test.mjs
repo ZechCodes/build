@@ -460,6 +460,8 @@ const metadataUses = {
 
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
+const v2TaskListOperation = "v2.tasks.list";
+const v2FrameCapability = "v2.request";
 const stagedConsumerExclusions = {};
 
 // Conservatively pin source containing method-shaped producers, recognized
@@ -716,7 +718,7 @@ const sourceFingerprintParts = {
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
   // #963 keeps the existing session PATCH and resource routes through issuer outages.
-  "core/httpBrowserEndpoint.js": ["f245380e", "2de5eb3a", "8b119c0f", "a4c4022b", "1b51f3bd", "4d973b8d", "34765a94", "c589968f"],
+  "core/httpBrowserEndpoint.js": ["bfc2e3f3", "0d1fdb51", "a335ea27", "67f38967", "da7a6004", "d3a98c09", "cf46a063", "6fc1523a"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -738,7 +740,7 @@ const sourceFingerprintParts = {
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
-  "core/httpSession.js": ["63775ead", "630f04e2", "e7e9c97e", "a422bdcd", "0e8a981f", "40a3cafb", "cba27e6c", "e8ecf4de"],
+  "core/httpSession.js": ["c1b6f2cf", "68c612e7", "0147a9b5", "daf08373", "bf6a5486", "cecd22f0", "f573f62b", "f1298324"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
@@ -879,9 +881,9 @@ const sourceFingerprintParts = {
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   // #2176: the accepted hello configures the asset lane without extra RPC calls.
   // #897: Reattaching signaling checks the negotiated renewal flag. RPC dispatch and the ping probe are unchanged.
-  "core/session.js": ["eecab95c", "19d94526", "f1849e04", "f96f711e", "35131e56", "547bc2de", "5ab25ac1", "61386189"],
+  "core/session.js": ["f71b1cdf", "72c14f13", "4ed0e071", "97b1dd58", "c770573c", "eedd206f", "6b20a289", "4d6c1aa4"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
-  "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
+  "core/sessionRpc.js": ["3f72e848", "9df75228", "83e59eea", "34b94f1f", "454f8186", "aa4d5df6", "18938522", "7e1fc77d"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
@@ -990,9 +992,10 @@ const sourceFingerprintParts = {
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   // #1024 uses thread.page with after_sequence for each forward page. The method and capability checks stay the same.
   "core/threadSync.js": ["e1d6a46a", "1f4c6abd", "38a9d5c8", "5d66ffc3", "c0967935", "bad50fde", "17416276", "499143a5"],
-  "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
+  "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
+  "core/taskListV2.js": ["96c92362", "9e76d831", "e31932a7", "ffdfec35", "43000108", "26932473", "299aac47", "414f31ba"],
   "core/taskMetadataEdits.js": ["5bc27b4d", "798754ad", "b208e678", "f87beb34", "da773e36", "47f2b0d3", "0ca44ca6", "503a4a0a"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
@@ -1018,7 +1021,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
   // #739: result text and Later are local. No board move calls. Queue uses the existing placement action.
-  "core/trackerTasksPane.js": ["5dc1d876", "cef1aaa1", "8c8483e1", "9c809abb", "e57b68db", "d3c8c49b", "e5a300b8", "347bff8f"],
+  "core/trackerTasksPane.js": ["d7ea934d", "20fd7f57", "081a082c", "3db82d18", "c3ecc56a", "1c299d0e", "a3fd8a8b", "0827de28"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
@@ -1131,7 +1134,7 @@ const sourceFingerprintParts = {
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
   "core/workspaceReviewEntry.js": ["8e00749f", "50a69c93", "0220dbd5", "6bb14f0c", "865cb452", "51185ce8", "ad9f0c69", "cba9c7fd"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
-  "core/workspaceReviewTasks.js": ["1593fa54", "1d31fe52", "f848eb1b", "2c7acad5", "fdf8ddb6", "4b803284", "4912e596", "cfda317a"],
+  "core/workspaceReviewTasks.js": ["9e32bb91", "f2cd9310", "7bd537e9", "edfb1160", "3c2f6782", "ce3c9d11", "fbafd4a0", "fa948f86"],
   // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
   "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/workspaceSuspension.js": ["771fec4f", "d4dc4554", "b40ef642", "87773024", "fd74bdf7", "e4a2cdd3", "6426d5c3", "f12ecc75"],
@@ -2074,6 +2077,13 @@ test("every SPA resource reference is mapped or explicitly excluded", async () =
   assert.ok(Array.isArray(manifest.operations), `${fileURLToPath(manifestPath)}: operations must be an array`);
   assert.ok(Array.isArray(manifest.exclusions), "manifest exclusions must be an array");
   const covered = new Set([...manifest.operations, ...manifest.exclusions].map((operation) => operation.method));
+  const registry = await readFile(new URL("bridge/src/api/v2/tasks.rs", root), "utf8");
+  const declarations = await readFile(new URL("bridge/src/api/v2/mod.rs", root), "utf8");
+  assert.ok(registry.includes('path: "/v2/projects/{project}/tasks"'));
+  assert.ok(registry.includes("id: TASK_LIST_CAPABILITY"));
+  assert.ok(declarations.includes(`TASK_LIST_CAPABILITY: &str = "${v2TaskListOperation}"`));
+  assert.ok(declarations.includes(`REQUEST_FRAMING_CAPABILITY: &str = "${v2FrameCapability}"`));
+  assert.equal(manifest.operations.length + 1, 233);
   for (const [file, exclusions] of Object.entries(stagedConsumerExclusions)) {
     const source = await readFile(new URL(`spa/src/${file}`, root), "utf8");
     const { methodUses } = consumers(source, file);
@@ -2086,7 +2096,10 @@ test("every SPA resource reference is mapped or explicitly excluded", async () =
   const missing = [];
   for (const { file, source } of await sources()) {
     const { methods, methodUses } = consumers(source, file);
-    for (const method of methods) if (!covered.has(method) && !stagedConsumerCovered(file, method, methodUses)) missing.push(`${file}: ${method}`);
+    for (const method of methods) {
+      if (file === "core/taskListV2.js" && [v2TaskListOperation, v2FrameCapability].includes(method)) continue;
+      if (!covered.has(method) && !stagedConsumerCovered(file, method, methodUses)) missing.push(`${file}: ${method}`);
+    }
   }
   assert.deepEqual(missing.sort(), [], "Add resource routes or deliberate documented exclusions for these consumers");
 });

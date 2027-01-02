@@ -735,13 +735,21 @@ fn resource_opening(
     session_id: &str,
     authority: &VerifiedAuthority,
 ) -> HttpResult<ResourceOpening> {
+    resume_resource_opening(state, session_id, authority)
+        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into())
+}
+
+fn resume_resource_opening(
+    state: &HttpState,
+    session_id: &str,
+    authority: &VerifiedAuthority,
+) -> Result<ResourceOpening, crate::execution::session::SessionError> {
+    use crate::execution::session::SessionError;
     let (budget, session, streams, generation, trace, voice_scope, legacy_voice) = {
         let openings = state.openings.lock().unwrap();
-        let opening = openings
-            .get(session_id)
-            .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        let opening = openings.get(session_id).ok_or(SessionError::Unauthorized)?;
         if opening.identity != authority.identity {
-            return Err(refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into());
+            return Err(SessionError::WrongCaller);
         }
         (
             opening.budget.clone(),
@@ -757,8 +765,7 @@ fn resource_opening(
     let (resumed, request_authorization) = state
         .execution
         .sessions()
-        .resume_with_request_authority(caller, session_id)
-        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        .resume_with_request_authority(caller, session_id)?;
     debug_assert!(resumed.opening().is(session.opening()));
     Ok(ResourceOpening {
         trace,

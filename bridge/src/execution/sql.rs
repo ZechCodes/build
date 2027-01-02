@@ -182,7 +182,7 @@ impl ReadDispatcher {
             frame_type: "data".into(),
             sender: "client".into(),
             created_at: String::new(),
-            payload: json!({"id": job.id.as_str(), "method": job.matched.operation.id}),
+            payload: json!({"id": job.id.as_str(), "method": job.matched.operation.id, "priority": job.matched.priority}),
         };
         self.dispatch_sql_job(sender, frame, arrived, Some(job))
             .await;

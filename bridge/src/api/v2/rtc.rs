@@ -71,12 +71,23 @@ fn validate_wire(meta: &Metadata, body: &str) -> Result<(), Error> {
 
 fn validate(meta: &Metadata, body: &str) -> Result<super::Matched, Error> {
     validate_wire(meta, body)?;
-    let matched = super::match_request(&meta.method, &meta.path)?;
+    let mut matched = super::match_request(&meta.method, &meta.path)?;
+    matched.priority = super::request_priority(&meta.headers.0)?;
     validate_body(matched.operation.method, body.len())?;
     Ok(matched)
 }
 
 pub(crate) async fn accept(execution: &ExecutionService, sender: CallContext, payload: Value) {
+    // The bound app channel authenticates the owner device.
+    accept_with_scope(execution, sender, payload, |scope| scope == "bridge:read").await;
+}
+
+pub(crate) async fn accept_with_scope(
+    execution: &ExecutionService,
+    sender: CallContext,
+    payload: Value,
+    allows: impl FnOnce(&str) -> bool,
+) {
     let Some(wire_id) = payload["id"]
         .as_str()
         .filter(|id| RequestId::new(Some(id)).is_ok())
@@ -126,7 +137,7 @@ pub(crate) async fn accept(execution: &ExecutionService, sender: CallContext, pa
         return complete(error.respond(&id));
     }
     let matched = match validate(&meta, body) {
-        Ok(matched) if matched.operation.scope == "bridge:read" => matched,
+        Ok(matched) if allows(matched.operation.scope) => matched,
         Ok(_) => return complete(Error::Forbidden.respond(&id)),
         Err(error) => return complete(error.respond(&id)),
     };

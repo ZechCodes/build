@@ -12,7 +12,7 @@ mod tests;
 pub(crate) mod threads;
 
 pub(crate) use error::{Error, RequestId, Response};
-pub(crate) use request::{request_id, validate_body, validate_headers};
+pub(crate) use request::{request_id, request_priority, validate_body, validate_headers};
 use route::{match_path, Query};
 use std::collections::BTreeMap;
 
@@ -61,6 +61,7 @@ pub(crate) fn operations() -> impl Iterator<Item = &'static Operation> {
 pub(crate) struct Matched {
     pub operation: &'static Operation,
     pub input: Input,
+    pub priority: crate::timing::Priority,
 }
 
 pub(crate) fn match_request(method: &str, target: &str) -> Result<Matched, Error> {
@@ -72,7 +73,11 @@ pub(crate) fn match_request(method: &str, target: &str) -> Result<Matched, Error
         };
         if operation.method == method {
             let input = (operation.parse)(fields, Query::parse(query)?)?;
-            return Ok(Matched { operation, input });
+            return Ok(Matched {
+                operation,
+                input,
+                priority: crate::timing::Priority::Foreground,
+            });
         }
         allowed.push(operation.method);
     }

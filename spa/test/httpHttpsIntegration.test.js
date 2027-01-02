@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import manifest from "../../fixtures/api/http/resource-manifest.json";
+import { APPLICATION_PROTOCOL } from "../src/core/httpApplicationSocket.js";
 
 const execute = promisify(execFile);
 
@@ -15,7 +16,7 @@ describe("real HTTPS REST/SSE client witness", () => {
     let server;
     try {
       await execute("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost", "-keyout", join(directory, "key.pem"), "-out", join(directory, "cert.pem")]);
-      const sessions = new Map(); const requests = [];
+      const sessions = new Map(); const requests = []; const upgrades = [];
       let next = 0; let effects = 0; let origin; let subscriptionAttempts = 0;
       const greeting = { api_version: "3.24.0", capabilities: ["bridge.epoch"], bridge_epoch: "epoch", journal_incarnation: "journal" };
       const pending = () => ({ origin, issuer: origin, account_id: "account", challenge_id: "challenge", nonce: "nonce", expires_at: Date.now() / 1000 + 60, resume_url: "/app/?bridge_discovery=challenge" });
@@ -30,7 +31,9 @@ describe("real HTTPS REST/SSE client witness", () => {
         if (request.headers.authorization !== "Bearer fixture-device-bearer") return json({ error: "auth", error_code: "unauthorized" }, 401);
         if (request.url === "/v1/sessions" && request.method === "POST") {
           const id = `session-${++next}`;
-          const opening = { session_id: id, opening_generation: id, greeting, grant_expires_at: new Date(Date.now() + 30000).toISOString(), transport: { ...manifest.transport, terminal: "webrtc", durable_events: false } };
+          const opening = { session_id: id, opening_generation: id, greeting, grant_expires_at: new Date(Date.now() + 30000).toISOString(), transport: {
+            ...manifest.transport, terminal: "webrtc", durable_events: false, application_events: { version: 2, protocol: APPLICATION_PROTOCOL },
+          } };
           sessions.set(id, { opening }); return json(opening, 201);
         }
         if (request.url.startsWith("/v1/sessions/") && request.method === "DELETE") {
@@ -38,6 +41,7 @@ describe("real HTTPS REST/SSE client witness", () => {
         }
         const held = sessions.get(request.headers["x-build-session"]);
         if (!held) return json({ error: "closed", error_code: "scope_ended" }, 409);
+        if (request.url === "/v2/event-tickets") return json({ ticket: "A".repeat(43) }, 201);
         if (request.url === "/v1/subscriptions") {
           held.binding = `stream-${held.opening.session_id}`;
           subscriptionAttempts += 1;
@@ -69,6 +73,10 @@ describe("real HTTPS REST/SSE client witness", () => {
         }
         return json({ ok: true, result: { effects }, bridge_epoch: "epoch" });
       });
+      server.on("upgrade", (request, socket) => {
+        upgrades.push({ path: request.url, protocol: request.headers["sec-websocket-protocol"] });
+        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      });
       await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
       origin = `https://127.0.0.1:${server.address().port}`;
       const witness = new URL("./fixtures/httpClientWitness.mjs", import.meta.url).pathname;
@@ -80,6 +88,13 @@ describe("real HTTPS REST/SSE client witness", () => {
       expect(directDiscovery.headers.authorization).toBeUndefined();
       expect(directDiscovery.headers.cookie).toBeUndefined();
       expect(requests.filter((request) => request.path === "/v1/subscriptions")).toHaveLength(4);
+      expect(upgrades).toEqual(Array.from({ length: 4 }, () => ({
+        path: "/v2/events", protocol: `${APPLICATION_PROTOCOL}, ticket.${"A".repeat(43)}`,
+      })));
+      const requestsByOpening = Map.groupBy(requests.filter(({ headers }) => headers["x-build-session"]), ({ headers }) => headers["x-build-session"]);
+      for (const opening of requestsByOpening.values()) {
+        expect(opening.slice(0, 3).map(({ path }) => path)).toEqual(["/v2/event-tickets", "/v2/event-tickets", "/v1/subscriptions"]);
+      }
       expect(requests.filter((request) => request.path === "/v1/session-greetings")).toHaveLength(3);
       expect(requests.find((request) => request.path === "/v1/health").headers["content-type"]).toBeUndefined();
       const before = requests.length;

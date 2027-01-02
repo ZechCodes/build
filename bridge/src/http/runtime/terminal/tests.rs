@@ -1002,8 +1002,7 @@ async fn application_event_ten_live_sockets_isolate_a_stalled_reader() {
         }
     }
     let (slow, stream, output) = stalled.unwrap();
-    async fn ping_all(clients: &mut [TestEventStream]) -> Duration {
-        let start = Instant::now();
+    async fn ping_all(clients: &mut [TestEventStream]) {
         for client in clients.iter_mut() {
             let TestEventStream::Socket(socket) = client else {
                 panic!("expected WebSocket");
@@ -1021,16 +1020,14 @@ async fn application_event_ten_live_sockets_isolate_a_stalled_reader() {
                 json!({"type":"pong","nonce":"healthy"})
             );
         }
-        start.elapsed()
     }
-    let initial = ping_all(&mut live).await;
+    ping_all(&mut live).await;
     park_application_output(&stream, &output).await;
-    let during = ping_all(&mut live).await;
+    ping_all(&mut live).await;
     assert!(
         output.has_pending_write(),
         "all nine peers answered while the tenth writer was pending"
     );
-    eprintln!("nine application WebSocket ping round trips before stall {initial:?}, during stall {during:?}");
     drop(slow);
     for client in live {
         let TestEventStream::Socket(mut socket) = client else {

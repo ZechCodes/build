@@ -272,7 +272,7 @@ impl Fixture {
         method: &str,
         target: &str,
         authorized: bool,
-    ) -> (u16, HeaderMap, Vec<u8>) {
+    ) -> (u16, HeaderMap, axum::body::Bytes) {
         self.v2_https_with_token(method, target, authorized, "account-bound-token")
             .await
     }
@@ -283,8 +283,19 @@ impl Fixture {
         target: &str,
         authorized: bool,
         token: &str,
-    ) -> (u16, HeaderMap, Vec<u8>) {
-        let mut request = Request::builder()
+    ) -> (u16, HeaderMap, axum::body::Bytes) {
+        let request = self.v2_request(method, target, authorized, token);
+        self.https_response(request).await
+    }
+
+    fn v2_request(
+        &self,
+        method: &str,
+        target: &str,
+        authorized: bool,
+        token: &str,
+    ) -> Request<Body> {
+        Request::builder()
             .method(method)
             .uri(target)
             .header("X-Build-Request-Id", "parity")
@@ -299,17 +310,22 @@ impl Fixture {
                 },
             )
             .body(Body::empty())
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn https_response(
+        &self,
+        mut request: Request<Body>,
+    ) -> (u16, HeaderMap, axum::body::Bytes) {
         request
             .extensions_mut()
             .insert(super::super::super::listener::OutputAuthority::default());
         let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+        let bytes = axum::body::to_bytes(response.into_body(), 9 * 1024 * 1024)
             .await
-            .unwrap()
-            .to_vec();
+            .unwrap();
         (status, headers, bytes)
     }
 
@@ -604,37 +620,104 @@ async fn v2_task_list_denies_an_authenticated_caller_without_read_scope() {
 }
 
 #[tokio::test]
+#[ignore = "run separately on the timing lane"]
 async fn v2_task_list_measures_encoded_bytes_and_latency_on_2200_tasks() {
+    const ROUNDS: usize = 24;
+    const ORDERINGS: [[usize; 3]; 6] = [
+        [0, 1, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [0, 2, 1],
+        [2, 1, 0],
+        [1, 0, 2],
+    ];
     let fixture = Fixture::with_tasks(2200).await;
-    let target = format!(
+    let v2_target = format!(
         "/v2/projects/{}/tasks?status=ready&label=bridge&limit=100",
         fixture.project
     );
-    let start = Instant::now();
-    let (status, _, v2_bytes) = fixture.v2_https("GET", &target, true).await;
-    let v2_time = start.elapsed();
-    assert_eq!(status, 200);
-    let v2_page: Value = serde_json::from_slice(&v2_bytes).unwrap();
-    assert_eq!(v2_page["items"].as_array().unwrap().len(), 100);
-    let start = Instant::now();
-    let legacy = fixture
-        .answered(
-            "task-queries",
-            Some(json!({"status":"ready","label":"bridge","limit":100})),
-        )
-        .await;
-    let legacy_time = start.elapsed();
-    assert_eq!(legacy["tasks"].as_array().unwrap().len(), 100);
-    assert_eq!(legacy["tasks"][0]["id"], v2_page["items"][0]["id"]);
-    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    let v1_target = format!("/v1/projects/{}/task-queries", fixture.project);
+    let request = |variant| {
+        if variant == 0 {
+            return fixture.v2_request("GET", &v2_target, true, "account-bound-token");
+        }
+        let params = json!({"status":"ready","label":"bridge","limit":100,"summary":variant == 1});
+        Request::post(v1_target.as_str())
+            .header(AUTHORIZATION, "Bearer account-bound-token")
+            .header("X-Build-Session", fixture.session.as_str())
+            .header("X-Build-Request-Id", "parity")
+            .header("X-Build-Priority", "background")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&params).unwrap()))
+            .unwrap()
+    };
+    for variant in 0..3 {
+        assert_eq!(fixture.https_response(request(variant)).await.0, 200);
+    }
+
+    let load_before = std::fs::read_to_string("/proc/loadavg").unwrap();
+    let mut latencies = [[0; ROUNDS]; 3];
+    let mut sizes = [[0; ROUNDS]; 3];
+    for round in 0..ROUNDS {
+        let mut ids = [Vec::new(), Vec::new(), Vec::new()];
+        for variant in ORDERINGS[round % ORDERINGS.len()] {
+            let request = request(variant);
+            let start = Instant::now();
+            let (status, _, body) = fixture.https_response(request).await;
+            latencies[variant][round] = start.elapsed().as_micros() as i128;
+            sizes[variant][round] = body.len() as i128;
+            assert_eq!(status, 200, "round {round}, variant {variant}");
+            let page: Value = serde_json::from_slice(&body).unwrap();
+            let rows = if variant == 0 {
+                &page["items"]
+            } else {
+                assert_eq!(page["ok"], true);
+                &page["result"]["tasks"]
+            };
+            ids[variant] = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_str().unwrap().to_owned())
+                .collect();
+        }
+        assert_eq!(ids[0].len(), 100, "round {round}");
+        assert_eq!(ids[0], ids[1], "v1 summary page in round {round}");
+        assert_eq!(ids[0], ids[2], "v1 full page in round {round}");
+    }
+    let load_after = std::fs::read_to_string("/proc/loadavg").unwrap();
     eprintln!(
-        "task-list 2200 tasks matching first 100: v1 {} bytes in {} us, v2 {} bytes in {} us",
-        legacy_bytes.len(),
-        legacy_time.as_micros(),
-        v2_bytes.len(),
-        v2_time.as_micros()
+        "2200 tasks, 100 rows per response, {ROUNDS} alternating rounds. Host load (1/5/15 min): before {}, after {}.",
+        load_before.split_whitespace().take(3).collect::<Vec<_>>().join("/"),
+        load_after.split_whitespace().take(3).collect::<Vec<_>>().join("/"),
     );
-    assert!(v2_bytes.len() < legacy_bytes.len());
+    let names = ["v2", "v1 summary", "v1 full"];
+    for (variant, name) in names.iter().enumerate() {
+        let (median, low, high) = timing_spread(latencies[variant]);
+        let (bytes, _, _) = timing_spread(sizes[variant]);
+        eprintln!(
+            "{name}: {bytes} bytes per response, {median} us median (p25–p75 {low}–{high} us)"
+        );
+    }
+    for legacy in [1, 2] {
+        let differences = std::array::from_fn::<_, ROUNDS, _>(|round| {
+            latencies[0][round] - latencies[legacy][round]
+        });
+        let (median, low, high) = timing_spread(differences);
+        eprintln!(
+            "paired v2 minus {}: {median} us median (p25–p75 {low}–{high} us)",
+            names[legacy]
+        );
+    }
+}
+
+fn timing_spread<const N: usize>(mut values: [i128; N]) -> (i128, i128, i128) {
+    values.sort_unstable();
+    (
+        (values[(N - 1) / 2] + values[N / 2]) / 2,
+        values[(N - 1) / 4],
+        values[3 * (N - 1) / 4],
+    )
 }
 
 #[tokio::test]

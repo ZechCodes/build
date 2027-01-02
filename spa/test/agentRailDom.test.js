@@ -7342,9 +7342,8 @@ describe("a chat paint with nothing to say", () => {
     },
   });
 
-  // A repaint writes every row it disagrees with, and a mark nobody rendered
-  // is a disagreement — so a mark left on a row survives exactly the ticks the
-  // paint skipped.
+  // A mark the renderer never made survives while the row's rendered markup
+  // stays the same. A change to the row itself is reconciled with the markup.
   const markTheFirstRow = () => railHost().querySelector(".thread-items").firstElementChild.setAttribute("data-probe", "1");
   const markSurvived = () => railHost().querySelector('[data-probe="1"]') !== null;
 
@@ -7399,16 +7398,18 @@ describe("a chat paint with nothing to say", () => {
     expect(badge().title).toBe("6 Sol · high");
   });
 
-  it("paints again the moment one of them does", async () => {
+  it("paints a new message without patching an unchanged row", async () => {
     payload = conversationOf([said(1, "the first thing said")]);
     await mount();
+    const first = railHost().querySelector('.thread-items [data-sequence="1"]');
     markTheFirstRow();
 
     payload = conversationOf([said(1, "the first thing said"), said(2, "and the next")]);
     await pushRow();
 
-    expect(markSurvived()).toBe(false);
-    expect(railHost().querySelector(".thread-items").textContent).toContain("and the next");
+    expect(railHost().querySelector('.thread-items [data-sequence="2"]').textContent).toContain("and the next");
+    expect(railHost().querySelector('.thread-items [data-sequence="1"]')).toBe(first);
+    expect(first.getAttribute("data-probe")).toBe("1");
   });
 
   // A reference resolves against the app-wide index (core/referenceIndex.js),

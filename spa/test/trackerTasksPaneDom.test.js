@@ -176,6 +176,8 @@ const chooseFilter = async (name, value) => {
 };
 
 const titles = () => [...host.querySelectorAll(".task-title")].map((one) => one.textContent);
+const readsUnreadDisplay = (addresses, taskId) => addresses[0]?.kind === "task-content-generation"
+  && addresses.some(({ kind, sub }) => kind === "tracker-task-reads" && sub === JSON.stringify(["tracker-task", taskId]));
 async function mountResults(options, ready) {
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
@@ -186,8 +188,9 @@ async function mountResults(options, ready) {
 it.each(["initial mount", "filter change"])("reports unread display hydration failure and paints the %s frame", async (when) => {
   durable.owns = true;
   call = vi.fn(() => new Promise(() => {}));
+  const watched = task({ id: "cached-hydration", title: "Cached hydration task", watched: true });
   await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
-    trackerCache.tasksRecord([task({ id: "cached-hydration", title: "Cached hydration task" })], columns(), 100));
+    trackerCache.tasksRecord([watched], columns(), 100));
   if (when === "initial mount") {
     const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
     await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
@@ -205,7 +208,7 @@ it.each(["initial mount", "filter change"])("reports unread display hydration fa
   let rejectHeld;
   const held = new Promise((_, reject) => { rejectHeld = reject; });
   const spy = vi.spyOn(cache, "readCachedMany").mockImplementation((addresses) => {
-    if (!failedRead && addresses.length === 4 && addresses[0].kind === "task-content-generation") {
+    if (!failedRead && readsUnreadDisplay(addresses, watched.id)) {
       failedRead = true;
       return when === "initial mount" ? Promise.reject(failure) : held;
     }
@@ -425,6 +428,7 @@ it.each(["query", "whole list"])("continues after rejected display hydration fro
   await mountResults();
   durable.wake.mockClear();
   expect(titles()).toEqual([]);
+  const watched = task({ id: "subscribed-hydration", title: "Subscribed cached task", labels: ["hydrated-label"], watched: true });
   const failure = new Error("Subscribed unread display read failed");
   const unhandled = [];
   const noteUnhandled = (error) => { unhandled.push(error); };
@@ -434,14 +438,14 @@ it.each(["query", "whole list"])("continues after rejected display hydration fro
   let rejectHeld;
   const held = new Promise((_, reject) => { rejectHeld = reject; });
   const spy = vi.spyOn(cache, "readCachedMany").mockImplementation((addresses) => {
-    if (!waiting && addresses.length === 4 && addresses[0].kind === "task-content-generation") {
+    if (!waiting && readsUnreadDisplay(addresses, watched.id)) {
       waiting = true;
       return held;
     }
     return read(addresses);
   });
   try {
-    const record = trackerCache.tasksRecord([task({ id: "subscribed-hydration", title: "Subscribed cached task", labels: ["hydrated-label"] })], columns(), 100);
+    const record = trackerCache.tasksRecord([watched], columns(), 100);
     if (source === "query") await trackerCache.writeTasksQueryRecord("dev-1", "proj-1",
       { project_id: "proj-1", state: "open" }, record);
     else await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"), record);

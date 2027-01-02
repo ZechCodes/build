@@ -75,6 +75,8 @@ Wire 3.96.0.
   versions of Claude Code, Codex and Pi. Existing agents keep their
   original setup (#979, #984, #985, #993).
 - Task-filing guidance tells agents to enable notifications only when you explicitly ask for them.
+- Agents are told not to make tasks wait on a release or launch, and to mark
+  work Done once it’s finished and checked (#1062).
 
 ### Added
 

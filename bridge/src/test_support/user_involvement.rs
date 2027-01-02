@@ -36,6 +36,8 @@ pub const REQUEST_ASK: &str = "Put every task request for the user in a comment_
 pub const BUILD_ON: &str = "When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back.";
 /// A task's default level and the condition for opting in to notifications.
 pub const TASK_NOTIFICATION_OPT_IN: &str = "The task starts muted. Pass level only when the user has explicitly asked to be notified about this task. Asking for the work, reporting the problem or calling it urgent is not asking for notifications.";
+/// Tasks wait on results they need, never on a release, and Done does not wait to ship.
+pub const WAIT_ON_RESULTS: &str = "Make a task wait only on a task whose result it needs before it can be worked on or merged, never on a release, launch, milestone or the project finishing, or on the task that tracks one. Put work that can only happen after a release in the backlog with no waiting_on link. Mark work Done once it is finished and checked; don't keep it open until it ships.";
 /// Assigning is the one way a level moves without the user (#533).
 pub const ASSIGNING_FOLLOWS: &str =
     "Assigning a task or review to the user switches it to messages, unless they picked its level.";

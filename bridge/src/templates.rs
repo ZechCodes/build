@@ -1484,6 +1484,20 @@ mod tests {
         }
     }
 
+    /// The Project Builder and its workers set up and finish tasks, so both say
+    /// what one may wait on, in the words the task tools use (#1062).
+    #[test]
+    fn the_project_templates_say_tasks_do_not_wait_on_a_release() {
+        use crate::test_support::user_involvement::{says, WAIT_ON_RESULTS};
+        let t = Templates::default();
+        for (name, template) in [
+            ("project_agent", &t.project_agent),
+            ("project_worker", &t.project_worker),
+        ] {
+            assert!(says(template, WAIT_ON_RESULTS), "{name}: {template}");
+        }
+    }
+
     /// Routine status belongs to the board; no template asks for a running
     /// commentary on the task (#620), including the router without task tools.
     #[test]

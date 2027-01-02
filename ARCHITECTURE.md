@@ -8962,7 +8962,9 @@ This uses the exact review or a unique active review linked to the work.
 A confirmed merge preserves release while the work remains open. Task detail
 reports `merged` and names the work's assignee for an outstanding Done wait. A closed
 or rejected exact PR triggers the prerequisite assessment path. Agents choosing
-Done own getting the prerequisite to Done. `unlink_task` removes only
+Done own getting the prerequisite to Done. Agents are told never to make a task
+wait on a release or the task tracking it; the bridge does not refuse such a
+link. `unlink_task` removes only
 waiting-on edges, and `list_task_dependents` pages same-project reverse digests
 with an opaque scoped cursor and a maximum of 100 rows. Every endpoint is
 validated before a write lands. `assign_task` accepts `retry_deferred_id` alone

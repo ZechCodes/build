@@ -8,7 +8,7 @@ pub(super) fn extend_tools(tools: &mut Vec<Value>) {
             Some("create_task" | "link_task") => {
                 tool["inputSchema"]["properties"]["waiting_on"] = ids.clone();
                 let description = tool["description"].as_str().unwrap_or_default().to_string();
-                tool["description"] = json!(format!("{description} waiting_on is atomic with the other links or creation. A held assignment creates no worker until every edge resolves. A string ID waits for Done. If you choose Done, own getting that prerequisite to Done. Closure requires assessment."));
+                tool["description"] = json!(format!("{description} waiting_on is atomic with the other links or creation. A held assignment creates no worker until every edge resolves. A string ID waits for Done. If you choose Done, own getting that prerequisite to Done. Closure requires assessment. Make a task wait only on a task whose result it needs before it can be worked on or merged, never on a release, launch, milestone or the project finishing, or on the task that tracks one. Put work that can only happen after a release in the backlog with no waiting_on link. Mark work Done once it is finished and checked; don't keep it open until it ships."));
             }
             Some("assign_task") => {
                 tool["inputSchema"]["properties"]["retry_deferred_id"] = json!({"type":"string","description":"Retry the exact saved failed delivery, preserving target, note, requester and generation. Mutually exclusive with assignee and note."});

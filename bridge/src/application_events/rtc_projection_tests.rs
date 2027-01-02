@@ -20,7 +20,9 @@ impl TaskReader {
                     "timeline":[{"id":"comment","body":format!("Comment {revision}")}]}}],
             }))?;
             let authority = reader.clone();
-            Some(ReadSnapshot::new(view, move || authority.valid.load(Ordering::Relaxed)))
+            Some(ReadSnapshot::new(view, move || {
+                authority.valid.load(Ordering::Relaxed)
+            }))
         })
     }
 
@@ -32,7 +34,9 @@ impl TaskReader {
 fn watch(id: &str, database: &str, read: &ReadView) -> Projection {
     Projection::new(
         id.into(),
-        Target::Task { task_id: "t".into() },
+        Target::Task {
+            task_id: "t".into(),
+        },
         None,
         Some(database.into()),
         Some(read.clone()),
@@ -58,9 +62,19 @@ fn application_event_batch_reads_once_with_independent_watch_cursors() {
     let mut batch = BatchViews::default();
     let a = first.prepare(&payload, &mut batch).unwrap();
     let b = second.prepare(&payload, &mut batch).unwrap();
-    assert_eq!(reader.reads.load(Ordering::Relaxed), 3, "two initial cursors and one shared refresh");
-    assert_eq!((a["subscription"].as_str(), a["before"].as_str()), (Some("first"), Some("revision-1")));
-    assert_eq!((b["subscription"].as_str(), b["before"].as_str()), (Some("second"), Some("revision-2")));
+    assert_eq!(
+        reader.reads.load(Ordering::Relaxed),
+        3,
+        "two initial cursors and one shared refresh"
+    );
+    assert_eq!(
+        (a["subscription"].as_str(), a["before"].as_str()),
+        (Some("first"), Some("revision-1"))
+    );
+    assert_eq!(
+        (b["subscription"].as_str(), b["before"].as_str()),
+        (Some("second"), Some("revision-2"))
+    );
     assert_eq!(a["after"], "revision-3");
     assert_eq!(b["after"], a["after"]);
     assert_eq!(a["data"]["items"][0]["body"], "Comment 3");
@@ -89,9 +103,16 @@ fn application_event_batch_is_scoped_to_the_reader_and_database_and_rechecks_aut
     let mut batch = BatchViews::default();
     let payload = update();
     for watch in [&watches[0], &watches[2], &watches[3]] {
-        assert_eq!(watch.prepare(&payload, &mut batch).unwrap()["after"], "revision-2");
+        assert_eq!(
+            watch.prepare(&payload, &mut batch).unwrap()["after"],
+            "revision-2"
+        );
     }
-    assert_eq!(reader.reads.load(Ordering::Relaxed), 7, "four seeds and three separate refreshes");
+    assert_eq!(
+        reader.reads.load(Ordering::Relaxed),
+        7,
+        "four seeds and three separate refreshes"
+    );
     reader.valid.store(false, Ordering::Relaxed);
     let retired = watches[1].prepare(&payload, &mut batch).unwrap();
     assert!(retired.get("data").is_none(), "{retired}");

@@ -83,12 +83,16 @@ class ThreadWatch {
     const held = await this.current();
     const before = this.storedCursor(held);
     const { data, cursor, reset } = await this.readRecovery(before);
-    await this.write((current) => {
+    const applied = await this.write((current) => {
       if (!this.stands() || this.storedCursor(current) !== before) return null;
       const saved = current?.[this.definition.field];
       const replace = reset || saved?.databaseId && saved.databaseId !== this.watch.databaseId;
       return this.patch(current, data, cursor, replace, true);
     });
+    if (!applied && this.stands()) {
+      if (this.storedCursor(await this.current()) === before) throw new Error("Could not save the application view");
+      this.dirty = true;
+    }
   }
 
   storedCursor(held) {
@@ -124,7 +128,9 @@ class ThreadWatch {
       if (!validChanges(page)) throw new Error("Unexpected message page");
       data.items.push(...page.items);
       data.removed.push(...(page.removed || []));
-      if (isCursor(page.change_cursor)) return { data, cursor: page.change_cursor };
+      if (isCursor(page.change_cursor)) {
+        return { data: before ? data : { ...data, ...tailBounds(page) }, cursor: page.change_cursor };
+      }
       if (!isCursor(page.next_cursor)) throw new Error("Missing message continuation");
       query = `cursor=${encodeURIComponent(page.next_cursor)}`;
     }
@@ -139,7 +145,9 @@ class ThreadWatch {
     this.dispose();
   }
 
-  remove() { void this.watch.request(this.route, "DELETE", undefined, this.options).catch(() => {}); }
+  remove() {
+    void Promise.resolve().then(() => this.watch.request(this.route, "DELETE", undefined, this.options)).catch(() => {});
+  }
 
   dispose() {
     if (this.abort.signal.aborted) return;
@@ -165,6 +173,24 @@ const validChanges = (data) => Array.isArray(data?.items) && data.items.every(va
 const validMessage = (item) => typeof item?.id === "string" && Number.isSafeInteger(sequence(item.position))
   && sequence(item.position) > 0 && ["agent", "user"].includes(item.author) && typeof item.body === "string";
 
+const tailBounds = (page) => ({
+  olderItemsRemain: isCursor(page.next_cursor),
+  historyStartSequence: Number(page.history_start_sequence) || undefined,
+  thread_generation_revision: Number(page.thread_generation_revision) || 0,
+});
+
+function replaceThreadBounds(data) {
+  return {
+    olderItemsRemain: data.olderItemsRemain === true,
+    historyStartSequence: data.historyStartSequence,
+    thread_generation_revision: data.thread_generation_revision || 0,
+    activityDigests: [], deliveredSequence: highestMessageCursor(data.items), knownTotalItems: null,
+    historyCheckedFrom: undefined, userMarks: undefined, repairThrough: 0,
+  };
+}
+
+const highestMessageCursor = (items) => items.reduce((head, item) => Math.max(head, sequence(item.updated_position || item.position)), 0);
+
 function threadPatch(held, data, threadId, replace) {
   if (held?.thread_id && held.thread_id !== threadId) return null;
   const previous = held?.items || [];
@@ -174,7 +200,7 @@ function threadPatch(held, data, threadId, replace) {
   const messages = data.items.filter((item) => !removed.has(item.id)).map((item) => liveMessage(item, existing.get(item.id)));
   return {
     ...held, thread_id: threadId, items: mergeThreadItems(kept, messages),
-    ...(replace ? { activityDigests: [], deliveredSequence: 0, knownTotalItems: null, repairThrough: 0 } : {}),
+    ...(replace || !previous.length ? replaceThreadBounds(data) : {}),
   };
 }
 

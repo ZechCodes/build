@@ -8,7 +8,11 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use super::Top;
 use super::{Frame, Queue};
-use crate::changes::{Scope, CHANGES_EVENT};
+use crate::{
+    api::v2::Error,
+    changes::{Scope, CHANGES_EVENT},
+    execution::ExecutionService,
+};
 
 const MAX_WATCHES_PER_BINDING: usize = 32;
 const MAX_IDS_PER_BINDING: usize = 512;
@@ -48,6 +52,20 @@ pub(crate) fn valid_id(value: &str) -> bool {
 }
 
 impl Target {
+    pub(crate) fn owner(&self, execution: &ExecutionService) -> Result<Option<String>, Error> {
+        match self {
+            Self::Agent { agent_id } => execution
+                .event_agent_owner(agent_id)
+                .map(Some)
+                .ok_or(Error::NotFound),
+            Self::Thread { thread_id, .. } => execution
+                .event_thread_owner(thread_id)
+                .map(Some)
+                .ok_or(Error::NotFound),
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         match self {
             Self::Task { task_id } => valid_id(task_id),

@@ -167,7 +167,7 @@ impl Binding {
         if request.create_only && self.watches.contains(request.watch) {
             return Err(Error::WatchExists);
         }
-        let entity = event_entity(execution, &target)?;
+        let entity = target.owner(execution)?;
         let installed = self
             .watches
             .begin(request.watch, target.clone(), entity.clone());
@@ -228,20 +228,6 @@ impl Binding {
         }
         self.watches.confirm(&id);
         Ok(())
-    }
-}
-
-fn event_entity(execution: &ExecutionService, target: &Target) -> Result<Option<String>, Error> {
-    match target {
-        Target::Agent { agent_id } => execution
-            .event_agent_owner(agent_id)
-            .map(Some)
-            .ok_or(Error::NotFound),
-        Target::Thread { thread_id, .. } => execution
-            .event_thread_owner(thread_id)
-            .map(Some)
-            .ok_or(Error::NotFound),
-        _ => Ok(None),
     }
 }
 

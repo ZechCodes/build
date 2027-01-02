@@ -1,5 +1,9 @@
+import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
 import { followThreadEvents } from "../src/core/liveThreadWatch.js";
+import { deleteCached, readCached, writeCached } from "../src/core/localCache.js";
+import { followProjectedView } from "../src/core/liveProjectedView.js";
+import { createThreadCache, provisionalThreadItem } from "../src/core/thread.js";
 
 function fixture(read, initial = null, databaseId = "db") {
   let saved = initial;
@@ -19,10 +23,44 @@ function fixture(read, initial = null, databaseId = "db") {
   });
   const emit = (before, after, items) => listener?.({ type: "changed", subscription: live.id,
     resource: "/v2/threads/thread:a/messages", before, after, data: { items, removed: [] } });
-  return { live, watch, emit, saved: () => saved };
+  return { live, watch, emit, saved: () => saved, replace: (next) => { saved = next; } };
 }
 
 const message = (id, position, body = "reply") => ({ id, position: String(position), updated_position: String(position), author: "agent", body });
+
+it("reads from the IndexedDB cursor when one carried update starts after it", async () => {
+  const resource = "/v2/threads/a/messages";
+  const address = { deviceId: "test-device", entityId: "test-view", kind: "live-view" };
+  await writeCached(address, { v2Messages: { databaseId: "db", resource, cursor: "c1" } });
+  let listener;
+  let reads = 0;
+  const request = vi.fn(async (_path, method) => {
+    if (method === "PUT") return { read: resource };
+    if (method !== "GET") return null;
+    reads += 1;
+    return reads === 1 ? { items: [message("first", 1)], change_cursor: "c1" }
+      : { items: [message("second", 2), message("third", 3)], change_cursor: "c3" };
+  });
+  const view = followProjectedView({
+    session: { onPush: (accept) => { listener = accept; return () => {}; },
+      watchStream: { binding: "binding", databaseId: "db", carriedData: true, request } },
+    address, active: () => true,
+    threadId: "a",
+  });
+  try {
+    expect(await view.ready).toBe(true);
+    await listener({ type: "changed", subscription: request.mock.calls[0][0].split("/").at(-1), resource,
+      before: "c2", after: "c3", data: { items: [message("third", 3)] } });
+    expect(request.mock.calls.filter(([, method]) => method === "GET").map(([path]) => path))
+      .toEqual([resource + "?changed_since=c1", resource + "?changed_since=c1"]);
+    const saved = (await readCached(address)).value;
+    expect(saved.items.map(({ data }) => data.id)).toEqual(["first", "second", "third"]);
+    expect(saved.v2Messages).toEqual({ databaseId: "db", resource, cursor: "c3" });
+  } finally {
+    view.dispose();
+    await deleteCached([address]);
+  }
+});
 
 it("buffers before PUT settles and applies a complete matching delta without another GET", async () => {
   let release;
@@ -55,6 +93,25 @@ it("replays from the committed cursor and replaces the stale history after expir
   expect(requests.map(([path]) => path)).toEqual(["/v2/threads/thread%3Aa/messages?changed_since=saved", "/v2/threads/thread%3Aa/messages"]);
   expect(result.saved().items.map(({ data }) => data.id)).toEqual(["new"]);
   expect(result.saved().v2Messages.cursor).toBe("fresh");
+  result.live.dispose();
+});
+
+it("retries from a changed cache cursor instead of landing an older in-flight reply", async () => {
+  const resource = "/v2/threads/thread%3Aa/messages";
+  const record = (cursor) => ({ v2Messages: { databaseId: "db", resource, cursor } });
+  const result = fixture(async (path, method) => {
+    if (method === "PUT") return { read: resource };
+    if (path.includes("changed_since=c1")) {
+      result.replace(record("c2"));
+      return { items: [message("stale", 1)], change_cursor: "c2" };
+    }
+    return { items: [message("latest", 2)], change_cursor: "c3" };
+  }, record("c1"));
+  expect(await result.live.ready).toBe(true);
+  expect(result.watch.request.mock.calls.filter(([, method]) => method === "GET").map(([path]) => path))
+    .toEqual([resource + "?changed_since=c1", resource + "?changed_since=c2"]);
+  expect(result.saved().items.map(({ data }) => data.id)).toEqual(["latest"]);
+  expect(result.saved().v2Messages.cursor).toBe("c3");
   result.live.dispose();
 });
 
@@ -93,19 +150,34 @@ it.each([60, 3600])("reinstalls after %i seconds away and merges a paged edit ex
   }
 });
 
-it("reads a fresh tail after a bridge database change", async () => {
-  const result = fixture(async (_path, method) => method === "PUT"
-    ? { read: "/v2/threads/thread:a/messages" }
-    : { items: [message("fresh", 1)], change_cursor: "new-database-tail" }, {
+it.each(["expiry", "database change"])("can page older messages after %s replaces a formerly complete tail", async (reason) => {
+  const result = fixture(async (path, method) => {
+    if (method === "PUT") return { read: "/v2/threads/thread:a/messages" };
+    if (path.includes("changed_since=")) {
+      throw Object.assign(new Error("expired"), { httpStatus: 410, code: "cursor_expired" });
+    }
+    return {
+      items: Array.from({ length: 50 }, (_value, i) => message(`fresh-${i + 2}`, i + 2)),
+      change_cursor: "new-tail", next_cursor: "older-page", history_start_sequence: 1, thread_generation_revision: 2,
+    };
+  }, {
     thread_id: "thread:a",
-    items: [{ type: "message", data: { id: "stale", sequence: 1 } }],
+    olderItemsRemain: false, historyStartSequence: 500, historyCheckedFrom: 510, thread_generation_revision: 1,
+    items: [
+      { type: "message", data: { id: "stale", sequence: 1 } },
+      provisionalThreadItem({ operationId: "unsent", message: { body: "Draft" } }),
+    ],
     v2Messages: { databaseId: "db", resource: "/v2/threads/thread%3Aa/messages", cursor: "old-database-tail" },
-  }, "new-database");
+  }, reason === "expiry" ? "db" : "new-database");
   expect(await result.live.ready).toBe(true);
-  expect(result.watch.request.mock.calls.filter(([, method]) => method === "GET").map(([path]) => path))
-    .toEqual(["/v2/threads/thread%3Aa/messages"]);
-  expect(result.saved().items.map(({ data }) => data.id)).toEqual(["fresh"]);
-  expect(result.saved().v2Messages).toMatchObject({ databaseId: "new-database", cursor: "new-database-tail" });
+  expect(result.saved().items).toHaveLength(51);
+  expect(result.saved().items.at(-1).data).toMatchObject({ operation_id: "unsent", body: "Draft" });
+  expect(result.saved()).toMatchObject({ historyStartSequence: 1, thread_generation_revision: 2, v2Messages: { cursor: "new-tail" } });
+  expect(result.saved().historyCheckedFrom).toBeUndefined();
+  const ui = createThreadCache();
+  expect(ui.seedWindow(result.saved())).toBe(true);
+  expect(ui.hasOlderItems()).toBe(true);
+  expect(ui.olderPageParam()).toEqual({ before_sequence: 2 });
   result.live.dispose();
 });
 

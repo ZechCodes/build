@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import answer from "../../../fixtures/api/v1/tasks.get.json";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
@@ -48,7 +49,7 @@ it("paints a carried task comment from cache and only reads for a link", async (
         callRpc: () => new Promise(() => {}), catalog: () => ({ providers: [] }), refreshCatalog: () => Promise.resolve({ providers: [] }), navigate: () => {},
       });
     }, answer);
-    await page.waitForFunction(async () => (await window.__liveTask.cursor()) === "before");
+    await waitForAsync(page, async () => (await window.__liveTask.cursor()) === "before");
     await page.evaluate(() => window.__liveTask.deliver(true));
     await page.getByText("Carried comment on a slow link", { exact: true }).waitFor();
     const carried = await page.evaluate(() => ({ reads: window.__liveTask.reads, ms: performance.now() - window.__liveTask.sent }));

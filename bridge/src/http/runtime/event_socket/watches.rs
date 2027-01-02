@@ -120,6 +120,24 @@ impl Client {
         .map_err(|error| body_refusal(error).into())
     }
 
+    async fn mutation(&self) -> HttpResult<tokio::sync::MutexGuard<'_, ()>> {
+        let deadline = self
+            .opening
+            .authorization
+            .deadline()
+            .ok_or_else(unauthorized)?;
+        let held = tokio::time::timeout_at(deadline, self.socket.mutations.lock())
+            .await
+            .map_err(|_| unauthorized())?;
+        if !self.opening.authorization.is_valid() {
+            return Err(unauthorized());
+        }
+        if !self.binding.is_live() {
+            return Err(stream_refusal(StreamError::Replaced));
+        }
+        Ok(held)
+    }
+
     async fn register(state: &HttpState, request: Request<Body>) -> HttpResult<Response> {
         let (parts, body) = request.into_parts();
         let client = Self::open(state, &parts).await?;
@@ -145,26 +163,20 @@ impl Client {
         if !target.is_valid() {
             return Err(invalid());
         }
-        let _mutation = client
-            .socket
-            .mutations
-            .try_lock()
-            .map_err(|_| overloaded())?;
+        #[cfg(test)]
+        if let Some(gate) = state.event_watch_reply.lock().unwrap().as_ref() {
+            gate.entering.notify_one();
+        }
+        let _mutation = client.mutation().await?;
         if !client.socket.registered.load(Ordering::Acquire) {
             return Err(refusal(StatusCode::CONFLICT, "client_required").into());
         }
         if create_only && client.socket.watches.contains(id) {
             return Err(refusal(StatusCode::PRECONDITION_FAILED, "subscription_exists").into());
         }
-        let entity = match &target {
-            Target::Agent { agent_id } => Some(
-                state
-                    .execution
-                    .event_agent_owner(agent_id)
-                    .ok_or_else(|| refusal(StatusCode::NOT_FOUND, "not_found"))?,
-            ),
-            _ => None,
-        };
+        let entity = target
+            .owner(&state.execution)
+            .map_err(|_| Box::new(refusal(StatusCode::NOT_FOUND, "not_found")))?;
         let status = match client
             .socket
             .watches
@@ -287,11 +299,7 @@ impl Client {
         }
         let (parts, _) = request.into_parts();
         let client = Self::open(state, &parts).await?;
-        let _mutation = client
-            .socket
-            .mutations
-            .try_lock()
-            .map_err(|_| overloaded())?;
+        let _mutation = client.mutation().await?;
         let token = client
             .opening
             .session

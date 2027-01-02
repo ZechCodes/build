@@ -78,7 +78,6 @@ import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
 import { followProjectedView, patchViewItems, validViewItems } from "./liveProjectedView.js";
-import { followThreadEvents } from "./liveThreadWatch.js";
 import { createThreadCatchups } from "./threadCatchups.js";
 import { acknowledgeThreadCoverage, syncThreadWindow, threadWindow } from "./threadSync.js";
 import { replaceSessionList, sessionListObservation, updateSessionSummary } from "./sessionListCache.js";
@@ -1916,20 +1915,22 @@ function startVisibleChat(context) {
   let current;
   function follow(refresh = false) {
     if ((!refresh && current?.active()) || !context.active()) return;
-    current?.release();
+    const previous = current;
+    previous?.release();
     current = null;
     const captured = captureVisibleSyncThread(deviceId);
-    if (!captured) return;
+    if (!captured) return retireVisibleChat(previous);
     const { entityId, agentId, conversationId, threadId } = captured.identity;
     const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
     const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
     const read = () => syncThread({ ...context, active }, entityId, agent, "foreground").catch(() => false);
     const live = liveVisibleThread(context, entityId, agent, active, read);
+    retireVisibleChat(previous, live);
     const page = live ? live.ready.then((ok) => ok || (active() && read())) : read();
     let release;
     const retired = new Promise((resolve) => { release = resolve; });
     trackVisibleRead(context.adapter, Promise.race([page, retired]));
-    current = { active, entityId, agent, page, release: () => { live?.dispose(); release(); } };
+    current = { active, entityId, agent, page, release, dispose: () => live?.dispose() };
   }
   async function thread(reader, entity, agent, priority) {
     const visit = current;
@@ -1940,18 +1941,18 @@ function startVisibleChat(context) {
   return { follow, readers: { ...workspaceReaders, thread } };
 }
 
+function retireVisibleChat(previous, replacement) {
+  if (!previous) return;
+  if (replacement) void replacement.ready.then(previous.dispose);
+  else previous.dispose();
+}
+
 function liveVisibleThread(context, entityId, agent, active, bootstrap) {
   const session = context.session;
   const watch = session.watchStream;
   if (!agent.thread_id || !watch?.carriedData) return null;
   const address = addressOf(context, entityId, THREAD_RECORD_KIND, agent.conversation_id || agent.id);
-  const live = followThreadEvents({
-    watch, threadId: agent.thread_id, active, bootstrap,
-    subscribe: (accept) => session.onPush(accept),
-    current: async () => (await readCached(address))?.value,
-    write: (merge) => mergeCachedAtomically(address, merge, { reportCommit: true }),
-    clear: () => deleteCached([address], { still: active }),
-  });
+  const live = followProjectedView({ session, address, threadId: agent.thread_id, active, bootstrap });
   const status = followProjectedView({
     session, address: addressOf(context, entityId, "row"), active,
     definition: {
@@ -1960,9 +1961,7 @@ function liveVisibleThread(context, entityId, agent, active, bootstrap) {
     },
     apply: (held, data) => held && { ...held, agents: patchViewItems(Array.isArray(held.agents) ? held.agents : [], data.items, data.removed || []) },
   });
-  const dispose = () => { live.dispose(); status?.dispose(); };
-  const unlisten = session.onClose?.(dispose);
-  return { ready: live.ready, dispose() { unlisten?.(); dispose(); } };
+  return { ready: live.ready, dispose() { live.dispose(); status?.dispose(); } };
 }
 
 function matchesVisit({ entityId, agent }, entity, next) {

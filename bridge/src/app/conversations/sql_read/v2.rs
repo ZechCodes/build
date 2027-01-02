@@ -58,6 +58,8 @@ pub(crate) fn page(
         "removed": changes.removed,
         "next_cursor": next,
         "change_cursor": change_cursor,
+        "history_start_sequence": floor + 1,
+        "thread_generation_revision": generation,
     }))
 }
 

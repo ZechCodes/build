@@ -49,6 +49,7 @@ use super::{
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct WatchReplyGate {
+    pub(super) entering: tokio::sync::Notify,
     pub(super) installed: tokio::sync::Notify,
     pub(super) release: tokio::sync::Notify,
 }

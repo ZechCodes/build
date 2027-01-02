@@ -67,6 +67,12 @@ impl Snapshot {
     }
 
     pub(crate) fn delta<'a>(&'a self, next: &'a Self) -> Option<Delta<'a>> {
+        if self.older != next.older
+            || self.has_more != next.has_more
+            || self.incarnation != next.incarnation
+        {
+            return None;
+        }
         let old = index(&self.items)?;
         let new = index(&next.items)?;
         let items: Vec<_> = next
@@ -127,6 +133,34 @@ mod tests {
             frame["data"],
             json!({"items":[{"id":"new","body":"Looks good"}], "removed":["old"], "task":{"id":"task"}})
         );
+    }
+
+    #[test]
+    fn application_event_task_head_sends_a_link_when_the_oldest_row_moves() {
+        let make = |first, last, older: Option<&str>, cursor| {
+            let timeline: Vec<_> = (first..=last)
+                .map(|row| json!({"id": row.to_string()}))
+                .collect();
+            Snapshot::task(&json!({"status":"ok","cursor":cursor,"records":[{
+                "kind":"task_head","member":true,"row":{
+                    "task":{"id":"task"},"timeline":timeline,"has_more":older.is_some(),"next_cursor":older,
+                    "timeline_incarnation":"timeline",
+                },
+            }]}))
+            .unwrap()
+        };
+        for (before, after) in [
+            (
+                make(1u64, 50, None::<&str>, "t1"),
+                make(2, 51, Some("older-2"), "t2"),
+            ),
+            (
+                make(2, 51, Some("older-2"), "t2"),
+                make(3, 52, Some("older-3"), "t3"),
+            ),
+        ] {
+            assert!(before.delta(&after).is_none());
+        }
     }
 
     #[test]

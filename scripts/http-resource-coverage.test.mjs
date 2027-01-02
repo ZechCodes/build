@@ -638,7 +638,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
   // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
-  "core/cacheSync.js": ["8b85bfb0", "a4d20362", "755a0fea", "e688e2ff", "b3a037ea", "39e9c13d", "df4d6742", "e802cad9"],
+  "core/cacheSync.js": ["83edc778", "1718f30b", "8a10fffc", "4399fca9", "01a90bad", "83a1c28a", "f60e01f3", "b5483399"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -1258,9 +1258,9 @@ const sourceFingerprintParts = {
   // #2240 binds negotiated event delivery and catch-up to named v2 resources.
   "core/httpApplicationSocket.js": ["eb7bd6c5", "03dfa579", "7ab7fbd8", "28a03838", "ec9ba0c3", "e81c3fc5", "f7b0bb30", "541fee33"],
   "core/httpDeviceConnection.js": ["d325f7dd", "bf4c8cf0", "bdd04e6e", "b77a2ad7", "70cc8cc4", "c2f8c9f3", "0b88a717", "870a66df"],
-  "core/liveProjectedView.js": ["0e59ba16", "28bd21c9", "8ee2f9d8", "a9b2c17d", "31cb6cfc", "4a76a83e", "903a2af9", "a146549d"],
+  "core/liveProjectedView.js": ["6c26c552", "a4a11973", "bf5b1bbc", "6762e061", "e3377e7e", "eedf70f1", "9b4d93ec", "0b66a17e"],
   "core/liveTaskTimeline.js": ["03fd03fd", "fc690b60", "85fb9df5", "e1527e6b", "7e680b11", "90290575", "0e4ed405", "6662b864"],
-  "core/liveThreadWatch.js": ["3d3d1050", "49608663", "1c6df5e0", "14dd5e5b", "237c5f86", "6b6c3785", "5231e71c", "fe19ac5c"],
+  "core/liveThreadWatch.js": ["531f83d7", "f33a8338", "0366f72c", "86a47ccd", "170671e7", "8396b1db", "daa4a462", "074fe005"],
   "core/rtcResourceV2.js": ["5a000142", "3965b72b", "695c6bb0", "d026f935", "44088063", "6cb0885a", "f45a07e8", "95758b10"],
 };
 const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintParts)

@@ -1,5 +1,6 @@
 //! Bounded reads share strict limits and authenticated, scope-bound cursors.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -81,9 +82,43 @@ impl<'a> BoundedPage<'a> {
     }
 }
 
+/// The encoded size of `value`, counted without building the encoding.
+pub(super) fn encoded_len(value: &impl Serialize) -> Result<usize, String> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value).map_err(|error| error.to_string())?;
+    Ok(counter.0)
+}
+
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_len_counts_the_bytes_the_reply_would_carry() {
+        for value in [
+            json!(null),
+            json!({"text":"tab\t quote\" \u{1} café 🦀","rows":[1, -2.5, true, {}]}),
+        ] {
+            assert_eq!(
+                encoded_len(&value).unwrap(),
+                serde_json::to_vec(&value).unwrap().len()
+            );
+        }
+    }
+
     #[test]
     fn bounded_defaults_limits_and_invalid_limits() {
         assert_eq!(

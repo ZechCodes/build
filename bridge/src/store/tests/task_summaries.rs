@@ -39,6 +39,54 @@ fn bounded_summary_omits_task_payload_and_carries_watch_count() {
     assert!(rows[0].row.to_string().len() < 4096);
 }
 
+#[test]
+fn indexed_summary_window_reads_rows_in_two_statements() {
+    use crate::tracker::TaskPriority::{High, Medium};
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static STATEMENTS: AtomicUsize = AtomicUsize::new(0);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let project = "/summary-window";
+    for (index, priority) in [High, Medium, High, Medium].into_iter().enumerate() {
+        let mut task = Task::drafted(project, &format!("card {index}"), Actor::User, support::NOW);
+        task.priority = priority;
+        task.labels = vec![format!("label-{index}")];
+        store.create_tracker_task(task, &[]).unwrap();
+    }
+    let other = Task::drafted("/other-project", "unrelated", Actor::User, support::NOW);
+    store.create_tracker_task(other, &[]).unwrap();
+
+    let connection = store.connection();
+    let reader = ReadTransaction::new(&connection);
+    connection.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(|event| {
+            if matches!(event, TraceEvent::Stmt(..)) {
+                STATEMENTS.fetch_add(1, Ordering::Relaxed);
+            }
+        }),
+    );
+    let page = reader
+        .list_task_query_candidates(project, crate::store::TaskQueryOrder::Priority, None, 4)
+        .unwrap();
+    connection.trace_v2(TraceEventCodes::empty(), None);
+
+    let numbers: Vec<_> = page.iter().map(|(_, position)| position.number).collect();
+    assert_eq!(numbers, [3, 1, 4, 2]);
+    for (candidate, position) in page {
+        let by_number = reader
+            .task_summary_by_number(project, position.number)
+            .unwrap()
+            .unwrap();
+        assert_eq!(candidate.row, by_number.row);
+        assert_eq!(candidate.identities, by_number.identities);
+        assert_eq!(candidate.assignment_target, by_number.assignment_target);
+    }
+    assert_eq!(STATEMENTS.load(Ordering::Relaxed), 2);
+}
+
 fn summary(store: &Store, project: &str) -> serde_json::Value {
     ReadTransaction::new(&store.connection())
         .list_task_summary_candidates(project, None, 1)

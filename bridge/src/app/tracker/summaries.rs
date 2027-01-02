@@ -1,5 +1,7 @@
 //! Lightweight reads touch only bounded materialized rows and shared identities.
-use super::bounded_pages::{BoundedPage, MAX_RESPONSE_BYTES, MAX_ROW_BYTES, RESPONSE_OVERHEAD};
+use super::bounded_pages::{
+    encoded_len, BoundedPage, MAX_RESPONSE_BYTES, MAX_ROW_BYTES, RESPONSE_OVERHEAD,
+};
 use super::query_selections::QuerySelections;
 use super::read::TaskReadContext;
 use super::read_source::TaskReadSource;
@@ -90,9 +92,13 @@ impl TaskReadContext {
             let take = (scan.budget + 1 - scan.scanned)
                 .min(32)
                 .min(scan.limit + 1 - scan.rows.tasks.len());
-            let candidates = source
-                .list_task_query_candidates(project, query.order, scan.below, take)
-                .stored()?;
+            let candidates = {
+                #[cfg(test)]
+                let _phase = crate::timing::phase_samples::phase("summary.select");
+                source
+                    .list_task_query_candidates(project, query.order, scan.below, take)
+                    .stored()?
+            };
             let exhausted = candidates.len() < take;
             for (mut candidate, position) in candidates {
                 if !scan.admits() {
@@ -136,6 +142,8 @@ impl TaskReadContext {
         candidate: &mut TaskSummaryCandidate,
         known: &BTreeMap<String, Value>,
     ) -> Result<(), String> {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("summary.decorate");
         candidate.row["project_id"] = json!(project);
         let mut identities = BTreeMap::new();
         let references: std::collections::BTreeSet<&str> = ["created_by", "assignee"]
@@ -212,9 +220,7 @@ impl TaskReadContext {
         let mut last = None;
         let mut next = None;
         for choice in choices {
-            let size = serde_json::to_vec(&choice.value)
-                .map_err(|error| error.to_string())?
-                .len();
+            let size = encoded_len(&choice.value)?;
             if size > MAX_ROW_BYTES {
                 return Err(
                     "filter choice exceeds 65536 bytes; repair the stored choice before continuing"
@@ -244,13 +250,16 @@ fn summary_matches(
     query: &QuerySelections,
     candidate: &TaskSummaryCandidate,
 ) -> Result<bool, String> {
+    #[cfg(test)]
+    let _phase = crate::timing::phase_samples::phase("summary.match");
     let id = candidate.row["id"]
         .as_str()
         .ok_or("invalid task summary id")?;
     Ok(
         filters.matches_row(&candidate.row, candidate.assignment_target.as_ref())
             && query.matches_row(&candidate.row)
-            && source.task_query_matches(id, &query.filter).stored()?,
+            && (!query.needs_index_match()
+                || source.task_query_matches(id, &query.filter).stored()?),
     )
 }
 
@@ -298,13 +307,9 @@ impl SummaryRows {
     /// A row is consumed only once it fits. A row exceeding the individual
     /// cap is an explicit failure, never omitted or returned with a looping cursor.
     fn push(&mut self, candidate: TaskSummaryCandidate) -> Result<bool, String> {
-        let row_bytes = serde_json::to_vec(&candidate.row)
-            .map_err(|error| error.to_string())?
-            .len();
-        let identity_bytes = serde_json::to_vec(&candidate.identities)
-            .map_err(|error| error.to_string())?
-            .len();
-        let size = row_bytes + identity_bytes + 2;
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("summary.row_size");
+        let size = encoded_len(&candidate.row)? + encoded_len(&candidate.identities)? + 2;
         if size > MAX_ROW_BYTES {
             return Err(
                 "task summary exceeds 65536 bytes; repair the stored row before continuing".into(),
@@ -321,11 +326,9 @@ impl SummaryRows {
 }
 
 fn ensure_response_bound(answer: &Value) -> Result<(), String> {
-    if serde_json::to_vec(answer)
-        .map_err(|error| error.to_string())?
-        .len()
-        > MAX_RESPONSE_BYTES
-    {
+    #[cfg(test)]
+    let _phase = crate::timing::phase_samples::phase("summary.response_size");
+    if encoded_len(answer)? > MAX_RESPONSE_BYTES {
         return Err("bounded task response exceeds 1048576 bytes".into());
     }
     Ok(())

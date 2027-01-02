@@ -1,6 +1,7 @@
 //! Indexed ordering and exact predicates over the maintained query projection.
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -185,11 +186,12 @@ impl ReadTransaction<'_> {
         let Some(number_sql) = i64::try_from(number).ok() else {
             return Ok(None);
         };
-        let raw = self.connection().query_row("SELECT s.record,s.assignment_target,s.identities,q.assignee_kind,CASE WHEN length(CAST(q.assignee_agent_id AS BLOB))<=128 THEN q.assignee_agent_id END,q.status,q.labels_json,q.status_truncated,q.creator_kind,CASE WHEN length(CAST(q.creator_agent_id AS BLOB))<=128 THEN q.creator_agent_id END,q.read_through,q.watch_started_after,q.dismissed_through FROM tracker_task_summaries s LEFT JOIN tracker_task_query_sources q ON q.task_id=s.task_id WHERE s.project_key=?1 AND s.number=?2",params![project,number_sql],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,String>(2)?,CanonicalSelection {kind:row.get(3)?,agent:row.get(4)?,status:row.get(5)?,labels:row.get(6)?,status_truncated:row.get(7)?,creator_kind:row.get(8)?,creator_agent:row.get(9)?,read_through:row.get(10)?,watch_started_after:row.get(11)?,dismissed_through:row.get(12)?}))).optional()?;
-        raw.map(|(raw, target, identities, selection)| {
-            selection.apply(decode_summary_candidate(raw, target, identities, project)?)
-        })
-        .transpose()
+        self.connection()
+            .prepare_cached(&format!("{SUMMARY_ROWS} AND s.number=?2"))?
+            .query_row(params![project, number_sql], summary_row)
+            .optional()?
+            .map(|row| row.decode(project))
+            .transpose()
     }
 
     pub fn list_task_query_candidates(
@@ -201,14 +203,13 @@ impl ReadTransaction<'_> {
     ) -> Result<Vec<(TaskSummaryCandidate, TaskQueryPosition)>, StoreError> {
         let limit = limit.min(MAX_SUMMARY_CANDIDATES);
         let positions = self.query_positions(project, order, after, limit)?;
+        let mut candidates = self.task_summaries_by_number(project, &positions)?;
         positions
             .into_iter()
             .map(|position| {
-                let candidate = self
-                    .task_summary_by_number(project, position.number)?
-                    .ok_or_else(|| {
-                        StoreError::TaskSummaryInvalid("query projection has no summary".into())
-                    })?;
+                let candidate = candidates.remove(&position.number).ok_or_else(|| {
+                    StoreError::TaskSummaryInvalid("query projection has no summary".into())
+                })?;
                 if candidate.row["number"].as_u64() != Some(position.number) {
                     return Err(StoreError::TaskSummaryInvalid(
                         "query projection number mismatch".into(),
@@ -218,6 +219,30 @@ impl ReadTransaction<'_> {
             })
             .collect()
     }
+
+    /// One indexed seek per position, in one statement for the whole window.
+    fn task_summaries_by_number(
+        &self,
+        project: &str,
+        positions: &[TaskQueryPosition],
+    ) -> Result<HashMap<u64, TaskSummaryCandidate>, StoreError> {
+        if positions.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let numbers: Vec<u64> = positions.iter().map(|position| position.number).collect();
+        let numbers = serde_json::to_string(&numbers).expect("numbers serialize");
+        self.connection()
+            .prepare_cached(&format!(
+                "{SUMMARY_ROWS} AND s.number IN (SELECT value FROM json_each(?2))"
+            ))?
+            .query_map(params![project, numbers], summary_row)?
+            .map(|row| {
+                let row = row?;
+                Ok((row.number, row.decode(project)?))
+            })
+            .collect()
+    }
+
     fn query_positions(
         &self,
         project: &str,
@@ -241,7 +266,7 @@ impl ReadTransaction<'_> {
         let mut positions = Vec::new();
         if let Some(after) = after.filter(|_| order != TaskQueryOrder::Number) {
             let sql = format!("SELECT {column},number FROM tracker_task_query_facts INDEXED BY {} WHERE project_key=?1 AND {column}=?2 AND number<?3 ORDER BY number DESC LIMIT ?4", order.index());
-            let mut statement = self.connection().prepare(&sql)?;
+            let mut statement = self.connection().prepare_cached(&sql)?;
             let rows = statement.query_map(
                 params![project, after.sort, after.number as i64, limit as i64],
                 position_row,
@@ -258,7 +283,7 @@ impl ReadTransaction<'_> {
                 ",number DESC"
             };
             let sql = format!("SELECT {column},number FROM tracker_task_query_facts INDEXED BY {} WHERE project_key=?1{predicate} ORDER BY {column} {direction}{tie} LIMIT ?3", order.index());
-            let mut statement = self.connection().prepare(&sql)?;
+            let mut statement = self.connection().prepare_cached(&sql)?;
             let rows = statement.query_map(
                 params![
                     project,
@@ -280,8 +305,8 @@ impl ReadTransaction<'_> {
         let sql = "SELECT (?2 IS NULL OR watched=?2) AND (?3 IS NULL OR unfinished=?3) AND (?4 IS NULL OR blocked=?4) AND (?5 IS NULL OR held=?5) AND (?6 IS NULL OR undelivered=?6) AND (?7 IS NULL OR CASE ?7 WHEN 'asked' THEN attention_asked ELSE attention_legacy END) AND (?8 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='workspace' AND m.value=?8)) AND (?9 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='tracker' AND m.value=?9)) AND (?10 IS NULL OR review_mode IS NULL OR review_mode<>?10) AND (?11 IS NULL OR done_ms>=?11) AND (?12 IS NULL OR NOT(assignee_kind IS ?12 AND (?12<>'agent' OR assignee_agent_id IS ?13))) AND (?14 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='placement' AND m.value='top_level')=?14) AND (?15 IS NULL OR (EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='placement' AND m.value='parent:'||?15 AND m.project_key=f.project_key) AND EXISTS(SELECT 1 FROM tracker_task_query_facts p WHERE p.task_id=?15 AND p.project_key=f.project_key))) AND (?16 IS NULL OR EXISTS(SELECT 1 FROM tracker_task_query_memberships m WHERE m.task_id=f.task_id AND m.kind='placement' AND m.value='later')=?16) FROM tracker_task_query_facts f WHERE task_id=?1";
         Ok(self
             .connection()
+            .prepare_cached(sql)?
             .query_row(
-                sql,
                 params![
                     id,
                     filter.watched,
@@ -311,6 +336,46 @@ impl ReadTransaction<'_> {
             .unwrap_or(false))
     }
 }
+const SUMMARY_ROWS: &str = "SELECT s.number,s.record,s.assignment_target,s.identities,q.assignee_kind,CASE WHEN length(CAST(q.assignee_agent_id AS BLOB))<=128 THEN q.assignee_agent_id END,q.status,q.labels_json,q.status_truncated,q.creator_kind,CASE WHEN length(CAST(q.creator_agent_id AS BLOB))<=128 THEN q.creator_agent_id END,q.read_through,q.watch_started_after,q.dismissed_through FROM tracker_task_summaries s LEFT JOIN tracker_task_query_sources q ON q.task_id=s.task_id WHERE s.project_key=?1";
+
+struct SummaryRow {
+    number: u64,
+    record: String,
+    target: Option<String>,
+    identities: String,
+    selection: CanonicalSelection,
+}
+impl SummaryRow {
+    fn decode(self, project: &str) -> Result<TaskSummaryCandidate, StoreError> {
+        self.selection.apply(decode_summary_candidate(
+            self.record,
+            self.target,
+            self.identities,
+            project,
+        )?)
+    }
+}
+fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SummaryRow> {
+    Ok(SummaryRow {
+        number: row.get::<_, i64>(0)? as u64,
+        record: row.get(1)?,
+        target: row.get(2)?,
+        identities: row.get(3)?,
+        selection: CanonicalSelection {
+            kind: row.get(4)?,
+            agent: row.get(5)?,
+            status: row.get(6)?,
+            labels: row.get(7)?,
+            status_truncated: row.get(8)?,
+            creator_kind: row.get(9)?,
+            creator_agent: row.get(10)?,
+            read_through: row.get(11)?,
+            watch_started_after: row.get(12)?,
+            dismissed_through: row.get(13)?,
+        },
+    })
+}
+
 struct CanonicalSelection {
     kind: Option<String>,
     agent: Option<String>,

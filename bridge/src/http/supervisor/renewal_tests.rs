@@ -2,6 +2,7 @@ use super::*;
 use crate::execution::FrameHandler;
 use crate::http::connections::Direct;
 use crate::http::discovery::unix_now;
+use crate::http::test_time::with_manual_time;
 use crate::timing::FrameClock;
 use axum::extract::State;
 use axum::routing::post;
@@ -154,6 +155,45 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
 
     primary.stop(&mut issuer).await;
     sibling.stop(&mut issuer).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_timeout_preserves_the_pending_withdrawal_for_reconciliation() {
+    with_manual_time(async {
+        let directory = tempfile::tempdir().unwrap();
+        let ca = TestCa::new(directory.path().join("ca.pem"));
+        let mut issuer = Issuer::start().await;
+        let mut listener =
+            Listener::start(&directory, &ca, &issuer, "localhost", "127.0.0.1", false);
+        let epoch = issuer.next(&listener, true).await.acknowledge();
+        listener.wait_ready(true).await;
+
+        // Withhold the answer until the bounded shutdown has finished.
+        listener.shutdown.send_replace(true);
+        let pending = issuer.next(&listener, false).await;
+        tokio::time::advance(Duration::from_secs(6)).await;
+        (&mut listener.task).await.unwrap().unwrap();
+        listener.assert_not_listening().await;
+        let saved = EndpointRecord::current(&listener.state_path)
+            .unwrap()
+            .unwrap();
+        assert!(!saved.enabled);
+        assert_eq!(saved.registered_epoch.as_deref(), Some(epoch.as_str()));
+        assert_eq!(saved.endpoint_epoch, pending.epoch());
+        drop(pending);
+
+        // The next reconciliation must submit the same disabled generation.
+        let base = issuer.base.clone();
+        let reconcile = deactivate(&listener.identity, &listener.state_path, |signer| {
+            Ok(EndpointRegistrar::with_test_endpoint(signer, base))
+        });
+        let (result, acknowledged) = tokio::join!(reconcile, async {
+            issuer.next(&listener, false).await.acknowledge()
+        });
+        result.unwrap();
+        assert_eq!(acknowledged, saved.endpoint_epoch);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -426,15 +466,19 @@ impl Listener {
     }
 
     async fn stop(mut self, issuer: &mut Issuer) {
-        self.shutdown.send_replace(true);
-        let withdrawal = issuer.next(&self, false).await;
-        self.assert_not_listening().await;
-        withdrawal.acknowledge();
-        tokio::time::timeout(DEADLINE, &mut self.task)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        // The issuer runs on this same runtime. Keep shutdown's five-second
+        // budget from expiring while the test is servicing the withdrawal.
+        // Certificate rotation, expiry and recovery have already run in real time.
+        tokio::time::pause();
+        with_manual_time(async {
+            self.shutdown.send_replace(true);
+            let withdrawal = issuer.next(&self, false).await;
+            self.assert_not_listening().await;
+            withdrawal.acknowledge();
+            (&mut self.task).await.unwrap().unwrap();
+        })
+        .await;
+        tokio::time::resume();
     }
 }
 

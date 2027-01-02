@@ -174,6 +174,8 @@ GET /v2/projects/p7/tasks?status=done&cursor=pg2
 
 The second page continues below the original time and ID of t8 even if t8 changed since the first read. A matching watch update moves or removes the row in the cached list.
 
+The task list accepts repeated `number`, `state`, `status`, `label`, `assignee`, `exclude_assignee`, `workspace`, `tracker`, `review`, `exclude_review`, and `parent` selectors. An assignee is `agent:<id>`, `user`, `project_agent`, `dispatch_pending`, `any`, or `none`. Review selectors accept `pull_request` and `snapshot`. A parent or workspace ID must belong to the task's project. The scalar flags are `watched`, `blocked`, `held`, `undelivered`, `unfinished`, `top_level`, and `later`. Activity selectors are `attention_rule=asked|legacy` and `done_since` in epoch milliseconds. Each page defaults to 100 items and accepts up to 500. Looking up a task by its number is the same list with `number` set.
+
 ### B. Open a long task and read older comments
 
 ```http

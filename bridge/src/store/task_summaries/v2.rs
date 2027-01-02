@@ -105,13 +105,13 @@ fn predicates(f: &Filters) -> String {
 }
 
 const ASSIGNEE: &str = "EXISTS(SELECT 1 FROM json_each(?2,'$.assignee') a WHERE CASE a.value
- WHEN 'any' THEN 1 WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
+ WHEN 'any' THEN s.assignee_kind IS NOT NULL OR s.pending_present WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
  WHEN 'dispatch_pending' THEN s.pending_present WHEN 'user' THEN s.assignee_kind='user'
  WHEN 'project_agent' THEN s.assignee_kind='project_agent'
  ELSE s.assignee_kind='agent' AND ('agent:'||s.assignee_agent_id)=a.value END)";
 const EXCLUDE_ASSIGNEE: &str =
     "NOT EXISTS(SELECT 1 FROM json_each(?2,'$.exclude_assignee') a WHERE CASE a.value
- WHEN 'any' THEN 1 WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
+ WHEN 'any' THEN s.assignee_kind IS NOT NULL OR s.pending_present WHEN 'none' THEN s.assignee_kind IS NULL AND NOT s.pending_present
  WHEN 'dispatch_pending' THEN s.pending_present WHEN 'user' THEN s.assignee_kind='user'
  WHEN 'project_agent' THEN s.assignee_kind='project_agent'
  ELSE s.assignee_kind='agent' AND ('agent:'||s.assignee_agent_id)=a.value END)";

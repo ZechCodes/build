@@ -426,6 +426,11 @@ async fn v2_task_list_pages_filters_before_limiting_and_keeps_the_saved_boundary
     let page = run("label=label-002&label=label-003&sort=number&limit=1").unwrap();
     assert_eq!(page["items"][0]["number"], 2);
     let cursor = page["next_cursor"].as_str().unwrap();
+    let store = app.tracker_store().unwrap();
+    let id = page["items"][0]["id"].as_str().unwrap();
+    let mut moved = store.load_tracker_task(id).unwrap().unwrap();
+    moved.labels.clear();
+    store.save_tracker_task_activity(&moved, &[], &[]).unwrap();
     assert!(matches!(
         run(&format!("label=other&sort=number&cursor={cursor}")),
         Err(Error::InvalidCursor)

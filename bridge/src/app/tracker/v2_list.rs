@@ -10,6 +10,17 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'\\');
+
 #[derive(Serialize)]
 pub(in crate::app) struct Page {
     items: Vec<Value>,
@@ -17,7 +28,6 @@ pub(in crate::app) struct Page {
     project_id: String,
     basis: String,
     identities: BTreeMap<String, Value>,
-    user_session: Value,
 }
 
 impl TaskReadContext {
@@ -68,7 +78,6 @@ impl TaskReadContext {
             project_id: list.project.clone(),
             basis,
             identities: BTreeMap::new(),
-            user_session: self.user_session_json(),
         };
         Ok((
             self.v2_list_rows(read, project, list, page, &paging, after.as_ref())?,
@@ -114,12 +123,10 @@ impl TaskReadContext {
             });
             let href = format!(
                 "/v2/tasks/{}",
-                percent_encoding::utf8_percent_encode(
-                    &position.id,
-                    percent_encoding::NON_ALPHANUMERIC
-                )
+                percent_encoding::utf8_percent_encode(&position.id, PATH_SEGMENT)
             );
             candidate.row["href"] = json!(href);
+            candidate.row["updated"] = candidate.row["updated_at"].clone();
             let mut size = encoded_size(&candidate.row)? + encoded_size(&candidate.identities)? + 2;
             if size > MAX_ROW_BYTES {
                 candidate.row = json!({

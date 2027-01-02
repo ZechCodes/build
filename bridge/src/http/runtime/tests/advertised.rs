@@ -21,7 +21,9 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
             .map(|operation| operation.operation_id.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(*operation_ids, json!(ids(expected)));
+    let mut mounted = ids(expected);
+    mounted.extend(crate::api::v2::operations().map(|operation| operation.id.to_owned()));
+    assert_eq!(*operation_ids, json!(mounted));
     let optional: Value = serde_json::from_str(OPTIONAL_OPERATIONS).unwrap();
     let withheld: Vec<String> =
         serde_json::from_value(optional["bridge_withheld"].clone()).unwrap();
@@ -31,7 +33,10 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
         "{omitted:?}"
     );
     assert_eq!(omitted, [crate::api::v1::voice_services::OPERATION_ID]);
-    assert_eq!(operation_ids.as_array().unwrap().len(), 227);
+    assert_eq!(operation_ids.as_array().unwrap().len(), 228);
     assert_eq!(manifest.operations.len(), 228);
-    assert_eq!(manifest.operations.len() + crate::api::v2::operations().count(), 229);
+    assert_eq!(
+        manifest.operations.len() + crate::api::v2::operations().count(),
+        229
+    );
 }

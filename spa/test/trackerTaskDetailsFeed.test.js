@@ -143,6 +143,40 @@ describe("tracker task details feed", () => {
   });
 });
 
+it("keeps a newer detail announcement when a prior list scan completes late", async () => {
+  const cache = await import("../src/core/localCache.js");
+  const tracker = await import("../src/core/trackerCache.js");
+  const address = tracker.taskAddress("dev", "project", "one");
+  const row = fullTask("one", "2026-09-01T12:00:00Z");
+  const old = taskRecord(row, [{ id: "tc-old" }]);
+  const fresh = taskRecord({ ...row, updated_at: "2026-09-02T12:00:00Z" }, [{ id: "tc-new" }]);
+  await cache.writeCached(address, old);
+  const original = cache.readCachedMany;
+  let release, captured;
+  const waiting = new Promise((resolve) => { captured = resolve; });
+  const hold = new Promise((resolve) => { release = resolve; });
+  const scan = vi.spyOn(cache, "readCachedMany").mockImplementation(async (addresses) => {
+    const values = await original(addresses);
+    captured();
+    await hold;
+    return values;
+  });
+  const feed = createTrackerTaskDetailsFeed({ deviceId: "dev", projectId: "project" });
+  try {
+    const pending = feed.updateTasks([row]);
+    await waiting;
+    await cache.writeCached(address, fresh);
+    await vi.waitFor(() => expect(feed.read().get("one")).toEqual(fresh));
+    release();
+    await pending;
+    expect(feed.read().get("one")).toEqual(fresh);
+  } finally {
+    release();
+    feed.dispose();
+    scan.mockRestore();
+  }
+});
+
 it("fences a pending detail feed read against a same-stamp saved assignment mutation", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(123456);
   const tracker = await import("../src/core/trackerCache.js");

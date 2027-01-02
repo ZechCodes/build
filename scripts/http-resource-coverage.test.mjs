@@ -1028,7 +1028,7 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
   // #739: result text and Later are local. No board move calls. Queue uses the existing placement action.
-  "core/trackerTasksPane.js": ["d7ea934d", "20fd7f57", "081a082c", "3db82d18", "c3ecc56a", "1c299d0e", "a3fd8a8b", "0827de28"],
+  "core/trackerTasksPane.js": ["e5c3cd62", "48524c0c", "5604cc7d", "59a1bf17", "dce3aebc", "cdfb9c44", "86677450", "8e9b9bd9"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.

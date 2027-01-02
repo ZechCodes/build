@@ -54,9 +54,7 @@ export function snapshotMembers(records, revisionOf, incarnation) {
   });
 }
 
-function selectedTask(held, record, options) {
-  const incoming = rowTask(record);
-  if (!incoming || incoming.id !== record.key) throw new Error("Invalid sync task identity");
+function selectedTask(held, incoming, options) {
   const result = reconcileTaskContentWrite(held?.value?.task,
     observeTaskContent(incoming, { contentRead: options.capture.contentRead, coverage: "summary" }),
     { context: options.context, address: options.address, heldWritten: recordWriteOf(held) });
@@ -76,12 +74,14 @@ function invalidatedValue(held) {
 export function taskRecordValue(held, record, options) {
   if (rowRemoved(record)) return DELETE_CACHED_RECORD;
   if (rowInvalidated(record)) return invalidatedValue(held);
-  const selected = selectedTask(held, record, options);
+  const incoming = rowTask(record);
+  if (!incoming || incoming.id !== record.key) throw new Error("Invalid sync task identity");
+  const detail = options.address.kind === "tracker-task";
+  // Summary coverage cannot replace a cached timeline or materialize a detail.
+  if (detail && record.kind !== "task_head") return invalidatedValue(held);
+  const selected = selectedTask(held, incoming, options);
   const value = { ...held?.value, ...selected, read_order: options.capture.contentRead.readOrder, stale: false };
-  if (options.address.kind === "tracker-task") {
-    if (record.kind !== "task_head") return held ? invalidatedValue(held) : null;
-    mergeTimelineRecord(value, held, record, options.response.incarnation);
-  }
+  if (detail) mergeTimelineRecord(value, held, record, options.response.incarnation);
   return value;
 }
 

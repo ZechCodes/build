@@ -625,7 +625,7 @@ const sourceFingerprintParts = {
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
   // #2131: parse the project worker surface capability from the device greeting.
   // #929: The greeting advertises connections.setup as a capability.
-  "core/bridgeApi/v1/index.js": ["5edebeb4", "65d5462e", "89164b96", "8f8ae6e1", "aceaa1a4", "e06b2e6a", "7a06653e", "c7bd28cc"],
+  "core/bridgeApi/v1/index.js": ["25356e6d", "a33cf395", "b27b4af4", "40b4fc55", "a105b814", "85a7ab95", "dea0aa59", "0ced8dfc"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -745,7 +745,7 @@ const sourceFingerprintParts = {
   // #928: older bridges may omit connections_setup from the opening. Dispatch is unchanged.
   // #950: the device icon cache uses icon.list, icon.read and icon.set.
   "core/identityIcons.js": ["a41b4f52", "6a2cd61c", "bf488fb8", "55783ae8", "640b0bc2", "08b1268d", "1b612c77", "9334956c"],
-  "core/httpSession.js": ["69b78e59", "c3a09185", "60da37a9", "f45cafd2", "3b432a7b", "95069cf3", "8f4846af", "97be67e2"],
+  "core/httpSession.js": ["0554222f", "2c3bd75b", "5032721e", "a3ae0d13", "5bfc13f6", "75908b0a", "30b19294", "e130dcc2"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #929: Cached support for connections.setup gates the editor.
   // #967: The picker renders each disclosure inside its card. No RPC or setup gating changes.
@@ -1000,7 +1000,7 @@ const sourceFingerprintParts = {
   "core/trackerPages.js": ["5edbf385", "c334b6f7", "c8c84117", "8b6469f1", "6a907f46", "03d2e02b", "a60b26f3", "82d69a0c"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
-  "core/taskHistoryV2.js": ["cf7d15bd", "7e481727", "28ed6679", "f374c829", "db593ec4", "b7c5f1d4", "8a5832a6", "3f5976b7"],
+  "core/taskHistoryV2.js": ["ced86f7f", "f956141c", "3676e38f", "e46128ba", "2f4bf011", "7bd7dc06", "d17e8325", "d78595c3"],
   "core/taskListV2.js": ["085edbd5", "79577f79", "5354c001", "d22633e4", "7339b4c4", "e957f0ea", "5833ba68", "6fbd9e6e"],
   "core/taskMetadataEdits.js": ["5bc27b4d", "798754ad", "b208e678", "f87beb34", "da773e36", "47f2b0d3", "0ca44ca6", "503a4a0a"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
@@ -1240,7 +1240,7 @@ const sourceFingerprintParts = {
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
   // #1950: Voice reads the whole timeline with a plain tasks.get, the only form HTTPS carries; call sites are unchanged.
-  "core/taskTimelinePages.js": ["540cdc51", "64d0bf10", "6bbb2be3", "8b9af435", "fdbf5f89", "08a7dea5", "3333c2ae", "b32617e5"],
+  "core/taskTimelinePages.js": ["37ebb36d", "85a8c3f4", "a7f29fcc", "d33c35ce", "283e700b", "99ee09ec", "e3fc318f", "596e2d91"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["d6ca750c", "966772f3", "3fe89904", "c1a2c70d", "0c85f80b", "ddfe75df", "6161caaa", "a717c9e9"],

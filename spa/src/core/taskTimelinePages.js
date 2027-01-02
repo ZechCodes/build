@@ -132,16 +132,21 @@ export function retireTaskTimelineCursor(address, before, accept = () => true) {
   });
 }
 
+function addOlderRows(held, older, answer) {
+  const rows = new Map(older.map((row) => [`${row.type}:${row.id}`, row]));
+  for (const row of copyCommentSecrets(held.timeline, answer.timeline)) rows.set(`${row.type}:${row.id}`, row);
+  const timeline = [...rows.values()];
+  if (older.length && held.timeline?.length && compareHistory(older.at(-1), held.timeline[0]) >= 0) {
+    timeline.sort(compareHistory);
+  }
+  return timeline;
+}
+
 export function prependTaskTimeline(address, before, answer, accept = () => true) {
   return mergeCachedAtomically(address, (held) => {
     if (!accept() || !held?.task || held.next_cursor !== before || !validPage(address, answer) || !sameGeneration(held, answer)) return null;
     const older = pageComments(held, answer);
-    const rows = new Map(older.map((row) => [`${row.type}:${row.id}`, row]));
-    for (const row of copyCommentSecrets(held.timeline, answer.timeline)) rows.set(`${row.type}:${row.id}`, row);
-    const timeline = [...rows.values()];
-    if (older.length && held.timeline?.length && compareHistory(older.at(-1), held.timeline[0]) >= 0) {
-      timeline.sort(compareHistory);
-    }
+    const timeline = addOlderRows(held, older, answer);
     const next = { ...held, timeline, has_more: answer.has_more === true, next_cursor: answer.next_cursor || null };
     next.timeline_identities = { ...answer.task.identities, ...answer.timeline_identities, ...held.timeline_identities, ...held.task.identities };
     return attachTaskTimelineAnchors(next, held.timeline_anchor_pages);

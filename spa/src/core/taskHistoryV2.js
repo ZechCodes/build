@@ -28,25 +28,29 @@ function readTimeline(page, taskId) {
   };
 }
 
-export function taskHistoryV2(method, params, options, supports) {
-  const secret = method === "tasks.secretDetail";
-  if (!secret && method !== "tasks.get") return null;
-  if (!params.timeline_paged && !secret) {
-    if (!options.taskRecordOnly || !supports(TASK_DETAIL_V2)) return null;
-    return { route: route(TASK_DETAIL_V2, params.task_id, ""), result: (task) => ({ task }) };
-  }
+function timelineQuery(params, secret, cursor) {
+  const query = [["include", secret ? "task,secret_refs" : "task"]];
+  if (params.limit !== undefined) query.push(["limit", String(params.limit)]);
+  if (cursor) query.push(["cursor", cursor.slice(prefix.length)]);
+  if (params.timeline_anchor) query.push(["anchor", params.timeline_anchor]);
+  return query;
+}
 
-  const enabled = supports(TASK_TIMELINE_V2);
+function timelineRequest(params, secret, enabled) {
   const before = params.before;
   const v2Cursor = typeof before === "string" && before.startsWith(prefix);
   if (v2Cursor && !enabled) throw taskHistoryCursorRefusal();
   if (!enabled || (before && !v2Cursor)) return null;
-  const query = [["include", secret ? "task,secret_refs" : "task"]];
-  if (params.limit !== undefined) query.push(["limit", String(params.limit)]);
-  if (v2Cursor) query.push(["cursor", before.slice(prefix.length)]);
-  if (params.timeline_anchor) query.push(["anchor", params.timeline_anchor]);
   return {
-    route: route(TASK_TIMELINE_V2, params.task_id, "/timeline", query),
+    route: route(TASK_TIMELINE_V2, params.task_id, "/timeline", timelineQuery(params, secret, before)),
     result: (page) => readTimeline(page, params.task_id),
   };
+}
+
+export function taskHistoryV2(method, params, options, supports) {
+  if (method === "tasks.secretDetail") return timelineRequest(params, true, supports(TASK_TIMELINE_V2));
+  if (method !== "tasks.get") return null;
+  if (params.timeline_paged) return timelineRequest(params, false, supports(TASK_TIMELINE_V2));
+  if (!options.taskRecordOnly || !supports(TASK_DETAIL_V2)) return null;
+  return { route: route(TASK_DETAIL_V2, params.task_id, ""), result: (task) => ({ task }) };
 }

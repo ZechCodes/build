@@ -230,6 +230,12 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   const taskListV2 = supportsHttpTaskListV2(endpoint, opening);
   const supportsHistory = (operation) => endpoint.resourceV2 === true && endpoint.taskHistoryV2 !== false
     && opening.transport.operation_ids.includes(operation) && opening.greeting.capabilities?.includes(operation) === true;
+  const resourceFor = (method, params, options) => {
+    const history = taskHistoryV2(method, params, options, supportsHistory);
+    if (history) return history;
+    if (method === "tasks.get" && params.before) throw taskHistoryCursorRefusal();
+    return taskReadRoute(method, params, taskListV2, routes);
+  };
   const wireCall = async (method, params = {}, options = {}) => {
     check();
     // Time the refresh and large-call queues separately from the first
@@ -238,9 +244,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     try {
       await awaitRefresh(method, options);
       const heldOptions = optionsOf(options) || {};
-      const history = taskHistoryV2(method, params, heldOptions, supportsHistory);
-      if (!history && method === "tasks.get" && params.before) throw taskHistoryCursorRefusal();
-      const { route, result } = history ?? taskReadRoute(method, params, taskListV2, routes);
+      const { route, result } = resourceFor(method, params, heldOptions);
       if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
       const response = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
       syncDiagnostics.itemSettled(timing, "reply");

@@ -61,17 +61,19 @@ function askCompatibleHistory(held, incoming) {
 
 export const sameTimelineAskCoverage = (held, incoming) => timelineAskResolution(held) === timelineAskResolution(incoming);
 
+function retainHistoryCursor(next, held) {
+  if (held.has_more === true && held.next_cursor === null) return;
+  next.has_more = held.has_more === true;
+  if (held.timeline_legacy_complete && !Object.hasOwn(next, "next_cursor")) next.timeline_legacy_complete = true;
+  if (Object.hasOwn(held, "next_cursor") || Object.hasOwn(next, "next_cursor")) next.next_cursor = held.next_cursor || null;
+}
+
 function prependHeldPrefix(next, held, offset) {
   // Older scoped heads have no continuation. Only a complete legacy history
   // or a paged window from this incarnation can extend the arriving page.
   if (!canPrependHeld(held, next)) return;
   next.timeline = [...held.timeline.slice(0, offset), ...copyCommentSecrets(next.timeline, held.timeline)];
-  const keepIncomingCursor = held.has_more === true && held.next_cursor === null;
-  if (!keepIncomingCursor) {
-    next.has_more = held.has_more === true;
-    if (held.timeline_legacy_complete && !Object.hasOwn(next, "next_cursor")) next.timeline_legacy_complete = true;
-    if (Object.hasOwn(held, "next_cursor") || Object.hasOwn(next, "next_cursor")) next.next_cursor = held.next_cursor || null;
-  }
+  retainHistoryCursor(next, held);
   next.timeline_identities = { ...held.task?.identities, ...held.timeline_identities, ...next.task?.identities, ...next.timeline_identities };
 }
 

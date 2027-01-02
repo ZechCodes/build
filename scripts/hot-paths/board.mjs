@@ -175,6 +175,10 @@ const rate = Number(cpu);
 const viewport = rate === 4 ? { width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true }
   : { width: 1280, height: 840 };
 const keys = cases.length ? cases : Object.keys(variants);
+// Match the interaction matrix dimensions under lazy task reads, while
+// retaining this fixture's separate immediate and later output windows.
+variants.standard = { board: 24, allOpen: true };
+variants.large = { board: 600, allOpen: true, history: 400, comments: 120, files: 240, lines: 220, streams: 32 };
 if (![1, 4].includes(rate) || !Number.isInteger(+repeat) || +repeat < 1 || keys.some((k) => !Object.hasOwn(variants, k))) {
   throw new Error("Expected CPU rate, repeat count and board variants");
 }

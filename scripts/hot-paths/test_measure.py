@@ -59,3 +59,37 @@ class ReportChecks(unittest.TestCase):
             patch("builtins.print"),
         ):
             self.assertEqual(run("test", "writers"), 0)
+
+    def test_post_blockers_count_each_grant_once_without_ids(self):
+        import json
+
+        trace = {
+            "requests": {"42": {"method": "thread.post"}},
+            "reservations": [
+                {"context": None},
+                {
+                    "context": {"request_id": 42, "phase": "action"},
+                    "attempted_us": 0,
+                    "granted_us": 6000,
+                    "blockers": [
+                        {
+                            "family": "write",
+                            "kind": "held",
+                            "keys": [{"kind": "device", "id": 12345}],
+                        },
+                        {
+                            "family": "write",
+                            "kind": "held",
+                            "keys": [{"kind": "device", "id": 56789}],
+                        },
+                    ],
+                },
+            ],
+        }
+        rows = parse("CLIENT_WAITS_40_TRACE " + json.dumps(trace))["info"][
+            "post_grants"
+        ]
+        self.assertEqual(
+            rows,
+            [{"phase": "action", "wait_ms": 6, "conflicts": ["held/write/device"]}],
+        )

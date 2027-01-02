@@ -28,12 +28,14 @@ const modules = { body: "src/views/projectSettingsBody.js", picker: "src/core/ic
   cache: "src/core/localCache.js", theme: "src/core/theme.js" };
 const session = await useLayoutSession([fakeStore], [Object.values(modules)]);
 
-async function mount(page, basePath, agent = false) {
-  await mountLayout(page, '<div id="holder" style="padding:16px;overflow:auto;max-width:580px"></div>', { basePath });
+async function mount(page, basePath, agent = false, appearance = agent ? "dark" : "light") {
+  page.setDefaultTimeout(4000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mountLayout(page, '<div id="holder" style="padding:16px;overflow:auto;max-width:580px;margin-inline:auto"></div>', { basePath });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async agent => {
+  await page.evaluate(async ({ agent, appearance }) => {
     const { body, cache, picker, theme } = window.__layoutModules;
-    theme.applyTheme(agent ? "dark" : "light");
+    theme.applyTheme(appearance);
     const deviceId = "machine", projectId = "p";
     const project = { project_id: projectId, name: "Build", environment_id: "env" };
     const host = document.querySelector("#holder");
@@ -47,22 +49,69 @@ async function mount(page, basePath, agent = false) {
     }
     window.address = { deviceId, entityId: projectId, kind: "project-settings" };
     await cache.writeCached(window.address, project);
+    await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Workstation" }]);
+    await cache.writeCached({ deviceId, entityId: "", kind: "environments" }, [{ environment_id: "env", name: "Local" }]);
     await cache.writeCached({ deviceId, entityId: "", kind: "environment-support" }, { projectRename: true });
     window.editor = body.mountProjectSettingsBody({
       host, overlay: document.createElement("div"), route: { deviceId, projectId }, section: "general",
       context: { active: () => true, rpc: () => new Promise(() => {}), deviceId },
       layout: ({ content }) => content, isShown: () => true,
     });
-  }, agent);
+  }, { agent, appearance });
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+
+const opener = page => page.locator("[data-icon-menu] button[aria-haspopup=menu]");
+const option = (page, name) => page.getByRole("menuitemradio", { name, exact: true });
+async function pick(page, name) {
+  await page.locator(".icon-picker").waitFor();
+  expect(await opener(page).count()).toBe(1);
+  await opener(page).click();
+  await option(page, name).click();
+}
+
+const layouts = [320, 390, 1280].flatMap(width => ["light", "dark"].map(theme => ({ width, theme })));
+
+it.each(layouts)("offers just the project icon menu at $width px in $theme", async ({ width, theme }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, false, theme);
+    const picker = page.locator(".icon-picker");
+    await picker.waitFor();
+    expect(await picker.locator("[aria-haspopup=menu]").count()).toBe(1);
+    expect(await picker.getByRole("button").count()).toBe(1);
+    await button(page, "Project icon, Default").press("ArrowDown");
+    const menu = picker.getByRole("menu", { name: "Project icon" });
+    await menu.waitFor();
+    expect((await menu.getByRole("menuitemradio").allTextContents()).map(text => text.trim())).toEqual(["Default", "Upload", "Emoji"]);
+    expect(await picker.getByRole("searchbox").count()).toBe(0);
+    const item = option(page, "Default");
+    expect(await item.getAttribute("aria-checked")).toBe("true");
+    expect(await item.evaluate(el => getComputedStyle(el).borderLeftWidth)).toBe("0px");
+    const bounds = await menu.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(844);
+    await captureLayout(page, `project-icon-menu-${width}-${theme}.png`);
+    await page.keyboard.press("End");
+    expect(await option(page, "Emoji").evaluate(el => el === document.activeElement)).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await opener(page).getAttribute("aria-expanded")).toBe("false");
+    expect(await opener(page).evaluate(el => el === document.activeElement)).toBe(true);
+    await opener(page).press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.getByRole("searchbox", { name: "Search emoji" }).waitFor();
+    await page.keyboard.press("Escape");
+    expect(await opener(page).evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await page.evaluate(() => window.writes)).toEqual([]);
+  }, { width, height: 844 });
+}, 30_000);
 
 it("keeps a project emoji draft and an unsaved name independent, with search on a phone", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath);
     const name = page.getByLabel("Project name");
-    await button(page, "Emoji").click();
+    await pick(page, "Emoji");
     const search = page.getByRole("searchbox", { name: "Search emoji" });
     await search.fill("fox");
     const fox = page.locator('[data-emoji="🦊"]');
@@ -83,14 +132,14 @@ it("keeps a project emoji draft and an unsaved name independent, with search on 
     await button(page, "Save icon").click();
     expect(await page.evaluate(() => window.writes)).toEqual([["machine", "p", "", { kind: "emoji", emoji: "🦊" }]]);
     expect(await name.inputValue()).toBe("My draft");
-    await button(page, "Default").click();
+    await pick(page, "Default");
     await button(page, "Cancel").click();
-    expect(await button(page, "Emoji").getAttribute("aria-pressed")).toBe("true");
-    await button(page, "Default").click();
+    expect(await opener(page).getAttribute("aria-label")).toBe("Project icon, Emoji");
+    await pick(page, "Default");
     await button(page, "Save icon").click();
     expect(await page.evaluate(() => window.savedChoice)).toEqual({ kind: "default" });
     await page.evaluate(() => { window.supported = false; window.refreshPicker(); });
-    expect(await button(page, "Emoji").count()).toBe(0);
+    expect(await opener(page).count()).toBe(0);
     await page.evaluate(() => window.editor.dispose());
     expect(await page.evaluate(() => Boolean(window.refreshPicker))).toBe(false);
   }, { width: 390, height: 844 });
@@ -99,7 +148,7 @@ it("keeps a project emoji draft and an unsaved name independent, with search on 
 it("crops locally, reports bad files, retries a failed save and sends only 128px PNG pixels", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath);
-    await button(page, "Upload").click();
+    await pick(page, "Upload");
     const input = page.locator('input[type=file]');
     await input.setInputFiles({ name: "fake.png", mimeType: "image/png", buffer: Buffer.from("<svg/>") });
     await page.getByText(/Choose a valid PNG, JPEG or WebP/).waitFor();
@@ -136,10 +185,14 @@ it("crops locally, reports bad files, retries a failed save and sends only 128px
 it("keeps agent changes local until the shared Save, including joined emoji", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, true);
-    expect(await button(page, "Project icon").getAttribute("aria-pressed")).toBe("true");
-    await button(page, "Harness icon").click();
+    expect(await opener(page).count()).toBe(1);
+    expect(await opener(page).getAttribute("aria-label")).toBe("Agent icon, Project icon");
+    await opener(page).click();
+    expect((await page.getByRole("menuitemradio").allTextContents()).map(text => text.trim())).toEqual(["Harness icon", "Project icon", "Upload", "Emoji"]);
+    expect(await option(page, "Project icon").getAttribute("aria-checked")).toBe("true");
+    await option(page, "Harness icon").click();
     expect(await page.evaluate(() => window.editor.dirty())).toBe(true);
-    await button(page, "Emoji").click();
+    await pick(page, "Emoji");
     const search = page.getByRole("searchbox");
     await search.fill("👩🏽‍💻");
     await page.locator('[data-emoji="👩🏽‍💻"]').click();
@@ -161,20 +214,20 @@ it("drops stale decoded pixels after switching editors, and respects a project a
         window.finishDecode = () => resolve({ width: 1, height: 1, close: () => { window.closedBitmap = true; } });
       });
     });
-    await button(page, "Upload").click();
+    await pick(page, "Upload");
     await page.locator('input[type=file]').setInputFiles({
       name: "late.png", mimeType: "image/png", buffer: Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex"),
     });
     await page.waitForFunction(() => Boolean(window.finishDecode));
-    await button(page, "Emoji").click();
+    await pick(page, "Emoji");
     await page.evaluate(() => window.finishDecode());
     await page.waitForFunction(() => window.closedBitmap);
     await page.getByRole("searchbox").press("Escape");
-    expect(await button(page, "Default").getAttribute("aria-pressed")).toBe("true");
+    expect(await opener(page).getAttribute("aria-label")).toBe("Project icon, Default");
     expect(await page.evaluate(() => window.writes)).toEqual([]);
     await page.evaluate(() => window.__layoutModules.cache.writeCached(window.address,
       { project_id: "p", name: "Build", archived_at: "2027-01-01" }));
     await page.getByText("Archived", { exact: true }).waitFor();
-    expect(await button(page, "Upload").count()).toBe(0);
+    expect(await opener(page).count()).toBe(0);
   });
 }, 30_000);

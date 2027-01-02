@@ -1,7 +1,8 @@
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { identityBadgeHtml, projectBadgeIdentity } from "./environmentIdentity.js";
 import { harnessIconHtml } from "./harnessIcon.js";
-import { ICON_IMAGE, ICON_SMILE } from "./icons.js";
+import { mountSplitMenu } from "./splitButton.js";
+import { ICON_CHECK, ICON_IMAGE, ICON_SMILE } from "./icons.js";
 import { iconChoice, iconImageUrl, iconsSupported, saveIcon, watchIcons } from "./identityIcons.js";
 import { mountIconEmoji } from "./iconEmoji.js";
 import { encodeIconImage } from "./iconImage.js";
@@ -11,8 +12,8 @@ import "../styles/iconPicker.css";
 
 const LABELS = { default: "Default", harness: "Harness icon", project: "Project icon", image: "Upload", emoji: "Emoji" };
 const kinds = agent => agent ? ["harness", "project", "image", "emoji"] : ["default", "image", "emoji"];
-const choiceButton = kind => `<button type="button" class="btn" data-icon-kind="${kind}">
-  <span aria-hidden="true"></span>${LABELS[kind]}</button>`;
+const choiceRow = kind => `<div class="mi" role="menuitemradio" tabindex="-1" data-action="${kind}" aria-checked="false"><span
+  aria-hidden="true"></span>${LABELS[kind]}<span class="icon-checked" aria-hidden="true">${ICON_CHECK}</span></div>`;
 
 function pickerHtml(agent) {
   const label = agent ? "Agent icon" : "Project icon";
@@ -21,10 +22,15 @@ function pickerHtml(agent) {
     <button type="button" class="btn primary" data-icon-save>Save icon</button>
   </div>`;
   return `<fieldset class="icon-picker" aria-label="${label}">
-    <div class="icon-picker-heading">${label}
-      <span>Preview <span data-icon-preview aria-hidden="true"></span></span>
+    <div class="icon-picker-heading">${label}</div>
+    <div data-icon-menu>
+      <div class="splitbtn">
+        <button class="select-face caret" type="button" aria-haspopup="menu" aria-expanded="false">
+          <span data-icon-preview aria-hidden="true"></span><span data-icon-label></span>
+        </button>
+        <div class="splitmenu" role="menu" aria-label="${label}" hidden>${kinds(agent).map(choiceRow).join("")}</div>
+      </div>
     </div>
-    <div class="icon-picker-choices">${kinds(agent).map(choiceButton).join("")}</div>
     <div data-icon-editor></div>
     <div role="alert" class="adderr"></div>
     ${agent ? "" : actions}
@@ -67,10 +73,14 @@ function showPreview(host, choice, icons, fallback, imageUrl) {
 }
 
 function paintChoices(host, icons, selected) {
-  for (const button of host.querySelectorAll("[data-icon-kind]")) {
-    const kind = button.dataset.iconKind;
-    button.setAttribute("aria-pressed", kind === selected);
-    button.firstElementChild.innerHTML = icons[kind];
+  const menu = host.querySelector("[data-icon-menu]");
+  const label = menu.querySelector('[role="menu"]').getAttribute("aria-label");
+  menu.querySelector("[data-icon-label]").textContent = LABELS[selected];
+  menu.querySelector(".caret").setAttribute("aria-label", `${label}, ${LABELS[selected]}`);
+  for (const row of menu.querySelectorAll("[data-action]")) {
+    const kind = row.dataset.action;
+    row.setAttribute("aria-checked", kind === selected);
+    row.firstElementChild.innerHTML = icons[kind];
   }
 }
 
@@ -94,7 +104,7 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
     const choice = iconChoice(...owner);
     return choice.kind === "default" ? { kind: fallback } : choice;
   };
-  let editor, mode, draft;
+  let editor, mode, draft, menu;
   let busy = false;
   let reading = false;
   let disposed = false;
@@ -113,19 +123,20 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
   function openPicker() {
     host.innerHTML = pickerHtml(agent);
     if (!agent) projectActions(host, { save, reset });
-    for (const button of host.querySelectorAll("[data-icon-kind]")) {
-      button.onclick = () => choose(button.dataset.iconKind);
-    }
+    menu = mountSplitMenu(host.querySelector("[data-icon-menu]"), { onChoose: choose });
+  }
+
+  function clearPicker() {
+    menu?.closeMenu();
+    menu = null;
+    clearEditor();
+    draft = null;
+    host.replaceChildren();
   }
 
   function paint() {
     if (disposed) return;
-    if (!enabled()) {
-      clearEditor();
-      draft = null;
-      host.replaceChildren();
-      return;
-    }
+    if (!enabled()) return clearPicker();
     if (!host.firstElementChild) openPicker();
     const choice = draft || saved();
     const icons = marks({ deviceId, project, agent });
@@ -196,7 +207,7 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
     if (event.key !== "Escape" || !mode || busy) return;
     event.preventDefault();
     event.stopPropagation();
-    const trigger = host.querySelector(`[data-icon-kind="${mode}"]`);
+    const trigger = host.querySelector("[data-icon-menu] .caret");
     reset();
     trigger.focus();
   };
@@ -204,6 +215,7 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
   paint();
   return {
     dirty, valid, save,
+    isOpen: () => Boolean(menu?.isOpen() || host.querySelector("[data-icon-editor]:focus-within")),
     repaint(nextProject = project, nextAgent = agent) {
       project = nextProject;
       agent = nextAgent;
@@ -213,8 +225,7 @@ export function mountIconPicker(host, { deviceId, project, agent, isProjectAgent
       disposed = true;
       unwatch();
       host.removeEventListener("keydown", escape);
-      clearEditor();
-      host.replaceChildren();
+      clearPicker();
     },
   };
 }

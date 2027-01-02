@@ -57,7 +57,8 @@ devices allowed to reach that port still need authorization to access your work.
 
 ## Set up Direct HTTPS
 
-Use an updated bridge on Linux or Mac with Tailscale on the same computer. Connect your phone or
+Use **bridge 0.2.18 or later** on Linux or Mac with Tailscale on the same
+computer. If you use 0.2.17 or earlier, update first. Connect your phone or
 laptop to the same tailnet and allow it to reach the computer on TCP port
 `9443`. Existing listeners can use a different port. Keep a working
 connection to the bridge while you set this up.
@@ -191,12 +192,22 @@ expires, remove the old address and profile and set up the name again.
 If you keep managing your own [Tailscale certificate files](https://tailscale.com/docs/reference/tailscale-cli#cert),
 renew them yourself. In the certificate folder, run
 `openssl x509 -in cert.pem -noout -enddate` to see the expiry date.
-With less than 30 days left, repeat the certificate command with
-`--min-validity=720h` before the hostname. Check the key permissions and
-new expiry date. The bridge watches both files and checks again every
-minute. To request a check immediately, run `build-bridge connections reload`
-after replacing both files. An ACME client can run that command as a local
-deploy hook.
+With less than 30 days left, run this command in the same folder. Replace
+the file names and hostname with yours.
+
+```bash
+tailscale cert --cert-file=cert.pem --key-file=key.pem \
+  --min-validity=720h bridge.tailNNNN.ts.net &&
+chmod 600 key.pem
+```
+
+If the certificate command requires administrator access, run just that
+command with `sudo`. Then run `sudo chown "$(id -u)" cert.pem key.pem`
+and `chmod 600 key.pem`. Check the new expiry date.
+
+The bridge watches both files and checks again every minute. To request a
+check immediately, run `build-bridge connections reload` after replacing
+both files. An ACME client can run that command as a local deploy hook.
 
 A renewed leaf closes the old HTTPS sessions. Reconnect after registration
 completes. If a replacement fails verification, the bridge warns in its log

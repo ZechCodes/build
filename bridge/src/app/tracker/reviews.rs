@@ -138,14 +138,7 @@ impl AppState {
     ) -> Result<(), String> {
         self.refuse_writers_while_reserved(&directory.path)?;
         self.refuse_writers_while_reserved(source_path)?;
-        for workspace in self.workspaces.list(Some(project_id)) {
-            for checkout in &workspace.directories {
-                if checkout.source_id == directory.source_id {
-                    self.refuse_writers_while_reserved(&checkout.path)?;
-                }
-            }
-        }
-        Ok(())
+        self.refuse_while_source_checkouts_change(project_id, &directory.source_id)
     }
 
     pub(crate) fn review_diff(&mut self, params: ReviewDiffParams) -> Result<VerbReply, String> {

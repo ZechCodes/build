@@ -182,6 +182,30 @@ describe("a conversation that changed under the cursor while the device was away
   const saved = async () => (await cache.readCached(address)).value;
   const statusOf = (window, sequence) => window.items.find((item) => item.data.sequence === sequence).data.delivery_status;
 
+  it.each([
+    { unreadAfter: 5000, newest: 5200, requests: [5000, 5100], first: 5001 },
+    { unreadAfter: null, newest: 5200, requests: [100], first: 5101 },
+    { unreadAfter: 110, newest: 120, requests: [100], first: 99 },
+    { unreadAfter: null, newest: 120, requests: [100], first: 99 },
+  ])("bounds catch-up from 100 to $newest with unread after $unreadAfter", async ({ unreadAfter, newest, requests, first }) => {
+    const { provisionalThreadItem } = await import("../src/core/thread.js");
+    const pending = provisionalThreadItem({ operationId: "pending", message: { body: "sending" } });
+    const fences = { historyStartSequence: 50, userMarks: { through: 98, messages: [{ sequence: 80 }] },
+      thread_id: "chat", thread_generation_revision: 2, retired_thread_ids: ["old"] };
+    const held = windowAt(message(99, "earlier"), message(100, "old end"));
+    await cache.writeCached(address, { ...held, ...fences, items: [...held.items, pending], olderItemsRemain: true });
+    const bridge = conversation(Array.from({ length: newest }, (_, i) => message(i + 1, "reply")));
+    const call = async (...args) => ({ ...await bridge.call(...args), thread_id: "chat", thread_generation_revision: 2 });
+    await syncThreadWindow({ ...address, conversationId: address.sub, unreadAfter, call });
+    expect(bridge.asked.map(p => p.after_sequence)).toEqual(requests);
+    if (unreadAfter !== null) expect(bridge.asked.every(p => !p.newest)).toBe(true);
+    const result = await saved();
+    expect(result).toMatchObject({ ...fences, deliveredSequence: newest, olderItemsRemain: true });
+    expect(result.items.at(-1)).toEqual(pending);
+    expect(result.items.slice(0, -1).map(item => item.data.sequence)).toEqual(
+      Array.from({ length: newest - first + 1 }, (_, i) => first + i));
+  });
+
   it("re-reads the recent items it holds and takes the changed one", async () => {
     await cache.writeCached(address, windowAt(user(1, "sent"), user(2, "sent"), user(3, "queued")));
     // While away: message 3 was delivered (counter 4), then message 5 posted.
@@ -635,6 +659,21 @@ describe("oldest unread first", () => {
     await syncThreadWindow({ ...request, call });
     expect(call.mock.calls.slice(0, 3).map(([, params]) => params.after_sequence)).toEqual([0, 3, 3]);
     expect(await saved()).toMatchObject({ items: [...items, ...messages(4, 7), dismissed, message(9)], deliveredSequence: 11 });
+  });
+
+  it("does not let an old walk replace the unread window opened from another device's cursor", async () => {
+    await cache.writeCached(address, windowAt(message(100)));
+    const sent = Promise.withResolvers(), delayed = Promise.withResolvers();
+    const old = syncThreadWindow({ ...request, call: vi.fn().mockImplementationOnce(() => {
+      sent.resolve();
+      return delayed.promise;
+    }) });
+    await sent.promise;
+    const call = vi.fn().mockResolvedValue({ items: messages(5001, 5010), thread_last_sequence: 5010 });
+    await syncThreadWindow({ ...request, call, unreadAfter: 5000 });
+    delayed.resolve({ items: messages(101, 200), thread_last_sequence: 5010, has_more: true });
+    await old;
+    expect(await saved()).toMatchObject({ items: messages(5001, 5010), deliveredSequence: 5010 });
   });
 
   it("does not let a delayed latest-only seed overwrite a partial forward page", async () => {

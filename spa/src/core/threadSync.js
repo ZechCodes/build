@@ -77,7 +77,7 @@ async function requestThreadPage(request, params, cold = false) {
     const page = await readThreadPage(request, {
       ...params, ...activity, ...threadDismissalsParam(request.deviceId), limit,
     });
-    return page ? { page: threadPageWithDismissals(page, params.after_sequence), lean: activity.activity === "newest" } : null;
+    return page ? { page: threadPageWithDismissals(page, params.newest ? null : params.after_sequence), lean: activity.activity === "newest" } : null;
   } catch {
     return null;
   }
@@ -104,18 +104,19 @@ export function threadPageWithDismissals(page, after = null) {
   return selected.length ? { ...page, items: mergeThreadItems(page.items, selected) } : page;
 }
 
-const requestForwardPage = (request, held, after) => requestThreadPage(request, {
+const requestForwardPage = (request, held, { after, newest }) => requestThreadPage(request, {
   ...threadPageParams(request.entityId, request.agentId || "", after),
+  ...(newest ? { newest: true } : {}),
   ...threadGenerationParam(threadIdFor(request, held)),
 }, !holdsAWindow(held));
 
+const snapshotEnd = (page) => Number(page.thread_last_sequence || 0);
 // A completely dismissed selection still certifies its oldest creation.
 const forwardCut = (page) => highestCreationSequence(page.items) || Number(page.oldest_sequence || 0);
 const delivered = (held) => Number(held?.deliveredSequence || 0);
 
-/** A cold conversation with no known unread boundary still starts at the
- * latest page. Otherwise ask for the oldest creations past the cursor,
- * committing every page before asking for more. Zero is a real read cursor. */
+/** Commit each page before asking for more. An unread cursor of zero
+ * starts at the beginning. null means read, undefined means unknown. */
 export async function syncThreadWindow(request) {
   if (!validThreadRequest(request)) return false;
   const target = threadTarget(request);
@@ -147,21 +148,32 @@ async function walkThreadPages(request, target, held) {
 const coversPage = (held, { page, progress }) => held
   && !differentThreadGeneration(held, page) && delivered(held) >= progress.through;
 
+// A known read chat can take a single newest page. An address-only
+// push has no such evidence, and a partial walk must keep its prefix.
+function pageSelection(held, unreadAfter) {
+  const through = delivered(held);
+  if (!through) return { after: unreadAfter ?? null };
+  if (unreadAfter > through + LATEST_THREAD_ITEMS) return { after: unreadAfter, restart: true };
+  return { after: through, newest: unreadAfter === null && !held.catchingUpThrough };
+}
+
 async function nextThreadPage(request, held) {
-  const after = delivered(held) || (request.unreadAfter ?? null);
-  const response = await requestForwardPage(request, held, after);
+  const selection = pageSelection(held, request.unreadAfter);
+  const response = await requestForwardPage(request, held, selection);
   if (!response || !repairGenerationMatches(request, held, response.page)) return null;
   const { page, lean } = response;
-  const progress = pageProgress(page, after, lean, holdsAWindow(held));
+  const append = holdsAWindow(held) && !selection.restart;
+  const progress = pageProgress(page, selection, lean, append);
   return progress && { page, progress };
 }
 
-function pageProgress(page, after, lean, warm) {
-  const more = after !== null && page.has_more === true;
-  const through = more ? forwardCut(page) : Number(page.thread_last_sequence || 0);
+function pageProgress(page, { after, newest, restart }, lean, append) {
+  if (newest && pageSkipsWindow(page, lean)) return { after: null };
+  const more = !newest && after !== null && page.has_more === true;
+  const through = more ? forwardCut(page) : snapshotEnd(page);
   if (more && through <= after) return null;
-  const debt = warm && changedUnderCursor(page, after, lean, through) ? through : 0;
-  return { after, through, more, debt };
+  const debt = append && changedUnderCursor(page, after, lean, through) ? through : 0;
+  return { after, through, more, debt, restart };
 }
 
 // A fresh walk has already discarded stale copies. A very large backlog
@@ -174,7 +186,7 @@ async function refreshTruncatedDismissals(request, target, page) {
   const committed = await mergeCachedAtomically(target, (current) => {
     dropped = false;
     if (!requestIsActive(request) || !current || differentThreadGeneration(current, page)) return null;
-    if (Number(current.deliveredSequence || 0) > Number(page.thread_last_sequence || 0)) return null;
+    if (delivered(current) > snapshotEnd(page)) return null;
     dropped = true;
     return discardStaleWindow(current, page);
   }, { reportCommit: true });
@@ -426,9 +438,9 @@ const holdsAWindow = (held) => Number(held?.deliveredSequence || 0) > 0;
 /**
  * The saved window after a page.
  *
- * With no window held, the page IS the window: it is the latest page of items,
- * and `has_more` on it means the conversation reaches back further than the
- * window does. With a window held, an abutting page is appended. A newest-mode
+ * A cold page seeds the window. For a forward seed, forwardCoverage sets
+ * the history flag from the requested cursor, since has_more points toward
+ * newer messages. With a window held, an abutting page is appended. A newest-mode
  * page whose `has_more` says it skipped a gap replaces the stale window with
  * the returned tip, leaving that gap behind the ordinary load-older path.
  */
@@ -531,13 +543,19 @@ function mergeLatestPage(current, page) {
 // A latest-only cold read may have won the race. If its tail is still
 // separated from the first unread page, rebuild from the latter instead of
 // permanently joining the two across a gap. Keep in-flight sends and fences.
-function forwardBase(current, page, { after, through, more }) {
+function forwardBase(current, page, { after, through, more, restart }) {
   if (more && needsDismissalRefresh(current, page) && delivered(current) === after) return discardStaleWindow(current, page);
-  if (!through || through + 1 >= firstWireSequence(current)) return current;
+  // Recheck against the actual record. If a parallel read has already
+  // bridged the gap, keep that context. Otherwise start a separate window.
+  const gap = restart && current && delivered(current) < after;
+  if (!gap && (!through || through + 1 >= firstWireSequence(current))) return current;
   return { ...current, items: current.items.filter(isProvisionalItem), deliveredSequence: 0, activityDigests: [] };
 }
 
 function mergeForwardPage(current, page, progress) {
+  // An older walk can finish after a far-ahead read cursor has already
+  // started a new window. Its page belongs behind that window's floor.
+  if (current?.forwardFrom > progress.through) return null;
   const base = forwardBase(current, page, progress);
   if (holdsAWindow(base) && progress.after > delivered(base)) return null;
   const merged = threadWindow(base, page);

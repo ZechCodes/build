@@ -584,6 +584,27 @@ describe("the cursors", () => {
     expect(record.value.olderItemsRemain).toBe(true);
   });
 
+  it.each([
+    { unread: 200, after: 5000, starts: [5000, 5100], first: 5001 },
+    { unread: 0, after: 5200, starts: [100], first: 5101 },
+  ])("uses the roster's cross-device cursor with $unread unread", async ({ unread, after, starts, first }) => {
+    const item = sequence => ({ type: "message", data: { sequence, role: "agent", body: "Reply" } });
+    await cache.writeCached(
+      { deviceId: "dev-1", entityId: "run-1", kind: "thread", sub: "ag-1" },
+      { items: [item(100)], deliveredSequence: 100 },
+    );
+    script["thread.page"] = ({ after_sequence: cursor, newest, limit }) => {
+      const start = newest ? 5200 - limit : cursor;
+      const items = Array.from({ length: limit }, (_, i) => item(start + i + 1));
+      return { items, has_more: 5200 - cursor > limit, thread_last_sequence: 5200 };
+    };
+    await boot([branchItem({ agents: [{ id: "ag-1", unread_count: unread, read_through_sequence: String(after) }] })]);
+    expect(paramsOf("thread.page").map(p => p.after_sequence)).toEqual(starts);
+    const { value } = await read("run-1", "thread", "ag-1");
+    expect(value.items[0].data.sequence).toBe(first);
+    expect(value.olderItemsRemain).toBe(true);
+  });
+
   it("extends a warm window over multiple pages without dropping context", async () => {
     const items = Array.from({ length: 151 }, (_, index) => ({ id: `m-${index + 7}`, data: { sequence: index + 7 } }));
     await cache.writeCached(

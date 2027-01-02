@@ -77,7 +77,7 @@ import { FEED_COLLECTIONS, liveFeedSnapshot, stampProject, stampRow, stampWorksp
 import { THREAD_RECORD_KIND } from "./thread.js";
 import { reconcileConversationGeneration, reconcileConversationGenerations, resetAliasesInRow } from "./conversationReset.js";
 import { writeConversationFeed } from "./conversationFeedReset.js";
-import { agentUnreadCursor } from "./chatReadReporter.js";
+import { unreadPageCursor } from "./chatReadReporter.js";
 import { createThreadCatchups } from "./threadCatchups.js";
 import { acknowledgeThreadCoverage, syncThreadWindow, threadWindow } from "./threadSync.js";
 import { replaceSessionList, sessionListObservation, updateSessionSummary } from "./sessionListCache.js";
@@ -1778,8 +1778,11 @@ const staleDiffRecord = (held) => (!held || held.stale ? null : { ...held, stale
 // A visible catch-up can start before roster hydration or from a push tip
 // carrying only the address. Use the same boundary as the opening rail.
 function unreadCursor(context, mounted, agent) {
-  const cursor = mounted ? visibleSyncThread(context.deviceId)?.unreadAfter : null;
-  return cursor ?? agent.unreadAfter ?? (agent.unread_count ? agentUnreadCursor(agent) : null);
+  const visible = mounted ? visibleSyncThread(context.deviceId)?.unreadAfter : undefined;
+  const cursor = agent.unreadAfter !== undefined ? agent.unreadAfter : unreadPageCursor(agent);
+  // Prefer a concrete unread boundary over a lagging zero-count summary.
+  if (Number.isFinite(visible)) return visible;
+  return cursor !== undefined ? cursor : visible;
 }
 
 async function syncThread(context, entityId, agent, priority) {

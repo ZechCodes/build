@@ -13,6 +13,13 @@ export function agentUnreadCursor(agent) {
   return read === null || watched === null ? read : Math.max(read, watched);
 }
 
+// null means a confirmed zero count. Missing roster data cannot justify
+// skipping a gap when a push or reconnect asks for the next page.
+export function unreadPageCursor(agent) {
+  if (agent?.unread_count === 0) return null;
+  return agent?.unread_count ? agentUnreadCursor(agent) ?? undefined : undefined;
+}
+
 function sequenceNumber(value) {
   const cursor = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
   return Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : null;

@@ -2,6 +2,8 @@
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
 import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_PROJECT, ICON_TASK } from "./icons.js";
+import { projectMarkHtml } from "./environmentIdentity.js";
+import { splitDeviceKey } from "./deviceKey.js";
 import { paintBubble } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
@@ -97,7 +99,7 @@ const GROUP_COUNT = '<span class="conversation-group-count" aria-hidden="true"><
 
 const sectionHtml = (id, foldId, project) => `<section hidden data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
-    <span class="conversation-heading-label"><b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${project ? GROUP_COUNT : ""}${HEADING_BUBBLE}</span>
+    <span class="conversation-heading-label">${project ? '<span class="group-project-icon" aria-hidden="true"></span>' : ""}<b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${project ? GROUP_COUNT : ""}${HEADING_BUBBLE}</span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectStrip(projectNameText(project.label, project.device)) : ""}
   ${project ? "" : GROUP_COUNT}
   <div class="conversation-fold" id="${foldId}">
@@ -235,7 +237,13 @@ function paintStatusHeading(section, heading, name, rows, alerts) {
 }
 
 /** A project's bubble stands in its count's place (#647). */
-function paintProjectHeading(section, heading, { label, device }, rows, alerts) {
+function paintProjectHeading(section, heading, { label, device, projectKey }, rows, alerts) {
+  const owner = splitDeviceKey(projectKey);
+  const slot = heading.querySelector(".group-project-icon");
+  if (owner && slot.dataset.key !== projectKey) {
+    slot.dataset.key = projectKey;
+    slot.innerHTML = projectMarkHtml(owner, "empty");
+  }
   const name = projectNameText(label, device);
   say(heading.querySelector("b"), label);
   syncDeviceChip(heading, device);

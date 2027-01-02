@@ -352,6 +352,45 @@ describe("Edit agent from the Inbox", () => {
     expect(button(AGENT_KEY, "rename")).toBeNull();
   });
 
+  async function chooseProjectIcon() {
+    const { refreshIcons } = await import("../src/core/identityIcons.js");
+    const caps = [...hello.capabilities, "icons.v1", "icon.list", "icon.read", "icon.set"];
+    await boot({ hello: { ...hello, api_version: "3.95.0", capabilities: caps, events: ["icons.changed"] } });
+    const icon = { kind: "project", agent_id: AGENT, project_id: PROJECT, revision: "r1" };
+    answers["icon.list"] = async () => ({ icons: [icon] });
+    answers["icon.set"] = async () => ({ icon });
+    await refreshIcons(DEVICE, async () => ({ icons: [] }));
+    await vi.waitFor(() => expect(button(AGENT_KEY, "rename")?.getAttribute("aria-label")).toBe("Edit agent Menu agent"), WAIT);
+    await choose(AGENT_KEY, "rename");
+    await vi.waitFor(() => expect(document.querySelector("[data-icon-menu] button")).toBeTruthy());
+    document.querySelector("[data-icon-menu] button").click();
+    const items = [...document.querySelectorAll('[role="menuitemradio"]')];
+    items.find(node => node.textContent.includes("Project icon")).click();
+    expect(sent("icon.set")).toEqual([]);
+  }
+
+  it("saves an icon without making the automatic name permanent", async () => {
+    await chooseProjectIcon();
+    input().form.requestSubmit();
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+    expect(sent("agent.rename")).toEqual([]);
+    expect(sent("icon.set")).toEqual([{ project_id: PROJECT, agent_id: AGENT, kind: "project" }]);
+  });
+
+  it("keeps a refused icon draft and retries without resending a successful rename", async () => {
+    await chooseProjectIcon();
+    answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
+    const accepted = answers["icon.set"];
+    answers["icon.set"] = async () => { throw new Error("Try again"); };
+    save("New name");
+    await vi.waitFor(() => expect(input()?.form.textContent).toContain("Try again"), WAIT);
+    answers["icon.set"] = accepted;
+    input().form.requestSubmit();
+    await vi.waitFor(() => expect(input()).toBeNull(), WAIT);
+    expect(sent("agent.rename")).toHaveLength(1);
+    expect(sent("icon.set")).toHaveLength(2);
+  });
+
   it("renames a working agent on its own device without opening or moving the chat", async () => {
     const agent = agentFact({ working: true, thread_id: "generation-1", inbox_pinned_at: at(-2 * HOUR) });
     answers["agent.rename"] = async ({ agent_id, name }) => ({ agent_id, name });
@@ -361,6 +400,7 @@ describe("Edit agent from the Inbox", () => {
     expect(group).toBe("pinned");
     await choose(AGENT_KEY, "rename");
     expect(input().value).toBe("Menu agent");
+    expect(document.querySelector("[data-icon-menu]")).toBeNull();
     save("  Design   review ");
     await vi.waitFor(() => expect(rowFor(AGENT_KEY).textContent).toContain("Design review"), WAIT);
     expect(sent("agent.rename")).toEqual([{ entity_id: RUN, agent_id: AGENT, name: "Design review" }]);

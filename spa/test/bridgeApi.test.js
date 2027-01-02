@@ -140,6 +140,7 @@ describe("adapter selection", () => {
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: true, reset: false },
       github: { repos: false },
+      icons: { v1: false },
       inbox: { messageFacts: false, pin: false },
       messages: { context: false },
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },
@@ -609,4 +610,17 @@ it("requires both 3.92 and inbox.pin", () => {
   expect(pins("3.91.0", ["inbox.pin"])).toBe(false);
   expect(pins("3.92.0", [])).toBe(false);
   expect(pins("3.92.0", ["inbox.pin"])).toBe(true);
+});
+
+it("requires icon reads, saves and invalidation before offering the editor", () => {
+  const capabilities = ["icons.v1", "icon.list", "icon.read", "icon.set"];
+  const events = ["icons.changed"];
+  const supports = (over = {}) => v1.capabilitiesOf(greetingV1({ api_version: "3.95.0", capabilities, events, ...over })).icons.v1;
+  expect(supports({ api_version: "3.94.0" })).toBe(false);
+  expect(supports()).toBe(true);
+  expect(supports({ events: [] })).toBe(false);
+  for (const omitted of capabilities) {
+    expect(supports({ capabilities: capabilities.filter((name) => name !== omitted) })).toBe(false);
+  }
+  expect(v1.parseEvent({ type: "icons.changed" })).toEqual({ type: "icons.changed" });
 });

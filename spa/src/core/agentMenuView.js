@@ -5,6 +5,7 @@
 import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH, ICON_WORKSPACE } from "./icons.js";
+import { agentIconHtml } from "./harnessIcon.js";
 import { newIcon } from "./newIcon.js";
 import { projectNameText } from "./projectDevice.js";
 import { hashFromRoute } from "./router.js";
@@ -69,7 +70,7 @@ function agentEntry(agent, { branch = false } = {}) {
   const label = esc([agent.name, word, ...(bubble ? [bubble.label] : [])].join(", "));
   return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" data-status="${status}" aria-label="${label}" title="${label}">
-      <span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span><span class="mt">${esc(agent.name)}</span>
+      <span class="tb-agent-icon" aria-hidden="true">${agentIconHtml(agent, "robot")}</span><span class="mt">${esc(agent.name)}</span>
       <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name, place)}</span></a></div>` };
 }
 

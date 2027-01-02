@@ -79,7 +79,7 @@ describe("the v1 adapter against fixtures/api/v1", () => {
   });
 
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.94.0");
+    expect(versions.current).toBe("3.95.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -685,10 +685,15 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(pinned.api_version).toBe("3.92.0");
     expect(pinned.capabilities).toEqual([...suspension.capabilities, "inbox.pin", "tasks.set_inbox_pin", "conversation.set_inbox_pin"].sort());
     expect(pinned.verbs).toEqual([...suspension.verbs, "tasks.set_inbox_pin", "conversation.set_inbox_pin"].sort());
-    expect(manifest.api_version).toBe("3.93.0");
-    expect(manifest.capabilities).toEqual([...pinned.capabilities, "workspace.set_auto_suspend"].sort());
-    expect(manifest.verbs).toEqual([...pinned.verbs, "workspace.set_auto_suspend"].sort());
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "agent.rename"].sort());
+    const preferences = readJson(`${apiDirectory}history/verbs-3.93.json`);
+    expect(preferences.api_version).toBe("3.93.0");
+    expect(preferences.capabilities).toEqual([...pinned.capabilities, "workspace.set_auto_suspend"].sort());
+    expect(preferences.verbs).toEqual([...pinned.verbs, "workspace.set_auto_suspend"].sort());
+    expect(manifest.api_version).toBe("3.94.0");
+    expect(manifest.capabilities).toEqual([...preferences.capabilities, "agent.rename"].sort());
+    expect(manifest.verbs).toEqual([...preferences.verbs, "agent.rename"].sort());
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "icon.list", "icon.read", "icon.set", "icons.v1"].sort());
+    expect(v1.capabilitiesOf(hello.result).icons.v1).toBe(true);
     expect(v1.capabilitiesOf(hello.result).agents.rename).toBe(true);
     expect(v1.capabilitiesOf(hello.result).inbox.pin).toBe(true);
     expect(v1.capabilitiesOf(hello.result).agents.projectWorkerSurfaces).toBe(true);
@@ -806,7 +811,7 @@ it("advertises environment scope with the settings and composer consumer", () =>
 it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
-  expect(greeting.api_version).toBe("3.94.0");
+  expect(greeting.api_version).toBe("3.95.0");
   expect(greeting.capabilities).toEqual(expect.arrayContaining(["inbox.pin", "tasks.set_inbox_pin", "conversation.set_inbox_pin"]));
   expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
   const comment = result("tasks.get").timeline.find(row => row.type === "comment");

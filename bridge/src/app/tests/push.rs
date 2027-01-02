@@ -269,6 +269,7 @@ async fn the_greeting_announces_push_events() {
             "writes.progress",
             "bridge.update_status",
             "models.changed",
+            "icons.changed",
             "rtc.diagnostics",
             "harnesses.changed",
             "compaction.changed",
@@ -2079,4 +2080,43 @@ fn carried_project(pushes: &[Value]) -> Value {
         .find(|row| row["project_id"] == "proj-1")
         .cloned()
         .unwrap_or_else(|| panic!("project counts must be carried on the board: {pushes:?}"))
+}
+
+#[tokio::test]
+async fn icon_saves_invalidate_other_greeted_sessions_without_sending_icon_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = super::tracker::tracked(tmp.path());
+    let state = app.shared();
+    let handler = AppState::handler(state);
+    let (watcher, mut rx, key) = SessionSender::observable("watcher");
+    let (editor, _editor_rx, _) = SessionSender::observable("editor");
+    for session in [&watcher, &editor] {
+        let hello = handler.call(session.clone(), req("session.hello", json!({})));
+        assert_eq!(hello["ok"], true, "{hello}");
+    }
+    let saved = handler.call(
+        editor,
+        req(
+            "icon.set",
+            json!({
+                "project_id": project, "kind": "emoji", "emoji": "🌱"
+            }),
+        ),
+    );
+    assert_eq!(saved["ok"], true, "{saved}");
+    let pushes = pushes_until(&mut rx, &key, |events| {
+        events.iter().any(|event| event["type"] == "icons.changed")
+    })
+    .await;
+    assert_eq!(
+        pushes.last().unwrap(),
+        &json!({
+            "type": "icons.changed", "bridge_epoch": watcher.bridge_epoch()
+        })
+    );
+    let received = handler.call(watcher, req("icon.list", json!({})));
+    assert_eq!(
+        received["result"]["icons"],
+        json!([saved["result"]["icon"]])
+    );
 }

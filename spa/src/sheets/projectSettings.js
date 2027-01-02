@@ -1,4 +1,5 @@
 import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core/scopedCompactionEditor.js";
+import { mountIconPicker } from "../core/iconPicker.js";
 import { $ } from "../dom.js";
 import { notifyError } from "../core/notify.js";
 import { confirmProjectDeletion } from "../core/projectDeletion.js";
@@ -111,6 +112,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
   let painted = null;
   let compactionEditor = null;
   let isolationEditor = null;
+  let iconPicker = null;
   let editsSources = false;
   let syncsBase = false;
   let environmentSupport = null;
@@ -171,6 +173,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
     disposeRepoPickers(frame);
     compactionEditor?.dispose();
     isolationEditor?.dispose();
+    iconPicker?.dispose();
     record.dispose();
     draftRecord?.dispose();
   });
@@ -228,6 +231,8 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
       }),
     });
     isolationEditor.repaint();
+    iconPicker ??= mountIconPicker(sheet.querySelector("[data-settings-icon]"), { deviceId, project });
+    iconPicker.repaint(project);
     compactionEditor ??= mountScopedCompactionEditor(sheet, {
       scope: "project", prefix: "project-compaction", ownerId: projectId, deviceId, callRpc,
     });
@@ -246,6 +251,7 @@ export function openProjectSettings(projectId, { callRpc, deviceId = "", onDelet
         frame = sheet.firstElementChild; view = "browser";
         compactionEditor.dispose(); compactionEditor = null;
         isolationEditor.dispose(); isolationEditor = null;
+        iconPicker.dispose(); iconPicker = null;
         void mountFolderBrowser(frame, project, { callRpc: sourceRpc, deviceId, current, onReturn: returnFromBrowser });
       },
     });

@@ -86,6 +86,28 @@ CREATE INDEX IF NOT EXISTS agents_by_owner ON agents(owner_id, ordinal);
 CREATE INDEX IF NOT EXISTS agents_by_conversation
     ON agents(CASE WHEN json_valid(record) THEN json_extract(record, '$.conversation_id') END);
 
+-- Empty agent_id is the project itself. Overrides have no activity clocks.
+-- Agent removal (including a whole workspace) retires the bytes atomically.
+-- A roster update or a conversation reset preserves the same agent row.
+CREATE TABLE IF NOT EXISTS identity_icons (
+    project_id TEXT NOT NULL,
+    agent_id   TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK(kind IN ('harness','project','image','emoji')),
+    revision   TEXT NOT NULL,
+    emoji      TEXT,
+    png        BLOB,
+    PRIMARY KEY (project_id, agent_id),
+    CHECK (agent_id <> '' OR kind IN ('image','emoji')),
+    CHECK ((kind = 'emoji') = (emoji IS NOT NULL)),
+    CHECK ((kind = 'image') = (png IS NOT NULL)),
+    CHECK (length(png) BETWEEN 1 AND 98304)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS identity_icons_by_agent ON identity_icons(agent_id);
+CREATE TRIGGER IF NOT EXISTS identity_icons_retire_agent AFTER DELETE ON agents
+BEGIN
+    DELETE FROM identity_icons WHERE agent_id = OLD.id AND agent_id <> '';
+END;
+
 -- Draft uploads belong to the generation that accepted them, even before
 -- a message references them. Content-addressed bytes may be shared.
 CREATE TABLE IF NOT EXISTS conversation_attachment_uploads (

@@ -71,6 +71,7 @@ export const EVENT_TYPES = Object.freeze([
   "rtc.diagnostics",
   "bridge.update_status",
   "models.changed",
+  "icons.changed",
   "harnesses.changed",
   "compaction.changed",
   "secrets.changed",
@@ -195,7 +196,7 @@ const supportsTaskAsks = (names) => names.has("tasks.asks") && names.has("tasks.
  *  names never become flags. Subscription kinds and push event names continue
  *  to come from their own advertised lists. */
 export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0.0", {
-  taskSecretRoute = true, managementRoutes = true,
+  taskSecretRoute = true, managementRoutes = true, iconRoutes,
 } = {}) {
   const names = namesOf(greeting, version);
   const base = baseCapabilitiesOf(greeting, names, version);
@@ -205,7 +206,14 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   const waitingOnReviewApproval = names.has("tasks.waitingOnReviewApproval");
   const rift = { install: names.has("rift.install") };
   const management = base.secrets.attachments && supportsManagementFeature(names, greeting, managementRoutes);
-  return { ...base, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+  const icons = { v1: supportsIcons(names, greeting, version, iconRoutes) };
+  return { ...base, icons, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
+}
+
+function supportsIcons(names, greeting, version, mounted = true) {
+  if (!mounted || !satisfies(version, ">=3.95.0 <4.0.0")) return false;
+  return ["icons.v1", "icon.list", "icon.read", "icon.set"].every(name => names.has(name))
+    && eventsOf(greeting).includes("icons.changed");
 }
 
 function alertCapabilities(names, greeting) {
@@ -374,10 +382,10 @@ function eventsOf(greeting) {
  *   `{ok:false}` reply. Either becomes an ApiError.
  * @param greeting the `session.hello` reply this adapter was selected for.
  */
-export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes } = {}) {
+export function create(call, greeting, { writeOperations, taskSecretRoute, managementRoutes, iconRoutes } = {}) {
   const reported = greeting?.api_version;
   const version = typeof reported === "string" && reported ? reported : "0.0.0";
-  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes });
+  const capabilities = capabilitiesOf(greeting, version, { taskSecretRoute, managementRoutes, iconRoutes });
   const wrapped = async (...args) => {
     guardManagement(capabilities, args);
     guardApprovalWait(capabilities, args);

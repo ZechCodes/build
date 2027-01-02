@@ -101,6 +101,9 @@
       "github_repos",
       "harnesses_list",
       "harnesses_refresh",
+      "icon_list",
+      "icon_read",
+      "icon_set",
       "models_list",
       "ping",
       "project_activity",
@@ -1883,6 +1886,60 @@
         "source": "bridge/src/api/v1/harnesses.rs",
         "params": "NoParams",
         "result": "RefreshReceipt"
+      }
+    },
+    {
+      "method": "icon.list",
+      "operationId": "icon_list",
+      "verb": "GET",
+      "path": "/v1/icons",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/icons.rs",
+        "params": "NoParams",
+        "result": "IconList"
+      }
+    },
+    {
+      "method": "icon.read",
+      "operationId": "icon_read",
+      "verb": "POST",
+      "path": "/v1/icon-queries",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 8192,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/icons.rs",
+        "params": "IconReadParams",
+        "result": "IconImage"
+      }
+    },
+    {
+      "method": "icon.set",
+      "operationId": "icon_set",
+      "verb": "PUT",
+      "path": "/v1/icons",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 196608,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/icons.rs",
+        "params": "IconSetParams",
+        "result": "SavedIcon"
       }
     },
     {

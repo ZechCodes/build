@@ -147,6 +147,8 @@ change_case "a how-to guide ships in the app image" \
 MOVED_BRIDGE="app=false relay=false bridge=true e2e=true desktop=false scripts=false shell=false transport=false"
 MOVED_RELAY="app=false relay=true bridge=true e2e=true desktop=false scripts=false shell=false transport=false"
 
+change_case "the icon allowlist is a bridge build input" \
+    fixtures/icons/emoji.txt "$MOVED_BRIDGE" icon-emoji
 change_case "a bridge-only change is checked and never rolls the relay" \
     bridge/src/store.rs "$MOVED_BRIDGE" store
 change_case "the patched webrtc under bridge/vendor is not in the relay" \

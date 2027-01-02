@@ -1495,6 +1495,7 @@ impl AppState {
             self.changes.note_tasks(&project_id, &task_ids);
         }
         persisted?;
+        self.notify_icons_changed();
         // Nothing prunes cursors by agent, so one left behind here would
         // outlive the daemon it was written in.
         self.board.attention_mut().remove_agent_cursor(

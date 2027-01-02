@@ -35,8 +35,9 @@ const engineOperations = ["transcription_engine_cancel", "transcription_engine_i
 const liveOperations = ["transcription_live_append", "transcription_live_cancel", "transcription_live_start", "transcription_live_status"];
 const alertSnoozeOperations = ["alerts_snooze", "alerts_unsnooze"];
 const voiceServicesOperation = "voice_services_list";
+const iconOperations = ["icon_list", "icon_read", "icon_set"];
 const expectedHash =
-  "eb8f372b0a79d33d35918bb748a42af539110beb6aac1d37383154a482792adc";
+  "a73cf3badfcb4197d8bb9f0afa67e308f741feb5805d3e66e57f3908b5cbfe2c";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -52,20 +53,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 2213,
-    sourceCommit: "e7268c72f34172e52e593d5f7b03a3d566cf7ec7",
-    sha256: "2af21c035786a55a3693c6d0a1eda695ba66907c1c02e37386d0edf6be4eaede",
+    sourceTask: 949,
+    sourceCommit: "3e3d4e07dce30c66df5dd7091649080f47bf68f9",
+    sha256: "eb8f372b0a79d33d35918bb748a42af539110beb6aac1d37383154a482792adc",
   });
-  assert.equal(provenance.sourceTask, 949);
-  assert.equal(provenance.sourceCommit, "3e3d4e07dce30c66df5dd7091649080f47bf68f9");
+  assert.equal(provenance.sourceTask, 950);
+  assert.equal(provenance.sourceCommit, "52ddfd2c81caefe040cded3139bd41caa143363b");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 229 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 232 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 229);
+  assert.equal(m.operations.length, 232);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -120,7 +121,7 @@ test("all 229 generated operations preserve method, path, body, event and byte-l
 test("legacy and read-only task secret openings keep baseline operations mandatory", () => {
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
-  const optionalOperations = ["agent_rename", ...pinOperations, autoSuspendOperation, "workspace_resume", "workspace_suspend", "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
+  const optionalOperations = [...iconOperations, "agent_rename", ...pinOperations, autoSuspendOperation, "workspace_resume", "workspace_suspend", "connections_setup", "tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
     "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, ...libraryOperations, userMessagesOperation, ...transcriptionOperations, ...engineOperations, ...liveOperations, "project_delete_preview", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate", ...alertOperations, ...alertSnoozeOperations, voiceServicesOperation];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
@@ -149,7 +150,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 57);
+  assert.equal(accepted.length, 60);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -178,10 +179,13 @@ test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 229);
+  assert.equal(current.transport.operation_ids.length, 232);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const beforeRename = current.transport.operation_ids.filter(id => id !== "agent_rename");
+  const beforeIcons = current.transport.operation_ids.filter(id => !iconOperations.includes(id));
+  assert.equal(beforeIcons.length, 229);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforeIcons }));
+  const beforeRename = beforeIcons.filter(id => id !== "agent_rename");
   assert.equal(beforeRename.length, 228);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: beforeRename }));
   const beforeAutoSuspend = beforeRename.filter(id => id !== autoSuspendOperation);
@@ -307,4 +311,16 @@ test("live transcription takes audio in a request body and stays optional", () =
   assert.equal(operation_ids.length, current.transport.operation_ids.length - liveOperations.length);
   assert.ok(operation_ids.includes("project_delete_preview"));
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
+});
+
+test("icon resources are optional and keep owner and image selectors in JSON", () => {
+  const current = manifest();
+  const ops = iconOperations;
+  for (const id of ops) assert.ok(current.transport.operation_ids.includes(id), id);
+  const before = current.transport.operation_ids.filter((id) => !ops.includes(id));
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: before }));
+  const params = { project_id: "p", agent_id: "a", revision: "r" };
+  const read = buildRoute(current, "icon_read", params);
+  assert.equal(read.path, "/v1/icon-queries");
+  assert.deepEqual(JSON.parse(networkOptions(read).body), params);
 });

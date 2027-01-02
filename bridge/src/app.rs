@@ -30,6 +30,7 @@ mod fs;
 mod git;
 mod github;
 mod harness_inventory;
+mod icons;
 mod mcp;
 mod memory_log;
 mod model_catalog;

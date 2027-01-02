@@ -275,6 +275,7 @@ impl AppState {
             self.captures.remove(id);
             self.publish_capture_snapshot(id);
         }
+        self.notify_icons_changed();
         self.forget_session_owner(&plan.project_id);
         for id in &plan.workspace_ids {
             self.workspaces.forget_memory(id);

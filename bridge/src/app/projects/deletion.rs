@@ -429,6 +429,7 @@ impl AppState {
                     format!("delete project history: {error}; retry project deletion")
                 })?;
         }
+        self.notify_icons_changed();
         self.forget_session_owner(project_id);
         self.compaction_policies = policies;
         self.workspaces.forget_project(project_id);
